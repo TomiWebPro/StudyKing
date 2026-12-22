@@ -218,6 +218,60 @@ void main() {
       expect(breakdown.first['adherence'], equals(1.0));
     });
 
+    test('a day whose plan target changed mid-day uses the latest target',
+        () async {
+      final day = DateTime.now().subtract(const Duration(days: 1)).dateOnly;
+      final morning = PlanAdherenceModel(
+        id: 'morning',
+        studentId: 'student-1',
+        date: day.add(const Duration(hours: 9)),
+        plannedQuestions: 10,
+        actualQuestions: 5,
+        plannedMinutes: 60,
+        actualMinutes: 30,
+        adherenceScore: 0.5,
+      );
+      final evening = PlanAdherenceModel(
+        id: 'evening',
+        studentId: 'student-1',
+        date: day.add(const Duration(hours: 15)),
+        plannedQuestions: 20,
+        actualQuestions: 5,
+        plannedMinutes: 120,
+        actualMinutes: 30,
+        adherenceScore: 0.25,
+      );
+      // Mirror the repository's newest-first order.
+      repo = FakePlanAdherenceRepository([evening, morning]);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+      final breakdown = result['perDayBreakdown'] as List;
+      expect(breakdown.length, equals(1));
+      // The regenerated plan target (evening) wins over the morning
+      // snapshot, while actuals are summed across both sessions.
+      expect(breakdown.single['plannedQuestions'], equals(20));
+      expect(breakdown.single['plannedMinutes'], equals(120));
+      expect(breakdown.single['actualQuestions'], equals(10));
+      expect(breakdown.single['actualMinutes'], equals(60));
+      expect(
+        breakdown.single['adherence'],
+        equals(double.parse(
+          calculateAdherenceScore(
+            plannedQuestions: 20,
+            actualQuestions: 10,
+            plannedMinutes: 120,
+            actualMinutes: 60,
+          ).toStringAsFixed(2),
+        )),
+      );
+    });
+
     test('lists each low-adherence date only once', () async {
       final day = DateTime.now().subtract(const Duration(days: 1)).dateOnly;
       // Two same-day records that aggregate to a low day (4/10

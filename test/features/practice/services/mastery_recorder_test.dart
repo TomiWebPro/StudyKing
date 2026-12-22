@@ -121,11 +121,16 @@ class _FakeAttemptRepository extends AttemptRepository {
 class _FakeQuestionRepository extends QuestionRepository {
   final Map<String, Question> _questions = {};
 
+  /// When non-null, [get] returns this failure instead of a value.
+  String? getFailure;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Question?>> get(String id) async {
+    final failure = getFailure;
+    if (failure != null) return Result.failure(failure);
     return Result.success(_questions[id]);
   }
 
@@ -171,6 +176,46 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+    });
+
+    test('recordAttempt reports Question_not_found only for a successful null read',
+        () async {
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'missing',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'test answer',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Question_not_found: missing'));
+    });
+
+    test('recordAttempt propagates a question read failure unchanged',
+        () async {
+      fakeQuestionRepo.getFailure = 'HiveError: box is closed';
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'test answer',
+      );
+
+      expect(result.isFailure, isTrue);
+      // The storage error must survive instead of being reported as a
+      // permanently missing question.
+      expect(result.error, contains('HiveError: box is closed'));
+      expect(result.error, isNot(contains('Question_not_found')));
+      expect(fakeAttemptRepo.attempts, isEmpty);
     });
 
     test('recordAttempt coordinates all three systems', () async {
@@ -1177,6 +1222,7 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
 class _FakeMasteryGraphSvc extends MasteryGraphService {
   bool shouldFail = false;
   bool? lastIsCorrect;
+  String? lastQuestionId;
   DateTime? lastSm2NextReview;
   DateTime? lastNow;
 
@@ -1196,6 +1242,7 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     DateTime? now,
   }) async {
     lastIsCorrect = isCorrect;
+    lastQuestionId = questionId;
     lastSm2NextReview = sm2NextReview;
     lastNow = now;
     if (shouldFail) return Result.failure('Mastery graph failure');

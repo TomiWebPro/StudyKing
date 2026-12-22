@@ -195,10 +195,13 @@ class GetAdherenceTrendsTool extends AgentTool {
     }
 
     final days = byDay.entries.map((entry) {
-      final dayRecords = entry.value;
-      // Plan targets are constant within a day; the latest record
-      // carries the day's final snapshot. Actuals are summed across
+      // The repository returns records newest-first, but the plan target is
+      // NOT constant within a day (regeneration or a pace adjustment can
+      // change it mid-day). Sort explicitly so the latest record always
+      // carries the day's final target snapshot; actuals are summed across
       // the day's sessions.
+      final dayRecords = [...entry.value]
+        ..sort((a, b) => a.date.compareTo(b.date));
       final plannedQuestions = dayRecords.last.plannedQuestions;
       final plannedMinutes = dayRecords.last.plannedMinutes;
       final actualQuestions = dayRecords.fold<int>(

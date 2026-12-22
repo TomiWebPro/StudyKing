@@ -1,8 +1,10 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -14,9 +16,12 @@ import 'package:studyking/features/questions/providers/question_providers.dart' 
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/practice/data/models/session_draft.dart';
+import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/widgets/widgets.dart';
@@ -42,13 +47,17 @@ class ExamSessionScreen extends ConsumerStatefulWidget {
   ConsumerState<ExamSessionScreen> createState() => _ExamSessionScreenState();
 }
 
-class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
+class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with WidgetsBindingObserver {
   static final Logger _logger = const Logger('ExamSessionScreen');
   late ExamSessionService _examService;
-  late AnswerValidationService _validationService;
   late QuestionRepository _questionRepo;
   late MasteryRecorder _masteryRecorder;
   late StudentIdService _studentIdService;
+  late final SessionDraftRepository _draftRepo;
+  String? _draftId;
+  bool _draftRepoReady = false;
+  bool _draftRepoAttempted = false;
+  bool _resumePromptShown = false;
 
   ExamConfig? _config;
   List<Question> _questions = [];
@@ -57,6 +66,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isSubmitting = false;
+  bool _gradingUnavailable = false;
   // The in-flight _submitAnswer() future, if any. Exit/auto-submit paths
   // await this instead of calling _submitAnswer() again (which would bail
   // out on the _isSubmitting guard and mis-record the question as skipped).
@@ -93,20 +103,15 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     _questionRepo = ref.read(questionRepositoryProvider);
     _masteryRecorder = ref.read(masteryRecorderProvider);
     _studentIdService = ref.read(studentIdServiceProvider);
+    _draftRepo = ref.read(sessionDraftRepositoryProvider);
+    WidgetsBinding.instance.addObserver(this);
     _examService.timeRemainingNotifier.addListener(_onTimeChanged);
-    _loadQuestions();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _validationService = AnswerValidationService(
-      messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
-    );
+    unawaited(_loadQuestions());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _examService.timeRemainingNotifier.removeListener(_onTimeChanged);
     // The service is a provider-owned singleton; its notifiers must
     // outlive this screen. Cancel the in-flight exam (stops the
@@ -122,6 +127,291 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _autoSubmitExam();
     }
     setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        // Best effort before the OS may kill the process (#3482).
+        unawaited(_persistExamDraft());
+      case AppLifecycleState.resumed:
+        break;
+    }
+  }
+
+  Future<bool> _ensureDraftRepo() async {
+    if (_draftRepoReady || _draftRepoAttempted) return _draftRepoReady;
+    _draftRepoAttempted = true;
+    final result = await _draftRepo.init();
+    if (result.isFailure) {
+      _logger.w('Session drafts unavailable', result.error);
+      return false;
+    }
+    _draftRepoReady = true;
+    return true;
+  }
+
+  /// Persists the running exam (order, results so far, index, config) under
+  /// one stable id so a relaunch can resume it. Saves overwrite the row
+  /// instead of duplicating it.
+  Future<void> _persistExamDraft() async {
+    final config = _config;
+    if (!_isExamActive ||
+        _examFinished ||
+        config == null ||
+        _questions.isEmpty) {
+      return;
+    }
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    if (studentId.isEmpty) return;
+    if (!await _ensureDraftRepo()) return;
+    _draftId ??= 'exam_${_examService.examStartTime.millisecondsSinceEpoch}';
+    final draft = SessionDraft(
+      id: _draftId!,
+      studentId: studentId,
+      subjectId: widget.subjectId,
+      kind: SessionDraftKind.exam,
+      startedAt: _examService.examStartTime,
+      updatedAt: DateTime.now(),
+      currentIndex: _currentIndex,
+      questionIds: [for (final q in _questions) q.id],
+      answers: [
+        for (final result in _results)
+          SessionDraftAnswer(
+            questionId: result.question.id,
+            isCorrect: result.isCorrect,
+            userAnswer: result.userAnswer,
+            timeSpentMs: result.timeSpentMs,
+            wasSkipped: result.wasSkipped,
+          ),
+      ],
+      pendingAnswers: {
+        if (!_isSubmitted && _currentAnswer != null)
+          _questions[_currentIndex].id: _currentAnswer!,
+      },
+      examConfig: {
+        'durationMinutes': config.durationMinutes,
+        'questionCount': config.questionCount,
+        'easyCount': config.easyCount,
+        'mediumCount': config.mediumCount,
+        'hardCount': config.hardCount,
+        'topicIds': config.topicIds,
+      },
+    );
+    final result = await _draftRepo.save(draft);
+    if (result.isFailure) {
+      _logger.w('Failed to persist exam draft', result.error);
+    }
+  }
+
+  /// The finished exam replaced the draft (same id in the session history):
+  /// remove it so it is not offered for resume again.
+  Future<void> _clearExamDraft() async {
+    final draftId = _draftId;
+    if (draftId == null || !_draftRepoReady) return;
+    final result = await _draftRepo.delete(draftId);
+    if (result.isFailure) {
+      _logger.w('Failed to clear exam draft', result.error);
+    }
+    _draftId = null;
+  }
+
+  /// Offers to resume an interrupted exam of this subject (same questions,
+  /// results and remaining time) instead of dropping it (#3482).
+  Future<void> _maybeOfferExamResume() async {
+    if (_resumePromptShown || !mounted || _pool.isEmpty) return;
+    _resumePromptShown = true;
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    if (studentId.isEmpty) return;
+    if (!await _ensureDraftRepo()) return;
+    final draftsResult = await _draftRepo.getForStudent(
+      studentId,
+      kind: SessionDraftKind.exam,
+      subjectId: widget.subjectId,
+    );
+    if (draftsResult.isFailure) {
+      _logger.w('Failed to read exam drafts', draftsResult.error);
+      return;
+    }
+    final drafts = draftsResult.data!;
+    if (drafts.isEmpty || !mounted) return;
+    final draft = drafts.first;
+    // The finished exam session reuses the draft id: an existing row means
+    // the exam was already saved and the draft is stale.
+    final savedResult = await ref.read(sessionRepositoryProvider).get(draft.id);
+    if (savedResult.isSuccess && savedResult.data != null) {
+      await _draftRepo.delete(draft.id);
+      return;
+    }
+    if (draft.answers.isEmpty && draft.pendingAnswers.isEmpty) {
+      await _draftRepo.delete(draft.id);
+      return;
+    }
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final examDuration = Duration(
+      minutes:
+          (draft.examConfig?['durationMinutes'] as int?) ?? _durationMinutes,
+    );
+    final isExpired =
+        _examService.now.difference(draft.startedAt) >= examDuration;
+    if (isExpired) {
+      // A draft older than the exam's own time limit cannot be resumed as a
+      // live exam: its countdown is already over, so it would auto-submit at
+      // once and credit all the downtime to the session (#3707). Offer its
+      // report instead, and discard only on request.
+      final action = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.examDraftExpiredTitle),
+          content: Text(l10n.examDraftExpiredBody(
+            draft.answeredCount,
+            draft.questionIds.length,
+            examDuration.inMinutes,
+          )),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'discard'),
+              child: Text(l10n.discard),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'report'),
+              child: Text(l10n.viewResults),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (action == 'report') {
+        await _restoreExamDraft(draft);
+      } else if (action == 'discard') {
+        final deleteResult = await _draftRepo.delete(draft.id);
+        if (deleteResult.isFailure) {
+          _logger.w('Failed to discard expired exam draft', deleteResult.error);
+        }
+      }
+      return;
+    }
+    final resume = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.resumeSessionTitle),
+        content: Text(
+          l10n.resumeSessionBody(draft.answeredCount, draft.questionIds.length),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l10n.discard),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.resume),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (resume == true) {
+      await _restoreExamDraft(draft);
+    } else if (resume == false) {
+      final deleteResult = await _draftRepo.delete(draft.id);
+      if (deleteResult.isFailure) {
+        _logger.w('Failed to discard exam draft', deleteResult.error);
+      }
+    }
+  }
+
+  Future<void> _restoreExamDraft(SessionDraft draft) async {
+    final configJson = draft.examConfig;
+    if (configJson == null) {
+      await _draftRepo.delete(draft.id);
+      return;
+    }
+    final config = ExamConfig(
+      durationMinutes:
+          configJson['durationMinutes'] as int? ?? _durationMinutes,
+      questionCount: configJson['questionCount'] as int? ?? _questionCount,
+      subjectId: widget.subjectId,
+      easyCount: configJson['easyCount'] as int?,
+      mediumCount: configJson['mediumCount'] as int?,
+      hardCount: configJson['hardCount'] as int?,
+      topicIds: (configJson['topicIds'] as List?)?.whereType<String>().toList(),
+    );
+    final byId = {for (final q in _pool) q.id: q};
+    final ordered = <Question>[];
+    for (final id in draft.questionIds) {
+      final question = byId[id];
+      if (question != null) ordered.add(question);
+    }
+    if (ordered.isEmpty) {
+      await _draftRepo.delete(draft.id);
+      return;
+    }
+    final results = <ExamQuestionResult>[];
+    for (final answer in draft.answers) {
+      final question = byId[answer.questionId];
+      if (question == null) continue;
+      results.add(
+        ExamQuestionResult(
+          question: question,
+          userAnswer: answer.userAnswer,
+          isCorrect: answer.isCorrect,
+          timeSpentMs: answer.timeSpentMs,
+          wasSkipped: answer.wasSkipped,
+        ),
+      );
+    }
+    final answeredIds = {for (final r in results) r.question.id};
+    var index = draft.currentIndex.clamp(0, ordered.length - 1);
+    // A draft saved right after a submit still points at the answered
+    // question; move to the next unanswered one so it cannot be counted
+    // twice.
+    while (index < ordered.length - 1 &&
+        answeredIds.contains(ordered[index].id)) {
+      index++;
+    }
+    final current = ordered[index];
+    final currentResult = results
+        .where((r) => r.question.id == current.id)
+        .toList();
+    final alreadySubmitted = answeredIds.contains(current.id);
+    if (!mounted) return;
+    setState(() {
+      _config = config;
+      _durationMinutes = config.durationMinutes;
+      _questionCount = config.questionCount;
+      _questions = ordered;
+      _results
+        ..clear()
+        ..addAll(results);
+      _currentIndex = index;
+      _currentAnswer = alreadySubmitted
+          ? (currentResult.isNotEmpty ? currentResult.last.userAnswer : null)
+          : draft.pendingAnswers[current.id];
+      _isSubmitted = alreadySubmitted;
+      _isFeedbackVisible = alreadySubmitted;
+      _isSubmitting = false;
+      _isFinishingExam = false;
+      _examFinished = false;
+      _isExamActive = true;
+      _draftId = draft.id;
+      _questionStartTime = DateTime.now();
+    });
+    _examService.startExam(config, startedAt: draft.startedAt);
+    // An already-expired draft opens its report directly: the countdown is
+    // over, so leaving the live exam up would auto-submit on the next tick
+    // with the whole downtime credited to the session (#3707).
+    if (_examService.now.difference(draft.startedAt) >=
+        Duration(minutes: config.durationMinutes)) {
+      unawaited(_autoSubmitExam());
+    }
   }
 
   int _totalAvailableQuestions = 0;
@@ -158,6 +448,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           _isLoadingConfig = false;
           _isReloadingQuestions = false;
         });
+        unawaited(_maybeOfferExamResume());
       } else {
         _questionsLoadFailed = false;
         _totalAvailableQuestions = 0;
@@ -274,28 +565,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _isFeedbackVisible = false;
       _currentConfidence = 3;
       _questionStartTime = DateTime.now();
+      // A fresh exam is a fresh draft: never overwrite the previous one.
+      _draftId = null;
     });
   }
 
   void _onAnswerSelected(String? answer) {
-    setState(() => _currentAnswer = answer);
-  }
-
-  bool _validateAnswer(Question question, String answer) {
-    if (question.markscheme == null ||
-        question.markscheme!.correctAnswer.normalized.isEmpty) {
-      setState(() => _isCorrect = false);
-      return false;
-    }
-    final result = _isRecognizedTextAnswer(question, answer)
-        ? _validationService.validateRecognizedAnswer(question, answer)
-        : _validationService.validateAnswerForQuestion(question, answer);
-    setState(() => _isCorrect = result.isCorrect);
-    return result.isCorrect;
-  }
-
-  bool _isRecognizedTextAnswer(Question question, String answer) {
-    return question.type == QuestionType.canvas && !_validationService.isImageData(answer);
+    if (_isSubmitting || _isSubmitted) return;
+    setState(() {
+      _currentAnswer = answer;
+      _gradingUnavailable = false;
+    });
   }
 
   Future<void> _submitAnswer() async {
@@ -327,11 +607,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Future<void> _submitAnswerInternal() async {
-    _isSubmitting = true;
+    setState(() {
+      _isSubmitting = true;
+      _gradingUnavailable = false;
+    });
     final question = _questions[_currentIndex];
-    final isCorrect = _validateAnswer(question, _currentAnswer!);
-    final timeSpentMs = _computeTimeSpent();
     final userAnswer = _currentAnswer!;
+    final timeSpentMs = _computeTimeSpent();
 
     // A question without an answer key can never be graded; mirror the
     // practice screen and refuse to record it as a wrong mastery/SM-2
@@ -345,19 +627,34 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
       _results.add(ExamQuestionResult(
         question: question,
-        userAnswer: userAnswer,
+        userAnswer: answerForHistory(question, userAnswer),
         isCorrect: false,
         timeSpentMs: timeSpentMs,
-        wasSkipped: false,
+        wasSkipped: true,
       ));
       setState(() {
         _isSubmitted = true;
         _isFeedbackVisible = true;
         _isSubmitting = false;
       });
+      unawaited(_persistExamDraft());
       return;
     }
 
+    final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
+    if (!mounted) return;
+    if (isCorrect == null) {
+      setState(() {
+        _isSubmitting = false;
+        _gradingUnavailable = true;
+      });
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${l10n.somethingWentWrong} ${l10n.tryAgain}')),
+      );
+      return;
+    }
+    setState(() => _isCorrect = isCorrect);
     Result<void> recordResult;
     try {
       recordResult = await _masteryRecorder.recordAttempt(
@@ -368,7 +665,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         isCorrect: isCorrect,
         timeSpentMs: timeSpentMs,
         confidence: _currentConfidence,
-        userAnswer: userAnswer,
+        userAnswer: answerForHistory(question, userAnswer),
       );
     } catch (e) {
       _logger.w('Failed to record mastery attempt', e);
@@ -401,7 +698,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
     _results.add(ExamQuestionResult(
       question: question,
-      userAnswer: userAnswer,
+      userAnswer: answerForHistory(question, userAnswer),
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       wasSkipped: false,
@@ -412,12 +709,14 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _isFeedbackVisible = true;
       _isSubmitting = false;
     });
+    unawaited(_persistExamDraft());
   }
 
   void _nextQuestion() {
     if (_currentIndex < _questions.length - 1) {
       setState(() {
         _currentIndex++;
+        _gradingUnavailable = false;
         _currentAnswer = null;
         _isSubmitted = false;
         _isSubmitting = false;
@@ -456,6 +755,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _examFinished = true;
       _isExamActive = false;
     });
+    await _clearExamDraft();
   }
 
   Future<void> _autoSubmitExam() async {
@@ -486,14 +786,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     // (_isSubmitted, _currentIndex not yet advanced), that question
     // is already in _results with its real answer — skip it here so
     // it is not appended a second time as skipped.
+    final appendedSkipped = <ExamQuestionResult>[];
     for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
-      _results.add(ExamQuestionResult(
+      final skipped = ExamQuestionResult(
         question: q,
         userAnswer: null,
         isCorrect: false,
         timeSpentMs: 0,
         wasSkipped: true,
-      ));
+      );
+      _results.add(skipped);
+      appendedSkipped.add(skipped);
     }
 
     final finishResult = await _examService.finishExam(
@@ -503,6 +806,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     );
     if (!mounted) return;
     if (finishResult.isFailure) {
+      // The exam stays active after a failed save, so roll the skipped
+      // entries back: a retry must not persist a skipped and an answered
+      // entry for the same question (#1352).
+      _results.removeWhere(appendedSkipped.contains);
       _isFinishingExam = false;
       _logger.w('Failed to auto-submit exam', finishResult.error);
       if (mounted) {
@@ -517,6 +824,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _examFinished = true;
       _isExamActive = false;
     });
+    await _clearExamDraft();
   }
 
   void _showMistakeReview() {
@@ -631,15 +939,19 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                     key: ValueKey('question_${question.id}_$_currentIndex'),
                     question: question,
                     currentAnswer: _currentAnswer,
-                    isSubmitted: _isSubmitted,
+                    isSubmitted: _isSubmitted || _isSubmitting,
+                    isCorrect: _isSubmitted && !_results.last.wasSkipped ? _isCorrect : null,
                     isFeedbackVisible: _isFeedbackVisible,
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+                  // Confidence is asked BEFORE the attempt is recorded: it
+                  // feeds the mastery grade, so collecting it after submit
+                  // always recorded the default 3 (#635). The mastery attempt
+                  // is recorded with it at submit time, so changing it
+                  // afterwards could never reach the persisted attempt
+                  // (#2105).
                   if (!_isSubmitted) ...[
-                    // Confidence is asked BEFORE the attempt is recorded:
-                    // it feeds the mastery grade, so collecting it after
-                    // submit always recorded the default 3 (#635).
                     _buildConfidenceSelector(),
                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                     FilledButton(
@@ -649,14 +961,35 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       child: Text(l10n.submitAnswer),
                     ),
+                    if (_gradingUnavailable)
+                      TextButton(
+                        onPressed: () {
+                          _results.add(ExamQuestionResult(
+                            question: question,
+                            userAnswer: answerForHistory(question, _currentAnswer!),
+                            isCorrect: false,
+                            timeSpentMs: _computeTimeSpent(),
+                            wasSkipped: true,
+                          ));
+                          setState(() {
+                            _isSubmitted = true;
+                            _gradingUnavailable = false;
+                          });
+                          _nextQuestion();
+                        },
+                        child: Text(l10n.skip),
+                      ),
                   ],
                     if (_isSubmitted)
                     Column(
                       children: [
-                        PracticeFeedbackWidget(
-                          isCorrect: _isCorrect,
-                          explanation: question.explanation,
-                        ),
+                        if (_results.last.wasSkipped)
+                          Text(l10n.markschemeUnavailable)
+                        else
+                          PracticeFeedbackWidget(
+                            isCorrect: _isCorrect,
+                            explanation: question.explanation,
+                          ),
                         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                         PracticeSessionNavButtons(
                           onPrevious: null,
@@ -695,7 +1028,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       ),
     );
     if (result == true) {
-      if (_currentAnswer != null && !_isSubmitted) {
+      if (_currentAnswer != null && !_isSubmitted && !_gradingUnavailable) {
         // Await the in-flight submit (or start one now) before deciding
         // the current question's outcome. Previously this returned
         // immediately while a submit was pending, or after a failed
@@ -703,7 +1036,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         // question as skipped.
         await _submitAnswer();
         if (!mounted) return false;
-        if (!_isSubmitted) {
+        if (!_isSubmitted && !_gradingUnavailable) {
           // The submit failed (or never recorded): keep the exam open so
           // the student can retry Submit instead of persisting the
           // answered question as skipped.
@@ -1032,6 +1365,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                   children: [
                     Icon(
                       qr.isCorrect ? Icons.check_circle : Icons.cancel,
+                      semanticLabel: qr.wasSkipped
+                          ? l10n.skippedLabel
+                          : qr.isCorrect
+                              ? l10n.correctFeedback
+                              : l10n.incorrectFeedback,
                       size: AppIconSize.small,
                       color: qr.isCorrect
                           ? Theme.of(context).colorScheme.primary
@@ -1100,13 +1438,29 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Widget _buildResultRow(String label, String value) {
+    final textStyle = Theme.of(context).textTheme.bodyLarge;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: Theme.of(context).textTheme.bodyLarge),
-          Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: AppWeight.emphasis)),
+          Expanded(
+            child: Text(
+              label,
+              style: textStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              style: textStyle?.copyWith(fontWeight: AppWeight.emphasis),
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );
