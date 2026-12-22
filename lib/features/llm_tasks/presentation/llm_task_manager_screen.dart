@@ -30,6 +30,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
 
   LlmTaskService? _taskService;
   final Set<String> _notifiedFailedTaskIds = {};
+
+  /// When this screen was mounted. The portal replays the whole persisted task
+  /// history on every notification (and the box load notifies after the first
+  /// build, #1040), so a failed task is only announced when its failure is
+  /// newer than this screen - a transition the student witnessed, not history
+  /// (#3990).
+  final DateTime _mountedAt = DateTime.now();
   bool _inDidChangeDependencies = false;
   String? _selectedTaskType;
   String? _selectedSessionId;
@@ -38,6 +45,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   void initState() {
     super.initState();
     _taskService = ref.read(llmTaskServiceProvider);
+    // Seed from the failures already in the history: only failures that
+    // transition while this screen is open should notify (#3990).
+    _notifiedFailedTaskIds.addAll(
+      _taskService!.getAllTasks()
+          .where((t) => t.status == LlmTaskStatus.failed)
+          .map((t) => t.id),
+    );
     _taskService!.addListener(_onTasksChanged);
   }
 
@@ -64,6 +78,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     for (final task in taskService.getAllTasks()) {
       if (task.status == LlmTaskStatus.failed &&
           task.error != null &&
+          (task.endTime?.isAfter(_mountedAt) ?? false) &&
           _notifiedFailedTaskIds.add(task.id)) {
         if (_inDidChangeDependencies) {
           WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -1025,6 +1025,18 @@ abstract class AppLocalizations {
   /// **'No reviews scheduled.'**
   String get noReviewsScheduled;
 
+  /// Empty state when topic-scoped spaced-repetition practice has no due questions in the topic; the pool is not widened unless the student chooses the whole-subject action
+  ///
+  /// In en, this message translates to:
+  /// **'No due questions for {topic}.'**
+  String noDueQuestionsForTopic(String topic);
+
+  /// Action offered when a topic-scoped practice session has no due questions, explicitly widening the session to the whole subject
+  ///
+  /// In en, this message translates to:
+  /// **'Practice whole subject'**
+  String get practiceWholeSubject;
+
   /// Badge showing number of due questions
   ///
   /// In en, this message translates to:
@@ -2875,6 +2887,18 @@ abstract class AppLocalizations {
   /// **'API key cannot be empty'**
   String get apiKeyCannotBeEmpty;
 
+  /// Error when saving a custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL is required for a custom provider.'**
+  String get customProviderBaseUrlRequired;
+
+  /// Error when saving a custom backup provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL is required for a custom backup provider.'**
+  String get customBackupProviderBaseUrlRequired;
+
   /// Success message when API keys are saved
   ///
   /// In en, this message translates to:
@@ -3126,6 +3150,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This Week'**
   String get thisWeek;
+
+  /// Label for days with adherence below the low threshold on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'Low Days'**
+  String get lowAdherenceDays;
+
+  /// Heading for the last-7-days adherence trend on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'7-Day Trend'**
+  String get adherenceWeeklyTrend;
 
   /// Label for total topics stat
   ///
@@ -10736,6 +10772,12 @@ abstract class AppLocalizations {
   /// **'Response interrupted. Please try again.'**
   String get responseInterrupted;
 
+  /// Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)
+  ///
+  /// In en, this message translates to:
+  /// **'The primary AI provider failed, so this reply came from a backup provider.'**
+  String get providerFailoverNotice;
+
   /// Expandable section title in onboarding asking what an API key is
   ///
   /// In en, this message translates to:
@@ -11642,6 +11684,18 @@ abstract class AppLocalizations {
   /// **'Topic extraction from the syllabus failed; no topics were created.'**
   String get pipelineErrorSyllabusTopicExtractionFailed;
 
+  /// Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run
+  ///
+  /// In en, this message translates to:
+  /// **'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.'**
+  String get pipelineErrorSyllabusTopicExtractionSkipped;
+
+  /// Content pipeline warning: the topic suggestion call failed or returned no usable topic names
+  ///
+  /// In en, this message translates to:
+  /// **'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'**
+  String get pipelineErrorTopicSuggestionFailed;
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:
@@ -11785,6 +11839,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
+
+  /// Total share of the preparation budget allocated across all category caps, which partition one reference budget
+  ///
+  /// In en, this message translates to:
+  /// **'Total allocated: {percent}% of the preparation budget'**
+  String prepBudgetTotalShare(int percent);
 
   /// Section title listing off-period prep jobs that are waiting to run
   ///
@@ -12277,6 +12337,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore backup'**
   String get restoreBackup;
+
+  /// Screen-reader label for the drag handle that reorders topics
+  ///
+  /// In en, this message translates to:
+  /// **'Reorder topic'**
+  String get reorderTopic;
+
+  /// Menu action that moves a topic one position up
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get moveTopicUp;
+
+  /// Menu action that moves a topic one position down
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get moveTopicDown;
 
   /// Accessible label for a math toolbar button; {name} is the spoken name of the symbol
   ///
