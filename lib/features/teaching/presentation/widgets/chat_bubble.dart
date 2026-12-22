@@ -24,6 +24,10 @@ class ChatBubble extends StatelessWidget {
   final VoidCallback? onThumbsUp;
   final VoidCallback? onThumbsDown;
 
+  /// Draws a tinted surface, with the student's turns at the end side, so the
+  /// two voices can be told apart (#236). Off keeps the flat transcript.
+  final bool bubble;
+
   const ChatBubble({
     super.key,
     required this.message,
@@ -32,6 +36,7 @@ class ChatBubble extends StatelessWidget {
     this.onSpeak,
     this.onThumbsUp,
     this.onThumbsDown,
+    this.bubble = false,
   });
 
   @override
@@ -54,15 +59,11 @@ class ChatBubble extends StatelessWidget {
         : isMentor
         ? colors.secondary
         : colors.primary;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: ResponsiveUtils.screenPadding(context).left,
-      ),
-      child: Column(
+    final body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (showSender) ...[
-            const SizedBox(height: 16),
+            if (!bubble) const SizedBox(height: 16),
             Row(
               children: [
                 Icon(
@@ -101,9 +102,34 @@ class ChatBubble extends StatelessWidget {
               alignment: AlignmentDirectional.centerStart,
               child: _buildMessageFeedback(context),
             ),
-          const SizedBox(height: 12),
+          if (!bubble) const SizedBox(height: 12),
         ],
+      );
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).left,
       ),
+      child: !bubble
+          ? body
+          : Align(
+              alignment: isStudent
+                  ? AlignmentDirectional.centerEnd
+                  : AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: 0.85,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 6),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isStudent
+                        ? colors.surfaceContainerHighest
+                        : colors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(AppRadius.mark),
+                  ),
+                  child: body,
+                ),
+              ),
+            ),
     );
   }
 

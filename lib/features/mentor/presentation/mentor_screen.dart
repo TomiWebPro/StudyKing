@@ -1569,6 +1569,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 reduceMotion: reduceMotion,
                 child: ChatBubble(
                   message: chatMsg.message,
+                  bubble: true,
                   reduceMotion: reduceMotion,
                   onSpeak:
                       chatMsg.message.role == MessageRole.mentor &&
