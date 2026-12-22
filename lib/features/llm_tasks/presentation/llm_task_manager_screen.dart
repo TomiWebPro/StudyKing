@@ -13,6 +13,7 @@ import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/features/llm_tasks/services/prep_queue_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -1042,6 +1043,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 }
 
+/// The 1999 type is wider: there the name of the filter needs the room.
+Widget? _filterIcon(BuildContext context) => R99Style.maybeOf(context) == null
+    ? const Icon(Icons.filter_alt, size: 20)
+    : null;
+
 /// Dropdown to filter the task list by [LlmTask.taskType].
 /// Shows "All types" plus one entry per distinct taskType present in [allTasks].
 /// When a taskType matches a [PrepCategory] key (e.g. `pdf_ingestion`), the
@@ -1083,7 +1089,7 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
       initialSelection: taskType ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: const Icon(Icons.filter_alt, size: 20),
+      leadingIcon: _filterIcon(context),
     );
   }
 }
@@ -1144,7 +1150,7 @@ class _SessionFilterDropdown extends StatelessWidget {
       initialSelection: sessionId ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: const Icon(Icons.filter_alt, size: 20),
+      leadingIcon: _filterIcon(context),
     );
   }
 }

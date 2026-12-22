@@ -786,6 +786,28 @@ void main() {
       expect(find.byIcon(Icons.smart_toy), findsOneWidget);
     });
 
+    testWidgets('the tutor button in the bottom bar keeps its full height', (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      for (final size in const [Size(375, 800), Size(800, 900), Size(1440, 900)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(_buildTestApp(
+          args: const LessonDetailArgs(
+            lessonId: 'l1',
+            topicId: 't1',
+            topicTitle: 'Algebra',
+          ),
+          lessons: [_createLesson()],
+        ));
+        await tester.pumpAndSettle();
+        final button = find.descendant(
+          of: find.byType(BottomAppBar),
+          matching: find.byType(FilledButton),
+        );
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(48), reason: '$size');
+      }
+    });
+
     testWidgets('shows error snackbar with retry when load fails', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(

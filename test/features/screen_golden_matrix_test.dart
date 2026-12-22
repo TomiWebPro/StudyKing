@@ -139,7 +139,7 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import '../helpers/screen_golden_registry.dart';
-import '../helpers/visual_goldens.dart' show loadScreenshotFonts;
+import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
 import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_helpers;
 
@@ -150,7 +150,7 @@ import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_h
 /// Wraps a screen in the app theme for the current matrix cell. Locale,
 /// text scale and direction are supplied by the shared runner's MaterialApp.
 Widget _themed(ThemeMode theme, Widget screen) => Theme(
-  data: theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme(),
+  data: goldenTheme(theme),
   child: screen,
 );
 

@@ -75,6 +75,9 @@ Future<void> _pump(
   await tester.pump();
 }
 
+/// The name of the style; the picture above it has the year on its wall too.
+final Finder _archiveName = find.text('1999').last;
+
 _HostState _host(WidgetTester tester) => tester.state(find.byType(_Host));
 
 void main() {
@@ -87,7 +90,7 @@ void main() {
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(find.text('Standard'), findsOneWidget);
-    expect(find.text('1999'), findsOneWidget);
+    expect(_archiveName, findsOneWidget);
   });
 
   testWidgets('turning the mode on does not change the interface by itself', (
@@ -103,7 +106,7 @@ void main() {
 
   testWidgets('picking 1999 stores it behind the rewind', (tester) async {
     await _pump(tester, enabled: true, still: false);
-    await tester.tap(find.text('1999'));
+    await tester.tap(_archiveName);
     await tester.pump();
     await tester.pump();
     expect(find.byType(R99Rewind), findsOneWidget);
@@ -119,7 +122,7 @@ void main() {
 
   testWidgets('with reduced motion it is stored at once', (tester) async {
     await _pump(tester, enabled: true);
-    await tester.tap(find.text('1999'));
+    await tester.tap(_archiveName);
     await tester.pump();
 
     expect(_host(tester).selected, AppUiStyle.archive1999);
@@ -147,7 +150,7 @@ void main() {
     await _pump(tester, enabled: true, highContrast: true, still: false);
     expect(find.textContaining('High Contrast Mode is on'), findsOneWidget);
 
-    await tester.tap(find.text('1999'));
+    await tester.tap(_archiveName);
     await tester.pump();
     expect(_host(tester).selected, AppUiStyle.archive1999);
     expect(find.byType(R99Rewind), findsNothing);
@@ -179,7 +182,7 @@ void main() {
       isSemantics(isInMutuallyExclusiveGroup: true, isChecked: true),
     );
     expect(
-      tester.getSemantics(find.text('1999')),
+      tester.getSemantics(_archiveName),
       isSemantics(
         isInMutuallyExclusiveGroup: true,
         isChecked: false,

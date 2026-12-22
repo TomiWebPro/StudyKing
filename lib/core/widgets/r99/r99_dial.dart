@@ -16,6 +16,13 @@ class DialTime {
 
   final double hour;
   final double minute;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DialTime && other.hour == hour && other.minute == minute;
+
+  @override
+  int get hashCode => Object.hash(hour, minute);
 }
 
 Offset _polar(Offset center, double turns, double radius) {
@@ -113,73 +120,4 @@ class RomanDial {
       numeral.dispose();
     }
   }
-}
-
-/// The lit face of the clock tower.
-void paintTowerDial(
-  Canvas canvas,
-  Offset center,
-  double radius, {
-  required DialTime time,
-  required R99Style style,
-  double? second,
-}) {
-  final ink = Paint()..color = const Color(0xFF20150D);
-  canvas
-    ..drawCircle(center, radius * 1.14, ink)
-    ..drawCircle(
-      center,
-      radius,
-      Paint()
-        ..shader = RadialGradient(
-          colors: style.isDark
-              ? const [Color(0xFFFFF4D8), Color(0xFFF6D59A), Color(0xFFD9924B)]
-              : const [Color(0xFFFFFBF0), Color(0xFFF8EBD2), Color(0xFFE6C9A0)],
-          stops: const [0, 0.62, 1],
-        ).createShader(Rect.fromCircle(center: center, radius: radius)),
-    );
-
-  final tick = Paint()
-    ..color = const Color(0xFF20150D)
-    ..strokeWidth = math.max(1, radius * 0.035);
-  for (var i = 0; i < 12; i++) {
-    final quarter = i % 3 == 0;
-    canvas.drawLine(
-      _polar(center, i / 12, radius * 0.93),
-      _polar(center, i / 12, radius * (quarter ? 0.72 : 0.82)),
-      tick..strokeWidth = math.max(1, radius * (quarter ? 0.07 : 0.035)),
-    );
-  }
-  canvas.drawCircle(
-    center,
-    radius * 0.64,
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.7
-      ..color = const Color(0x6620150D),
-  );
-  paintDialHand(
-    canvas,
-    center,
-    time.hour,
-    length: radius * 0.54,
-    width: radius * 0.16,
-    paint: ink,
-  );
-  paintDialHand(
-    canvas,
-    center,
-    time.minute,
-    length: radius * 0.86,
-    width: radius * 0.1,
-    paint: ink,
-  );
-  if (second != null) {
-    canvas.drawCircle(
-      _polar(center, second, radius * 1.07),
-      math.max(1.4, radius * 0.045),
-      Paint()..color = style.isDark ? const Color(0xFFFF9A5C) : style.accent,
-    );
-  }
-  canvas.drawCircle(center, radius * 0.07, ink);
 }

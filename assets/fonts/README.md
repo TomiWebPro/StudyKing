@@ -24,3 +24,4 @@ not use them.
 | File | Source | License |
 |---|---|---|
 | `BodoniModa-400.ttf`, `BodoniModa-600.ttf` | Bodoni Moda (The Bodoni Moda Project Authors) | SIL Open Font License 1.1 (`OFL-BodoniModa.txt`) |
+| `NotoSerifText.ttf` | Noto Serif SC 2.002 (Adobe, Google), Latin subset, weight axis kept | SIL Open Font License 1.1 (`OFL-NotoSerif.txt`) |

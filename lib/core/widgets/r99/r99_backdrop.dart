@@ -3,10 +3,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_style.dart';
-import 'package:studyking/core/widgets/r99/r99_rain.dart';
 
-/// The ground of the 1999 interface: two pools of light, film grain and a
-/// vignette, painted once and kept in its own layer.
+/// A bare wall of the study room: plaster, one lamp out of sight and film
+/// grain. Pages that are read rather than looked at stand on it. Painted once
+/// and kept in its own layer.
 class R99Ground extends StatelessWidget {
   const R99Ground({super.key, required this.style});
 
@@ -25,24 +25,102 @@ class R99Ground extends StatelessWidget {
   );
 }
 
-/// [R99Ground] with rain falling over it, behind the whole app.
-class R99Backdrop extends StatelessWidget {
-  const R99Backdrop({super.key, required this.style});
+/// The part of a page that slides over the room: the ground comes up over
+/// its first stretch, so the room sinks into it instead of being cut off.
+class R99Sheet extends StatelessWidget {
+  const R99Sheet({super.key, required this.style, required this.child});
 
   final R99Style style;
+  final Widget child;
+
+  static const double fade = 130;
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      R99Ground(style: style),
-      // Rain on paper is a print, not weather: fewer, fainter strokes.
-      R99Rain(
-        color: style.rain.withValues(alpha: style.isDark ? 0.75 : 0.5),
-        density: style.isDark ? 1 : 0.7,
-      ),
-    ],
+  Widget build(BuildContext context) =>
+      CustomPaint(painter: _SheetPainter(style.background), child: child);
+}
+
+/// App bar over a cover: clear while the cover is at rest, and solid ground
+/// once text starts to pass under it.
+class R99CoverBar extends StatelessWidget implements PreferredSizeWidget {
+  const R99CoverBar({
+    super.key,
+    required this.style,
+    required this.offset,
+    required this.child,
+  });
+
+  final R99Style style;
+  final ValueNotifier<double> offset;
+  final PreferredSizeWidget child;
+
+  static const double _reach = 90;
+
+  @override
+  Size get preferredSize => child.preferredSize;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: offset,
+    builder: (context, offset, _) {
+      final theme = Theme.of(context);
+      final shade = (offset / _reach).clamp(0.0, 1.0) * 0.96;
+      return Theme(
+        data: theme.copyWith(
+          appBarTheme: theme.appBarTheme.copyWith(
+            backgroundColor: style.background.withValues(alpha: shade),
+          ),
+        ),
+        child: child,
+      );
+    },
   );
+}
+
+class _SheetPainter extends CustomPainter {
+  const _SheetPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final end = (R99Sheet.fade / size.height).clamp(0.0, 1.0);
+    // Beside the rail the sheet runs out softly; on a phone it meets the edge
+    // of the screen.
+    final feather = size.width < 900 ? 0.0 : 30 / size.width;
+    if (feather > 0) canvas.saveLayer(rect, Paint());
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: 0),
+            color.withValues(alpha: 0.72),
+            color.withValues(alpha: 0.955),
+          ],
+          stops: [0, end * 0.5, end],
+        ).createShader(rect),
+    );
+    if (feather == 0) return;
+    canvas
+      ..drawRect(
+        rect,
+        Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = LinearGradient(
+            colors: const [Color(0x00000000), Color(0xFF000000)],
+            stops: [0, feather],
+          ).createShader(rect),
+      )
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_SheetPainter oldDelegate) => oldDelegate.color != color;
 }
 
 class R99GroundPainter extends CustomPainter {
@@ -84,6 +162,14 @@ class R99GroundPainter extends CustomPainter {
     return dark ? _nightGrain = image : _paperGrain = image;
   }
 
+  /// The same grain for things that lie in the room.
+  static Shader grainShader({required bool dark}) => ImageShader(
+    _grain(dark: dark),
+    TileMode.repeated,
+    TileMode.repeated,
+    Matrix4.identity().storage,
+  );
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
@@ -115,31 +201,15 @@ class R99GroundPainter extends CustomPainter {
       );
     }
 
-    pool(const Alignment(-0.7, -0.9), 1.15, style.glowCool, 0.62);
-    pool(const Alignment(1, -0.35), 1.0, style.glowWarm, 0.46);
-    pool(const Alignment(-0.2, 1.15), 0.8, style.glowWarm, 0.3);
-
-    if (!style.isDark) {
-      // Laid paper: faint horizontal fibres.
-      final fibre = Paint()
-        ..color = style.text.withValues(alpha: 0.028)
-        ..strokeWidth = 1;
-      for (double y = 0.5; y < size.height; y += 4) {
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), fibre);
-      }
+    if (style.isDark) {
+      pool(const Alignment(0.75, -1.1), 1.1, const Color(0xFF8E5B38), 0.26);
+      pool(const Alignment(-1.1, 1.1), 0.9, const Color(0xFF2F4552), 0.16);
+    } else {
+      pool(const Alignment(0.75, -1.1), 1.2, const Color(0xFFFFF8E8), 0.62);
+      pool(const Alignment(-1.1, 1.1), 0.9, const Color(0xFFB7A78E), 0.2);
     }
-
     canvas
-      ..drawRect(
-        rect,
-        Paint()
-          ..shader = ImageShader(
-            _grain(dark: style.isDark),
-            TileMode.repeated,
-            TileMode.repeated,
-            Matrix4.identity().storage,
-          ),
-      )
+      ..drawRect(rect, Paint()..shader = grainShader(dark: style.isDark))
       ..drawRect(
         rect,
         Paint()
@@ -148,7 +218,7 @@ class R99GroundPainter extends CustomPainter {
             colors: [
               Colors.transparent,
               (style.isDark ? Colors.black : const Color(0xFF503720))
-                  .withValues(alpha: style.isDark ? 0.55 : 0.2),
+                  .withValues(alpha: style.isDark ? 0.42 : 0.14),
             ],
             stops: const [0.5, 1],
           ).createShader(rect),

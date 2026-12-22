@@ -4,7 +4,7 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/r99/r99_dial.dart';
-import 'package:studyking/core/widgets/r99/r99_scene.dart';
+import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/r99/r99_stage.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -112,14 +112,14 @@ class ExperimentalUiSection extends StatelessWidget {
       name: l10n.interfaceStyleStandard,
       description: l10n.interfaceStyleStandardDescription,
       selected: selected == AppUiStyle.standard,
-      preview: const _StandardPreviewPainter(),
+      preview: const CustomPaint(painter: _StandardPreviewPainter()),
       onTap: () => onStyleSelected(AppUiStyle.standard),
     );
     final archive = _StyleCard(
       name: l10n.interfaceStyle1999,
       description: l10n.interfaceStyle1999Description,
       selected: selected == AppUiStyle.archive1999,
-      preview: _ArchivePreviewPainter(
+      preview: _ArchivePreview(
         style: R99Style.forBrightness(Theme.of(context).brightness),
       ),
       onTap: () => _apply(
@@ -161,7 +161,7 @@ class _StyleCard extends StatelessWidget {
   final String name;
   final String description;
   final bool selected;
-  final CustomPainter preview;
+  final Widget preview;
   final VoidCallback onTap;
 
   @override
@@ -185,9 +185,7 @@ class _StyleCard extends StatelessWidget {
                 SizedBox(
                   height: 112,
                   child: ExcludeSemantics(
-                    child: RepaintBoundary(
-                      child: CustomPaint(painter: preview),
-                    ),
+                    child: RepaintBoundary(child: preview),
                   ),
                 ),
                 Container(
@@ -295,54 +293,51 @@ class _StandardPreviewPainter extends CustomPainter {
   bool shouldRepaint(_StandardPreviewPainter oldDelegate) => false;
 }
 
-/// The 1999 interface in miniature: the cover itself, scaled down.
-class _ArchivePreviewPainter extends CustomPainter {
-  const _ArchivePreviewPainter({required this.style});
+/// The 1999 interface in miniature: its own room with the year on the wall.
+class _ArchivePreview extends StatelessWidget {
+  const _ArchivePreview({required this.style});
 
   final R99Style style;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    R99CityPainter(style: style).paint(canvas, size);
-    final geometry = R99SceneGeometry(size);
-    paintTowerDial(
-      canvas,
-      geometry.dialCenter,
-      geometry.dialRadius,
-      // The style's own hour: one minute to midnight.
-      time: const DialTime.hours(11 + 59 / 60),
-      style: style,
-    );
-    final ground = style.isDark ? style.backgroundDeep : style.background;
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = LinearGradient(
-          colors: [ground.withValues(alpha: 0.85), ground.withValues(alpha: 0)],
-          stops: const [0, 0.62],
-        ).createShader(Offset.zero & size),
-    );
-    final year = TextPainter(
-      text: TextSpan(
-        text: '1999',
-        style: R99Type.style(
-          size: 34,
-          color: style.text,
-          weight: FontWeight.w600,
-          height: 1,
+  Widget build(BuildContext context) => ColoredBox(
+    color: style.background,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.asset(
+          R99Plate.home.asset(style.brightness),
+          fit: BoxFit.cover,
+          alignment: const Alignment(0.3, -0.25),
+          cacheWidth: 960,
+          filterQuality: FilterQuality.medium,
         ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    year.paint(canvas, Offset(14, size.height - year.height - 20));
-    canvas.drawRect(
-      Rect.fromLTWH(14, size.height - 15, 30, 2),
-      Paint()..color = style.accent,
-    );
-    year.dispose();
-  }
-
-  @override
-  bool shouldRepaint(_ArchivePreviewPainter oldDelegate) =>
-      oldDelegate.style != style;
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                style.background.withValues(alpha: 0.7),
+                style.background.withValues(alpha: 0),
+              ],
+              stops: const [0, 0.55],
+            ),
+          ),
+        ),
+        Positioned(
+          left: 14,
+          bottom: 10,
+          child: Text(
+            '1999',
+            textScaler: TextScaler.noScaling,
+            style: R99Type.style(
+              size: 34,
+              color: style.text,
+              weight: FontWeight.w600,
+              height: 1,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }

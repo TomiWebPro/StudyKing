@@ -4,7 +4,7 @@ import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-/// Holds the whole app and puts the 1999 backdrop behind it when the active
+/// Holds the whole app and puts the 1999 ground behind it when the active
 /// theme carries [R99Style].
 ///
 /// The app keeps its place in the tree either way, so changing the interface
@@ -52,7 +52,7 @@ class R99StageState extends State<R99Stage> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (style != null) R99Backdrop(style: style),
+        if (style != null) R99Ground(style: style),
         KeyedSubtree(key: _appKey, child: widget.child),
         if (from != null)
           R99Rewind(

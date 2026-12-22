@@ -476,7 +476,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       bottomNavigationBar: BottomAppBar(
         child: FocusTraversalGroup(
           child: Padding(
-            padding: ResponsiveUtils.screenPadding(context),
+            // The bar has its own space above and below: more of it would
+            // squash the button.
+            padding: EdgeInsets.symmetric(
+              horizontal: ResponsiveUtils.screenPadding(context).left,
+            ),
             child: Row(
               children: [
                 Text(

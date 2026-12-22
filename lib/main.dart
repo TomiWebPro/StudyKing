@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -16,7 +17,8 @@ import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_ui_style.dart';
 import 'core/theme/r99_style.dart';
-import 'core/widgets/r99/r99_marks.dart';
+import 'core/widgets/r99/r99_nav.dart';
+import 'core/widgets/r99/r99_room.dart';
 import 'core/widgets/r99/r99_stage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
@@ -1901,7 +1903,21 @@ class StudyKingShell extends StatelessWidget {
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     final archive = R99Style.maybeOf(context);
-    return Semantics(
+    final destinations = _buildDestinations(l10n);
+    // Only home is a cover. The other tabs are read, beside their figure.
+    final page = selectedIndex == ShellTab.home.index
+        ? R99Page.cover
+        : R99Page.sheet;
+    final railWidth = isWideScreen ? R99Rail.widthIn(context) : 0.0;
+    final aside = archive == null || page == R99Page.cover
+        ? 0.0
+        : R99Room.asideIn(MediaQuery.sizeOf(context), railWidth);
+    // Tabs are strangers to each other, so none of them slides in.
+    final tab = R99FadeThrough(
+      page: archive == null ? null : selectedIndex,
+      child: bodyContent,
+    );
+    final chrome = Semantics(
       explicitChildNodes: true,
       child: Scaffold(
         // With the banner visible it is the first child of the body, so it
@@ -1921,55 +1937,52 @@ class StudyKingShell extends StatelessWidget {
                 child: isWideScreen
                     ? Row(
                         children: [
-                          NavigationRail(
-                            selectedIndex: selectedIndex,
-                            onDestinationSelected: onSelected,
-                            scrollable: true,
-                            leading: archive == null
-                                ? null
-                                : Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 12,
-                                    ),
-                                    child: R99Emblem(style: archive),
-                                  ),
-                            trailing: archive == null
-                                ? null
-                                : Padding(
-                                    padding: const EdgeInsets.only(top: 28),
-                                    child: R99Spine(
-                                      text:
-                                          '${l10n.appTitle} · '
-                                          '${romanYear(DateTime.now().year)}',
-                                      color: archive.textMuted,
-                                    ),
-                                  ),
-                            labelType: NavigationRailLabelType.all,
-                            destinations: _buildDestinations(l10n).map((d) {
-                              return NavigationRailDestination(
-                                icon: Icon(d.icon),
-                                selectedIcon: Icon(d.selectedIcon),
-                                label: Tooltip(
-                                  message: d.tooltip,
-                                  child: SizedBox(
-                                    width: MediaQuery.textScalerOf(context)
-                                        .scale(96)
-                                        .clamp(96, 156),
-                                    child: Text(
-                                      d.label,
-                                      maxLines: 2,
-                                      textAlign: TextAlign.center,
-                                      overflow: TextOverflow.ellipsis,
+                          if (archive != null)
+                            R99Rail(
+                              style: archive,
+                              selectedIndex: selectedIndex,
+                              onSelected: onSelected,
+                              year: DateTime.now().year,
+                              items: [
+                                for (final d in destinations)
+                                  (d.label, d.tooltip),
+                              ],
+                            )
+                          else
+                            NavigationRail(
+                              selectedIndex: selectedIndex,
+                              onDestinationSelected: onSelected,
+                              scrollable: true,
+                              labelType: NavigationRailLabelType.all,
+                              destinations: destinations.map((d) {
+                                return NavigationRailDestination(
+                                  icon: Icon(d.icon),
+                                  selectedIcon: Icon(d.selectedIcon),
+                                  label: Tooltip(
+                                    message: d.tooltip,
+                                    child: SizedBox(
+                                      width: MediaQuery.textScalerOf(context)
+                                          .scale(96)
+                                          .clamp(96, 156),
+                                      child: Text(
+                                        d.label,
+                                        maxLines: 2,
+                                        textAlign: TextAlign.center,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                          VerticalDivider(
-                            width: thickness,
-                            thickness: thickness,
-                          ),
+                                );
+                              }).toList(),
+                            ),
+                          // Nothing divides the rail from the room it is in.
+                          if (archive == null)
+                            VerticalDivider(
+                              width: thickness,
+                              thickness: thickness,
+                            )
+                          else
+                            SizedBox(width: aside),
                           Expanded(
                             child: LayoutBuilder(
                               builder: (context, constraints) {
@@ -1981,14 +1994,14 @@ class StudyKingShell extends StatelessWidget {
                                       media.size.height,
                                     ),
                                   ),
-                                  child: bodyContent,
+                                  child: tab,
                                 );
                               },
                             ),
                           ),
                         ],
                       )
-                    : bodyContent,
+                    : tab,
               ),
             ],
           ),
@@ -2014,7 +2027,7 @@ class StudyKingShell extends StatelessWidget {
                     onDestinationSelected: onSelected,
                     labelBehavior:
                         NavigationDestinationLabelBehavior.alwaysShow,
-                    destinations: _buildDestinations(l10n).map((d) {
+                    destinations: destinations.map((d) {
                       return NavigationDestination(
                         icon: Icon(d.icon),
                         selectedIcon: Icon(d.selectedIcon),
@@ -2026,6 +2039,26 @@ class StudyKingShell extends StatelessWidget {
                 ),
               ),
       ),
+    );
+    // The page keeps its place in the tree when the interface changes.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (archive != null)
+          R99Room(
+            style: archive,
+            plate: R99Plate.values[selectedIndex],
+            page: page,
+            railWidth: railWidth,
+          ),
+        KeyedSubtree(
+          key: const ValueKey('shell-chrome'),
+          child: R99OnSheet(
+            active: archive != null && page == R99Page.sheet,
+            child: chrome,
+          ),
+        ),
+      ],
     );
   }
 }

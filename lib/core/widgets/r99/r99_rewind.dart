@@ -281,9 +281,9 @@ class _RewindPainter extends CustomPainter {
           ..shader =
               RadialGradient(
                 colors: [
-                  _style.glowCool.withValues(alpha: 0.55 * veil),
-                  _style.glowCool.withValues(alpha: 0.14 * veil),
-                  _style.glowCool.withValues(alpha: 0),
+                  const Color(0xFF2F4552).withValues(alpha: 0.55 * veil),
+                  const Color(0xFF2F4552).withValues(alpha: 0.14 * veil),
+                  const Color(0xFF2F4552).withValues(alpha: 0),
                 ],
                 stops: const [0, 0.5, 1],
               ).createShader(

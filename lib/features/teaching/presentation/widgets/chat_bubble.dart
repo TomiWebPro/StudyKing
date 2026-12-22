@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_paper.dart';
+import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -51,6 +54,18 @@ class ChatBubble extends StatelessWidget {
       MessageRole.mentor => l10n.senderMentor,
       _ => l10n.senderSystem,
     };
+
+    if (R99Style.maybeOf(context) case final archive?) {
+      return Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: ResponsiveUtils.screenPadding(context).left,
+          vertical: 10,
+        ),
+        child: isStudent
+            ? _slip(context, sender)
+            : _voice(context, archive, sender),
+      );
+    }
 
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -132,6 +147,70 @@ class ChatBubble extends StatelessWidget {
             ),
     );
   }
+
+  /// What the student said: a slip of paper handed across the desk.
+  Widget _slip(BuildContext context, String sender) => Align(
+    alignment: AlignmentDirectional.centerEnd,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * (bubble ? 0.72 : 0.86),
+      ),
+      child: R99Paper(
+        lift: 0.4,
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+        child: Builder(
+          builder: (context) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showSender) _speaker(context, sender),
+              _buildContent(context),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// What the room answers: plain text beside a star, without a balloon.
+  Widget _voice(BuildContext context, R99Style style, String sender) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 14,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: ExcludeSemantics(
+          child: R99StarMark(color: style.star, size: 16),
+        ),
+      ),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (showSender) _speaker(context, sender),
+            _buildContent(context),
+            if (!message.isStreaming &&
+                (onSpeak != null || onThumbsUp != null || onThumbsDown != null))
+              _buildMessageFeedback(context),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Widget _speaker(BuildContext context, String sender) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Semantics(
+      headingLevel: 3,
+      child: Text(
+        sender,
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+          color: R99Style.maybeOf(context)?.camel,
+          fontWeight: AppWeight.title,
+        ),
+      ),
+    ),
+  );
 
   Widget _buildMessageFeedback(BuildContext context) {
     final l10n = _localizations(context);

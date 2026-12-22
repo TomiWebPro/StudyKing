@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
@@ -147,9 +149,96 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
           itemCount: subjects.length,
           itemBuilder: (context, index) {
             final subject = subjects[index];
-            return _buildSubjectCard(context, subject, sessionCountsAsync);
+            final archive = R99Style.maybeOf(context);
+            if (archive == null) {
+              return _buildSubjectCard(context, subject, sessionCountsAsync);
+            }
+            return _buildSubjectEntry(
+              context,
+              archive,
+              index + 1,
+              subject,
+              sessionCountsAsync,
+            );
           },
         );
+      },
+    );
+  }
+
+  void _openSubject(BuildContext context, Subject subject) =>
+      Navigator.pushNamed(
+        context,
+        AppRoutes.subjectDetail,
+        arguments: subject,
+      );
+
+  /// The subject as a volume in the catalogue.
+  Widget _buildSubjectEntry(
+    BuildContext context,
+    R99Style style,
+    int order,
+    Subject subject,
+    AsyncValue<Map<String, int>> sessionCountsAsync,
+  ) {
+    final wide = MediaQuery.sizeOf(context).width >= 560;
+    final count = _sessionCount(context, subject, sessionCountsAsync);
+    final code = subject.code;
+    return Semantics(
+      label: subject.name,
+      button: true,
+      child: R99LedgerRow(
+        style: style,
+        order: order,
+        cloth: ColorUtils.stringToColor(subject.color),
+        title: subject.name,
+        subtitle: code == null && wide
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [if (code != null) Text(code), if (!wide) count],
+              ),
+        trailing: wide ? count : null,
+        onTap: () => _openSubject(context, subject),
+      ),
+    );
+  }
+
+  Widget _sessionCount(
+    BuildContext context,
+    Subject subject,
+    AsyncValue<Map<String, int>> sessionCountsAsync,
+  ) {
+    final l10n = AppLocalizations.of(context)!;
+    final style = TextStyle(
+      fontSize: 12,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    return sessionCountsAsync.when(
+      skipLoadingOnRefresh: true,
+      data: (counts) {
+        final count = counts[subject.id];
+        // A missing count means the read failed; never present it as
+        // "0 sessions".
+        final label = count == null
+            ? l10n.somethingWentWrong
+            : count > 0
+            ? l10n.sessionsCount(count)
+            : l10n.practiceSessions;
+        return Text(label, style: style);
+      },
+      loading: () => Text(
+        '…',
+        key: ValueKey('session-count-loading-${subject.id}'),
+        style: style,
+      ),
+      error: (error, stack) {
+        _logger.w(
+          'Error loading session count for subject ${subject.id}',
+          error,
+          stack,
+        );
+        return Text(l10n.somethingWentWrong, style: style);
       },
     );
   }
@@ -159,20 +248,13 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
     Subject subject,
     AsyncValue<Map<String, int>> sessionCountsAsync,
   ) {
-    final l10n = AppLocalizations.of(context)!;
     return Semantics(
       label: subject.name,
       button: true,
       child: Card(
         margin: const EdgeInsets.only(bottom: 12),
         child: InkWell(
-          onTap: () {
-            Navigator.pushNamed(
-              context,
-              AppRoutes.subjectDetail,
-              arguments: subject,
-            );
-          },
+          onTap: () => _openSubject(context, subject),
           borderRadius: AppRadius.circularMd,
           child: Container(
             padding: ResponsiveUtils.cardPadding(context),
@@ -220,56 +302,7 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
                         children: [
                           const Icon(Icons.timer, size: 14),
                           const SizedBox(width: 4),
-                          sessionCountsAsync.when(
-                            skipLoadingOnRefresh: true,
-                            data: (counts) {
-                              final count = counts[subject.id];
-                              // A missing count means the read failed;
-                              // never present it as "0 sessions".
-                              final label = count == null
-                                  ? l10n.somethingWentWrong
-                                  : count > 0
-                                      ? l10n.sessionsCount(count)
-                                      : l10n.practiceSessions;
-                              return Text(
-                                label,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                              );
-                            },
-                            loading: () => Text(
-                              '…',
-                              key: ValueKey(
-                                'session-count-loading-${subject.id}',
-                              ),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            error: (error, stack) {
-                              _logger.w(
-                                'Error loading session count for subject ${subject.id}',
-                                error,
-                                stack,
-                              );
-                              return Text(
-                                l10n.somethingWentWrong,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                              );
-                            },
-                          ),
+                          _sessionCount(context, subject, sessionCountsAsync),
                         ],
                       ),
                     ],

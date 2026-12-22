@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -113,7 +115,12 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context)!;
+    if (R99Style.maybeOf(context) != null) {
+      return R99Paper(
+        padding: EdgeInsets.zero,
+        child: Builder(builder: (context) => _sheet(context, ref)),
+      );
+    }
     return Container(
       padding: ResponsiveUtils.cardPadding(context),
       decoration: BoxDecoration(
@@ -127,7 +134,60 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           ),
         ],
       ),
-      child: Column(
+      child: _content(context, ref),
+    );
+  }
+
+  /// The question on a sheet of paper, its kind in the head.
+  Widget _sheet(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final style = R99Style.maybeOf(context)!;
+    final text = Theme.of(context).textTheme;
+    final unverified =
+        question.validationStatus == ValidationStatus.pending ||
+        question.validationStatus == ValidationStatus.needsReview;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        R99PaperHead(
+          child: Wrap(
+            spacing: 14,
+            runSpacing: 2,
+            children: [
+              Text(
+                question.type.localizedLabel(l10n),
+                style: text.labelLarge?.copyWith(color: style.accentText),
+              ),
+              // An unreviewed AI-generated question must say so (see below).
+              if (unverified)
+                Text(
+                  l10n.aiGeneratedUnverified,
+                  style: text.labelLarge?.copyWith(color: style.pending),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 26),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                question.text,
+                style: text.titleLarge?.copyWith(height: 1.4),
+              ),
+              const SizedBox(height: 22),
+              _buildQuestionWidget(context, ref),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _content(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
@@ -187,8 +247,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
           _buildQuestionWidget(context, ref),
         ],
-      ),
-    );
+      );
   }
 
   Widget _buildQuestionWidget(BuildContext context, WidgetRef ref) {

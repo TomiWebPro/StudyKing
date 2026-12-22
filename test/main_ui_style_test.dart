@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/r99/r99_marks.dart';
+import 'package:studyking/core/widgets/r99/r99_nav.dart';
+import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/main.dart' show StudyKingShell;
 
@@ -32,20 +34,22 @@ Future<void> _pumpShell(WidgetTester tester, ThemeData theme) async {
 
 void main() {
   group('navigation rail', () {
-    testWidgets('carries the emblem and spine in 1999', (tester) async {
+    testWidgets('is a column of diamonds under the wordmark in 1999', (tester) async {
       await _pumpShell(
         tester,
         AppTheme.archive1999Theme(brightness: Brightness.dark),
       );
-      expect(find.byType(R99Emblem), findsOneWidget);
-      expect(find.byType(R99Spine), findsOneWidget);
+      expect(find.byType(R99Rail), findsOneWidget);
+      expect(find.byType(R99Wordmark), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('is unchanged in the standard interface', (tester) async {
       await _pumpShell(tester, AppTheme.lightTheme());
-      expect(find.byType(R99Emblem), findsNothing);
-      expect(find.byType(R99Spine), findsNothing);
+      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(find.byType(R99Room), findsNothing);
+      expect(find.byType(R99Rail), findsNothing);
+      expect(find.byType(R99Wordmark), findsNothing);
     });
   });
 }

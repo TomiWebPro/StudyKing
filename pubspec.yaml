@@ -102,6 +102,7 @@ flutter:
 
   assets:
     - assets/fonts/
+    - assets/r99/
 
   fonts:
     # Display and text face of the experimental 1999 interface.
@@ -111,3 +112,7 @@ flutter:
           weight: 400
         - asset: assets/fonts/BodoniModa-600.ttf
           weight: 600
+    # Its running text: a Latin cut of Noto Serif SC with a weight axis.
+    - family: NotoSerifText
+      fonts:
+        - asset: assets/fonts/NotoSerifText.ttf

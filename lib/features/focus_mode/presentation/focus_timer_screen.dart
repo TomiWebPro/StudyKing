@@ -1,6 +1,8 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1196,11 +1198,33 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
 
     final totalDue = _dueCounts.values.fold(0, (a, b) => a + b);
+    final archive = R99Style.maybeOf(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Card(
+        if (archive != null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 24,
+            children: [
+              for (final (value, label) in [
+                ('$totalDue', l10n.dueForReview),
+                ('${_subjects.length}', l10n.subjects),
+              ])
+                Expanded(
+                  child: MergeSemantics(
+                    child: R99Figure(
+                      style: archive,
+                      value: value,
+                      label: label,
+                    ),
+                  ),
+                ),
+            ],
+          )
+        else
+          Card(
           margin: EdgeInsets.zero,
           child: Padding(
             padding: ResponsiveUtils.cardPadding(context),
@@ -1243,7 +1267,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         const SizedBox(height: 8),
         Text(l10n.yourSubjects, style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis)),
         const SizedBox(height: 8),
-        ..._subjects.map((subject) => _buildSubjectPracticeCard(theme, cs, l10n, subject)),
+        if (archive != null)
+          for (final (index, subject) in _subjects.indexed)
+            _buildSubjectEntry(archive, l10n, index + 1, subject)
+        else
+          ..._subjects.map((subject) => _buildSubjectPracticeCard(theme, cs, l10n, subject)),
         const SizedBox(height: 12),
         Row(
           children: [
@@ -1332,6 +1360,37 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         Text(label, style: theme.textTheme.bodySmall?.copyWith(
             color: cs.onSurfaceVariant)),
       ]),
+    );
+  }
+
+  Widget _buildSubjectEntry(
+    R99Style style,
+    AppLocalizations l10n,
+    int order,
+    Subject subject,
+  ) {
+    final due = _dueCounts[subject.id] ?? 0;
+    return Semantics(
+      button: true,
+      child: R99LedgerRow(
+        style: style,
+        order: order,
+        cloth: ColorUtils.stringToColor(subject.color),
+        title: subject.name,
+        subtitle: Text(
+          due > 0 ? l10n.dueQuestionsCount(due) : l10n.readyForPractice,
+        ),
+        trailing: due == 0
+            ? null
+            : Text(
+                '$due',
+                style: R99Figure.valueStyle(
+                  context,
+                  style,
+                ).apply(color: style.accentText, fontSizeFactor: 0.76),
+              ),
+        onTap: () => _showPracticeOptions(subject),
+      ),
     );
   }
 
@@ -1778,6 +1837,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Widget _buildSetupView(ThemeData theme, AppLocalizations l10n) {
     final presets = [10, 15, 25, 30, 45, 60];
+    final archive = R99Style.maybeOf(context);
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -1810,6 +1870,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               ),
             ),
             const SizedBox(height: 12),
+            if (archive != null)
+              // The slider and the button say it to assistive technology.
+              ExcludeSemantics(
+                child: Text(
+                  l10n.durationMinutes(_selectedMinutes),
+                  style: R99Figure.valueStyle(
+                    context,
+                    archive,
+                  ).apply(fontSizeFactor: 1.8),
+                ),
+              ),
             FocusTraversalGroup(
               child: Wrap(
               spacing: 8,
@@ -1926,7 +1997,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   label: Text('$n'),
                   selected: selected,
                   onSelected: (_) => setState(() => _inlinePracticeQuestionCount = n),
-                  visualDensity: VisualDensity.compact,
+                  visualDensity: VisualDensity.adaptivePlatformDensity,
                 );
               }).toList(),
             ),

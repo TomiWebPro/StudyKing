@@ -10,9 +10,13 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onExportTap;
   final double toolbarHeight;
 
+  /// Width of the page below, whose edges the bar lines up with.
+  final double maxWidth;
+
   const DashboardHeader({
     super.key,
     this.toolbarHeight = kToolbarHeight,
+    this.maxWidth = ResponsiveUtils.dashboardMaxWidth,
     required this.onExportTap,
   });
 
@@ -21,7 +25,7 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
     final l10n = AppLocalizations.of(context)!;
     return ScreenAppBar(
       toolbarHeight: toolbarHeight,
-      maxWidth: ResponsiveUtils.dashboardMaxWidth,
+      maxWidth: maxWidth,
       title: Semantics(headingLevel: 1, child: Text(l10n.studyDashboard)),
       commands: [
         AppBarAction(

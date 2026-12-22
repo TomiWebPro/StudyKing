@@ -126,22 +126,33 @@ class RainField {
 
 /// Paints a [RainField] at the distance held by [travel].
 class RainPainter extends CustomPainter {
-  RainPainter({required this.field, required this.travel, required this.color})
-    : super(repaint: travel);
+  RainPainter({
+    required this.field,
+    required this.travel,
+    required this.color,
+    this.stretch = 1,
+  }) : super(repaint: travel);
 
   final RainField field;
   final ValueNotifier<double> travel;
   final Color color;
+  final double stretch;
 
   @override
-  void paint(Canvas canvas, Size size) =>
-      field.paint(canvas, size, color: color, travel: travel.value);
+  void paint(Canvas canvas, Size size) => field.paint(
+    canvas,
+    size,
+    color: color,
+    travel: travel.value,
+    stretch: stretch,
+  );
 
   @override
   bool shouldRepaint(RainPainter oldDelegate) =>
       oldDelegate.field != field ||
       oldDelegate.travel != travel ||
-      oldDelegate.color != color;
+      oldDelegate.color != color ||
+      oldDelegate.stretch != stretch;
 }
 
 /// Continuous rain. With animations disabled it hangs still.
@@ -151,11 +162,19 @@ class R99Rain extends StatefulWidget {
     required this.color,
     this.density = 1,
     this.seed = 1999,
+    this.scale = 1,
+    this.rising = false,
   });
 
   final Color color;
   final double density;
   final int seed;
+
+  /// Length of the streaks: rain further away is shorter.
+  final double scale;
+
+  /// Rain that goes back up, the one thing wrong with an ordinary window.
+  final bool rising;
 
   @override
   State<R99Rain> createState() => _R99RainState();
@@ -174,7 +193,7 @@ class _R99RainState extends State<R99Rain> with SingleTickerProviderStateMixin {
     final now = elapsed.inMicroseconds / Duration.microsecondsPerSecond;
     if (now < _last) _last = now;
     if (now - _last < _frame) return;
-    _travel.value += now - _last;
+    _travel.value += (now - _last) * (widget.rising ? -1 : 1);
     _last = now;
   }
 
@@ -214,6 +233,7 @@ class _R99RainState extends State<R99Rain> with SingleTickerProviderStateMixin {
             field: _field,
             travel: _travel,
             color: widget.color,
+            stretch: widget.scale,
           ),
           size: Size.infinite,
         ),

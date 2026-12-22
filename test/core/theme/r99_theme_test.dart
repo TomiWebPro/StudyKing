@@ -28,6 +28,9 @@ void main() {
           for (final (role, color, floor) in [
             ('text', style.text, 7.0),
             ('muted text', style.textMuted, 4.5),
+            ('faint text', style.textFaint, 4.5),
+            ('ornament', style.sand, 4.5),
+            ('heading', style.camel, 4.5),
             ('accent text', style.accentText, 4.5),
             ('positive', style.positive, 4.5),
             ('middling', style.middling, 4.5),
@@ -102,7 +105,8 @@ void main() {
           large.textTheme.bodyLarge!.fontSize,
           theme.textTheme.bodyLarge!.fontSize! * 24 / 16,
         );
-        expect(large.textTheme.bodyLarge!.fontFamily, R99Type.family);
+        expect(large.textTheme.bodyLarge!.fontFamily, R99Type.text);
+        expect(large.textTheme.displayLarge!.fontFamily, R99Type.family);
       });
 
       test('two builds with the same settings are equal', () {
@@ -118,6 +122,34 @@ void main() {
     });
   }
 
+  test('ink reads on every shade of paper', () {
+    const paper = R99Style.paperDay;
+    for (final ground in [
+      paper.paper,
+      R99Style.night.paper,
+      // The far corner of a sheet, and the strip of a message.
+      Color.lerp(paper.paper, const Color(0xFFC9B48F), 0.32)!,
+      const Color(0xFFF2E9E4),
+    ]) {
+      for (final (role, color, floor) in [
+        ('ink', paper.ink, 7.0),
+        ('text', paper.text, 7.0),
+        ('muted text', paper.textMuted, 4.5),
+        ('accent', paper.accentText, 4.5),
+        ('rust', R99Style.rustOnPaper, 3.8),
+        ('pending', paper.pending, 4.5),
+        ('alarm', paper.alarm, 4.5),
+        ('positive', paper.positive, 4.5),
+      ]) {
+        expect(
+          _contrast(color, ground),
+          greaterThanOrEqualTo(floor),
+          reason: '$role on $ground',
+        );
+      }
+    }
+  });
+
   test('the regular themes do not carry the 1999 style', () {
     for (final theme in [
       AppTheme.lightTheme(),
@@ -129,34 +161,73 @@ void main() {
     }
   });
 
-  group('R99CutBorder', () {
-    const rect = Rect.fromLTWH(0, 0, 100, 60);
-    const border = R99CutBorder(cut: 20);
-
-    test('cuts the top end corner and keeps the other three', () {
-      final path = border.getOuterPath(rect, textDirection: TextDirection.ltr);
-      expect(path.contains(const Offset(97, 3)), isFalse);
-      for (final corner in const [
-        Offset(1, 1),
-        Offset(1, 59),
-        Offset(99, 59),
-      ]) {
-        expect(path.contains(corner), isTrue, reason: '$corner');
+  test('changing the theme never meets a colour it cannot blend', () {
+    final themes = [
+      for (final brightness in Brightness.values)
+        AppTheme.archive1999Theme(brightness: brightness),
+      AppTheme.lightTheme(),
+      AppTheme.darkTheme(),
+    ];
+    for (final from in themes) {
+      for (final to in themes) {
+        expect(() => ThemeData.lerp(from, to, 0.5), returnsNormally);
       }
+    }
+  });
+
+  group('the broken hairline', () {
+    const rect = Rect.fromLTWH(10, 20, 400, 60);
+    const border = R99RuleBorder(color: Color(0xFF112233));
+
+    test('runs along the top and breaks before its end', () {
+      expect(
+        (Canvas canvas) => border.paint(canvas, rect),
+        paints
+          ..line(p1: const Offset(10, 20.5), p2: const Offset(364, 20.5))
+          ..line()
+          ..line(p2: const Offset(410, 20.5)),
+      );
     });
 
-    test('mirrors the cut in right-to-left layouts', () {
-      final path = border.getOuterPath(rect, textDirection: TextDirection.rtl);
-      expect(path.contains(const Offset(3, 3)), isFalse);
-      expect(path.contains(const Offset(99, 1)), isTrue);
+    test('starts from the other side in right-to-left layouts', () {
+      expect(
+        (Canvas canvas) =>
+            border.paint(canvas, rect, textDirection: TextDirection.rtl),
+        paints
+          ..line(p1: const Offset(410, 20.5), p2: const Offset(56, 20.5))
+          ..line()
+          ..line(p2: const Offset(10, 20.5)),
+      );
     });
+  });
 
-    test('never cuts more than half of a small control', () {
-      final path = const R99CutBorder(
-        cut: 40,
-      ).getOuterPath(const Rect.fromLTWH(0, 0, 20, 20));
-      expect(path.contains(const Offset(2, 2)), isTrue);
-      expect(path.contains(const Offset(18, 18)), isTrue);
-    });
+  test('a frame never closes at its corners', () {
+    const border = R99FrameBorder(side: BorderSide(), gap: 9);
+    expect(
+      (Canvas canvas) =>
+          border.paint(canvas, const Rect.fromLTWH(0, 0, 200, 100)),
+      paints
+        ..line(p1: const Offset(9.5, 0.5), p2: const Offset(190.5, 0.5))
+        ..line(p1: const Offset(9.5, 99.5), p2: const Offset(190.5, 99.5))
+        ..line(p1: const Offset(0.5, 9.5), p2: const Offset(0.5, 90.5))
+        ..line(p1: const Offset(199.5, 9.5), p2: const Offset(199.5, 90.5)),
+    );
+  });
+
+  test('a printed button carries its marks only where they fit', () {
+    const border = R99PrintBorder(mark: Color(0xFF112233));
+    expect(
+      (Canvas canvas) =>
+          border.paint(canvas, const Rect.fromLTWH(0, 0, 160, 48)),
+      paints
+        ..path()
+        ..path()
+        ..rect(),
+    );
+    expect(
+      (Canvas canvas) =>
+          border.paint(canvas, const Rect.fromLTWH(0, 0, 48, 48)),
+      paintsNothing,
+    );
   });
 }

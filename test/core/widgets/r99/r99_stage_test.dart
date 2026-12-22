@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
-import 'package:studyking/core/widgets/r99/r99_rain.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
 import 'package:studyking/core/widgets/r99/r99_stage.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -46,10 +45,10 @@ R99StageState _stage(WidgetTester tester) =>
     tester.state<R99StageState>(find.byType(R99Stage));
 
 void main() {
-  testWidgets('the regular theme gets no backdrop', (tester) async {
+  testWidgets('the regular theme gets no ground', (tester) async {
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
 
-    expect(find.byType(R99Backdrop), findsNothing);
+    expect(find.byType(R99Ground), findsNothing);
     expect(tester.hasRunningAnimations, isFalse);
   });
 
@@ -62,22 +61,18 @@ void main() {
     expect(find.text('taps 1'), findsOneWidget);
 
     await tester.pumpWidget(_app(theme: _archive, still: true));
-    expect(find.byType(R99Backdrop), findsOneWidget);
+    expect(find.byType(R99Ground), findsOneWidget);
     expect(find.text('taps 1'), findsOneWidget);
 
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme(), still: true));
-    expect(find.byType(R99Backdrop), findsNothing);
+    expect(find.byType(R99Ground), findsNothing);
     expect(find.text('taps 1'), findsOneWidget);
   });
 
-  testWidgets('rain falls, and hangs still when animations are off', (
+  testWidgets('the ground is painted once and does not keep the app busy', (
     tester,
   ) async {
     await tester.pumpWidget(_app(theme: _archive));
-    expect(find.byType(R99Rain), findsOneWidget);
-    expect(tester.hasRunningAnimations, isTrue);
-
-    await tester.pumpWidget(_app(theme: _archive, still: true));
     await tester.pumpAndSettle();
     expect(tester.hasRunningAnimations, isFalse);
   });

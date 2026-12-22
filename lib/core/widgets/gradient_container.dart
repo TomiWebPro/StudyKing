@@ -1,5 +1,7 @@
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_shapes.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 
 class GradientContainer extends StatelessWidget {
   final Color accent;
@@ -17,6 +19,16 @@ class GradientContainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final archive = R99Style.maybeOf(context);
+    if (archive != null) {
+      return Container(
+        padding: padding,
+        decoration: ShapeDecoration(
+          shape: R99RuleBorder(color: archive.lineStrong),
+        ),
+        child: child,
+      );
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: padding,

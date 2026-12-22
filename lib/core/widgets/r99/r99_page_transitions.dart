@@ -2,16 +2,28 @@ import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
+import 'package:studyking/core/widgets/r99/r99_room.dart';
 
-/// A page that carries its own ground instead of sharing the app backdrop.
-Widget _grounded(BuildContext context, Widget child) {
+/// Puts a wall behind a pushed page, so the room and whatever is lit in it
+/// stay with the tab below. The first page of a navigator shares that room, and
+/// pages on a sheet share the sheet.
+///
+/// The child keeps its place in the tree either way: a route can become the
+/// first one while it is open, when the pages under it are removed.
+Widget _grounded(
+  BuildContext context,
+  PageRoute<Object?> route,
+  Widget child, {
+  bool overlaps = false,
+}) {
   final style = R99Style.maybeOf(context);
-  if (style == null) return child;
+  final bare = route.isFirst || (!overlaps && R99OnSheet.of(context));
   return Stack(
     fit: StackFit.expand,
     children: [
-      R99Ground(style: style),
-      child,
+      if (style != null && (!bare || route.fullscreenDialog))
+        R99Ground(style: style),
+      KeyedSubtree(key: const ValueKey('r99-page'), child: child),
     ],
   );
 }
@@ -38,7 +50,7 @@ class R99PageTransitionsBuilder extends PageTransitionsBuilder {
   Duration get transitionDuration => const Duration(milliseconds: 460);
 
   @override
-  Duration get reverseTransitionDuration => R99Motion.exit;
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
 
   @override
   Widget buildTransitions<T>(
@@ -61,9 +73,7 @@ class R99PageTransitionsBuilder extends PageTransitionsBuilder {
             offset: Offset(0, still ? 0 : 18 * (1 - enter.value)),
             child: child,
           ),
-          // A full-screen dialog does not animate the page beneath it, so it
-          // brings its own ground to stay readable.
-          child: route.fullscreenDialog ? _grounded(context, child) : child,
+          child: _grounded(context, route, child),
         ),
       ),
     );
@@ -92,6 +102,6 @@ class R99CupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
     context,
     animation,
     secondaryAnimation,
-    route.isFirst ? child : _grounded(context, child),
+    _grounded(context, route, child, overlaps: true),
   );
 }

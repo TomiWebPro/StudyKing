@@ -1,219 +1,222 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:studyking/core/theme/r99_shapes.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
-import 'package:studyking/core/widgets/r99/r99_marks.dart';
-import 'package:studyking/core/widgets/r99/r99_scene.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/r99/r99_print.dart';
+import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-/// Opening plate of the dashboard in the 1999 interface.
+/// Opening screen of the dashboard in the 1999 interface, set over the room
+/// that `StudyKingShell` paints.
 ///
-/// Everything on it is real: today's date, the time on the tower, the reviews
-/// that are due and the student's own totals. Figures that do not exist yet
-/// are left out instead of being shown as zero.
+/// Everything on it is real: today's date, the time on the tower outside, the
+/// reviews that are due, the week so far and the student's own totals.
+/// Figures that do not exist yet are left out instead of being shown as zero.
 class ArchiveCover extends StatelessWidget {
   const ArchiveCover({
     super.key,
     required this.style,
     required this.stats,
     required this.dueReviews,
+    required this.activeDays,
     required this.onPractice,
-    required this.onFocus,
+    required this.links,
+    this.topInset = 0,
     this.clock = DateTime.now,
   });
 
   final R99Style style;
   final OverallStats? stats;
   final int dueReviews;
+
+  /// Days on which the student did something.
+  final Set<DateTime> activeDays;
   final VoidCallback onPractice;
-  final VoidCallback onFocus;
+
+  /// Entries that already exist on the dashboard, by the names used there.
+  final List<(String, VoidCallback)> links;
+
+  /// Height of the app bar the cover lies under.
+  final double topInset;
   final DateTime Function() clock;
 
-  /// Wide enough to set the text beside the tower.
-  static const double _wideFrom = 680;
+  /// How much of the next section shows below the cover, so it is clear that
+  /// the page goes on.
+  static const double _peek = 56;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final wide = constraints.maxWidth >= _wideFrom;
-      final shape = R99CutBorder(
-        side: BorderSide(color: style.lineStrong),
-        cut: 22,
-        ticks: true,
-      );
-      return DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: ShapeDecoration(shape: shape),
-        child: ClipPath(
-          clipper: ShapeBorderClipper(
-            shape: shape,
-            textDirection: Directionality.of(context),
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final wide = R99Room.fills(size) && width >= 820;
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: width,
+            minHeight: wide
+                ? (size.height - _peek).clamp(560, 1040).toDouble()
+                : 0,
           ),
-          child: Stack(
+          child: wide ? _wide(context, width) : _narrow(context, size, width),
+        );
+      },
+    );
+  }
+
+  Widget _wide(BuildContext context, double width) {
+    final inset = ResponsiveUtils.screenPadding(context).left;
+    final titleSize = (width * 0.049).clamp(44.0, 84.0);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(inset, topInset + 14, inset, 22),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: AlignmentDirectional.topStart,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width * 0.36),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  R99Enter(order: 0, child: _date(context, titleSize * 1.12)),
+                  const SizedBox(height: 20),
+                  _title(context, titleSize),
+                  const SizedBox(height: 11),
+                  _links(),
+                ],
+              ),
+            ),
+          ),
+          Column(
             children: [
-              Positioned.fill(
-                child: R99Scene(style: style, clock: clock),
-              ),
-              Positioned.fill(child: _scrim(wide)),
-              if (!wide)
-                Positioned(
-                  top: 28,
-                  left: 14,
-                  child: R99Spine(
-                    text: _spine(context),
-                    color: style.text.withValues(alpha: 0.75),
-                  ),
-                ),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: wide ? 420 : 0,
-                  minWidth: double.infinity,
-                ),
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    wide ? 40 : 22,
-                    wide ? 32 : 300,
-                    wide ? 40 : 22,
-                    wide ? 32 : 24,
-                  ),
-                  child: Align(
-                    alignment: AlignmentDirectional.bottomStart,
-                    heightFactor: 1,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: wide
-                            ? constraints.maxWidth * 0.5
-                            : double.infinity,
-                      ),
-                      child: _text(context, wide),
+              const SizedBox(height: 28),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(child: _figures(context)),
+                  const SizedBox(width: 24),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.min(width * 0.4, 460),
                     ),
+                    child: _ticket(context),
                   ),
-                ),
+                  const SizedBox(width: 18),
+                ],
               ),
+              const SizedBox(height: 26),
+              _ruler(context),
             ],
           ),
-        ),
-      );
-    },
-  );
-
-  String _spine(BuildContext context) =>
-      '${AppLocalizations.of(context)!.appTitle} · ${romanYear(clock().year)}';
-
-  Widget _scrim(bool wide) {
-    final ground = style.isDark ? style.backgroundDeep : style.background;
-    return IgnorePointer(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: wide
-                ? AlignmentDirectional.centerStart
-                : Alignment.bottomCenter,
-            end: wide ? AlignmentDirectional.centerEnd : Alignment.topCenter,
-            colors: [
-              ground.withValues(alpha: 0.94),
-              ground.withValues(alpha: wide ? 0.78 : 0.9),
-              ground.withValues(alpha: 0),
-            ],
-            stops: wide ? const [0, 0.32, 0.64] : const [0, 0.42, 0.72],
-          ),
-        ),
+        ],
       ),
     );
   }
 
-  Widget _text(BuildContext context, bool wide) {
-    final l10n = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
-    final now = clock();
-    final figures = _figures(l10n);
-    final title = wide
-        ? theme.textTheme.displayMedium
-        : theme.textTheme.displaySmall;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _Enter(order: 0, child: _date(context, l10n, now)),
-        const SizedBox(height: 14),
-        _Enter(order: 1, child: Text(l10n.archiveCoverTitle, style: title)),
-        if (dueReviews > 0) ...[
-          const SizedBox(height: 8),
-          _Enter(
-            order: 2,
-            child: Text(
-              l10n.reviewsDueCount(dueReviews),
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: style.accentText,
-                fontWeight: FontWeight.w600,
-              ),
+  Widget _narrow(BuildContext context, Size size, double width) {
+    final inset = ResponsiveUtils.screenPadding(context).left + 4;
+    final frame = R99Room.frameIn(size);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(inset, topInset + 6, inset, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // The room stays clear down to the foot of the plinth.
+          SizedBox(height: math.max(24, frame.height * 0.77 - topInset)),
+          R99Enter(order: 0, child: _date(context, 52)),
+          const SizedBox(height: 10),
+          _title(context, (width * 0.122).clamp(38.0, 68.0)),
+          const SizedBox(height: 16),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: _ticket(context),
             ),
           ),
-        ],
-        const SizedBox(height: 22),
-        _Enter(
-          order: 3,
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            children: [
-              FilledButton(
-                onPressed: onPractice,
-                child: Text(l10n.startPractice),
-              ),
-              OutlinedButton(onPressed: onFocus, child: Text(l10n.focusTab)),
-            ],
-          ),
-        ),
-        if (figures.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          _links(),
           const SizedBox(height: 26),
-          _Enter(
-            order: 4,
-            child: _Figures(style: style, figures: figures),
-          ),
+          _figures(context),
+          const SizedBox(height: 22),
+          _ruler(context),
         ],
-      ],
+      ),
     );
   }
 
-  Widget _date(BuildContext context, AppLocalizations l10n, DateTime now) {
-    final kicker = R99Type.kicker(style.text, size: 12);
-    final weekday = DateFormat.EEEE(l10n.localeName).format(now);
-    final month = DateFormat.yMMMM(l10n.localeName).format(now);
+  Widget _title(BuildContext context, double size) => R99Enter(
+    order: 1,
+    child: Align(
+      alignment: AlignmentDirectional.topStart,
+      heightFactor: 1,
+      child: ConstrainedBox(
+        // Two or three short lines beside the lamplight, not one long line
+        // through it.
+        constraints: BoxConstraints(maxWidth: size * 6.2),
+        child: R99PosterTitle(
+          style: style,
+          text: AppLocalizations.of(context)!.archiveCoverTitle,
+          size: size,
+        ),
+      ),
+    ),
+  );
+
+  Widget _links() => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final (index, (label, open)) in links.indexed)
+        R99Enter(
+          order: 2 + index,
+          child: R99StarLink(style: style, label: label, onTap: open),
+        ),
+    ],
+  );
+  Widget _date(BuildContext context, double numberSize) {
+    final locale = AppLocalizations.of(context)!.localeName;
+    final now = clock();
+    final kicker = R99Type.kicker(style.text, size: 12.5);
     return Semantics(
-      label: DateFormat.yMMMMEEEEd(l10n.localeName).format(now),
+      label: DateFormat.yMMMMEEEEd(locale).format(now),
       excludeSemantics: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        spacing: 14,
         children: [
           Text(
             '${now.day}',
-            // Already display size: growing it further would push the month out.
-            textScaler: MediaQuery.textScalerOf(
-              context,
-            ).clamp(maxScaleFactor: 1.2),
+            // Already display size: growing it would push the month out.
+            textScaler: TextScaler.noScaling,
             style: R99Type.style(
-              size: 76,
+              size: numberSize,
               color: style.text,
-              height: 0.9,
-              foreground: Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 1.2
-                ..color = style.text.withValues(alpha: 0.85),
+              height: 0.95,
+              features: R99Type.tabular,
             ),
           ),
+          const SizedBox(width: 12),
+          R99StarMark(color: style.star, size: 17),
+          const SizedBox(width: 12),
           Flexible(
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(weekday.toUpperCase(), style: kicker),
-                const SizedBox(height: 2),
                 Text(
-                  month.toUpperCase(),
-                  style: kicker.copyWith(color: style.textMuted),
+                  DateFormat.EEEE(locale).format(now).toUpperCase(),
+                  style: kicker,
+                ),
+                Text(
+                  DateFormat.yMMMM(locale).format(now).toUpperCase(),
+                  style: kicker.copyWith(color: style.sand),
                 ),
               ],
             ),
@@ -223,11 +226,30 @@ class ArchiveCover extends StatelessWidget {
     );
   }
 
-  List<(String, String)> _figures(AppLocalizations l10n) {
+  Widget _ticket(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final now = clock();
+    final day = DateUtils.dateOnly(now).difference(DateTime(now.year));
+    return R99Enter(
+      order: 5,
+      child: R99Ticket(
+        style: style,
+        label: l10n.startPractice,
+        note: dueReviews > 0 ? l10n.reviewsDueCount(dueReviews) : null,
+        // Rounded: a day is an hour short when the clocks change.
+        number: '${(day.inHours / 24).round() + 1}'.padLeft(4, '0'),
+        stamp: DateFormat('dd . MM . yy', 'en').format(now),
+        onTap: onPractice,
+      ),
+    );
+  }
+
+  Widget _figures(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final stats = this.stats;
-    if (stats == null || stats.isEmpty) return const [];
+    if (stats == null || stats.isEmpty) return const SizedBox.shrink();
     final locale = l10n.localeName;
-    return [
+    final figures = [
       if (stats.totalAttempts > 0)
         (formatPercentWhole(stats.accuracy.toDouble(), locale), l10n.accuracy),
       if (stats.totalStudyTimeHours > 0)
@@ -238,79 +260,66 @@ class ArchiveCover extends StatelessWidget {
       if (stats.topicsStudied > 0)
         (formatCompactNumber(stats.topicsStudied, locale), l10n.topics),
     ];
-  }
-}
-
-class _Figures extends StatelessWidget {
-  const _Figures({required this.style, required this.figures});
-
-  final R99Style style;
-  final List<(String, String)> figures;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: style.lineStrong)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Wrap(
-          spacing: 32,
-          runSpacing: 12,
-          children: [
-            for (final (value, label) in figures)
-              MergeSemantics(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      value,
-                      style: text.headlineSmall?.copyWith(
-                        fontFeatures: R99Type.tabular,
-                        height: 1.1,
-                      ),
+    return R99Enter(
+      order: 4,
+      child: Wrap(
+        spacing: 34,
+        runSpacing: 14,
+        children: [
+          for (final (value, label) in figures)
+            MergeSemantics(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    value,
+                    style: R99Type.style(
+                      size: 32,
+                      color: style.text,
+                      weight: FontWeight.w600,
+                      height: 1.1,
+                      features: R99Type.tabular,
                     ),
-                    Text(
-                      label,
-                      style: text.bodySmall?.copyWith(color: style.textMuted),
+                  ),
+                  Text(
+                    label,
+                    style: R99Type.body(
+                      size: 13,
+                      color: style.textMuted,
+                      height: 1.5,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
-}
 
-/// Fades a line in and lifts it into place, a beat after the line above it.
-class _Enter extends StatelessWidget {
-  const _Enter({required this.order, required this.child});
-
-  final int order;
-  final Widget child;
-
-  static const int _stagger = 80;
-
-  @override
-  Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) return child;
-    final total = R99Motion.enter.inMilliseconds + _stagger * order;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: Duration(milliseconds: total),
-      curve: Interval(_stagger * order / total, 1, curve: R99Motion.enterCurve),
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child: Transform.translate(
-          offset: Offset(0, R99Motion.shift * (1 - t)),
-          child: child,
-        ),
+  Widget _ruler(BuildContext context) {
+    final locale = AppLocalizations.of(context)!.localeName;
+    final today = DateUtils.dateOnly(clock());
+    final first = MaterialLocalizations.of(context).firstDayOfWeekIndex;
+    final since = (today.weekday % 7 - first) % 7;
+    final weekday = DateFormat.E(locale);
+    final active = {for (final day in activeDays) DateUtils.dateOnly(day)};
+    return R99Enter(
+      order: 6,
+      child: R99WeekRuler(
+        style: style,
+        today: since,
+        days: [
+          for (var i = 0; i < 7; i++)
+            if (DateUtils.addDaysToDate(today, i - since) case final day)
+              R99RulerDay(
+                label: weekday.format(day),
+                number: '${day.day}',
+                active: active.contains(day),
+              ),
+        ],
       ),
-      child: child,
     );
   }
 }

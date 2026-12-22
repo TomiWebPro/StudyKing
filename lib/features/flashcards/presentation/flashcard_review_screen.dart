@@ -1,5 +1,12 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
+import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -213,9 +220,16 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
   Widget _buildReviewCard(AppLocalizations l10n) {
     final theme = Theme.of(context);
     final card = _cards[_index];
+    final archive = R99Style.maybeOf(context) != null;
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      // A card is held in the hand: it does not grow with the screen.
+      padding: EdgeInsets.symmetric(
+        vertical: 16,
+        horizontal: archive
+            ? math.max(16, ResponsiveUtils.columnInset(context, 860))
+            : 16,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -243,7 +257,9 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
               excludeSemantics: true,
               liveRegion: _revealed,
               label: _revealed ? '${card.front}\n${card.back}' : card.front,
-              child: Card(
+              child: archive
+                  ? _indexCard(card.front, _revealed ? card.back : null)
+                  : Card(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(24),
                   child: Column(
@@ -286,6 +302,48 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       ),
     );
   }
+
+  /// A real card out of the drawer, the brightest thing on the page.
+  Widget _indexCard(String front, String? back) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+    child: R99Paper(
+      padding: EdgeInsets.zero,
+      child: Builder(
+        builder: (context) {
+          final text = Theme.of(context).textTheme;
+          final style = R99Style.maybeOf(context)!;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              R99PaperHead(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: R99Index(_index + 1, color: style.accentText),
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(front, style: text.headlineMedium),
+                      if (back != null) ...[
+                        const SizedBox(height: 22),
+                        R99Heading(style: style, title: '', ruled: true),
+                        const SizedBox(height: 18),
+                        Text(back, style: text.bodyLarge),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
 
   Widget _gradeButton(String label, int grade, Color color) {
     return OutlinedButton(

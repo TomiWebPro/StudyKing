@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/theme/r99_shapes.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -52,6 +54,23 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
 
   Widget _buildBar(BuildContext context, double height, String day, int count, int maxCount, ThemeData theme, double barWidth, Color accentColor) {
     final isGap = widget.gapWeeks.contains(day);
+    final archive = R99Style.maybeOf(context);
+    if (archive != null && !isGap) {
+      // A stroke for a day with work, a dash on the line for one without.
+      return SizedBox(
+        height: height,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: AnimatedContainer(
+            duration: widget.reduceMotion ? Duration.zero : Timeouts.barChartAnimation,
+            curve: Curves.easeOutCubic,
+            width: 14,
+            height: count > 0 ? height : 2,
+            color: count > 0 ? accentColor : archive.textFaint,
+          ),
+        ),
+      );
+    }
     if (widget.reduceMotion) {
       return Container(
         width: barWidth,
@@ -123,14 +142,17 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
         ? widget.data.values.reduce((a, b) => a > b ? a : b)
         : 0;
     final maxCount = rawMax > 0 ? rawMax : 1;
+    final archive = R99Style.maybeOf(context);
 
     return Container(
       padding: ResponsiveUtils.cardPadding(context),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: AppRadius.circularSm,
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
+      decoration: archive != null
+          ? ShapeDecoration(shape: R99RuleBorder(color: archive.lineStrong))
+          : BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              borderRadius: AppRadius.circularSm,
+              border: Border.all(color: theme.colorScheme.outlineVariant),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -150,7 +172,7 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
               final totalBarWidth = widget.data.length * barWidth + 8 * (widget.data.length - 1);
               final surplus = (constraints.maxWidth - totalBarWidth).clamp(0.0, double.infinity);
               return Row(
-                mainAxisAlignment: surplus > 0 ? MainAxisAlignment.center : MainAxisAlignment.spaceAround,
+                mainAxisAlignment: archive == null && surplus > 0 ? MainAxisAlignment.center : MainAxisAlignment.spaceAround,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: widget.data.keys.map((day) {
                   final count = widget.data[day] ?? 0;

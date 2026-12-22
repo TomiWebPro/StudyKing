@@ -2,6 +2,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -126,16 +128,42 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     final color = ColorUtils.stringToColor(_subject.color);
     final l10n = AppLocalizations.of(context)!;
     final highContrast = MediaQuery.highContrastOf(context);
+    final archive = R99Style.maybeOf(context);
 
     return Scaffold(
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: (MediaQuery.sizeOf(context).height * 0.25).clamp(100.0, 200.0),
+            expandedHeight: archive != null
+                ? null
+                : (MediaQuery.sizeOf(context).height * 0.25).clamp(100.0, 200.0),
             floating: false,
             pinned: true,
-            backgroundColor: color.withValues(alpha: 0.1),
-            flexibleSpace: FlexibleSpaceBar(
+            backgroundColor: archive?.background ?? color.withValues(alpha: 0.1),
+            // The volume itself: its binding, its title, its shelf mark.
+            toolbarHeight: archive == null
+                ? kToolbarHeight
+                : MediaQuery.textScalerOf(context).scale(92).clamp(92.0, 168.0),
+            titleSpacing: archive == null
+                ? null
+                : Navigator.canPop(context)
+                ? 4
+                : 24,
+            title: archive == null ? null : _volume(theme, archive, color),
+            actions: archive == null
+                ? null
+                : [
+                    Semantics(
+                      label: l10n.settings,
+                      child: IconButton(
+                        icon: const Icon(Icons.more_vert),
+                        tooltip: l10n.moreOptions,
+                        onPressed: _showMoreOptions,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+            flexibleSpace: archive != null ? null : FlexibleSpaceBar(
               title: Text(
                                     _subject.name,
                 style: theme.textTheme.headlineMedium?.copyWith(
@@ -294,6 +322,39 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
       ),
     );
   }
+
+  Widget _volume(ThemeData theme, R99Style style, Color cloth) => Row(
+    spacing: 18,
+    children: [
+      R99Spine(color: cloth, width: 18, height: 66),
+      Expanded(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _subject.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.headlineMedium?.copyWith(
+                color: style.text,
+                height: 1.12,
+              ),
+            ),
+            if (_subject.code case final code?)
+              Text(
+                code,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: style.textMuted,
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
+  );
 
   void _startPractice({required bool isSpacedRepetition}) {
     if (!mounted) return;

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/answer_comparator.dart';
@@ -32,6 +34,7 @@ class SingleAnswerWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final archive = R99Style.maybeOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -53,7 +56,20 @@ class SingleAnswerWidget extends StatelessWidget {
                 borderRadius: AppRadius.circularSm,
                 child: Container(
                   padding: ResponsiveUtils.cardPadding(context),
-                  decoration: BoxDecoration(
+                  decoration: archive != null
+                      // Lines on a form; the mark in front is what is chosen.
+                      ? BoxDecoration(
+                          color: _getOptionColor(context, option),
+                          border: Border(
+                            bottom: BorderSide(
+                              color: selectedAnswer == option
+                                  ? archive.accentText
+                                  : archive.lineStrong,
+                              width: selectedAnswer == option ? 2 : 1,
+                            ),
+                          ),
+                        )
+                      : BoxDecoration(
                     color: _getOptionColor(context, option),
                     borderRadius: AppRadius.circularSm,
                     border: Border.all(
@@ -65,6 +81,16 @@ class SingleAnswerWidget extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
+                      if (archive != null)
+                        R99Choice(
+                          selected: selectedAnswer == option,
+                          color: isIncorrect
+                              ? theme.colorScheme.onErrorContainer
+                              : selectedAnswer == option
+                              ? archive.accentText
+                              : archive.textMuted,
+                        )
+                      else
                       Icon(
                         selectedAnswer == option
                             ? Icons.radio_button_checked

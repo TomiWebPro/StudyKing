@@ -1,6 +1,8 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
@@ -1386,7 +1388,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           ? _buildBody()
           : Padding(
               padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
-              child: _buildBody(),
+              child: switch (R99Style.maybeOf(context)) {
+                final archive? => R99FootFade(
+                  ground: archive.background,
+                  child: _buildBody(),
+                ),
+                null => _buildBody(),
+              },
             ),
       floatingActionButton: Padding(
         padding: EdgeInsetsDirectional.only(
@@ -1426,12 +1434,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         final colors = Theme.of(context).colorScheme;
+        final archive = R99Style.maybeOf(context);
+        final background = archive?.accent ?? colors.primary;
+        final foreground = archive?.onAccent ?? colors.onPrimary;
         if (constraints.maxWidth < 360) {
           return FloatingActionButton(
             onPressed: activate,
             tooltip: label,
-            backgroundColor: colors.primary,
-            foregroundColor: colors.onPrimary,
+            backgroundColor: background,
+            foregroundColor: foreground,
             child: icon,
           );
         }
@@ -1439,8 +1450,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           constraints: const BoxConstraints(maxWidth: 360),
           child: FloatingActionButton.extended(
             onPressed: activate,
-            backgroundColor: colors.primary,
-            foregroundColor: colors.onPrimary,
+            backgroundColor: background,
+            foregroundColor: foreground,
             icon: icon,
             label: Flexible(
               child: Text(label, overflow: TextOverflow.ellipsis),
@@ -1485,9 +1496,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   /// keep the full size (#229).
   Widget _metrics(List<MetricCard> tiles) {
     if (tiles.isEmpty) return const SizedBox.shrink();
-    final columns = ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2;
+    final archive = R99Style.maybeOf(context);
+    // Figures without a frame need less room than cards.
+    final columns =
+        ResponsiveUtils.breakpointOf(context).isLg ||
+            archive != null && MediaQuery.sizeOf(context).width >= 560
+        ? 3
+        : 2;
     final gap = ResponsiveUtils.verticalSpacing(context);
-    final valueStyle = AppTheme.kpiStyle(context);
+    final valueStyle = archive == null
+        ? AppTheme.kpiStyle(context)
+        : R99Figure.valueStyle(context, archive);
     final textScaler = MediaQuery.textScalerOf(context);
     final textDirection = Directionality.of(context);
     return LayoutBuilder(

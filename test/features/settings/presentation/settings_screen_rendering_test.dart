@@ -44,7 +44,8 @@ void main() {
       expect(fakeRepo.settings.experimentalModeEnabled, isTrue);
       expect(fakeRepo.settings.effectiveUiStyle, AppUiStyle.standard);
 
-      await tester.tap(find.text('1999'));
+      // The picture above the name shows the year as well.
+      await tester.tap(find.text('1999').last);
       await tester.pumpAndSettle();
       expect(fakeRepo.settings.effectiveUiStyle, AppUiStyle.archive1999);
     });

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/r99_style.dart';
-import 'package:studyking/core/widgets/r99/r99_marks.dart';
+import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -11,8 +11,9 @@ Future<void> _pump(
   WidgetTester tester, {
   OverallStats? stats,
   int dueReviews = 0,
+  Set<DateTime> activeDays = const {},
   VoidCallback? onPractice,
-  VoidCallback? onFocus,
+  List<(String, VoidCallback)>? links,
   Size size = const Size(1200, 900),
   Locale locale = const Locale('en'),
   double textScale = 1,
@@ -39,8 +40,9 @@ Future<void> _pump(
               style: R99Style.forBrightness(brightness),
               stats: stats,
               dueReviews: dueReviews,
+              activeDays: activeDays,
               onPractice: onPractice ?? () {},
-              onFocus: onFocus ?? () {},
+              links: links ?? [('Focus', () {}), ('Flashcards', () {})],
               clock: () => DateTime(2026, 12, 22, 21, 15),
             ),
           ),
@@ -57,7 +59,8 @@ void main() {
   ) async {
     await _pump(tester, stats: const OverallStats());
 
-    expect(find.text('22'), findsOneWidget);
+    // Once as the date and once on the week ruler.
+    expect(find.text('22'), findsNWidgets(2));
     expect(find.text('TUESDAY'), findsOneWidget);
     expect(find.text('DECEMBER 2026'), findsOneWidget);
     expect(find.text('Accuracy'), findsNothing);
@@ -83,17 +86,42 @@ void main() {
     expect(find.text('Topics'), findsNothing, reason: 'none studied yet');
   });
 
-  testWidgets('its buttons start practice and focus', (tester) async {
+  testWidgets('its ticket starts practice and its links open their pages', (
+    tester,
+  ) async {
     final opened = <String>[];
     await _pump(
       tester,
       onPractice: () => opened.add('practice'),
-      onFocus: () => opened.add('focus'),
+      links: [
+        ('Focus', () => opened.add('focus')),
+        ('Study Planner', () => opened.add('planner')),
+      ],
     );
 
-    await tester.tap(find.byType(FilledButton));
-    await tester.tap(find.byType(OutlinedButton));
-    expect(opened, ['practice', 'focus']);
+    await tester.tap(find.byType(R99Ticket));
+    await tester.tap(find.text('Focus'));
+    await tester.tap(find.text('Study Planner'));
+    expect(opened, ['practice', 'focus', 'planner']);
+  });
+
+  testWidgets('the ruler shows the week the locale knows, and the days used', (
+    tester,
+  ) async {
+    await _pump(tester, activeDays: {DateTime(2026, 12, 21, 23, 50)});
+    var ruler = tester.widget<R99WeekRuler>(find.byType(R99WeekRuler));
+    expect(ruler.days.first.number, '20', reason: 'a US week starts on Sunday');
+    expect(ruler.today, 2);
+    expect(ruler.days.map((day) => day.active).toList(), [
+      false,
+      true,
+      ...List.filled(5, false),
+    ]);
+
+    await _pump(tester, locale: const Locale('es'));
+    ruler = tester.widget<R99WeekRuler>(find.byType(R99WeekRuler));
+    expect(ruler.days.first.number, '21');
+    expect(ruler.today, 1);
   });
 
   testWidgets('speaks Spanish with the locale\'s own date and decimals', (
@@ -110,12 +138,12 @@ void main() {
     expect(find.textContaining('1,5'), findsOneWidget);
   });
 
-  testWidgets('the spine is set on narrow covers only', (tester) async {
+  testWidgets('on a phone the text stands below the room', (tester) async {
     await _pump(tester, size: const Size(375, 900));
-    expect(find.byType(R99Spine), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(R99PosterTitle)).dy, greaterThan(300));
 
     await _pump(tester);
-    expect(find.byType(R99Spine), findsNothing);
+    expect(tester.getTopLeft(find.byType(R99PosterTitle)).dy, lessThan(200));
   });
 
   for (final (size, scale) in const [

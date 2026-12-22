@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/services.dart';
+import 'package:studyking/core/theme/r99_shapes.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -76,6 +78,7 @@ class _ConversationInputState extends State<ConversationInput> {
         : widget.isLoading
         ? l10n?.sending ?? 'Sending'
         : widget.sendTooltip;
+    final archive = R99Style.maybeOf(context);
 
     final button = IconButton.filled(
       icon: canStop
@@ -102,8 +105,8 @@ class _ConversationInputState extends State<ConversationInput> {
       style: IconButton.styleFrom(
         disabledBackgroundColor: colorScheme.onSurface.withValues(alpha: 0.12),
         disabledForegroundColor: colorScheme.onSurface.withValues(alpha: 0.38),
-        backgroundColor: colorScheme.primary,
-        foregroundColor: colorScheme.onPrimary,
+        backgroundColor: archive?.accent ?? colorScheme.primary,
+        foregroundColor: archive?.onAccent ?? colorScheme.onPrimary,
         minimumSize: const Size(48, 48),
       ),
     );
@@ -121,6 +124,7 @@ class _ConversationInputState extends State<ConversationInput> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final archive = R99Style.maybeOf(context);
 
     return CallbackShortcuts(
       bindings: {
@@ -148,13 +152,18 @@ class _ConversationInputState extends State<ConversationInput> {
                 vertical: 6,
               ),
               padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: colorScheme.brightness == Brightness.light
-                    ? colorScheme.surfaceContainerLowest
-                    : colorScheme.surfaceContainerLow,
-                borderRadius: AppRadius.circularLg,
-                border: Border.all(color: colorScheme.outline),
-              ),
+              // A line to write on instead of a box.
+              decoration: archive != null
+                  ? ShapeDecoration(
+                      shape: R99RuleBorder(color: archive.lineStrong),
+                    )
+                  : BoxDecoration(
+                      color: colorScheme.brightness == Brightness.light
+                          ? colorScheme.surfaceContainerLowest
+                          : colorScheme.surfaceContainerLow,
+                      borderRadius: AppRadius.circularLg,
+                      border: Border.all(color: colorScheme.outline),
+                    ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final stack =
@@ -181,13 +190,21 @@ class _ConversationInputState extends State<ConversationInput> {
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         disabledBorder: InputBorder.none,
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: AppRadius.circularSm,
-                          borderSide: BorderSide(
-                            color: colorScheme.primary,
-                            width: 2,
-                          ),
-                        ),
+                        focusedBorder: archive != null
+                            ? UnderlineInputBorder(
+                                borderRadius: BorderRadius.zero,
+                                borderSide: BorderSide(
+                                  color: archive.accentText,
+                                  width: 2,
+                                ),
+                              )
+                            : OutlineInputBorder(
+                                borderRadius: AppRadius.circularSm,
+                                borderSide: BorderSide(
+                                  color: colorScheme.primary,
+                                  width: 2,
+                                ),
+                              ),
                       ),
                       onSubmitted: (_) => _debouncedSend(),
                     ),
