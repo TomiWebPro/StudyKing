@@ -608,6 +608,74 @@ void main() {
       expect(proposal['proposal']['planId'], equals('plan-uuid-42'));
     });
 
+    test('switching the active plan between proposal and confirm cannot apply '
+        'the change (#2120)', () async {
+      final planA = sampleLearningPlan().copyWith(planId: 'plan-a');
+      final planB = sampleLearningPlan().copyWith(planId: 'plan-b');
+      final planner = FakePlannerService(planA);
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      // Proposals created while plan-a is active, one without planId and one
+      // that echoes it back.
+      final proposalNoId = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      final proposalWithId = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 45,
+      });
+      expect(proposalWithId['planId'], equals('plan-a'));
+
+      // The student activates a different plan before confirming.
+      planner.plan = planB;
+
+      final noIdResult = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+        'confirmationToken': proposalNoId['confirmationToken'],
+      });
+      final withIdResult = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 45,
+        'planId': proposalWithId['planId'],
+        'confirmationToken': proposalWithId['confirmationToken'],
+      });
+
+      expect(noIdResult['success'], isFalse,
+          reason: 'the token was bound to plan-a; plan-b must not match it');
+      expect(noIdResult['requiresConfirmation'], isTrue);
+      expect(withIdResult['success'], isFalse,
+          reason: 'plan-a is no longer the active plan');
+      expect(planner.plan!.planId, equals('plan-b'));
+      expect(planner.plan!.targetMinutesPerDay,
+          equals(planB.targetMinutesPerDay),
+          reason: 'the confirmed change must never land on a different plan');
+    });
+
+    test('re-sending the displayed proposal (including planId) still '
+        'confirms (#2120)', () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
+      final planner = FakePlannerService(plan);
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      final proposal = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      final displayedProposal =
+          Map<String, dynamic>.from(proposal['proposal'] as Map);
+
+      final result = await tool.execute({
+        ...displayedProposal,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isTrue,
+          reason: 'echoing the displayed proposal must confirm it');
+      expect(planner.plan!.targetMinutesPerDay, equals(40));
+    });
+
     test('logs warning and preserves user-facing message on exception', () async {
       final throwingPlanner = _ThrowingPlannerService(sampleLearningPlan());
       final tool = ModifyPlanTool(

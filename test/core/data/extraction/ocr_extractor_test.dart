@@ -552,6 +552,41 @@ void main() {
       extractor.dispose();
     });
 
+    test('aborts a slow-drip image download at the wall-clock deadline',
+        () async {
+      // One chunk every 5ms: each gap is far below the per-chunk timeout,
+      // so only the wall-clock deadline can stop the read.
+      final chunk = Uint8List.fromList(List.filled(1024, 0xFF));
+      final client = _CappedFakeHttpClient(
+        contentLength: null,
+        chunks: List.filled(1000, chunk),
+        chunkDelay: const Duration(milliseconds: 5),
+      );
+      final extractor = OcrExtractor(
+        mode: OcrMode.fast,
+        mlKitEngine: FakeOcrEngine('ml_kit', (_) => Result.failure('unavailable')),
+        llmEngine: FakeOcrEngine('llm'),
+        modelId: 'm',
+        localeName: 'en',
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+        downloadTimeout: const Duration(seconds: 1),
+        downloadDeadline: const Duration(milliseconds: 50),
+      );
+
+      final stopwatch = Stopwatch()..start();
+      await extractor.extractText(
+        rawContent: 'https://example.com/slow-drip.png',
+        sourceUrl: null,
+      );
+      stopwatch.stop();
+
+      // Cut off long before the whole 1000-chunk body was consumed.
+      expect(client.consumedBytes, lessThan(1000 * chunk.length));
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      extractor.dispose();
+    });
+
     test('downloads an image within the ceiling', () async {
       final mlKitResult = OcrEngineResult(
         text: 'seen',
@@ -616,6 +651,14 @@ void main() {
           'https://[::1]/x.png',
           'https://[fe80::1]/x.png',
           'https://[fd00::1]/x.png',
+          // IPv6 forms embedding a loopback/private IPv4 (#2221).
+          'https://[::127.0.0.1]/x.png',
+          'https://[::ffff:127.0.0.1]/x.png',
+          'https://[::ffff:0:7f00:1]/x.png',
+          'https://[64:ff9b::7f00:1]/x.png',
+          'https://[64:ff9b::a9fe:a9fe]/x.png',
+          'https://[2002:7f00:1::]/x.png',
+          'https://[2001:0:4137:9e76:0:0:7f00:1]/x.png',
           'https://user:pass@example.com/x.png',
           'http://example.com/x.png',
           'https://localhost/x.png',
@@ -641,6 +684,32 @@ void main() {
         }
       },
     );
+
+    test('allows an ordinary public IPv6 image URL', () async {
+      final mlKitResult = OcrEngineResult(
+        text: 'seen',
+        confidence: 0.9,
+        segments: const [OcrSegment('seen', 0.9)],
+        engineName: 'ml_kit',
+      );
+      final body = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x00, 0x01]);
+      final client = _CappedFakeHttpClient(
+        contentLength: body.length,
+        chunks: [body],
+      );
+      final extractor = runBounded(
+        client: client,
+        mlKitResult: Result.success(mlKitResult),
+      );
+      final result = await extractor.extractText(
+        rawContent: 'https://[2606:4700:4700::1111]/x.png',
+        sourceUrl: null,
+      );
+      expect(result.text, 'seen');
+      expect(client.requestedUrls, hasLength(1));
+      expect(client.requestedUrls.single.host, '2606:4700:4700::1111');
+      extractor.dispose();
+    });
 
     test('blocks a hostname resolving to a private address', () async {
       final client = _CappedFakeHttpClient(contentLength: 0, chunks: const []);
@@ -757,6 +826,9 @@ class _CappedFakeHttpClient extends http.BaseClient {
   final int? contentLength;
   final List<Uint8List> chunks;
   final List<_FakeResponse> queue;
+
+  /// Delay between chunks, so a slow-drip server can be simulated.
+  final Duration chunkDelay;
   int consumedBytes = 0;
   final List<Uri> requestedUrls = [];
   final List<bool> requestedFollowRedirects = [];
@@ -766,6 +838,7 @@ class _CappedFakeHttpClient extends http.BaseClient {
     required this.contentLength,
     required this.chunks,
     this.queue = const [],
+    this.chunkDelay = Duration.zero,
   });
 
   @override
@@ -774,7 +847,14 @@ class _CappedFakeHttpClient extends http.BaseClient {
     requestedFollowRedirects.add(request.followRedirects);
     final scripted = _queueIndex < queue.length ? queue[_queueIndex++] : null;
     final responseChunks = scripted?.chunks ?? chunks;
-    final stream = Stream<List<int>>.fromIterable(responseChunks).map((chunk) {
+    Stream<List<int>> stream = Stream<List<int>>.fromIterable(responseChunks);
+    if (chunkDelay > Duration.zero) {
+      stream = stream.asyncMap((chunk) async {
+        await Future<void>.delayed(chunkDelay);
+        return chunk;
+      });
+    }
+    stream = stream.map((chunk) {
       consumedBytes += chunk.length;
       return chunk;
     });

@@ -11,8 +11,8 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
@@ -34,27 +34,56 @@ import '../../../helpers/navigator_observer_helper.dart';
 
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox settings = SettingsBox();
+  final Map<String, dynamic> auxiliaryValues = {};
+  bool failAuxiliaryWrite = false;
+  bool failAuxiliaryRead = false;
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
 
-    @override
+  /// Counts [getSettings] calls so tests can observe a provider invalidation
+  /// (a new controller instance loads the settings again).
+  int getSettingsCalls = 0;
+
+  @override
   Future<Result<void>> saveApiKeyBannerDismissal(
     String key,
     Object value,
   ) async =>
       Result.success(null);
 
-@override
+  @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
   void setThrowOnGetSettings(bool shouldThrow) {
     _shouldThrow = shouldThrow;
   }
 
+  void setFailUpdateSettings(bool shouldFail) {
+    failUpdateSettings = shouldFail;
+  }
+
   @override
   Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCalls++;
     if (_shouldThrow) return Result.failure('Simulated error');
     return Result.success(settings);
+  }
+
+  @override
+  Future<Result<LlmProvider>> getProvider() async {
+    final provider = LlmProvider.tryParse(settings.llmProviderName);
+    if (provider == null) {
+      return Result.failure(
+        'Unknown stored LLM provider: ${settings.llmProviderName}',
+      );
+    }
+    return Result.success(provider);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    settings = settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
   }
 
   @override
@@ -86,6 +115,7 @@ class FakeSettingsRepository implements SettingsRepository {
       dailyReminderMinute: update.dailyReminderMinute ?? settings.dailyReminderMinute,
       firstFocusVisit: update.firstFocusVisit ?? settings.firstFocusVisit,
       dailyReminderEnabled: update.dailyReminderEnabled ?? settings.dailyReminderEnabled,
+      llmProviderName: update.llmProviderName ?? settings.llmProviderName,
       lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
       lastLlmError: update.lastLlmError ?? settings.lastLlmError,
       ocrMode: update.ocrMode ?? settings.ocrMode,
@@ -110,9 +140,20 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> clearProfile() async => Result.success(null);
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) {
+    if (failAuxiliaryRead) {
+      return Result.failure('Simulated auxiliary read failure');
+    }
+    final stored = auxiliaryValues[key];
+    return Result.success(stored is T ? stored : defaultValue);
+  }
+
   @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async {
+    if (failAuxiliaryWrite) return Result.failure('Simulated auxiliary write failure');
+    auxiliaryValues[key] = value;
+    return Result.success(null);
+  }
 }
 
 final fakeRepo = FakeSettingsRepository();
@@ -127,13 +168,15 @@ class FakeLlmTaskManager extends LlmTaskManager {
         _overrideActiveTasks = activeTasks ?? [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   List<LlmTask> get tasks => _overrideTasks;
 
   @override
   List<LlmTask> get activeTasks => _overrideActiveTasks;
+
+  int get listenerCount => _fakeListeners.length;
 
   @override
   void addListener(VoidCallback listener) => _fakeListeners.add(listener);
@@ -180,7 +223,7 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
         _perTaskTypeCost = perTaskTypeCost;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   List<LlmUsageRecord> getRecords({String? feature, int? limit, String? sessionId}) => [];
@@ -353,6 +396,7 @@ Widget buildSettingsScreen({
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
+  bool openBackupImport = false,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -369,6 +413,7 @@ Widget buildSettingsScreen({
   );
   return ProviderScope(
     overrides: [
+      settingsRepositoryProvider.overrideWith((ref) => fakeRepo),
       if (useThrowingNotifier)
         settingsProvider.overrideWith((ref) => _ThrowingSettingsNotifier())
       else
@@ -401,7 +446,7 @@ Widget buildSettingsScreen({
         builder: (_) => Scaffold(body: Text('Route: ${settings.name}')),
         settings: settings,
       ),
-      home: const SettingsScreen(),
+      home: SettingsScreen(openBackupImport: openBackupImport),
     ),
   );
 }
@@ -422,6 +467,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
+  bool openBackupImport = false,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -442,6 +488,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
     engagementScheduler: engagementScheduler,
+    openBackupImport: openBackupImport,
   ));
   await tester.pumpAndSettle();
 }
@@ -625,7 +672,11 @@ class _FakeHttpClient implements HttpClient {
   Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) {
     if (hang) return Completer<HttpClientResponse>().future;
     return Future.value(
-      _FakeHttpClientResponse(statusCode, utf8.encode(body), request.headers),
+      _FakeHttpClientResponse(
+        statusCode,
+        utf8.encode(body),
+        _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
+      ),
     );
   }
 

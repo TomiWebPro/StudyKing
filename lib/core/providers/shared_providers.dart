@@ -168,6 +168,9 @@ class SettingsController extends StateNotifier<SettingsBox> {
     final generation = _loadGeneration;
     final result = await _repository.getSettings();
     if (generation != _loadGeneration) return;
+    // The provider may have been invalidated while the load was in flight;
+    // assigning state on a disposed notifier throws (#624).
+    if (!mounted) return;
     if (result.isSuccess && result.data != null) {
       _hasLoadedOnce = true;
       state = result.data!;
@@ -179,18 +182,25 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(
+    SettingsUpdate update, {
+    LlmProvider? llmProvider,
+  }) async {
     final updateResult = await _repository.updateSettings(update);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
       return Result.failure(updateResult.error);
     }
     if (llmProvider != null) {
-      await _repository.saveProvider(llmProvider);
+      final providerResult = await _repository.saveProvider(llmProvider);
+      if (providerResult.isFailure) {
+        _logger.w('Error saving provider: ${providerResult.error}');
+        return Result.failure(providerResult.error ?? 'Failed to save provider');
+      }
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
-      state = settingsResult.data!;
+      if (mounted) state = settingsResult.data!;
       return Result.success(null);
     } else {
       _logger.w('Error loading settings after update: ${settingsResult.error}');
@@ -198,18 +208,21 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<void> saveApiKey(String key) async {
+  Future<Result<void>> saveApiKey(String key) async {
     final result = await _repository.saveApiKey(service: 'default', key: key);
     if (result.isFailure) {
       _logger.w('Error saving API key: ${result.error}');
-      return;
+      return Result.failure(result.error ?? 'Failed to save API key');
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
-      state = settingsResult.data!;
-    } else {
-      _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+      if (mounted) state = settingsResult.data!;
+      return Result.success(null);
     }
+    _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+    return Result.failure(
+      settingsResult.error ?? 'Failed to load settings after saving API key',
+    );
   }
 
   /// Persists an API-key banner dismissal through the repository (#1706)
@@ -241,7 +254,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
       return;
     }
     final settingsResult = await _repository.getSettings();
-    if (settingsResult.isSuccess) {
+    if (settingsResult.isSuccess && mounted) {
       state = settingsResult.data!;
     }
   }
