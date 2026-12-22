@@ -25,6 +25,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedMessage = message;
     if (_shouldThrow) throw Exception('llm error');
