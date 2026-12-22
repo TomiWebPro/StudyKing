@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -98,6 +100,23 @@ class _UnopenableBox implements Box<Question> {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Enum adapter used only by the real-Hive group: the production app never
+/// persists a bare QuestionType outside [QuestionAdapter].
+class _QuestionTypeAdapter extends TypeAdapter<QuestionType> {
+  static const int adapterTypeId = 200;
+
+  @override
+  int get typeId => adapterTypeId;
+
+  @override
+  QuestionType read(BinaryReader reader) =>
+      QuestionType.values[reader.readByte()];
+
+  @override
+  void write(BinaryWriter writer, QuestionType obj) =>
+      writer.writeByte(obj.index);
 }
 
 /// Box that throws on every read/write operation to exercise catch blocks.
@@ -252,6 +271,77 @@ void main() {
         final result = await repo.create(createTestQuestion());
         expect(result.isFailure, isTrue);
         expect(result.error, 'Failed to put: Exception: Box put error');
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    // createIfTextUnique
+    // -----------------------------------------------------------------------
+    group('createIfTextUnique', () {
+      test('creates a question when the text is new', () async {
+        final result = await repository.createIfTextUnique(createTestQuestion());
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isTrue);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('skips a stored duplicate ignoring case and whitespace', () async {
+        await repository.create(
+          createTestQuestion(id: 'q1', text: 'What is 2+2?'),
+        );
+
+        final result = await repository.createIfTextUnique(
+          createTestQuestion(id: 'q2', text: '  what is 2+2?  '),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isFalse);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('two overlapping creates persist the text once', () async {
+        final results = await Future.wait([
+          repository.createIfTextUnique(
+            createTestQuestion(id: 'a', text: 'Same question?'),
+          ),
+          repository.createIfTextUnique(
+            createTestQuestion(id: 'b', text: 'same question?'),
+          ),
+        ]);
+
+        expect(results.where((result) => result.data == true).length, 1);
+        expect(results.where((result) => result.data == false).length, 1);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('returns failure when box is not open', () async {
+        final repo = QuestionRepository();
+        repo.attachBox(_UnopenableBox());
+
+        final result = await repo.createIfTextUnique(createTestQuestion());
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Question_box_not_open');
+      });
+
+      test('returns failure when box.put throws', () async {
+        final repo = QuestionRepository();
+        repo.attachBox(_ThrowingBox());
+
+        final result = await repo.createIfTextUnique(createTestQuestion());
+
+        expect(result.isFailure, isTrue);
+      });
+
+      test('releases the text reservation after a failed create', () async {
+        final throwing = QuestionRepository();
+        throwing.attachBox(_ThrowingBox());
+        await throwing.createIfTextUnique(createTestQuestion());
+
+        final result = await repository.createIfTextUnique(createTestQuestion());
+
+        expect(result.data, isTrue);
       });
     });
 
@@ -670,6 +760,19 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
+      test('bumps updatedAt on the stored question', () async {
+        await repository.create(createTestQuestion(id: 'q1'));
+
+        await repository.updateMarkscheme('q1', createTestMarkscheme());
+
+        final stored = (await repository.get('q1')).data!;
+        expect(
+          stored.updatedAt.isAfter(DateTime(2026, 5, 12)),
+          isTrue,
+          reason: 'a replaced markscheme must look modified to sync/export',
+        );
+      });
+
       test('returns failure when box.get throws', () async {
         final repo = QuestionRepository();
         repo.attachBox(_ThrowingBox());
@@ -770,7 +873,14 @@ void main() {
       });
 
       test('does not throw for non-existent question', () async {
-        await repository.delete('none');
+        await repository.create(createTestQuestion(id: 'keep'));
+
+        final result = await repository.delete('none');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('none')).data, isNull);
+        // The unrelated question must survive the no-op delete.
+        expect((await repository.get('keep')).data, isNotNull);
       });
 
       test('delete does not affect other questions', () async {
@@ -825,4 +935,57 @@ void main() {
     });
   });
 
+  // ===========================================================================
+  // Attaching to a globally open box without init() (#2653)
+  // ===========================================================================
+  group('QuestionRepository (globally open box)', () {
+    late Directory hiveDir;
+    late Box<Question> box;
+
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(2)) {
+        Hive.registerAdapter(QuestionAdapter());
+      }
+      if (!Hive.isAdapterRegistered(_QuestionTypeAdapter.adapterTypeId)) {
+        Hive.registerAdapter(_QuestionTypeAdapter());
+      }
+    });
+
+    setUp(() async {
+      hiveDir = await Directory.systemTemp.createTemp('question_repo_test_');
+      Hive.init(hiveDir.path);
+      box = await Hive.openBox<Question>('questions');
+    });
+
+    tearDown(() async {
+      await box.close();
+      await Hive.deleteBoxFromDisk('questions');
+      await hiveDir.delete(recursive: true);
+    });
+
+    test('getBySubject attaches to the globally open box without init()',
+        () async {
+      final question = createTestQuestion(id: 'global-1', subjectId: 's1');
+      await box.put(question.id, question);
+
+      // Fresh instance: init() was never called on it.
+      final repo = QuestionRepository();
+      final result = await repo.getBySubject('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.map((q) => q.id), ['global-1']);
+    });
+
+    test('an unopenable attached handle does not block the global box',
+        () async {
+      final question = createTestQuestion(id: 'global-2', subjectId: 's1');
+      await box.put(question.id, question);
+
+      final repo = QuestionRepository()..attachBox(_UnopenableBox());
+      final result = await repo.getBySubject('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.map((q) => q.id), ['global-2']);
+    });
+  });
 }

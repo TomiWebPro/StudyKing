@@ -8,12 +8,17 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/providers/plan_providers.dart'
+    show PlanProgressException;
 import 'package:studyking/features/planner/services/planner_service.dart';
 
 class _FakePlannerService extends PlannerService {
   PersonalLearningPlan? _plan;
   List<PlanAdherenceModel> _adherenceRecords = [];
   Map<String, int> _metrics = {};
+  bool _failLoadPlan = false;
+  bool _failMetrics = false;
+  bool _failAdherenceRecords = false;
 
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
 
@@ -21,9 +26,13 @@ class _FakePlannerService extends PlannerService {
   void setAdherenceRecords(List<PlanAdherenceModel> records) =>
       _adherenceRecords = records;
   void setMetrics(Map<String, int> m) => _metrics = m;
+  void setFailLoadPlan() => _failLoadPlan = true;
+  void setFailMetrics() => _failMetrics = true;
+  void setFailAdherenceRecords() => _failAdherenceRecords = true;
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    if (_failLoadPlan) return Result.failure('plan read failed');
     return Result.success(_plan);
   }
 
@@ -49,11 +58,15 @@ class _FakePlannerService extends PlannerService {
 
   @override
   Future<Result<Map<String, int>>> getAdherenceMetrics() async {
+    if (_failMetrics) return Result.failure('metrics read failed');
     return Result.success(_metrics);
   }
 
   @override
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async {
+    if (_failAdherenceRecords) {
+      return Result.failure('adherence records read failed');
+    }
     return Result.success(_adherenceRecords);
   }
 }
@@ -209,6 +222,129 @@ void main() {
       container.read(planRevisionProvider.notifier).state++;
       final refreshed = await container.read(planProgressProvider.future);
       expect(refreshed.plannedMinutesToday, 90);
+    });
+
+    test('failed plan read surfaces AsyncError, not the empty card', () async {
+      final service = _FakePlannerService()..setFailLoadPlan();
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Behavioral: the failure propagates instead of degrading to a
+      // zeroed PlanProgressData that renders "No data uploaded".
+      await expectLater(
+        container.read(planProgressProvider.future),
+        throwsA(
+          predicate((e) => e.toString().contains('plan read failed')),
+        ),
+      );
+      final state = container.read(planProgressProvider);
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
+    });
+
+    test('successful metrics with no actuals still render planned values',
+        () async {
+      PersonalLearningPlan planForToday() => PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: DateTime(2026, 3, 30, 12, 0),
+            dailyPlans: [
+              DailyPlan(
+                date: DateTime(2026, 3, 30, 10, 0),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15,
+              totalMinutes: 60,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.5,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+
+      final service = _FakePlannerService()..setPlan(planForToday());
+      // The real service always returns both keys on success; "no actuals"
+      // means zero values, not a map missing the contract keys (which the
+      // provider deliberately rejects).
+      service.setMetrics({'actualMinutesToday': 0, 'actualQuestionsToday': 0});
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(
+            _FixedClock(DateTime(2026, 3, 30, 12, 0)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Successful metrics with no actuals: planned values survive and
+      // actuals are 0. A *failed* metrics read is different and must
+      // surface as AsyncError (see the #1342 test below).
+      final progress = await container.read(planProgressProvider.future);
+      expect(progress.plannedMinutesToday, 60);
+      expect(progress.plannedQuestionsToday, 15);
+      expect(progress.actualMinutesToday, 0);
+      expect(progress.actualQuestionsToday, 0);
+      expect(progress.todayProgress, 0.0);
+    });
+
+    test('failed adherence records read surfaces AsyncError, not an empty week',
+        () async {
+      final service = _FakePlannerService()
+        ..setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime(2026, 3, 30, 12, 0),
+          dailyPlans: [
+            DailyPlan(
+              date: DateTime(2026, 3, 30, 10, 0),
+              dayNumber: 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 15,
+              targetMinutes: 60,
+              focus: 'Study',
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 15,
+            totalMinutes: 60,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.5,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ))
+        ..setMetrics({'actualMinutesToday': 10, 'actualQuestionsToday': 2})
+        ..setFailAdherenceRecords();
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(
+            _FixedClock(DateTime(2026, 3, 30, 12, 0)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(planProgressProvider.future),
+        throwsA(isA<PlanProgressException>()),
+      );
+      expect(container.read(planProgressProvider).hasError, isTrue);
     });
 
     test('weeklyProgress carries planned and actual minutes across a spring-forward transition',
@@ -446,6 +582,98 @@ void main() {
       expect(progress.completedDays, 2);
       expect(progress.totalPlanDays, 3);
       expect(progress.cumulativeProgress, closeTo(2 / 3, 0.001));
+    });
+
+    test('a failed metrics read surfaces an error state, not zero progress (#1342)',
+        () async {
+      // Architect REDIRECT (fabricated-metrics-default): defaulting the
+      // failed read to 0 made the progress ring look healthy and never
+      // retried. The provider must fail explicitly instead.
+      final service = _FakePlannerService();
+      service.setPlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: DateTime(2026, 3, 30, 12, 0),
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 3, 30, 10, 0),
+            dayNumber: 1,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 15,
+          totalMinutes: 60,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+      ));
+      service.setFailMetrics();
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(
+              _FixedClock(DateTime(2026, 3, 30, 12, 0))),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(planProgressProvider.future),
+        throwsA(isA<PlanProgressException>()),
+      );
+    });
+
+    test('a successful metrics read carries today actuals into progress data',
+        () async {
+      final service = _FakePlannerService();
+      service.setPlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: DateTime(2026, 3, 30, 12, 0),
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 3, 30, 10, 0),
+            dayNumber: 1,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 15,
+          totalMinutes: 60,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+      ));
+      service.setMetrics({'actualMinutesToday': 45, 'actualQuestionsToday': 10});
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(
+              _FixedClock(DateTime(2026, 3, 30, 12, 0))),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final progress = await container.read(planProgressProvider.future);
+      expect(progress.actualMinutesToday, 45);
+      expect(progress.actualQuestionsToday, 10);
+      expect(progress.plannedMinutesToday, 60);
+      expect(progress.todayProgress, closeTo(0.75, 0.001));
     });
   });
 }

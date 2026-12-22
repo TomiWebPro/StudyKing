@@ -43,6 +43,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     callCount++;
     lastFeature = feature;
@@ -474,7 +475,7 @@ void main() {
               {'slideType': 'formula', 'content': 'E=mc^2', 'sectionTitle': 'Sec1', 'sectionOrder': 2},
               {'slideType': 'example', 'content': 'Example', 'sectionTitle': 'Sec2', 'sectionOrder': 3},
               {'slideType': 'summary', 'content': 'Summary', 'sectionTitle': '', 'sectionOrder': 4},
-              {'slideType': 'quiz', 'content': 'Quiz?', 'sectionTitle': '', 'sectionOrder': 5, 'answerKey': 'A'},
+              {'slideType': 'quiz', 'content': 'Quiz?', 'sectionTitle': '', 'sectionOrder': 5, 'answerKey': 'A', 'options': ['A', 'B', 'C']},
             ]));
           }
           return Result.success('');
@@ -502,6 +503,7 @@ void main() {
         expect(chapterLesson.blocks[5].slideType, SlideType.quiz);
         expect(chapterLesson.blocks[5].type, LessonBlockType.quiz);
         expect(chapterLesson.blocks[5].answerKey, 'A');
+        expect(chapterLesson.blocks[5].options, ['A', 'B', 'C']);
       });
 
       test('generates table of contents with chapter listing', () async {
@@ -662,6 +664,7 @@ void main() {
                 'slideType': 'quiz',
                 'content': 'Q',
                 'answerKey': ['A', 'B'],
+                'options': 42,
                 'sectionOrder': 2,
               },
               {
@@ -690,6 +693,7 @@ void main() {
         expect(chapter.blocks[1].content, 'Q');
         expect(chapter.blocks[1].sectionOrder, 2);
         expect(chapter.blocks[1].answerKey, 'A||B');
+        expect(chapter.blocks[1].options, isEmpty);
         expect(chapter.blocks[2].slideType, SlideType.concept);
         expect(chapter.blocks[2].content, '123');
         expect(chapter.blocks[2].sectionTitle, '7');

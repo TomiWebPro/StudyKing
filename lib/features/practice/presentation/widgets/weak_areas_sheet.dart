@@ -73,10 +73,13 @@ class WeakAreasSheet extends ConsumerWidget {
   ) {
     final weakBySubject = <String, int>{};
     for (final topic in weakTopics) {
-      for (final subject in subjects) {
-        if (subject.topicIds.contains(topic.topicId)) {
-          weakBySubject[subject.id] = (weakBySubject[subject.id] ?? 0) + 1;
-        }
+      var owners = subjects.where((s) => s.id == topic.subjectId);
+      // Older records carry no usable subject id (#3802).
+      if (owners.isEmpty) {
+        owners = subjects.where((s) => s.topicIds.contains(topic.topicId));
+      }
+      for (final subject in owners) {
+        weakBySubject[subject.id] = (weakBySubject[subject.id] ?? 0) + 1;
       }
     }
 
