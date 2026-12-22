@@ -1028,6 +1028,18 @@ abstract class AppLocalizations {
   /// **'No reviews scheduled.'**
   String get noReviewsScheduled;
 
+  /// Empty state when topic-scoped spaced-repetition practice has no due questions in the topic; the pool is not widened unless the student chooses the whole-subject action
+  ///
+  /// In en, this message translates to:
+  /// **'No due questions for {topic}.'**
+  String noDueQuestionsForTopic(String topic);
+
+  /// Action offered when a topic-scoped practice session has no due questions, explicitly widening the session to the whole subject
+  ///
+  /// In en, this message translates to:
+  /// **'Practice whole subject'**
+  String get practiceWholeSubject;
+
   /// Badge showing number of due questions
   ///
   /// In en, this message translates to:
