@@ -280,6 +280,21 @@ class ActionExecutor {
         );
         return Result.failure(result.error);
       }
+      final replacedPlanId = action.payload['expectedActivePlanId']?.toString();
+      if (result.data != null &&
+          args['replaceExisting'] == true &&
+          replacedPlanId != null &&
+          replacedPlanId.isNotEmpty) {
+        // Only after the replacement is saved. A failed delete is logged, not
+        // reported: retrying the action would generate yet another plan.
+        final deleted = await _plannerService.deletePlan(replacedPlanId);
+        if (deleted.isFailure) {
+          _logger.w(
+            'Created the new plan for action ${action.id} but could not '
+            'delete the replaced one: ${deleted.error}',
+          );
+        }
+      }
       return Result.success(result.data != null);
     } catch (e) {
       _logger.w('Failed to create plan for action ${action.id}', e);

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -361,15 +362,13 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       return;
     }
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // records or leaves stale ones behind for the next init().
-      await box.clear();
-      for (final record in _records) {
-        await box.put(record.id, record.toJson());
-      }
-      await box.put(aggregatesBoxKey, _aggregatesToJson());
+      // Snapshot: a record added while a write is pending must not change the
+      // list being iterated. The aggregates entry rides along in the same
+      // atomic rewrite so the box never holds records without their totals.
+      await rewriteBox(box, {
+        for (final record in List.of(_records)) record.id: record.toJson(),
+        aggregatesBoxKey: _aggregatesToJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
     }
@@ -421,12 +420,16 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     final recordedAt = timestamp ?? DateTime.now();
     // Cached prompt tokens are a subset of the input tokens: bill them at
     // the cached-input rate and the rest at the input rate, never twice.
-    final cached = cachedInputTokens.clamp(0, inputTokens);
+    // Negative counts are clamped first: a negative record would raise the
+    // remaining preparation budget above its cap (#3865).
+    final input = inputTokens < 0 ? 0 : inputTokens;
+    final output = outputTokens < 0 ? 0 : outputTokens;
+    final cached = cachedInputTokens.clamp(0, input);
     final cost = TokenPricingConfig.costForModel(
       modelId,
       recordedAt,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cachedInputTokens: cached,
       fallback: UsageRecord.pricingConfig,
     );
@@ -434,8 +437,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       id: id,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cachedInputTokens: cached,
       cost: cost,
       timestamp: recordedAt,

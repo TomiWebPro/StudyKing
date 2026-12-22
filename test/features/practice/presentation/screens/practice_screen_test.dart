@@ -615,19 +615,41 @@ void main() {
   late Directory tempDir;
   setUpAll(() async {
     tempDir = Directory.systemTemp.createTempSync('practice_screen_test_');
-    try { Hive.init(tempDir.path); } catch (_) {}
-    try { HiveInitializer.registerAdapters(); } catch (_) {}
-    try { await Hive.openBox('sessions_typed'); } catch (_) {}
-    try { await Hive.openBox('mastery_states'); } catch (_) {}
-    try { await Hive.openBox('questions'); } catch (_) {}
-    try { await Hive.openBox('attempts'); } catch (_) {}
-    try { await Hive.openBox('topics'); } catch (_) {}
-    try { await Hive.openBox('sources'); } catch (_) {}
-    try { await Hive.openBox('subjects'); } catch (_) {}
+    try { Hive.init(tempDir.path); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { HiveInitializer.registerAdapters(); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('sessions_typed'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('mastery_states'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('questions'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('attempts'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('topics'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('sources'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('subjects'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
   tearDownAll(() async {
-    try { await Hive.deleteFromDisk(); } catch (_) {}
-    try { tempDir.deleteSync(recursive: true); } catch (_) {}
+    try { await Hive.deleteFromDisk(); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { tempDir.deleteSync(recursive: true); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   group('PracticeScreen', () {

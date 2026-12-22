@@ -123,6 +123,14 @@ void main() {
       expect(second['pendingActionId'], isNot(equals(first['pendingActionId'])));
     });
 
+    test('proposals made in quick succession never share an id', () async {
+      for (var days = 1; days <= 20; days++) {
+        await tool.execute({...proposalArgs(), 'daysValue': days});
+      }
+
+      expect(pendingRepo.actions, hasLength(20));
+    });
+
     test('ignores a caller-supplied confirmationToken', () async {
       final result = await tool.execute({
         ...proposalArgs(),
