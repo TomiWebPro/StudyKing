@@ -1191,9 +1191,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (topicsResult.isFailure) {
         _logger.w('Failed to load practice topics', topicsResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.practiceLoadFailed),
+            action: SnackBarAction(
+              label: l10n.retry,
+              onPressed: _showTopicSelector,
+            ),
+          ),
+        );
         return;
       }
       final topics = topicsResult.data ?? const <String, String>{};

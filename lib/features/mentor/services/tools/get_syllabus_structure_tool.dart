@@ -70,10 +70,11 @@ class GetSyllabusStructureTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectId = args['subjectId'] as String?;
-    final topicId = args['topicId'] as String?;
-    final includePrerequisites = args['includePrerequisites'] as bool? ?? true;
-    final includeProgress = args['includeProgress'] as bool? ?? true;
+    final subjectId = AgentTool.stringArg(args, 'subjectId');
+    final topicId = AgentTool.stringArg(args, 'topicId');
+    final includePrerequisites =
+        AgentTool.boolArg(args, 'includePrerequisites') ?? true;
+    final includeProgress = AgentTool.boolArg(args, 'includeProgress') ?? true;
     // A failed/empty student id is an error, never a query id: mastery would
     // otherwise be read for a nonexistent student and reported as zero
     // progress.

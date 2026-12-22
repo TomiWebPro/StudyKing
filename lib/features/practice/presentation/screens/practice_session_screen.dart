@@ -111,6 +111,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   List<Topic> _topics = [];
   List<Source> _sources = [];
   List<Question> _questions = [];
+  /// Set when the lesson-topic filter left no due questions: the screen
+  /// names the topic and offers an explicit whole-subject action instead of
+  /// silently widening the pool.
+  bool _topicPoolEmpty = false;
+  /// True once the student explicitly chose to practice the whole subject.
+  bool _practiceWholeSubject = false;
   int _currentIndex = 0;
   int _previousIndex = 0;
   String? _currentAnswer;
@@ -515,6 +521,28 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         return;
       }
       var dueQuestions = result.data!;
+      // A lesson-blocks caller passes its lesson's topicId; without this
+      // filter the SR path served due questions from every topic of the
+      // subject and the topicId argument was dead on this route.
+      final topicId = _practiceWholeSubject ? null : widget.args.topicId;
+      if (topicId != null && topicId.isNotEmpty) {
+        final topicQuestions =
+            dueQuestions.where((q) => q.topicId == topicId).toList();
+        if (topicQuestions.isEmpty) {
+          // Nothing due in this topic: serve nothing and let the student
+          // explicitly opt into the whole subject. Silently broadening the
+          // pool would make the topic argument advisory again (architect
+          // REWORK-BEFORE-MERGE: session-scope-topic-filter).
+          if (mounted) {
+            setState(() {
+              _questions = [];
+              _topicPoolEmpty = true;
+            });
+          }
+          return;
+        }
+        dueQuestions = topicQuestions;
+      }
       final now = _clock.now();
       dueQuestions.sort((a, b) =>
           (a.nextReview ?? now).compareTo(b.nextReview ?? now));
@@ -534,6 +562,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   }
 
   Future<void> _retryLoadQuestions() => _loadQuestions();
+
+  /// Explicit student choice to widen a lesson-topic practice session to
+  /// the whole subject. Only this action broadens the SR pool.
+  Future<void> _practiceWholeSubjectNow() async {
+    setState(() {
+      _practiceWholeSubject = true;
+      _topicPoolEmpty = false;
+    });
+    await _loadQuestions();
+  }
 
   Future<void> _loadTopicsAndSources() async {
     // Each list is replaced only when its read succeeds: a failed init or
@@ -1330,6 +1368,43 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
 
   @override
   Widget build(BuildContext context) {
+    if (_topicPoolEmpty) {
+      final l10n = AppLocalizations.of(context)!;
+      final topicId = widget.args.topicId ?? '';
+      String? topicTitle;
+      for (final topic in _topics) {
+        if (topic.id == topicId) {
+          topicTitle = topic.title;
+          break;
+        }
+      }
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(widget.args.isSpacedRepetition
+              ? l10n.spacedRepetitionMode
+              : l10n.practice),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  l10n.noDueQuestionsForTopic(topicTitle ?? topicId),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _practiceWholeSubjectNow,
+                  child: Text(l10n.practiceWholeSubject),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     if (_questions.isEmpty && !_isSessionComplete) {
       return Scaffold(
         appBar: AppBar(
