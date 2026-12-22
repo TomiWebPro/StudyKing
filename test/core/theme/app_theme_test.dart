@@ -691,6 +691,21 @@ void main() {
     });
   });
 
+  group('AppTheme high contrast accessibility', () {
+    test('high contrast never lowers text contrast and keeps AAA (#258)', () {
+      for (final (highContrast, normal) in [
+        (AppTheme.highContrastLightTheme(), AppTheme.lightTheme()),
+        (AppTheme.highContrastDarkTheme(), AppTheme.darkTheme()),
+      ]) {
+        expectNoContrastRegression(
+          highContrast: highContrast,
+          normal: normal,
+          pairs: textOnSurfacePairs,
+        );
+      }
+    });
+  });
+
   test('off switch thumb has at least 3:1 contrast against its track (#852)', () {
     for (final theme in [
       AppTheme.lightTheme(),
@@ -856,4 +871,110 @@ void main() {
       );
     });
   });
+
+  group('chipTheme label colors', () {
+    test('resolves state-aware foreground colors in every theme', () {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        final labelColor = theme.chipTheme.labelStyle?.color;
+        expect(labelColor, isNotNull);
+        expect(labelColor, isA<WidgetStateColor>());
+
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(labelColor, {}),
+          theme.colorScheme.onSurfaceVariant,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.selected},
+          ),
+          theme.colorScheme.onSecondaryContainer,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.disabled},
+          ),
+          theme.colorScheme.onSurface,
+        );
+      }
+    });
+  });
+}
+
+/// A named ink/surface pair whose contrast is asserted.
+typedef ContrastPair = ({String name, Color ink, Color surface});
+
+/// WCAG 2.x contrast ratio between [a] and [b] (1..21).
+double contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final lighter = la >= lb ? la : lb;
+  final darker = la >= lb ? lb : la;
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/// Surfaces text can land on: the plain surface, the card and the three
+/// container tones nested content uses.
+Map<String, Color> textSurfaces(ThemeData theme) => {
+  'surface': theme.colorScheme.surface,
+  'card': theme.cardTheme.color!,
+  'surfaceContainerLow': theme.colorScheme.surfaceContainerLow,
+  'surfaceContainerHigh': theme.colorScheme.surfaceContainerHigh,
+  'surfaceContainerHighest': theme.colorScheme.surfaceContainerHighest,
+};
+
+/// Every text-on-surface pair for both body ink roles.
+List<ContrastPair> textOnSurfacePairs(ThemeData theme) {
+  final inks = {
+    'onSurface': theme.colorScheme.onSurface,
+    'onSurfaceVariant': theme.colorScheme.onSurfaceVariant,
+  };
+  return [
+    for (final ink in inks.entries)
+      for (final surface in textSurfaces(theme).entries)
+        (
+          name: '${ink.key} on ${surface.key}',
+          ink: ink.value,
+          surface: surface.value,
+        ),
+  ];
+}
+
+/// Asserts an accessibility mode never lowers contrast versus its default
+/// counterpart and keeps at least [minimum] (AAA by default) for every pair.
+///
+/// [pairs] is a per-theme pair list, so other contrast issues can pass their
+/// own set (e.g. #251 for error/errorContainer) and still get the same
+/// never-regress plus floor guarantees.
+void expectNoContrastRegression({
+  required ThemeData highContrast,
+  required ThemeData normal,
+  required List<ContrastPair> Function(ThemeData theme) pairs,
+  double minimum = 7,
+}) {
+  final baseline = {for (final pair in pairs(normal)) pair.name: pair};
+  for (final pair in pairs(highContrast)) {
+    final reference = baseline[pair.name];
+    expect(reference, isNotNull, reason: 'no default counterpart for ${pair.name}');
+    final ratio = contrastRatio(pair.ink, pair.surface);
+    final referenceRatio = contrastRatio(reference!.ink, reference.surface);
+    expect(
+      ratio,
+      greaterThanOrEqualTo(minimum),
+      reason: '${pair.name} is ${ratio.toStringAsFixed(2)}:1 in high contrast,'
+          ' below the $minimum:1 floor',
+    );
+    expect(
+      ratio,
+      greaterThanOrEqualTo(referenceRatio),
+      reason: '${pair.name} is ${ratio.toStringAsFixed(2)}:1 in high contrast'
+          ' but ${referenceRatio.toStringAsFixed(2)}:1 in the default theme',
+    );
+  }
 }

@@ -1,14 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:intl/intl.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/presentation/widgets/lesson_booking_sheet.dart';
@@ -48,26 +44,6 @@ Future<void> _showSheet(WidgetTester tester, LessonBookingSheet sheet,
 
 void main() {
   group('LessonBookingSheet', () {
-    setUpAll(() {
-      Hive.init(
-        Directory.systemTemp.createTempSync('lesson_booking_').path,
-      );
-      if (!Hive.isAdapterRegistered(
-        StudentAvailabilityModelAdapter().typeId,
-      )) {
-        Hive.registerAdapter(StudentAvailabilityModelAdapter());
-      }
-    });
-
-    setUp(() async {
-      // Start each test with an empty availability box so a record
-      // written by one test cannot leak into another.
-      final box = await Hive.openBox<StudentAvailabilityModel>(
-        HiveBoxNames.studentAvailability,
-      );
-      await box.clear();
-    });
-
     testWidgets('renders title and topic title', (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
         topicId: 'topic-1',
@@ -220,6 +196,7 @@ void main() {
                       subjectId: 'subj-1',
                       onSchedule: (time, duration) async {
                         scheduled = true;
+                        return true;
                       },
                     ),
                   ),
@@ -242,7 +219,7 @@ void main() {
     });
 
     testWidgets('button shows loading state when tapped', (tester) async {
-      final scheduleCompleter = Completer<void>();
+      final scheduleCompleter = Completer<bool>();
 
       await tester.pumpWidget(MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -281,7 +258,7 @@ void main() {
 
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-      scheduleCompleter.complete();
+      scheduleCompleter.complete(true);
       await tester.pumpAndSettle();
     });
 
@@ -430,6 +407,7 @@ void main() {
                       plannerService: conflictService,
                       onSchedule: (time, duration) async {
                         onScheduleCalled = true;
+                        return true;
                       },
                     ),
                   ),
@@ -486,6 +464,7 @@ void main() {
                       plannerService: failingService,
                       onSchedule: (time, duration) async {
                         onScheduleCalled = true;
+                        return true;
                       },
                     ),
                   ),
@@ -579,6 +558,7 @@ void main() {
                         clock: _FakeClock(DateTime(2026, 10, 12, 23, 30)),
                         onSchedule: (time, duration) async {
                           scheduledAt = time;
+                          return true;
                         },
                       ),
                     ),
@@ -603,9 +583,9 @@ void main() {
         await tester.pump();
         await tester.pumpAndSettle();
 
-        // The scheduled DateTime must match the displayed midnight time on the
-        // same day, not the next-day normalization of an invalid hour 24.
-        expect(scheduledAt, DateTime(2026, 10, 12, 0, 0));
+        // The scheduled DateTime must match the displayed midnight time on
+        // the next calendar day, not today 00:00 in the past.
+        expect(scheduledAt, DateTime(2026, 10, 13, 0, 0));
       },
     );
 
@@ -810,25 +790,6 @@ void main() {
     testWidgets(
       'reschedule keeps the lesson time and duration despite saved availability defaults',
       (tester) async {
-        // The box is opened in setUp (normal zone); seeding a
-        // record is real I/O, so it must run via runAsync —
-        // real I/O events never fire inside a testWidgets body.
-        final box = Hive.box<StudentAvailabilityModel>(
-          HiveBoxNames.studentAvailability,
-        );
-        // Availability defaults differ from the lesson's scheduled
-        // time (3:00 PM) and duration (45 minutes).
-        await tester.runAsync(
-          () => box.put(
-            'test',
-            StudentAvailabilityModel(
-              studentId: 'test',
-              preferredStartHour: 8,
-              defaultSessionDurationMinutes: 90,
-            ),
-          ),
-        );
-
         DateTime? scheduledAt;
         int? scheduledDuration;
         await tester.pumpWidget(MaterialApp(
@@ -850,12 +811,22 @@ void main() {
                         subjectId: 'subj-1',
                         plannerService:
                             _FakeConflictPlannerService(conflictResult: false),
+                        // Availability defaults differ from the lesson's
+                        // scheduled time (3:00 PM) and duration (45 minutes).
+                        availabilityRepository: _FakeAvailabilityRepository(
+                          availability: StudentAvailabilityModel(
+                            studentId: 'test',
+                            preferredStartHour: 8,
+                            defaultSessionDurationMinutes: 90,
+                          ),
+                        ),
                         initialDate: DateTime(2026, 1, 10, 15, 0),
                         initialDuration: 45,
                         excludeSessionId: 'session-1',
                         onSchedule: (time, duration) async {
                           scheduledAt = time;
                           scheduledDuration = duration;
+                          return true;
                         },
                       ),
                     ),
@@ -903,23 +874,6 @@ void main() {
     testWidgets(
       'new booking applies saved availability defaults without crashing',
       (tester) async {
-        // The box is opened in setUp (normal zone); seeding a
-        // record is real I/O, so it must run via runAsync —
-        // real I/O events never fire inside a testWidgets body.
-        final box = Hive.box<StudentAvailabilityModel>(
-          HiveBoxNames.studentAvailability,
-        );
-        await tester.runAsync(
-          () => box.put(
-            'test',
-            StudentAvailabilityModel(
-              studentId: 'test',
-              preferredStartHour: 8,
-              defaultSessionDurationMinutes: 90,
-            ),
-          ),
-        );
-
         await tester.pumpWidget(MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
@@ -939,6 +893,13 @@ void main() {
                         subjectId: 'subj-1',
                         plannerService:
                             _FakeConflictPlannerService(conflictResult: false),
+                        availabilityRepository: _FakeAvailabilityRepository(
+                          availability: StudentAvailabilityModel(
+                            studentId: 'test',
+                            preferredStartHour: 8,
+                            defaultSessionDurationMinutes: 90,
+                          ),
+                        ),
                         onSchedule: _fakeSchedule,
                       ),
                     ),
@@ -966,6 +927,59 @@ void main() {
         expect(find.text('8:00 AM'), findsOneWidget);
         expect(find.text('90 minutes'), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'failed write keeps sheet open and shows error instead of closing as booked',
+      (tester) async {
+        var onScheduleCalled = false;
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => MediaQuery(
+                      data: const MediaQueryData(size: Size(400, 800)),
+                      child: LessonBookingSheet(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra Basics',
+                        subjectId: 'subj-1',
+                        onSchedule: (time, duration) async {
+                          onScheduleCalled = true;
+                          return false;
+                        },
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await tester.tap(find.text('Schedule Lesson').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(onScheduleCalled, isTrue);
+        // Sheet stays open (does not close as if booked) ...
+        expect(find.byType(LessonBookingSheet), findsOneWidget);
+        expect(find.text('Algebra Basics'), findsOneWidget);
+        // ... and surfaces the failure.
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text('Failed to schedule lesson'), findsOneWidget);
       },
     );
 
@@ -1000,6 +1014,66 @@ void main() {
         expect(find.text('11:00 AM'), findsOneWidget);
         expect(find.text('30 minutes'), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'untouched default time is conflict-checked and booking is refused',
+      (tester) async {
+        var onScheduleCalled = false;
+        final conflictService =
+            _FakeConflictPlannerService(conflictResult: true);
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => MediaQuery(
+                      data: const MediaQueryData(size: Size(400, 800)),
+                      child: LessonBookingSheet(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra Basics',
+                        subjectId: 'subj-1',
+                        plannerService: conflictService,
+                        availabilityRepository: _FakeAvailabilityRepository(),
+                        onSchedule: (time, duration) async {
+                          onScheduleCalled = true;
+                          return true;
+                        },
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Initial check after availability loads flags the default slot
+        // without any date/time/duration control being touched.
+        expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+
+        // Pressing Schedule immediately re-checks and refuses to book.
+        await tester.tap(find.text('Schedule Lesson').last);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(onScheduleCalled, isFalse);
+        expect(find.byType(LessonBookingSheet), findsOneWidget);
+        expect(find.byType(SnackBar), findsOneWidget);
       },
     );
 
@@ -1041,13 +1115,17 @@ class _FakeClock implements Clock {
   DateTime now() => fixed;
 }
 
+Future<bool> _fakeSchedule(DateTime time, int duration) async => true;
+
 class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
   final bool initShouldFail;
   final bool readShouldFail;
+  final StudentAvailabilityModel? availability;
 
   _FakeAvailabilityRepository({
     this.initShouldFail = false,
     this.readShouldFail = false,
+    this.availability,
   });
 
   @override
@@ -1059,10 +1137,9 @@ class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
   Future<Result<StudentAvailabilityModel?>> getByStudent(String studentId) async =>
       readShouldFail
           ? Result.failure('availability box read failed')
-          : Result.success(null);
+          : Result.success(availability);
 }
 
-Future<void> _fakeSchedule(DateTime time, int duration) async {}
 
 class _FakeConflictPlannerService extends PlannerService {
   final bool conflictResult;

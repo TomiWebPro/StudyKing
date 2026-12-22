@@ -21,6 +21,18 @@ abstract final class RowLeading {
     ),
   );
 
+  /// The standard "opens a page" affordance for navigation rows.
+  ///
+  /// Paint it only when the row is interactive: a disabled row must not
+  /// promise navigation it cannot perform.
+  static Widget navChevron({
+    required bool enabled,
+    Color? color,
+    double? size,
+  }) => enabled
+      ? DirectionalChevron(color: color, size: size)
+      : const SizedBox.shrink();
+
   static Widget tile(BuildContext context, IconData glyph, Color color) {
     final size = MediaQuery.sizeOf(context).width >= 768 ? 56.0 : 48.0;
     return Container(
