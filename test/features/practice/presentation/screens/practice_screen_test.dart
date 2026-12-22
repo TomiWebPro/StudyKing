@@ -30,6 +30,8 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -453,6 +455,47 @@ class _FakePrerequisiteCheckService extends PrerequisiteCheckService {
   }
 }
 
+/// #3969: a topic read can fail independently of the Hive box being open.
+class _FakeTopicRepository extends TopicRepository {
+  _FakeTopicRepository({this.topics = const [], this.failure});
+
+  final List<Topic> topics;
+  final String? failure;
+  final List<String> requestedSubjectIds = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    requestedSubjectIds.add(subjectId);
+    if (failure != null) return Result.failure(failure!);
+    return Result.success(
+      topics.where((t) => t.subjectId == subjectId).toList(),
+    );
+  }
+}
+
+/// #3969: a prerequisite check that fails for specific topics only.
+class _FailingPrerequisiteCheckService extends _FakePrerequisiteCheckService {
+  _FailingPrerequisiteCheckService(this.failingTopicIds) : super(const {});
+
+  final Set<String> failingTopicIds;
+
+  @override
+  Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
+    required String topicId,
+    required String studentId,
+    double masteryThreshold = 0.8,
+  }) async {
+    checkedTopicIds.add(topicId);
+    if (failingTopicIds.contains(topicId)) {
+      return Result.failure('prerequisite read failed');
+    }
+    return Result.success(const PrerequisiteCheckResult(isReady: true));
+  }
+}
+
 class _FakeSourceRepository extends SourceRepository {
   final List<Source> _sources;
   _FakeSourceRepository(this._sources);
@@ -490,6 +533,7 @@ Widget _buildTestApp({
   StudyProgressTracker? tracker,
   bool showNoQuestionsBanner = false,
   PrerequisiteCheckService? prerequisiteService,
+  TopicRepository? topicRepo,
   SourceRepository? sourceRepo,
   ThemeData? theme,
   Locale? locale,
@@ -528,6 +572,9 @@ Widget _buildTestApp({
       planRepositoryProvider.overrideWithValue(planRepo ?? _FakePlanRepository()),
       studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+      topicRepositoryProvider.overrideWithValue(
+        topicRepo ?? _FakeTopicRepository(),
+      ),
     ],
     child: MaterialApp(
       theme: theme,
@@ -2862,5 +2909,96 @@ void main() {
           },
         );
       }
+    });
+
+    // #3969: a failed topic or prerequisite read must abort the launch
+    // instead of being treated as "no topics, no prerequisites".
+    group('prerequisite gate failures (#3969)', () {
+      Future<void> pumpPractice(
+        WidgetTester tester, {
+        required _FakeTopicRepository topicRepo,
+        PrerequisiteCheckService? prerequisiteService,
+        NavigatorObserver? observer,
+      }) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          navigatorObserver: observer,
+          prerequisiteService: prerequisiteService,
+          topicRepo: topicRepo,
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      Iterable<Route<dynamic>> sessionPushes(TestNavigatorObserver observer) =>
+          observer.pushedRoutes
+              .where((route) => route.settings.name == '/practice-session');
+
+      testWidgets(
+          'topic read failure reports an error and does not start practice',
+          (tester) async {
+        final observer = TestNavigatorObserver();
+        final topicRepo = _FakeTopicRepository(failure: 'topics unavailable');
+        await pumpPractice(
+          tester,
+          topicRepo: topicRepo,
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(topicRepo.requestedSubjectIds, contains('1'));
+        expect(
+          find.text('An error occurred. Please try again.'),
+          findsOneWidget,
+        );
+        expect(sessionPushes(observer), isEmpty);
+      });
+
+      testWidgets(
+          'prerequisite check failure for one topic aborts the launch',
+          (tester) async {
+        final observer = TestNavigatorObserver();
+        final prereq = _FailingPrerequisiteCheckService({'t1'});
+        await pumpPractice(
+          tester,
+          topicRepo: _FakeTopicRepository(topics: [_topic('t1')]),
+          prerequisiteService: prereq,
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(prereq.checkedTopicIds, contains('t1'));
+        expect(
+          find.text('An error occurred. Please try again.'),
+          findsOneWidget,
+        );
+        expect(sessionPushes(observer), isEmpty);
+      });
+
+      testWidgets('successful reads still start practice', (tester) async {
+        final observer = TestNavigatorObserver();
+        await pumpPractice(
+          tester,
+          topicRepo: _FakeTopicRepository(topics: [_topic('t1')]),
+          prerequisiteService: _FakePrerequisiteCheckService(const {}),
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(sessionPushes(observer), hasLength(1));
+      });
     });
 }
