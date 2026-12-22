@@ -72,6 +72,42 @@ class _RecordingQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Notes what the resumable draft already held when mastery was written.
+class _DraftProbeRecorder extends FakeMasteryRecorder {
+  _DraftProbeRecorder(this.drafts);
+
+  final FakeSessionDraftRepository drafts;
+  final List<int> answersInDraft = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    answersInDraft
+        .add(drafts.drafts.isEmpty ? 0 : drafts.drafts.single.answeredCount);
+    return Result.success(null);
+  }
+}
+
+/// Holds rows that the session subject's read does not return.
+class _OtherSubjectQuestionRepository extends _RecordingQuestionRepository {
+  _OtherSubjectQuestionRepository(this.others) : super(Result.success(const []));
+
+  final List<Question> others;
+
+  @override
+  Future<Result<Question?>> get(String key) async =>
+      Result.success(others.where((q) => q.id == key).firstOrNull);
+}
+
 /// Fails [getBySubject] for its first [failures] calls, then succeeds,
 /// counting calls so a test can prove the retry re-ran the read (#1659).
 class _FlakyQuestionRepository extends QuestionRepository {
@@ -187,6 +223,54 @@ void main() {
     await tester.tap(find.text('Topic a').last);
     await tester.pumpAndSettle();
     expect(topic().value, 'a');
+  });
+
+  testWidgets('the draft holds an answer before mastery is written (#3860)',
+      (tester) async {
+    final drafts = FakeSessionDraftRepository();
+    final recorder = _DraftProbeRecorder(drafts);
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ]),
+      masteryRecorder: recorder,
+      draftRepo: drafts,
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('a'));
+    await tester.pump();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+
+    expect(recorder.answersInDraft, [1]);
+  });
+
+  testWidgets('an ordered session loads a question with no subject (#3956)',
+      (tester) async {
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([]),
+      questionRepository: _OtherSubjectQuestionRepository([
+        question(
+          id: 'orphan',
+          text: 'Orphan question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        ),
+      ]),
+      orderedQuestionIds: ['orphan'],
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Orphan question'), findsOneWidget);
   });
 
   testWidgets('create multi choice question stores the canonical key',
