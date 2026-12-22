@@ -1,4 +1,19 @@
 {
+  "lessonByCall": "Lesson by call",
+  "callConsent": "Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.",
+  "liveMute": "Mute",
+  "liveUnmute": "Unmute",
+  "liveMuted": "Muted · Call time is still billed.",
+  "liveVoice": "Live voice",
+  "liveUnavailable": "Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.",
+  "liveConsent": "Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.",
+  "liveConnecting": "Connecting microphone…",
+  "liveActive": "Microphone on · Speak whenever you’re ready.",
+  "liveFailed": "Live voice stopped. Check microphone permissions, connection and API limits.",
+  "liveDenied": "Check your API key and model access.",
+  "liveEnd": "End call",
+  "liveEnded": "Call ended",
+  "liveBusy": "Stop recording before starting live voice.",
   "lessonsLoadFailed": "Could not load lessons.",
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
@@ -643,6 +658,19 @@
   "noReviewsScheduled": "No reviews scheduled.",
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
+  },
+  "noDueQuestionsForTopic": "No due questions for {topic}.",
+  "@noDueQuestionsForTopic": {
+    "description": "Empty state when topic-scoped spaced-repetition practice has no due questions in the topic; the pool is not widened unless the student chooses the whole-subject action",
+    "placeholders": {
+      "topic": {
+        "type": "String"
+      }
+    }
+  },
+  "practiceWholeSubject": "Practice whole subject",
+  "@practiceWholeSubject": {
+    "description": "Action offered when a topic-scoped practice session has no due questions, explicitly widening the session to the whole subject"
   },
   "dueQuestionsCount": "{count,plural,=1{1 due} other{{count} due}}",
   "@dueQuestionsCount": {
@@ -2028,6 +2056,14 @@
   "@apiKeyCannotBeEmpty": {
     "description": "Error message when API key is empty"
   },
+  "customProviderBaseUrlRequired": "Base URL is required for a custom provider.",
+  "@customProviderBaseUrlRequired": {
+    "description": "Error when saving a custom provider without a base URL"
+  },
+  "customBackupProviderBaseUrlRequired": "Base URL is required for a custom backup provider.",
+  "@customBackupProviderBaseUrlRequired": {
+    "description": "Error when saving a custom backup provider without a base URL"
+  },
   "apiKeysSavedSuccessfully": "API keys saved successfully",
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"
@@ -2221,6 +2257,14 @@
   "thisWeek": "This Week",
   "@thisWeek": {
     "description": "Label for current week activity stat"
+  },
+  "lowAdherenceDays": "Low Days",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "7-Day Trend",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
   },
   "totalTopics": "Total Topics",
   "@totalTopics": {
@@ -8575,6 +8619,10 @@
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
     },
+    "providerFailoverNotice": "The primary AI provider failed, so this reply came from a backup provider.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
+    },
     "whatIsApiKey": "What is an API key?",
     "@whatIsApiKey": {
       "description": "Expandable section title in onboarding asking what an API key is"
@@ -9228,6 +9276,14 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorEncryptedFile": "This document is password-protected or encrypted, so its content cannot be read.",
+  "@pipelineErrorEncryptedFile": {
+    "description": "Content pipeline error: encrypted source file"
+  },
+  "pipelineErrorNoTextFound": "No readable text was found in this file. It may be a scanned or image-only document.",
+  "@pipelineErrorNoTextFound": {
+    "description": "Content pipeline error: file has no extractable text"
+  },
   "pipelineErrorDuplicate": "This content was already uploaded. It was not uploaded again.",
   "@pipelineErrorDuplicate": {
     "description": "Content pipeline error: duplicate upload with no known title"
@@ -9354,6 +9410,15 @@
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
   },
   "prepQueuedSectionTitle": "Queued preparation",
   "@prepQueuedSectionTitle": {
@@ -9587,6 +9652,26 @@
       "provider": { "type": "String" }
     }
   },
+  "providerLabelCustom": "Custom",
+  "@providerLabelCustom": {
+    "description": "Provider picker label for a user-defined endpoint"
+  },
+  "localProviderNoKeyHint": "Not required for local Ollama",
+  "@localProviderNoKeyHint": {
+    "description": "API key field hint for the local Ollama provider"
+  },
+  "apiKeyHintCustom": "your-api-key",
+  "@apiKeyHintCustom": {
+    "description": "API key field hint for a custom provider"
+  },
+  "openAiKeyDescription": "Sent to OpenAI. Get your key from https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "Explains where the OpenAI API key is sent and where to get it"
+  },
+  "customEndpointKeyDescription": "Sent as a Bearer token to your custom endpoint.",
+  "@customEndpointKeyDescription": {
+    "description": "Explains how the API key is sent to a custom endpoint"
+  },
   "refreshModels": "Refresh available models",
   "@refreshModels": {
     "description": "Tooltip for reloading the model list from the provider"
@@ -9718,5 +9803,43 @@
   "restoreBackup": "Restore backup",
   "@restoreBackup": {
     "description": "Action label that opens the backup import"
-  }
+  },
+  "reorderTopic": "Reorder topic",
+  "@reorderTopic": {
+    "description": "Screen-reader label for the drag handle that reorders topics"
+  },
+  "moveTopicUp": "Move up",
+  "@moveTopicUp": {
+    "description": "Menu action that moves a topic one position up"
+  },
+  "moveTopicDown": "Move down",
+  "@moveTopicDown": {
+    "description": "Menu action that moves a topic one position down"
+  },
+  "insertMathSymbol": "Insert {name}",
+  "@insertMathSymbol": {
+    "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mathSymbolPower": "power",
+  "mathSymbolSubscript": "subscript",
+  "mathSymbolSquareRoot": "square root",
+  "mathSymbolPi": "pi",
+  "mathSymbolTheta": "theta",
+  "mathSymbolAlpha": "alpha",
+  "mathSymbolBeta": "beta",
+  "mathSymbolInfinity": "infinity",
+  "mathSymbolSum": "sum",
+  "mathSymbolIntegral": "integral",
+  "mathSymbolFraction": "fraction",
+  "mathSymbolPlusMinus": "plus-minus",
+  "mathSymbolTimes": "times",
+  "mathSymbolRightArrow": "right arrow",
+  "mathSymbolGreaterOrEqual": "greater than or equal",
+  "mathSymbolLessOrEqual": "less than or equal",
+  "mathSymbolNotEqual": "not equal"
 }

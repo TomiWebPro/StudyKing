@@ -135,10 +135,50 @@ void main() {
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.text('Something went wrong'), findsOneWidget);
+      // The fallback names the failure instead of rendering a bare
+      // "Error: " with no message (#1625).
+      expect(find.textContaining('Error:'), findsOneWidget);
+      expect(find.textContaining('test error'), findsOneWidget);
       // #2284: the visible message carries the sanitized exception
       // summary instead of an empty error string.
       expect(find.text('Error: Exception: test error'), findsOneWidget);
       expect(find.text('Error: '), findsNothing);
+    });
+
+    testWidgets('logs the caught exception together with its stack trace',
+        (tester) async {
+      final logs = <String>[];
+      final prevDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      final prevBuilder = ErrorWidget.builder;
+      ErrorWidget.builder = AppErrorWidgetBuilder.build;
+      try {
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ErrorBoundary(
+              child: Builder(builder: (_) => throw Exception('logged boom')),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNotNull);
+        // The boundary log carries both the exception and the stack
+        // trace (#1625).
+        expect(
+          logs.any((line) =>
+              line.contains('logged boom') && line.contains('Stack:')),
+          isTrue,
+          reason: 'expected exception and stack trace in logs: $logs',
+        );
+      } finally {
+        ErrorWidget.builder = prevBuilder;
+        debugPrint = prevDebugPrint;
+      }
     });
 
     testWidgets('shows only the first line of a multi-line exception (#2284)',

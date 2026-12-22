@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -25,9 +26,11 @@ import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart'
-    show tutorServiceProvider;
+    show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
 import '../services/conversation_manager.dart';
 import '../services/conversation_phase.dart';
 import '../services/tutor_service.dart';
@@ -69,7 +72,10 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// the id the lesson detail screen reads (#1853).
   final String? lessonId;
 
+  final bool byCall;
+
   const TutorScreen({
+    this.byCall = false,
     super.key,
     required this.topicId,
     required this.topicTitle,
@@ -129,11 +135,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   String? _initialPrompt;
   List<ConversationMessage> _displayMessages = [];
   Timer? _timer;
+  DateTime? _deadline;
   Timer? _closingTimer;
   int _elapsedMinutes = 0;
   LessonPlan? _lessonPlan;
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
+
+  /// Whether the current lesson's LLM calls failed over to the backup
+  /// provider (#1140). Driven out of band by the manager's failover
+  /// callback so the notice is a localized banner, never tutor text.
+  bool _providerFailoverOccurred = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -208,6 +220,24 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
     }
 
+    if (!mounted) return;
+    // The Daily Study Cap also covers tutor lessons (#3945): a lesson is
+    // real study time, so it must not bypass the overwork guard. Declining
+    // leaves the lesson, mirroring the prerequisite decline above.
+    // A booked lesson already counts its planned minutes in the cap read,
+    // so only an ad-hoc lesson adds its duration on top.
+    final booked = widget.scheduledSessionId != null;
+    final capAllowsStart = await enforceStudyCapBeforeStart(
+      context,
+      guard: ref.read(studyCapGuardProvider),
+      additionalMinutes: booked ? 0 : _plannedDurationMinutes,
+      plannedMinutes: _plannedDurationMinutes,
+    );
+    if (!capAllowsStart) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      return;
+    }
     if (mounted) await _startLesson();
   }
 
@@ -258,6 +288,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         openedLessonId: widget.lessonId,
         localeName: l10n.localeName,
       );
+      if (startResult.isFailure || startResult.data == null) {
+        _logger.w(
+            'Failed to initialize tutor conversation', startResult.error);
+        if (mounted) {
+          setState(() {
+            _initError = true;
+          });
+        }
+        return;
+      }
+      final manager = startResult.data!;
 
       if (!mounted || _cancelRequested) {
         // The route was left (Cancel/back) while startLesson was still in
@@ -273,17 +314,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
         return;
       }
-      if (startResult.isFailure) {
-        _logger.w('Failed to start tutor lesson: ${startResult.error}');
-        setState(() {
-          _initError = true;
-        });
-        return;
-      }
-      final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
+      _deadline = ref
+          .read(clockProvider)
+          .now()
+          .add(Duration(minutes: _plannedDurationMinutes));
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         setState(() => _elapsedMinutes++);
@@ -300,6 +337,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _manager!.enableVoiceOutput = _voiceOutputEnabled;
           _manager!.reduceMotion =
               settings.reduceMotion || MediaQuery.disableAnimationsOf(context);
+          // Failover arrives out of band from the LLM service (#1140):
+          // show the localized banner instead of any notice text in the
+          // tutor's reply bubble.
+          _manager!.onProviderFailover = () {
+            if (mounted) setState(() => _providerFailoverOccurred = true);
+          };
           _displayMessages = List.of(manager.messages);
           _isInitialized = true;
           _initError = false;
@@ -310,13 +353,47 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _ratedMessageIds.clear();
         });
 
-        _sendInitialGreeting();
+        if (widget.byCall) {
+          unawaited(_openVoice(call: true));
+        } else {
+          _sendInitialGreeting();
+        }
       }
     } catch (e) {
       _logger.w('Failed to initialize tutor conversation', e);
       if (mounted) {
         setState(() {
           _initError = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _openVoice({bool call = false}) async {
+    final manager = _manager;
+    if (manager == null || _isSending) return;
+    final turns = await showLiveVoice(
+      context,
+      ref,
+      _displayMessages
+          .where((m) => m.isLiveVoiceContext)
+          .map((m) => m.liveVoiceTurn),
+      clock: ref.read(clockProvider),
+      topic: widget.topicTitle,
+      call: call,
+      goals: _lessonPlan?.goals ?? const [],
+      deadline: _deadline,
+    );
+    if (!mounted || manager != _manager || turns.isEmpty) return;
+    setState(() => _isSending = true);
+    try {
+      final result = await manager.recordCall(turns);
+      if (result.isFailure) _logger.w('Could not record call');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _displayMessages = List.of(manager.messages);
+          _isSending = false;
         });
       }
     }
@@ -1180,6 +1257,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                   primary: true,
                 ),
               AppBarAction(
+                Icons.call_outlined,
+                l10n.lessonByCall,
+                _isSending || isEnding ? null : () => _openVoice(call: true),
+                primary: true,
+              ),
+              AppBarAction(
+                Icons.graphic_eq,
+                l10n.liveVoice,
+                _isSending || isEnding ? null : _openVoice,
+              ),
+              AppBarAction(
                 _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
                 _voiceOutputEnabled ? l10n.speakerDisable : l10n.speakerEnable,
                 () => setState(() {
@@ -1243,6 +1331,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 if (isEnding && _isInitialized && _manager != null)
                   _buildTimeEndedBanner(l10n),
                 if (_retryMessage != null) _buildRetryBanner(l10n),
+                if (_providerFailoverOccurred)
+                  _buildProviderFailoverBanner(l10n),
                 if (_throttleWasActive)
                   Semantics(
                     liveRegion: true,
@@ -1474,6 +1564,47 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             label: Text(l10n.cancel),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Localized out-of-band failover banner (#1140): rendered in the
+  /// presentation layer so the English control text never becomes part of
+  /// the tutor's persisted reply.
+  Widget _buildProviderFailoverBanner(AppLocalizations l10n) {
+    final cs = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      label: l10n.providerFailoverNotice,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        color: cs.tertiaryContainer,
+        child: Row(
+          children: [
+            Icon(
+              Icons.swap_horiz,
+              size: AppIconSize.inline,
+              color: cs.onTertiaryContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.providerFailoverNotice,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onTertiaryContainer),
+              ),
+            ),
+            IconButton(
+              onPressed: () =>
+                  setState(() => _providerFailoverOccurred = false),
+              icon: const Icon(Icons.close, size: AppIconSize.inline),
+              color: cs.onTertiaryContainer,
+              tooltip: l10n.cancel,
+            ),
+          ],
+        ),
       ),
     );
   }
