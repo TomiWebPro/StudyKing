@@ -1083,7 +1083,7 @@ void main() {
             expectedActivePlanId: 'old-plan',
           ));
 
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.deletedPlanIds, ['old-plan']);
         });
 
