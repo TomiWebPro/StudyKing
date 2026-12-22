@@ -245,22 +245,6 @@ class LlmGradingTextClient extends TextLlmClient {
 bool _isImageMediaType(String mediaType) =>
     mediaType.normalized.startsWith('image/');
 
-/// Logger for the media-payload validation helper below.
-final _mediaPayloadLogger = const Logger('MediaPayloadValidator');
-
-/// Whether [payload] is non-empty, strictly valid base64 that decodes to at
-/// least one byte. Dart's decoder enforces both the base64 alphabet and a
-/// multiple-of-four length, so file names and local paths are rejected.
-bool _isValidBase64(String payload) {
-  if (payload.trim().isEmpty) return false;
-  try {
-    return base64Decode(payload).isNotEmpty;
-  } catch (e) {
-    _mediaPayloadLogger.w('Media payload failed base64 validation', e);
-    return false;
-  }
-}
-
 /// Logger for the grading-response parsing helpers below.
 /// Top-level (like the provider files) because the helpers
 /// are library-level functions, not class members.
@@ -517,7 +501,12 @@ class LlmAnswerEvaluator {
           utf8.decode(base64Decode(mediaBase64)),
           markscheme,
         );
-      } on FormatException {
+      } on FormatException catch (e) {
+        // No exception object in the log: its source is the decoded bytes.
+        _logger.w(
+          'Text upload is not valid UTF-8 (FormatException at offset '
+          '${e.offset}); flagging manual review',
+        );
         return Result.success(_manualReview(_messages.specialHandlingRequired));
       }
     }
@@ -600,6 +589,26 @@ class LlmAnswerEvaluator {
   static bool _isTextMediaType(String mediaType) =>
       mediaType == 'text/plain' || mediaType == 'text/markdown';
 
+  /// Whether [payload] is non-empty, strictly valid base64 that decodes to at
+  /// least one byte. Dart's decoder enforces both the base64 alphabet and a
+  /// multiple-of-four length, so file names and local paths are rejected.
+  static bool _isValidBase64(String payload) {
+    if (payload.trim().isEmpty) return false;
+    try {
+      return base64Decode(payload).isNotEmpty;
+    } on FormatException catch (e) {
+      // Never pass the exception object to the logger: FormatException
+      // embeds the source string in toString(), and for a legacy
+      // `name||path` answer that source is the student's local path. The
+      // message below is built here and carries only the offset.
+      _logger.w(
+        'Media payload is not valid base64 (FormatException at offset '
+        '${e.offset}); treating it as a legacy file path',
+      );
+      return false;
+    }
+  }
+
   /// `%PDF-` magic for an unnamed base64 payload.
   static String? _pdfMagicMimeType(String encoded) {
     try {
@@ -611,7 +620,11 @@ class LlmAnswerEvaluator {
           bytes[3] == 0x46) {
         return 'application/pdf';
       }
-    } on FormatException {
+    } on FormatException catch (e) {
+      _logger.w(
+        'PDF magic check skipped: payload is not valid base64 '
+        '(FormatException at offset ${e.offset})',
+      );
       return null;
     }
     return null;

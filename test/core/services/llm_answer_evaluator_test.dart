@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
@@ -202,6 +202,32 @@ void main() {
       await evaluator.evaluateFileUpload('notes.txt||${base64Encode(utf8.encode("actual submission"))}', key);
       expect(text.lastPrompt, contains('actual submission'));
     });
+
+    test(
+      'never logs the legacy file path when the payload is not base64',
+      () async {
+        final logs = <String>[];
+        final originalDebugPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        addTearDown(() => debugPrint = originalDebugPrint);
+        final evaluator = _evaluator(
+          llm: _StubLlmClient(),
+          transcription: _StubTranscription(),
+        );
+
+        await evaluator.evaluateFileUpload(
+          'notes.pdf||/home/alice/My Documents/notes.pdf',
+          _markscheme('answer'),
+        );
+
+        final logged = logs.join('\n');
+        expect(logged, contains('Media payload is not valid base64'));
+        expect(logged, isNot(contains('/home/alice')));
+        expect(logged, isNot(contains('My Documents')));
+      },
+    );
 
     test('returns correct when LLM reports correct', () async {
       final llm = _StubLlmClient(
