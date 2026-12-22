@@ -5,6 +5,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -25,6 +26,7 @@ import 'package:studyking/features/practice/services/question_type_localizer.dar
 
 class PracticeSessionQuestionCard extends ConsumerWidget {
   final Question question;
+  final bool? isCorrect;
   final String? currentAnswer;
   final bool isSubmitted;
   final bool isFeedbackVisible;
@@ -33,6 +35,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
   const PracticeSessionQuestionCard({
     super.key,
     required this.question,
+    this.isCorrect,
     required this.currentAnswer,
     required this.isSubmitted,
     required this.isFeedbackVisible,
@@ -68,12 +71,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
 
     final selected = <String>{};
     if (currentAnswer != null && currentAnswer!.isNotEmpty) {
-      selected.addAll(
-        currentAnswer!
-            .split('||')
-            .map((e) => e.trim())
-            .where((e) => e.isNotEmpty),
-      );
+      selected.addAll(MultiAnswerCodec.decode(currentAnswer!));
     }
 
     return ConstrainedBox(
@@ -98,7 +96,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                         updated.remove(option);
                       }
                       onAnswerSelected(
-                        updated.isEmpty ? null : updated.join('||'),
+                        updated.isEmpty
+                            ? null
+                            : MultiAnswerCodec.encode(updated),
                       );
                     },
               controlAffinity: ListTileControlAffinity.leading,
@@ -201,6 +201,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
         return SingleAnswerWidget(
           options: question.options,
           correctAnswer: correctAnswer,
+          isCorrect: isCorrect,
           selectedAnswer: currentAnswer,
           isSubmitted: isSubmitted,
           isFeedbackVisible: isFeedbackVisible,
@@ -224,6 +225,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       case QuestionType.graphDrawing:
         return GraphDrawingWidget(
           instruction: question.text,
+          initialDrawing: currentAnswer,
+          isSubmitted: isSubmitted,
           onDrawingComplete: (data) => onAnswerSelected(base64Encode(data)),
           largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
         );
@@ -418,6 +421,9 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
 
   void _emit() {
     if (_applyingExternalAnswer) return;
+    // A graded answer is read-only: neither the text field nor the symbol
+    // toolbar may change the answer that was submitted (#2454).
+    if (widget.isSubmitted) return;
     final text = _controller.text;
     widget.onAnswerSelected(text.trim().isEmpty ? null : text);
   }
@@ -434,7 +440,7 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
           isSolution: false,
         ),
         const SizedBox(height: 12),
-        MathInputToolbar(controller: _controller),
+        MathInputToolbar(controller: _controller, enabled: !widget.isSubmitted),
         const SizedBox(height: 8),
         Semantics(
           textField: true,
@@ -548,7 +554,8 @@ class _CanvasAnswerWithVisionState
               widget.onAnswerSelected(base64Encode(data)),
           onTextRecognized: (text) => widget.onAnswerSelected(text),
           showInputModeSelector: true,
-          initialDrawing: null,
+          initialDrawing: widget.currentAnswer,
+          isSubmitted: widget.isSubmitted,
           largeTouchTargets: widget.largeTouchTargets,
         ),
         const SizedBox(height: 12),

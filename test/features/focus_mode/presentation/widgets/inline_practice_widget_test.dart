@@ -1,3 +1,4 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -18,7 +19,7 @@ import 'package:studyking/features/practice/presentation/widgets/confidence_sele
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusPracticeServiceProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryRecorderProvider, spacedRepetitionServiceProvider, masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show llmAnswerEvaluatorProvider, masteryRecorderProvider, spacedRepetitionServiceProvider, masteryGraphServiceProvider;
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
@@ -123,6 +124,7 @@ Widget _buildTestApp(
   final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQRepo),
       masteryRecorderProvider.overrideWithValue(
         masteryRecorder ?? _FakeMasteryRecorder(),

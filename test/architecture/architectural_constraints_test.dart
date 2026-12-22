@@ -43,6 +43,32 @@ String? importedFeatureOf(String importingFile, String importUri) {
   return RegExp(r'^lib/features/(\w+)/').firstMatch(target)?.group(1);
 }
 
+/// Returns the `expect(x.hashCode, x.hashCode)` tautologies in [content].
+///
+/// Comparing an expression's hashCode with itself can never fail, so it
+/// proves nothing about the property it names (equal values ⇒ equal
+/// hashCodes). Only same-receiver pairs are returned: `expect(a.hashCode,
+/// b.hashCode)` on distinct instances and matcher forms like
+/// `expect(a.hashCode, isNotNull)` are left alone. (#471)
+List<String> tautologicalHashCodeAsserts(String content) {
+  // A doc comment that quotes the anti-pattern is not a test assertion, so
+  // comments are blanked before matching (strings are kept: a real assertion
+  // can never live inside a string literal).
+  final code = content
+      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
+      .split('\n')
+      .map((line) => line.replaceFirst(RegExp(r'//.*$'), ''))
+      .join('\n');
+  final pattern = RegExp(
+    r'expect\(\s*([\w.()]+?)\.hashCode\s*,\s*([\w.()]+?)\.hashCode\s*\)',
+  );
+  return pattern
+      .allMatches(code)
+      .where((match) => match.group(1) == match.group(2))
+      .map((match) => match.group(0)!)
+      .toList();
+}
+
 void main() {
   group('Architectural constraints', () {
     final projectRoot = Directory.current.path.replaceAll(r'\', '/');
@@ -230,7 +256,6 @@ void main() {
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
         'lib/core/routes/app_router.dart',
-        'lib/core/utils/sr_data_codec.dart',
         'lib/core/widgets/practice_performance_card.dart',
         'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
@@ -506,14 +531,14 @@ void main() {
 
       test('seeded bare saves are detected (positive control)', () {
         const seeded = '''
-Future<void> f() async {
-  await _planRepository.savePlan(plan);
-  final saveResult = await _planRepository.savePlan(plan);
-  final multi =
-      await roadmapRepo.saveRoadmap(roadmap);
-  await roadmapRepo.saveRoadmap(roadmap);
-}
-''';
+        Future<void> f() async {
+          await _planRepository.savePlan(plan);
+          final saveResult = await _planRepository.savePlan(plan);
+          final multi =
+              await roadmapRepo.saveRoadmap(roadmap);
+          await roadmapRepo.saveRoadmap(roadmap);
+        }
+        ''';
         final hits = uncheckedSaveCalls(seeded);
         expect(hits, hasLength(2));
         expect(hits[0], contains('savePlan'));
@@ -647,6 +672,53 @@ Future<void> f() async {
           fail('Raw throw violations in services/repositories (${violations.length}):\n'
                '${violations.join('\n')}');
         }
+      });
+    });
+
+    group('Tautological hashCode assertions (#471)', () {
+      test('no test asserts an expression hashCode against itself', () {
+        final testDir = Directory('$projectRoot/test');
+        final scannedFiles = <String>[];
+        final violations = <String>[];
+        for (final entity in testDir.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('_test.dart')) continue;
+          final relative =
+              entity.path.replaceAll(r'\', '/').substring(projectRoot.length + 1);
+          scannedFiles.add(relative);
+          for (final match
+              in tautologicalHashCodeAsserts(entity.readAsStringSync())) {
+            violations.add('$relative: $match');
+          }
+        }
+        if (scannedFiles.isEmpty) {
+          fail('No *_test.dart files found under ${testDir.path}; '
+              'the hashCode guard would be vacuous');
+        }
+        if (violations.isNotEmpty) {
+          fail('Tautological hashCode assertions (${violations.length}):\n'
+              '${violations.join('\n')}');
+        }
+      });
+
+      test('seeded tautology fixture fails detection', () {
+        // Split literals keep this fixture from tripping the file scan above.
+        final seeded = 'expect(' 'widget.hashCode, ' 'widget.hashCode);';
+        expect(tautologicalHashCodeAsserts(seeded), hasLength(1));
+      });
+
+      test('meaningful hashCode assertions are not flagged', () {
+        expect(
+          tautologicalHashCodeAsserts('expect(a.hashCode, b.hashCode);'),
+          isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('expect(a.hashCode, isNotNull);'),
+          isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);'),
+          isEmpty,
+        );
       });
     });
 

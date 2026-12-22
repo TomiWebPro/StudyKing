@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -39,18 +42,41 @@ class _FileUploadWidgetState extends State<FileUploadWidget> {
 
   Future<void> _pickFile() async {
     try {
-      final result = await FilePicker.pickFiles();
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['png', 'jpg', 'jpeg', 'txt', 'md'],
+        withReadStream: true,
+      );
       if (!mounted) return;
       if (result != null && result.files.isNotEmpty) {
         final file = result.files.first;
-        final fileName = file.name;
-        final filePath = file.path;
-        final answer = filePath != null ? '$fileName||$filePath' : fileName;
+        final bytes = BytesBuilder(copy: false);
+        const limit = 10 * 1024 * 1024;
+        if (file.size > limit) throw const FormatException('Upload exceeds 10 MiB');
+        final stream = file.readStream;
+        if (stream != null) {
+          await for (final chunk in stream) {
+            if (!mounted) return;
+            if (bytes.length + chunk.length > limit) throw const FormatException('Upload exceeds 10 MiB');
+            bytes.add(chunk);
+          }
+        } else if (file.bytes != null) {
+          bytes.add(file.bytes!);
+        }
+        if (!mounted || widget.isSubmitted) return;
+        if (bytes.isEmpty || bytes.length > limit) throw const FormatException('Invalid attachment');
+        final name = file.name.replaceAll('||', '_');
+        final answer = '$name||${base64Encode(bytes.takeBytes())}';
         setState(() => _localAnswer = answer);
         widget.onAnswerChanged(answer);
       }
     } catch (e) {
       _logger.w('Failed to pick file', e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+      }
     }
   }
 

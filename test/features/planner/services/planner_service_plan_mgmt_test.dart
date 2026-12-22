@@ -346,11 +346,18 @@ void main() {
       expect(result.isFailure, isTrue);
       // The action was already claimed (executing) before execution,
       // so the failed completion write must not leave it pending for
-      // replay (that would book a second lesson on retry).
+      // replay (that would book a second lesson on retry). It lands in
+      // the terminal executed-unconfirmed state instead.
       final pending = await service.loadPendingActions();
       expect(pending.data, isEmpty);
       final stored = await pendingActionRepo.get('action-w1');
-      expect(stored.data?.status, 'executing');
+      expect(stored.data?.status, 'executed-unconfirmed');
+      // The claim protocol refuses it: it can neither be claimed again
+      // nor reverted to pending (which would make it claimable again).
+      expect((await pendingActionRepo.markExecuting('action-w1')).isFailure,
+          isTrue);
+      expect((await pendingActionRepo.markPending('action-w1')).isFailure,
+          isTrue);
       final sessionsAfterFirst = (await sessionRepo.getAll()).data!;
       expect(sessionsAfterFirst, hasLength(1));
       // A retry must not execute it again.
@@ -1388,7 +1395,11 @@ void main() {
 
   group('redistributeWorkload', () {
     test('completes without error', () async {
-      await service.planService.redistributeMissedWorkloadForStudent(service.studentId, 30);
+      final result = await service.planService
+          .redistributeMissedWorkloadForStudent(service.studentId, 30);
+      expect(result.isSuccess, isTrue);
+      // No plan exists, so the call must not have created one.
+      expect((await planRepo.loadPlan(service.studentId)).data, isNull);
     });
   });
 

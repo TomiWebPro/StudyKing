@@ -40,6 +40,7 @@ void main() {
         extractionMeta: '{"pages": 10}',
         createdAt: now,
         figuresJson: '[{"pageNumber":1,"bytes":"abc","caption":"Chart","mimeType":"image/png","source":"pdf"}]',
+        generatedLessonIds: ['lesson-1', 'lesson-2'],
       );
 
       final writeCache = <int, dynamic>{};
@@ -68,6 +69,7 @@ void main() {
       expect(restored.extractionMeta, source.extractionMeta);
       expect(restored.createdAt, source.createdAt);
       expect(restored.figuresJson, source.figuresJson);
+      expect(restored.generatedLessonIds, source.generatedLessonIds);
     });
 
     test('read and write round-trips a Source with minimal fields', () {
@@ -92,6 +94,7 @@ void main() {
       expect(restored.subjectId, '');
       expect(restored.processingStatus, 'pending');
       expect(restored.generatedQuestionIds, []);
+      expect(restored.generatedLessonIds, []);
       expect(restored.createdAt, isNull);
     });
 
