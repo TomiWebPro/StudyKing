@@ -76,6 +76,17 @@ class DatabaseMigration {
       }
       await versions.put('version', step);
     }
+    // The session drain is idempotent and flag-guarded, so run it on every
+    // startup. A restore clears the flag before migrating (see
+    // [resumeSessionMigrationAfterRestore]); when that drain fails or the app
+    // is killed mid-way, the restore is already committed and `version` stays
+    // at [currentVersionNum], so the step loop above never re-runs step 2 and
+    // the legacy rows would stay invisible forever (#3456). Re-running here
+    // retries the drain; a completed migration is a no-op.
+    final stranded = await SessionMigrationService.migrateIfNeeded();
+    if (stranded.isFailure) {
+      throw StateError(stranded.error ?? 'Session migration failed');
+    }
   }
 
   /// Re-runs the idempotent session migration after a backup restore.
