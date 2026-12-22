@@ -91,7 +91,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 duration: Timeouts.animationMedium,
                 // No retry handler registered means a retry could not re-run
                 // the work, so the action is hidden (#2127).
-                action: taskService.canRetry
+                action: taskService.canRetryTask(task)
                     ? SnackBarAction(
                         label: l10n.retry,
                         onPressed: () => taskService.retryTask(task.id),
@@ -105,7 +105,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
             SnackBar(
               content: Text(l10n.aiTaskFailedNotification(task.feature)),
               duration: Timeouts.animationMedium,
-              action: taskService.canRetry
+              action: taskService.canRetryTask(task)
                   ? SnackBarAction(
                       label: l10n.retry,
                       onPressed: () => taskService.retryTask(task.id),
@@ -758,8 +758,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     int remaining,
   ) {
     final cap = budget.caps[category] ?? 0;
-    final spentRatio = cap > 0 ? (spent / cap).clamp(0.0, 1.0) : 0.0;
-    final color = spent >= cap
+    // Tokens reserved by running jobs are already gone from [remaining], so
+    // the bar counts them too (#3850).
+    final used = spent > cap - remaining ? spent : cap - remaining;
+    final spentRatio = cap > 0 ? (used / cap).clamp(0.0, 1.0) : 0.0;
+    final color = cap > 0 && used >= cap
         ? Theme.of(context).colorScheme.error
         : Theme.of(context).colorScheme.primary;
 
@@ -987,7 +990,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   ),
                 ),
               ),
-            if (task.status == LlmTaskStatus.failed && taskManager.canRetry)
+            if (task.status == LlmTaskStatus.failed &&
+                taskManager.canRetryTask(task))
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(
