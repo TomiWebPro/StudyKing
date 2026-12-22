@@ -2,6 +2,8 @@ import '../../../core/errors/result.dart';
 import '../../../core/data/database_service.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/data/models/topic_model.dart';
+import '../../../core/data/repositories/session_repository.dart';
+import '../../../core/utils/study_time.dart';
 
 class SessionQueryService {
   final DatabaseService _database;
@@ -9,13 +11,6 @@ class SessionQueryService {
   SessionQueryService({
     required DatabaseService database,
   }) : _database = database;
-
-  /// A cancelled lesson never happened, so it must not count towards
-  /// completion, remaining, progress, upcoming or study-time metrics
-  /// (#1692). This mirrors `SessionRepository.sessionActuallyHappened`,
-  /// which already treats [SessionStatus.cancelled] as "did not happen".
-  static bool _countsForMetrics(Session s) =>
-      s.status != SessionStatus.cancelled;
 
   Future<Result<List<Session>>> getLessonsForStudent(String studentId) async {
     return _database.sessionRepository.getByStudent(studentId);
@@ -62,7 +57,7 @@ class SessionQueryService {
   Future<Result<double>> getCompletionRate(String studentId) async {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!.where(_countsForMetrics).toList();
+    final lessons = lessonsResult.data!.where(SessionRepository.sessionCountsForCompletion).toList();
     if (lessons.isEmpty) return Result.success(0.0);
     final completed = lessons.where((s) => s.completed).length;
     return Result.success(completed / lessons.length);
@@ -72,19 +67,15 @@ class SessionQueryService {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
     final lessons = lessonsResult.data!;
-    final totalMs = lessons.fold<int>(0, (sum, s) {
-      if (!_countsForMetrics(s)) return sum;
-      final int durationMs;
-      if (s.actualDurationMs > 0) {
-        durationMs = s.actualDurationMs;
-      } else if (s.endTime != null) {
-        final spanMs = s.endTime!.difference(s.startTime).inMilliseconds;
-        durationMs = spanMs < 0 ? 0 : spanMs;
-      } else {
-        durationMs = (s.plannedDurationMinutes ?? 0) * Duration.millisecondsPerMinute;
-      }
-      return sum + durationMs;
-    });
+    // Canonical study-time rule (#2562 architect-marker:
+    // canonical-study-time, folding in #2241): see
+    // [creditedStudyDurationMs]. A dismissed never-started lesson credits
+    // 0, a running session only its capped elapsed time, and planned
+    // minutes are never studied minutes. A cancelled lesson with recorded
+    // time still credits that time here (#1692 rework).
+    final now = DateTime.now();
+    final totalMs = lessons.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     return Result.success(totalMs ~/ Duration.millisecondsPerMinute);
   }
 
@@ -95,7 +86,7 @@ class SessionQueryService {
     final lessons = result.data!;
     final subjectLessons = lessons
         .where((s) => s.subjectId == subjectId)
-        .where(_countsForMetrics);
+        .where(SessionRepository.sessionCountsForCompletion);
     final completed = subjectLessons.where((s) => s.completed).length;
     final total = subjectLessons.length;
     final remaining = total - completed;
@@ -110,7 +101,7 @@ class SessionQueryService {
     final subjectLessons = <String, List<Session>>{};
 
     for (final lesson in lessons) {
-      if (lesson.subjectId != null && _countsForMetrics(lesson)) {
+      if (lesson.subjectId != null && SessionRepository.sessionCountsForCompletion(lesson)) {
         subjectLessons.putIfAbsent(lesson.subjectId!, () => []);
         subjectLessons[lesson.subjectId!]!.add(lesson);
       }
@@ -129,8 +120,16 @@ class SessionQueryService {
       String studentId, {int limit = 5}) async {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
-    lessons.sort((a, b) => b.startTime.compareTo(a.startTime));
+    final now = DateTime.now();
+    // "Recent" means lessons that already happened: never a booking for
+    // tomorrow (getUpcomingLessons owns future sessions) and never a
+    // cancelled one.
+    final lessons = lessonsResult.data!
+        .where((s) =>
+            !s.startTime.isAfter(now) &&
+            SessionRepository.sessionCountsForCompletion(s))
+        .toList()
+      ..sort((a, b) => b.startTime.compareTo(a.startTime));
     return Result.success(lessons.take(limit).toList());
   }
 
@@ -141,7 +140,7 @@ class SessionQueryService {
     final now = DateTime.now();
     return Result.success(lessons
         .where((s) =>
-            _countsForMetrics(s) &&
+            SessionRepository.sessionCountsForCompletion(s) &&
             s.startTime.isAfter(now) &&
             !s.completed &&
             s.endTime == null)

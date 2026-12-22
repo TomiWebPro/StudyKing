@@ -6,6 +6,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
@@ -196,11 +197,15 @@ class InMemorySessionRepository extends SessionRepository {
   @override
   Future<Result<int>> getWeeklyDurationMs({required String studentId, required SessionType? type}) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
+    // Mirror of the real implementation: the calendar week (#1148).
     final now = _clock.now();
-    final weekAgo = now.subtract(const Duration(days: 7));
+    final weekStart = startOfWeek(now);
+    final weekEnd = startOfNextWeek(now);
     final total = _store.values
         .where((s) =>
-            s.startTime.isAfter(weekAgo) && (type == null || s.type == type))
+            !s.startTime.isBefore(weekStart) &&
+            s.startTime.isBefore(weekEnd) &&
+            (type == null || s.type == type))
         .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     return Result.success(total);
   }
@@ -552,6 +557,47 @@ void main() {
       });
     });
 
+    group('getConsecutiveStudyDays', () {
+      test('propagates a failed session read as Result.failure, never a '
+          '0-day streak (architect-marker: failure-as-empty)', () async {
+        repo.setFailNextOperations(true);
+
+        final result = await repo.getConsecutiveStudyDays();
+
+        expect(result.isFailure, isTrue);
+        // The whole point of the marker: a failure must not masquerade
+        // as a plausible empty streak.
+        expect(result.data, isNull);
+      });
+
+      test('bridges a planned rest day between study days (#3958)', () async {
+        final restRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2026, 3, 21, 12, 0)),
+        );
+        await restRepo.save(
+          'before-rest',
+          createSession(
+            id: 'before-rest',
+            startTime: DateTime(2026, 3, 19, 10, 0),
+            completed: true,
+            actualDurationMs: 60000,
+          ),
+        );
+
+        // Without rest days the missing 20th breaks the run: 0.
+        final withoutRest = await restRepo.getConsecutiveStudyDays();
+        expect(withoutRest.isSuccess, isTrue);
+        expect(withoutRest.data, 0);
+
+        // The planned rest day is neutral: the run before it survives.
+        final withRest = await restRepo.getConsecutiveStudyDays(
+          restDays: {DateTime(2026, 3, 20)},
+        );
+        expect(withRest.isSuccess, isTrue);
+        expect(withRest.data, 1);
+      });
+    });
+
     group('getTodayDurationBySubject', () {
       test('returns per-subject durations for today', () async {
         final today = clock.now();
@@ -580,6 +626,50 @@ void main() {
         // Sessions without subjectId are excluded from the per-subject map.
         expect(result.data!.keys, isNotEmpty);
         expect(result.data!.keys, everyElement(isA<String>()));
+      });
+
+      test('partitions the same interval as getTodayDurationMs for '
+          'completed, running and midnight-spanning sessions', () async {
+        // clock is fixed at 2024-06-15 12:00.
+        await repo.save('done', createSession(
+          id: 'done',
+          startTime: DateTime(2024, 6, 15, 9, 0),
+          endTime: DateTime(2024, 6, 15, 10, 0),
+          actualDurationMs: const Duration(hours: 1).inMilliseconds,
+          completed: true,
+          status: SessionStatus.completed,
+          subjectId: 'math',
+        ));
+        await repo.save('running', createSession(
+          id: 'running',
+          startTime: DateTime(2024, 6, 15, 10, 0),
+          endTime: null,
+          actualDurationMs: 0,
+          status: SessionStatus.inProgress,
+          subjectId: 'physics',
+        ));
+        await repo.save('cross', createSession(
+          id: 'cross',
+          startTime: DateTime(2024, 6, 14, 23, 30),
+          endTime: DateTime(2024, 6, 15, 0, 30),
+          actualDurationMs: const Duration(hours: 1).inMilliseconds,
+          completed: true,
+          status: SessionStatus.completed,
+          subjectId: 'math',
+        ));
+
+        final bySubject = await repo.getTodayDurationBySubject('stu1');
+        final total = await repo.getTodayDurationMs('stu1');
+
+        expect(bySubject.isSuccess, isTrue);
+        expect(total.isSuccess, isTrue);
+        // completed 1h + running 2h + half of the midnight session.
+        expect(bySubject.data, containsPair('physics', const Duration(hours: 2).inMilliseconds));
+        expect(bySubject.data, containsPair('math', const Duration(minutes: 90).inMilliseconds));
+        expect(
+          bySubject.data!.values.fold<int>(0, (sum, ms) => sum + ms),
+          total.data,
+        );
       });
     });
 
@@ -681,6 +771,27 @@ void main() {
         final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
+      });
+
+      test('uses the calendar week, not a rolling 7 days (#1148)', () async {
+        // Clock is Saturday 2024-06-15: the calendar week runs Mon
+        // 2024-06-10 to Mon 2024-06-17.
+        final weekStart = startOfWeek(clock.now());
+        await repo.save(
+          'in',
+          createSession(id: 'in', startTime: weekStart, actualDurationMs: 1000),
+        );
+        await repo.save(
+          'out',
+          createSession(
+            id: 'out',
+            startTime: weekStart.subtract(const Duration(minutes: 1)),
+            actualDurationMs: 2000,
+          ),
+        );
+        final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
+        expect(result.data, 1000,
+            reason: 'the Sunday-before record is outside the Monday-based week');
       });
 
       test('filters by explicit type; null counts every type (#2686)', () async {
@@ -847,7 +958,14 @@ void main() {
       });
 
       test('delete on missing key does not throw', () async {
-        await repo.delete('nonexistent');
+        final existing = createSession(id: 'keep', startTime: clock.now());
+        await repo.save('keep', existing);
+
+        final result = await repo.delete('nonexistent');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('nonexistent')).data, isNull);
+        expect((await repo.get('keep')).data?.id, 'keep');
       });
 
       test('getAll on empty returns empty list', () async {
@@ -977,6 +1095,25 @@ void main() {
       test('getStaleOrphaned returns failure', () async {
         final result = await repo.getStaleOrphaned();
         expect(result.isFailure, isTrue);
+      });
+
+      test('getConsecutiveStudyDays returns failure instead of success 0',
+          () async {
+        // Regression (#979): a failed session read was returned as a
+        // successful 0-day streak, silently suppressing streak nudges.
+        final result = await repo.getConsecutiveStudyDays();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, 'Simulated failure');
+      });
+    });
+
+    group('getConsecutiveStudyDays', () {
+      test('returns success 0 for an empty store (distinct from failure)',
+          () async {
+        final result = await repo.getConsecutiveStudyDays();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 0);
       });
     });
   });
@@ -1265,6 +1402,239 @@ void main() {
       final result = await repository.getConsecutiveStudyDays();
       expect(result.isSuccess, isTrue);
       expect(result.data, 1);
+    });
+
+    test('streak ending yesterday is preserved before studying today '
+        '(#351 today-or-yesterday anchor)', () async {
+      repository = SessionRepository(clock: _FakeClock(DateTime(2026, 3, 30, 9, 0)));
+      await repository.init();
+      await repository.save(
+        'd-2',
+        createSession(
+          id: 'd-2',
+          startTime: DateTime(2026, 3, 28, 10, 0),
+          completed: true,
+          actualDurationMs: 60000,
+        ),
+      );
+      await repository.save(
+        'd-1',
+        createSession(
+          id: 'd-1',
+          startTime: DateTime(2026, 3, 29, 10, 0),
+          completed: true,
+          actualDurationMs: 60000,
+        ),
+      );
+
+      final result = await repository.getConsecutiveStudyDays();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 2);
+    });
+
+    test('yesterday-only streak survives the spring-forward day '
+        '(#351 DST + anchor)', () async {
+      repository = SessionRepository(clock: _FakeClock(DateTime(2026, 3, 30, 9, 0)));
+      await repository.init();
+      await repository.save(
+        'd-1',
+        createSession(
+          id: 'd-1',
+          startTime: DateTime(2026, 3, 29, 10, 0),
+          completed: true,
+          actualDurationMs: 60000,
+        ),
+      );
+
+      final result = await repository.getConsecutiveStudyDays();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+    });
+
+    test('a cancelled lesson today does not extend the streak (#351)',
+        () async {
+      repository = SessionRepository(clock: _FakeClock(DateTime(2026, 3, 30, 12, 0)));
+      await repository.init();
+      await repository.save(
+        'yesterday',
+        createSession(
+          id: 'yesterday',
+          startTime: DateTime(2026, 3, 29, 10, 0),
+          completed: true,
+          actualDurationMs: 60000,
+        ),
+      );
+      // Explicit cancelled status, as cancelLesson now persists it.
+      await repository.save(
+        'cancelled-today',
+        createSession(
+          id: 'cancelled-today',
+          startTime: DateTime(2026, 3, 30, 10, 0),
+          completed: true,
+          actualDurationMs: 0,
+          status: SessionStatus.cancelled,
+        ),
+      );
+
+      final result = await repository.getConsecutiveStudyDays();
+      expect(result.isSuccess, isTrue);
+      // Yesterday's real study still counts (grace anchor); the
+      // cancelled lesson adds no day.
+      expect(result.data, 1);
+    });
+
+    test('a legacy cancelled lesson (completed:true, zero duration) '
+        'does not count as a study day (#351)', () async {
+      repository = SessionRepository(clock: _FakeClock(DateTime(2026, 3, 30, 12, 0)));
+      await repository.init();
+      await repository.save(
+        'today',
+        createSession(
+          id: 'today',
+          startTime: DateTime(2026, 3, 30, 10, 0),
+          completed: true,
+          actualDurationMs: 0,
+        ),
+      );
+
+      final result = await repository.getConsecutiveStudyDays();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 0);
+    });
+  });
+
+  // #2562 (architect-marker: canonical-study-time): the duration folds must
+  // credit exactly [creditedStudyDurationMs], not the raw actualDurationMs.
+  group('SessionRepository credited study-time folds (Hive-backed)', () {
+    late SessionRepository repository;
+    final now = DateTime(2026, 12, 18, 12, 0);
+
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(SessionAdapter().typeId)) {
+        Hive.registerAdapter(SessionAdapter());
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('session_repo_credit_test_');
+      Hive.init(dir.path);
+      repository = SessionRepository(clock: _FakeClock(now));
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk(HiveBoxNames.sessionsTyped);
+    });
+
+    Future<void> seedMixedMathSessions() async {
+      // Recorded duration: the measured value wins over the 1h span.
+      await repository.save('recorded', createSession(
+        id: 'recorded', subjectId: 'math',
+        startTime: now.subtract(const Duration(hours: 1)),
+        endTime: now,
+        actualDurationMs: 5000,
+        completed: true,
+      ));
+      // Legacy ended row: no recorded duration, credits its span.
+      await repository.save('legacy-ended', createSession(
+        id: 'legacy-ended', subjectId: 'math',
+        startTime: now.subtract(const Duration(minutes: 20)),
+        endTime: now,
+        status: SessionStatus.completed,
+      ));
+      // Running row: credits capped elapsed time.
+      await repository.save('running', createSession(
+        id: 'running', subjectId: 'math',
+        startTime: now.subtract(const Duration(minutes: 10)),
+        status: SessionStatus.inProgress,
+        plannedDurationMinutes: 180,
+      ));
+      // Dismissed missed lesson: cancelled + endTime must credit nothing.
+      await repository.save('dismissed-missed', createSession(
+        id: 'dismissed-missed', subjectId: 'math',
+        startTime: now.subtract(const Duration(days: 1)),
+        endTime: now,
+        status: SessionStatus.cancelled,
+        plannedDurationMinutes: 45,
+      ));
+      // Booked lesson: planned minutes are never studied minutes.
+      await repository.save('future-planned', createSession(
+        id: 'future-planned', subjectId: 'math',
+        startTime: now.add(const Duration(days: 1)),
+        plannedDurationMinutes: 30,
+      ));
+      // Another subject must not leak into the subject fold.
+      await repository.save('science', createSession(
+        id: 'science', subjectId: 'science',
+        startTime: now.subtract(const Duration(hours: 1)),
+        actualDurationMs: 9999,
+        completed: true,
+      ));
+    }
+
+    test('getTotalStudyTimeForSubject credits canonical durations only',
+        () async {
+      await seedMixedMathSessions();
+
+      final result = await repository.getTotalStudyTimeForSubject('math');
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data,
+        5000 +
+            const Duration(minutes: 20).inMilliseconds +
+            const Duration(minutes: 10).inMilliseconds,
+      );
+    });
+
+    test('getSubjectStats credits canonical durations', () async {
+      await repository.save('scored', createSession(
+        id: 'scored', subjectId: 'math',
+        startTime: now.subtract(const Duration(hours: 2)),
+        actualDurationMs: 5000,
+        completed: true,
+        questionsAnswered: 10,
+        correctAnswers: 7,
+      ));
+      // Dismissed missed lesson: its endTime span is not study time.
+      await repository.save('dismissed-missed', createSession(
+        id: 'dismissed-missed', subjectId: 'math',
+        startTime: now.subtract(const Duration(days: 1)),
+        endTime: now,
+        status: SessionStatus.cancelled,
+      ));
+
+      final result = await repository.getSubjectStats('stu1', 'math');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!['totalDurationMs'], 5000);
+      expect(result.data!['avgScore'], 70.0);
+    });
+  });
+
+  group('sessionCountsForCompletion', () {
+    Session row(String id, SessionStatus status, {int actualMs = 0}) => Session(
+          id: id,
+          studentId: 'stu1',
+          startTime: DateTime(2025, 6, 1),
+          status: status,
+          actualDurationMs: actualMs,
+        );
+
+    test('assigned but unheld lessons count, cancelled ones never do', () {
+      // Denomination companion of sessionActuallyHappened: a planned lesson
+      // is still "remaining" so it counts, while a cancelled one can neither
+      // complete nor remain (#1692).
+      expect(SessionRepository.sessionCountsForCompletion(row('p', SessionStatus.planned)), isTrue);
+      expect(SessionRepository.sessionCountsForCompletion(row('r', SessionStatus.inProgress)), isTrue);
+      expect(SessionRepository.sessionCountsForCompletion(row('c', SessionStatus.completed)), isTrue);
+      expect(SessionRepository.sessionCountsForCompletion(row('x', SessionStatus.cancelled)), isFalse);
+    });
+
+    test('a cancelled lesson stays out even with recorded study time', () {
+      // The time is credited by creditedStudyDurationMs; completion is a
+      // different question and stays excluded.
+      final cancelledWithTime = row('x', SessionStatus.cancelled, actualMs: 120000);
+      expect(SessionRepository.sessionCountsForCompletion(cancelledWithTime), isFalse);
     });
   });
 }

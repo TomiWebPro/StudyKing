@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -10,29 +12,29 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class EmptyDashboardChecklist extends StatefulWidget {
+class EmptyDashboardChecklist extends ConsumerStatefulWidget {
   final ChecklistProgress progress;
+
+  /// Called when the celebration's "Get Started" action is tapped, so the
+  /// host can hide the checklist once the one-time celebration is dismissed.
+  final VoidCallback? onCelebrationDismissed;
 
   const EmptyDashboardChecklist({
     super.key,
     this.progress = const ChecklistProgress(),
+    this.onCelebrationDismissed,
   });
 
   @override
-  State<EmptyDashboardChecklist> createState() =>
+  ConsumerState<EmptyDashboardChecklist> createState() =>
       _EmptyDashboardChecklistState();
 }
 
-class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
+class _EmptyDashboardChecklistState
+    extends ConsumerState<EmptyDashboardChecklist> {
+  // Only an incomplete -> complete transition celebrates; a completed
+  // checklist at mount (app restart) never repeats the celebration.
   bool _showCelebration = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.progress.isComplete) {
-      _showCelebration = true;
-    }
-  }
 
   @override
   void didUpdateWidget(EmptyDashboardChecklist oldWidget) {
@@ -96,7 +98,10 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
               _buildSuggestionChip(context, Icons.auto_awesome, l10n.mentor),
               const SizedBox(height: 24),
               FilledButton(
-                onPressed: () => setState(() => _showCelebration = false),
+                onPressed: () {
+                  setState(() => _showCelebration = false);
+                  widget.onCelebrationDismissed?.call();
+                },
                 child: Text(l10n.getStarted),
               ),
             ],
@@ -129,7 +134,8 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
         subtitle: l10n.takePracticeQuizDesc,
         hint: l10n.uploadMaterial,
         stepNumber: 3,
-        onTap: () => Navigator.pushNamed(context, AppRoutes.subjectSelection),
+        onTap: () =>
+            ref.read(shellTabProvider.notifier).state = ShellTab.practice,
         completed: widget.progress.hasPracticeSessions,
       ),
       _ChecklistData(
@@ -199,172 +205,168 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
                   child: InkWell(
                     onTap: item.completed ? null : item.onTap,
                     borderRadius: BorderRadius.circular(AppRadius.md),
-                    child: AnimatedOpacity(
-                      duration: const Duration(milliseconds: 200),
-                      opacity: item.completed ? 0.6 : 1.0,
-                      child: Container(
-                        decoration: isFirstIncomplete
-                            ? BoxDecoration(
-                                border: Border.all(
-                                  color: theme.colorScheme.primary.withValues(
-                                    alpha: 0.4,
-                                  ),
-                                ),
-                                borderRadius: BorderRadius.circular(
-                                  AppRadius.md,
-                                ),
-                              )
-                            : null,
-                        padding: EdgeInsets.all(isFirstIncomplete ? 3 : 4),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 48,
-                              height: 48,
-                              decoration: BoxDecoration(
-                                color: item.completed
-                                    ? theme.colorScheme.primaryContainer
-                                    : isFirstIncomplete
-                                    ? theme.colorScheme.primary.withValues(
-                                        alpha: 0.15,
-                                      )
-                                    : theme.colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(
-                                  AppRadius.md,
+                    child: Container(
+                      decoration: isFirstIncomplete
+                          ? BoxDecoration(
+                              border: Border.all(
+                                color: theme.colorScheme.primary.withValues(
+                                  alpha: 0.4,
                                 ),
                               ),
-                              child: Icon(
-                                item.completed ? Icons.check_circle : item.icon,
-                                color: item.completed
-                                    ? theme.colorScheme.primary
-                                    : isFirstIncomplete
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurfaceVariant,
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.md,
+                              ),
+                            )
+                          : null,
+                      padding: EdgeInsets.all(isFirstIncomplete ? 3 : 4),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: item.completed
+                                  ? theme.colorScheme.primaryContainer
+                                  : isFirstIncomplete
+                                  ? theme.colorScheme.primary.withValues(
+                                      alpha: 0.15,
+                                    )
+                                  : theme.colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.md,
                               ),
                             ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      if (showStepNumber)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsetsDirectional.only(
-                                                end: 6,
-                                              ),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: theme
-                                                  .colorScheme
-                                                  .surfaceContainerHighest,
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    AppRadius.sm,
-                                                  ),
-                                            ),
-                                            child: Text(
-                                              '${item.stepNumber}',
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                    color: theme
-                                                        .colorScheme
-                                                        .onSurfaceVariant,
-                                                    fontWeight: AppWeight.title,
-                                                  ),
-                                            ),
-                                          ),
-                                        ),
-                                      Flexible(
-                                        child: Text(
-                                          item.title,
-                                          style: theme.textTheme.titleSmall
-                                              ?.copyWith(
-                                                fontWeight: AppWeight.title,
-                                                decoration: item.completed
-                                                    ? TextDecoration.lineThrough
-                                                    : null,
-                                              ),
-                                        ),
-                                      ),
-                                      if (isFirstIncomplete && twoColumns) ...[
-                                        const SizedBox(width: 8),
-                                        nextStep,
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      if (isFirstIncomplete && !twoColumns)
-                                        nextStep,
+                            child: Icon(
+                              item.completed ? Icons.check_circle : item.icon,
+                              color: item.completed
+                                  ? theme.colorScheme.primary
+                                  : isFirstIncomplete
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    if (showStepNumber)
                                       Padding(
-                                        padding: EdgeInsets.zero,
-                                        child: Text(
-                                          item.completed
-                                              ? l10n.completed
-                                              : item.subtitle,
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: item.completed
-                                                    ? theme.colorScheme.primary
-                                                    : isFirstIncomplete
-                                                    ? theme.colorScheme.primary
-                                                    : theme
-                                                          .colorScheme
-                                                          .onSurfaceVariant,
-                                              ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (showHint && item.hint != null)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            Icons.info_outline,
-                                            size: AppIconSize.badge,
+                                        padding:
+                                            const EdgeInsetsDirectional.only(
+                                              end: 6,
+                                            ),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
                                             color: theme
                                                 .colorScheme
-                                                .onSurfaceVariant,
+                                                .surfaceContainerHighest,
+                                            borderRadius:
+                                                BorderRadius.circular(
+                                                  AppRadius.sm,
+                                                ),
                                           ),
-                                          const SizedBox(width: 4),
-                                          Flexible(
-                                            child: Text(
-                                              item.hint!,
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                    color: theme
-                                                        .colorScheme
-                                                        .onSurfaceVariant,
-                                                    fontStyle: FontStyle.italic,
-                                                  ),
+                                          child: Text(
+                                            '${item.stepNumber}',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                  fontWeight: AppWeight.title,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                    Flexible(
+                                      child: Text(
+                                        item.title,
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontWeight: AppWeight.title,
+                                              decoration: item.completed
+                                                  ? TextDecoration.lineThrough
+                                                  : null,
                                             ),
-                                          ),
-                                        ],
                                       ),
                                     ),
-                                ],
-                              ),
+                                    if (isFirstIncomplete && twoColumns) ...[
+                                      const SizedBox(width: 8),
+                                      nextStep,
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    if (isFirstIncomplete && !twoColumns)
+                                      nextStep,
+                                    Padding(
+                                      padding: EdgeInsets.zero,
+                                      child: Text(
+                                        item.completed
+                                            ? l10n.completed
+                                            : item.subtitle,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: item.completed
+                                                  ? theme.colorScheme.primary
+                                                  : isFirstIncomplete
+                                                  ? theme.colorScheme.primary
+                                                  : theme
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (showHint && item.hint != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.info_outline,
+                                          size: AppIconSize.badge,
+                                          color: theme
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            item.hint!,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                  fontStyle: FontStyle.italic,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
                             ),
-                            if (!item.completed)
-                              DirectionalChevron(
-                                color: isFirstIncomplete
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurfaceVariant,
-                              ),
-                          ],
-                        ),
+                          ),
+                          if (!item.completed)
+                            DirectionalChevron(
+                              color: isFirstIncomplete
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                        ],
                       ),
                     ),
                   ),

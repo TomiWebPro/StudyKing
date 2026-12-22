@@ -1,14 +1,18 @@
 import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:ui' show Locale;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
-import 'package:html/dom.dart' show Document, Element;
+import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -17,10 +21,57 @@ import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
+import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// Shared budget for file-driven ODT expansion (`text:s` space runs and
+/// `table:number-columns-repeated` cell copies). File-supplied counts are
+/// clamped to what fits in [remaining] instead of being allocated verbatim,
+/// so a few-KB `content.xml` cannot expand to ~100 MB before the per-source
+/// ceiling runs. [_remaining] is only ever decremented by bounded amounts,
+/// which keeps the arithmetic in [take] / [takeCopies] overflow-free even
+/// for counts near the 64-bit integer edge.
+class _OdtExpansionBudget {
+  int _remaining;
+  bool clamped = false;
+
+  _OdtExpansionBudget(this._remaining);
+
+  /// Grants up to [wanted] units, marking the budget [clamped] when the
+  /// request does not fit.
+  int take(int wanted) {
+    if (wanted <= 0) return 0;
+    if (wanted <= _remaining) {
+      _remaining -= wanted;
+      return wanted;
+    }
+    clamped = true;
+    final allowed = _remaining > 0 ? _remaining : 0;
+    _remaining = 0;
+    return allowed;
+  }
+
+  /// Grants up to [wanted] copies at [perCopyCost] units each, marking the
+  /// budget [clamped] when not all copies fit. Leftover units smaller than
+  /// one copy stay available for smaller expansions.
+  int takeCopies(int wanted, int perCopyCost) {
+    if (wanted <= 0) return 0;
+    final cost = perCopyCost > 0 ? perCopyCost : 1;
+    final affordable =
+        _remaining > 0 ? _remaining ~/ cost : 0;
+    if (wanted <= affordable) {
+      _remaining -= wanted * cost;
+      return wanted;
+    }
+    clamped = true;
+    _remaining -= affordable * cost;
+    return affordable;
+  }
+}
 
 class DocumentExtractor {
   static final Logger _logger = const Logger('DocumentExtractor');
@@ -31,11 +82,40 @@ class DocumentExtractor {
   /// safe limits for downstream classification/summarization/generation.
   static const int maxCharsPerSource = 250000;
 
+  /// Ceiling on a single extracted figure's bytes (#1514). Larger figures
+  /// (decoded PDF samples or embedded office assets) are skipped with a
+  /// warning instead of being persisted.
+  static const int maxFigureBytes = PdfExtractor.maxDecodedImageBytes;
+
   /// Per-chunk ceiling mirroring [ChunkedContentProcessor.maxCharsPerChunk].
   /// Extraction chunks are pre-split to this size so the pipeline never
   /// builds a single giant prompt from one oversized chunk, and the capped
   /// chunk list (not just the text) fits the per-source ceiling above.
   static const int maxCharsPerChunk = 3000;
+
+  /// Per-source figure budget (#937). Figures are base64-persisted (+33%)
+  /// into the single `Source.figuresJson` Hive field, so unbounded
+  /// embedded images would blow up the record size and the decode/render
+  /// cost on every detail-screen build. Figures beyond these caps are
+  /// skipped (and logged), never persisted.
+  static const int maxFiguresPerSource = 20;
+  static const int maxBytesPerFigure = 2 * 1024 * 1024;
+  static const int maxTotalFigureBytes = 8 * 1024 * 1024;
+
+  /// Archive declared-size ceilings (#941). ZIP-based formats (DOCX,
+  /// EPUB, XLSX, PPTX, ODT, iWork) are inflated lazily via
+  /// `ArchiveFile.content`, so the declared uncompressed sizes are
+  /// validated before any entry content is touched: a small compressed
+  /// file can declare gigabytes uncompressed (zip bomb).
+  static const int maxArchiveEntryBytes = 64 * 1024 * 1024;
+  static const int maxArchiveTotalBytes = 256 * 1024 * 1024;
+
+  /// Default byte ceiling for a local file read fully into memory for
+  /// extraction (#494). A few-hundred-MB scan would otherwise be buffered
+  /// whole (plus a second full PDF parse copy) before [maxCharsPerSource]
+  /// ever applies, risking OOM on mobile. Oversized inputs are rejected
+  /// before any bytes are read.
+  static const int maxInputBytesDefault = 100 * 1024 * 1024;
 
   static final _headingPatterns = [
     RegExp(r'^#{1,6}\s+(.+)$', multiLine: true),
@@ -64,6 +144,14 @@ class DocumentExtractor {
   final TranscriptionPipeline? _transcriptionPipeline;
   final String modelId;
 
+  /// Byte ceiling applied to local files before they are read; see
+  /// [maxInputBytesDefault]. Injectable so tests can exercise the guard
+  /// without writing a 100 MB fixture.
+  final int maxInputBytes;
+
+  /// Locale used to localize typed data-layer failures at this boundary.
+  final String _localeName;
+
   DocumentExtractor({
     PdfExtractor? pdfExtractor,
     OcrExtractor? ocrExtractor,
@@ -74,7 +162,10 @@ class DocumentExtractor {
     required String localeName,
     OcrMode ocrMode = OcrMode.hybrid,
     AsrEngine? asrEngine,
-  })  : _pdfExtractor = pdfExtractor ?? PdfExtractor(),
+    int? maxInputBytes,
+  })  : _localeName = localeName,
+        _pdfExtractor = pdfExtractor ?? PdfExtractor(),
+        maxInputBytes = maxInputBytes ?? maxInputBytesDefault,
         _ocrExtractor = ocrExtractor ??
             OcrExtractor(
               mode: ocrMode,
@@ -86,29 +177,30 @@ class DocumentExtractor {
             TranscriptionExtractor(llmService: llmService, modelId: modelId, localeName: localeName, asrEngine: asrEngine),
         _transcriptionPipeline = transcriptionPipeline;
 
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
-    late ExtractionResult result;
-    switch (sourceType) {
-      case SourceType.pdf:
-      case SourceType.document:
-      case SourceType.textbook:
-      case SourceType.syllabus:
-        result = await _extractPdfOrDocument(rawContent, sourceType);
-        break;
-      case SourceType.lectureNotes:
-      case SourceType.externalResource:
-        // A bare URL is not readable content: the student must scrape it first
-        // (or paste real text). Never persist a URL string as `extractedText`
-        // so downstream LLM stages never run on a URL as if it were material.
-        // A `file://` URI (e.g. a picked .txt upload) is not readable content
-        // either (#2327): read the referenced file instead of storing its path.
-        if (_isFileUri(rawContent)) {
-          result = _extractTextFile(rawContent);
-        } else {
+    return Result.capture(() async {
+      late ExtractionResult result;
+      switch (sourceType) {
+        case SourceType.pdf:
+        case SourceType.document:
+        case SourceType.textbook:
+        case SourceType.syllabus:
+          result = await _extractPdfOrDocument(rawContent, sourceType);
+          break;
+        case SourceType.lectureNotes:
+        case SourceType.externalResource:
+          // A bare URL is not readable content: the student must scrape it first
+          // (or paste real text). Never persist a URL string as `extractedText`
+          // so downstream LLM stages never run on a URL as if it were material.
+          // A `file://` URI (e.g. a picked .txt upload) is not readable content
+          // either (#2327): read the referenced file instead of storing its path.
+          if (_isFileUri(rawContent)) {
+            result = await _extractTextFile(rawContent);
+          } else {
           result = _looksLikeUrl(rawContent)
               ? ExtractionResult(
                   text: '',
@@ -119,22 +211,23 @@ class DocumentExtractor {
                       'directly.',
                 )
               : ExtractionResult(text: rawContent, extractionMethod: 'direct');
-        }
-        break;
-      case SourceType.webPage:
-        result = _extractWebPage(rawContent, sourceUrl);
-        break;
-      case SourceType.image:
-        result = await _extractImage(rawContent);
-        break;
-      case SourceType.video:
-        result = await _extractVideo(rawContent, sourceUrl);
-        break;
-      case SourceType.audio:
-        result = await _extractAudio(rawContent, sourceUrl);
-        break;
-    }
-    return _truncateIfExceeds(result);
+          }
+          break;
+        case SourceType.webPage:
+          result = _extractWebPage(rawContent, sourceUrl);
+          break;
+        case SourceType.image:
+          result = await _extractImage(rawContent);
+          break;
+        case SourceType.video:
+          result = await _extractVideo(rawContent, sourceUrl);
+          break;
+        case SourceType.audio:
+          result = await _extractAudio(rawContent, sourceUrl);
+          break;
+      }
+      return _truncateIfExceeds(result);
+    }, context: 'DocumentExtractor.extractText');
   }
 
   /// Enforces the per-source character ceiling. If the extracted text exceeds
@@ -146,7 +239,14 @@ class DocumentExtractor {
   /// must be surfaced as-is.
   ExtractionResult _truncateIfExceeds(ExtractionResult result) {
     if (result.isError) return result;
-    if (result.truncated || result.text.length <= maxCharsPerSource) return result;
+    // Final figure-budget gate (#937): no extraction path may surface
+    // more figures than the per-source budget, whatever its text length.
+    final cappedFigures = _capFigures(result.figures);
+    final figuresDropped = cappedFigures.length != result.figures.length;
+    if (result.truncated || result.text.length <= maxCharsPerSource) {
+      if (!figuresDropped) return result;
+      return _withFigures(result, cappedFigures);
+    }
 
     final truncatedText = result.text.substring(0, maxCharsPerSource);
     final cappedChunks = _capChunks(result.chunks, maxCharsPerSource);
@@ -160,10 +260,31 @@ class DocumentExtractor {
       mimeType: result.mimeType,
       errorMessage: result.errorMessage,
       chunks: cappedChunks,
-      figures: result.figures,
+      figures: cappedFigures,
       truncated: true,
       truncationNote: 'Content truncated to $maxCharsPerSource characters '
           '(source exceeds token ceiling). Some material may be missing.',
+    );
+  }
+
+  /// Copy of [result] with [figures] substituted; all other fields kept.
+  static ExtractionResult _withFigures(
+    ExtractionResult result,
+    List<SourceFigure> figures,
+  ) {
+    return ExtractionResult(
+      text: result.text,
+      extractionMethod: result.extractionMethod,
+      pageCount: result.pageCount,
+      ocrConfidence: result.ocrConfidence,
+      transcriptionConfidence: result.transcriptionConfidence,
+      durationSeconds: result.durationSeconds,
+      mimeType: result.mimeType,
+      errorMessage: result.errorMessage,
+      chunks: result.chunks,
+      figures: figures,
+      truncated: result.truncated,
+      truncationNote: result.truncationNote,
     );
   }
 
@@ -206,11 +327,34 @@ class DocumentExtractor {
   /// the URI path as `extractedText`.
   static bool _isFileUri(String value) => value.startsWith('file://');
 
+  /// Rejects a local file above [maxInputBytes] before any of its bytes are
+  /// buffered (#494, #3355). Returns null when the file is within the ceiling.
+  /// The caller must have checked that [file] exists; a stat failure
+  /// propagates to the caller's error handling.
+  Future<ExtractionResult?> _rejectOversizedFile(
+    File file,
+    String filePath,
+  ) async {
+    final fileLength = await file.length();
+    if (fileLength <= maxInputBytes) return null;
+    _logger.w(
+      'Rejecting "$filePath": $fileLength bytes exceeds the '
+      '$maxInputBytes-byte ingestion ceiling',
+    );
+    return ExtractionResult(
+      text: '',
+      extractionMethod: 'file_too_large',
+      errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
+          'the ${_formatBytes(maxInputBytes)} limit for a single '
+          'source. Split or compress it and try again.',
+    );
+  }
+
   /// Reads the plain-text file referenced by the `file://` URI [rawContent]
   /// (#2327). Short files are returned verbatim — there is no minimum-length
   /// gate — while a missing, empty, or unreadable file yields an explicit
   /// error result with empty text rather than the URI itself.
-  ExtractionResult _extractTextFile(String rawContent) {
+  Future<ExtractionResult> _extractTextFile(String rawContent) async {
     if (kIsWeb) {
       return ExtractionResult(
         text: '',
@@ -231,7 +375,14 @@ class DocumentExtractor {
       );
     }
     try {
-      final content = utf8.decode(file.readAsBytesSync(), allowMalformed: true);
+      // #3355: the same ceiling as every other local file path - a .txt pick
+      // must not bypass the #494 guard by reading its bytes before any cap.
+      final oversized = await _rejectOversizedFile(file, filePath);
+      if (oversized != null) return oversized;
+      final content = _decodeTextBytes(
+        await file.readAsBytes(),
+        context: 'Text file "$filePath"',
+      );
       if (content.trim().isEmpty) {
         return ExtractionResult(
           text: '',
@@ -256,36 +407,256 @@ class DocumentExtractor {
     }
   }
 
+  /// Decodes plain-text bytes preferring UTF-8 and falling back to latin-1
+  /// for legacy Windows-encoded files (#1693): a strict UTF-8 decode keeps
+  /// real UTF-8 intact, while latin-1 keeps every accented byte instead of
+  /// turning it into U+FFFD. A UTF-8 BOM is stripped. The fallback is logged.
+  static String _decodeTextBytes(List<int> bytes, {String context = 'text'}) {
+    if (bytes.isEmpty) return '';
+    final data = bytes.length >= 3 &&
+            bytes[0] == 0xEF &&
+            bytes[1] == 0xBB &&
+            bytes[2] == 0xBF
+        ? bytes.sublist(3)
+        : bytes;
+    try {
+      return utf8.decode(data);
+    } on FormatException catch (e) {
+      _logger.w('$context is not valid UTF-8 ($e); decoding it as latin-1');
+      return latin1.decode(data);
+    }
+  }
+
+  /// Human-readable byte count for user-facing size-limit messages (#494).
+  /// Integer arithmetic only, so it needs no locale-specific formatting.
+  static String _formatBytes(int bytes) {
+    if (bytes >= 1024 * 1024) return '${bytes ~/ (1024 * 1024)} MB';
+    if (bytes >= 1024) return '${bytes ~/ 1024} KB';
+    return '$bytes bytes';
+  }
+
   // --- Figure (image/chart/diagram) extraction (Vision Next-Term section 4.1) ---
 
   /// Converts PDF image XObjects into [SourceFigure]s so figures survive
   /// ingestion. `null`/empty image lists produce an empty list.
+  ///
+  /// The bytes handed to the renderer must match the declared MIME type
+  /// (#1635): `PdfPageImage.bytes` holds *decoded samples* (for
+  /// `FlateDecode` and friends, zlib-inflated pixel data), not a PNG file,
+  /// so sample data is re-wrapped into a real PNG container whenever its
+  /// dimensions allow it. Samples that cannot be wrapped (unknown color
+  /// space, missing dimensions, CMYK, CCITT fax data, ...) are labelled
+  /// `application/octet-stream` — explicitly non-renderable — instead of
+  /// lying about the format. Self-describing streams (`DCTDecode` JPEG,
+  /// `JPXDecode`, `JBIG2Decode`) pass through unchanged. Figures above
+  /// [maxFigureBytes] are skipped (#1514).
   static List<SourceFigure> figuresFromPdfImages(List<PdfPageImage>? images) {
     if (images == null || images.isEmpty) return const [];
     final result = <SourceFigure>[];
     for (final img in images) {
       if (img.bytes.isEmpty) continue;
-      result.add(SourceFigure(
-        pageNumber: img.pageNumber,
-        bytes: img.bytes,
-        caption: img.name ?? '',
-        mimeType: _mimeTypeForPdfImage(img),
-        source: 'pdf',
-      ));
+      // Per-figure decoded-image ceiling before any re-encoding (#1514).
+      if (img.bytes.length > maxFigureBytes) {
+        _logger.w(
+          'Skipping PDF figure on page ${img.pageNumber}: '
+          '${img.bytes.length} bytes exceeds figure limit $maxFigureBytes',
+        );
+        continue;
+      }
+      // Honest MIME type and renderer-ready bytes (#1635), then the
+      // per-source count/total/duplicate budget (#937).
+      final (mimeType, bytes) = _renderablePdfImage(img);
+      _addFigureWithinBudget(
+        result,
+        SourceFigure(
+          pageNumber: img.pageNumber,
+          bytes: bytes,
+          caption: img.name ?? '',
+          mimeType: mimeType,
+          source: 'pdf',
+        ),
+      );
     }
     return result;
   }
 
-  /// Derives a MIME type from a [PdfPageImage]'s filter and color space.
-  static String _mimeTypeForPdfImage(PdfPageImage img) {
-    final filter = img.filter ?? '';
-    final f = filter.normalized;
-    if (f.contains('dct') || f.contains('jpeg')) return 'image/jpeg';
-    if (f.contains('jpx')) return 'image/jp2';
-    if (f.contains('jbig')) return 'image/jbig2';
-    if (f.contains('ccitt')) return 'image/tiff';
-    return 'image/png';
+  /// Maps a [PdfPageImage] to (MIME type, renderer-ready bytes) whose
+  /// format honestly matches the bytes (#1635). See [figuresFromPdfImages].
+  static (String, Uint8List) _renderablePdfImage(PdfPageImage img) {
+    final filters = (img.filter ?? '')
+        .split(',')
+        .map((f) => f.trim().normalized)
+        .where((f) => f.isNotEmpty)
+        .toList();
+    final last = filters.isEmpty ? '' : filters.last;
+    // Self-describing compressed formats: the decoded bytes already are a
+    // complete file of the declared type, so they pass through untouched.
+    if (last.contains('dct') || last.contains('jpeg')) {
+      return ('image/jpeg', img.bytes);
+    }
+    if (last.contains('jpx')) return ('image/jp2', img.bytes);
+    if (last.contains('jbig')) return ('image/jbig2', img.bytes);
+    // CCITT fax data is G3/G4 bitonal fax code, not a TIFF (or PNG) file.
+    if (filters.any((f) => f.contains('ccitt'))) {
+      return ('application/octet-stream', img.bytes);
+    }
+    // Everything else (Flate/LZW/RunLength/ASCII85/ASCIIHex chains and
+    // unfiltered streams) leaves raw pixel samples: wrap them in a PNG.
+    final png = _encodePngFromSamples(img);
+    if (png != null) return ('image/png', png);
+    return ('application/octet-stream', img.bytes);
   }
+
+  /// Wraps raw decoded samples in a PNG container (signature + IHDR +
+  /// zlib-compressed IDAT with filter-0 scanlines + IEND), or returns
+  /// `null` when the samples cannot be represented as PNG: unknown
+  /// geometry, a color space PNG cannot express (CMYK, Lab, Indexed), an
+  /// unsupported bit depth combination, or fewer bytes than the declared
+  /// dimensions require. Extra trailing bytes are ignored.
+  static Uint8List? _encodePngFromSamples(PdfPageImage img) {
+    final width = img.width;
+    final height = img.height;
+    if (width <= 0 || height <= 0) return null;
+    final bitsPerComponent = img.bitsPerComponent == 0 ? 8 : img.bitsPerComponent;
+    if (!{1, 2, 4, 8, 16}.contains(bitsPerComponent)) return null;
+
+    final colorSpace = img.colorSpace.normalized;
+    final (components, pngColorType) = switch (colorSpace) {
+      'devicegray' || 'gray' || 'g' => (1, 0),
+      'devicergb' || 'rgb' => (3, 2),
+      _ => (0, 0),
+    };
+    if (components == 0) return null;
+    // PNG allows only 8/16-bit samples for truecolor data.
+    if (pngColorType == 2 && bitsPerComponent != 8 && bitsPerComponent != 16) {
+      return null;
+    }
+
+    final rowBytes = (width * components * bitsPerComponent + 7) ~/ 8;
+    final expected = rowBytes * height;
+    if (img.bytes.length < expected) return null;
+
+    final scanlines = BytesBuilder(copy: false);
+    for (var row = 0; row < height; row++) {
+      scanlines.addByte(0); // PNG filter type None for every row.
+      final start = row * rowBytes;
+      scanlines.add(img.bytes.sublist(start, start + rowBytes));
+    }
+    final compressed = ZLibEncoder().encode(scanlines.takeBytes());
+
+    final out = BytesBuilder(copy: false);
+    out.add(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+    final ihdr = BytesBuilder(copy: false)
+      ..add(_uint32(width))
+      ..add(_uint32(height))
+      ..addByte(bitsPerComponent)
+      ..addByte(pngColorType)
+      ..add(const [0, 0, 0]); // compression, filter, interlace
+    out.add(_pngChunk('IHDR', ihdr.takeBytes()));
+    out.add(_pngChunk('IDAT', Uint8List.fromList(compressed)));
+    out.add(_pngChunk('IEND', Uint8List(0)));
+    return out.takeBytes();
+  }
+
+  static Uint8List _uint32(int value) => Uint8List.fromList([
+        (value >> 24) & 0xFF,
+        (value >> 16) & 0xFF,
+        (value >> 8) & 0xFF,
+        value & 0xFF,
+      ]);
+
+  static Uint8List _pngChunk(String type, Uint8List data) {
+    final typeBytes = Uint8List.fromList(type.codeUnits);
+    final crcInput = BytesBuilder(copy: false)
+      ..add(typeBytes)
+      ..add(data);
+    final chunk = BytesBuilder(copy: false)
+      ..add(_uint32(data.length))
+      ..add(typeBytes)
+      ..add(data)
+      ..add(_uint32(_crc32(crcInput.takeBytes())));
+    return chunk.takeBytes();
+  }
+
+  /// CRC-32 (IEEE, as used by PNG chunks) over [data].
+  static int _crc32(Uint8List data) {
+    var crc = 0xFFFFFFFF;
+    for (final byte in data) {
+      crc ^= byte;
+      for (var bit = 0; bit < 8; bit++) {
+        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+      }
+    }
+    return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+  }
+  /// Adds [figure] to [figures] only if it fits the per-source figure
+  /// budget (#937): non-empty, within the per-figure byte cap, within
+  /// the count and total-bytes caps, and not a byte-for-byte duplicate
+  /// of a kept figure (office extractors re-reference the same asset,
+  /// and DOCX previously added it once per reference). Skips are
+  /// logged at `w`. Returns whether the figure was kept.
+  static bool _addFigureWithinBudget(
+    List<SourceFigure> figures,
+    SourceFigure? figure,
+  ) {
+    if (figure == null || figure.bytes.isEmpty) return false;
+    if (figure.bytes.length > maxBytesPerFigure) {
+      _logger.w(
+        'Skipping oversized figure (${figure.bytes.length} bytes, '
+        'budget $maxBytesPerFigure) from ${figure.source}',
+      );
+      return false;
+    }
+    if (figures.length >= maxFiguresPerSource) {
+      _logger.w(
+        'Skipping figure: per-source figure count budget '
+        '$maxFiguresPerSource reached',
+      );
+      return false;
+    }
+    var totalBytes = figure.bytes.length;
+    for (final kept in figures) {
+      totalBytes += kept.bytes.length;
+      if (kept.bytes.length == figure.bytes.length &&
+          _bytesEqual(kept.bytes, figure.bytes)) {
+        _logger.w(
+          'Skipping duplicate figure (${figure.bytes.length} bytes, '
+          'identical to a kept figure)',
+        );
+        return false;
+      }
+    }
+    if (totalBytes > maxTotalFigureBytes) {
+      _logger.w(
+        'Skipping figure: total figure bytes would exceed budget '
+        '$maxTotalFigureBytes',
+      );
+      return false;
+    }
+    figures.add(figure);
+    return true;
+  }
+
+  /// Applies [_addFigureWithinBudget] to an existing figure list,
+  /// preserving order. Used as the final gate in [_truncateIfExceeds]
+  /// so no extraction path can persist figures over budget.
+  static List<SourceFigure> _capFigures(List<SourceFigure> figures) {
+    if (figures.isEmpty) return figures;
+    final capped = <SourceFigure>[];
+    for (final figure in figures) {
+      _addFigureWithinBudget(capped, figure);
+    }
+    return capped;
+  }
+
+  static bool _bytesEqual(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
 
   /// Reads the bytes of an embedded office asset at [resolvedPath] inside the
   /// [archive] and wraps them as a [SourceFigure]. Returns `null` when the
@@ -296,6 +667,7 @@ class DocumentExtractor {
     int pageNumber = 0,
     String caption = '',
     String mimeType = '',
+    String source = 'office',
   }) {
     if (resolvedPath.isEmpty) return null;
     late final ArchiveFile archiveFile;
@@ -308,17 +680,68 @@ class DocumentExtractor {
       }
     }
     if (!found || archiveFile.size == 0) return null;
+    // Reject on the declared size before `content` inflates the entry
+    // (#937 per-figure cap, #941 declared-size ceiling).
+    if (archiveFile.size > maxBytesPerFigure) {
+      _logger.w(
+        'Skipping archive figure ${redactPath(resolvedPath)}: declared '
+        '${archiveFile.size} bytes exceeds per-figure budget '
+        '$maxBytesPerFigure',
+      );
+      return null;
+    }
     final content = archiveFile.content;
     if (content is! List<int>) return null;
     final bytes = Uint8List.fromList(content);
-    if (bytes.isEmpty) return null;
+    if (bytes.isEmpty || bytes.length > maxBytesPerFigure) {
+      if (bytes.length > maxBytesPerFigure) {
+        _logger.w(
+          'Skipping archive figure ${redactPath(resolvedPath)}: inflated '
+          '${bytes.length} bytes exceeds per-figure budget '
+          '$maxBytesPerFigure',
+        );
+      }
+      return null;
+    }
     return SourceFigure(
       pageNumber: pageNumber,
       bytes: bytes,
       caption: caption,
       mimeType: mimeType.isNotEmpty ? mimeType : _mimeTypeFromExtension(resolvedPath),
-      source: 'office',
+      source: source,
     );
+  }
+
+  /// [figureFromArchiveAsset] with per-item isolation: reading an embedded
+  /// image inflates its archive entry, and a malformed entry throws. One
+  /// corrupt image must never discard the document text already extracted
+  /// (#822), so the failure is logged at `w` and the figure is skipped.
+  static SourceFigure? _readArchiveFigureSafely(
+    Archive archive,
+    String resolvedPath, {
+    int pageNumber = 0,
+    String caption = '',
+    String mimeType = '',
+    String source = 'office',
+  }) {
+    try {
+      return figureFromArchiveAsset(
+        archive,
+        resolvedPath,
+        pageNumber: pageNumber,
+        caption: caption,
+        mimeType: mimeType,
+        source: source,
+      );
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Skipping archive figure ${redactPath(resolvedPath)}: '
+        'failed to read the embedded image',
+        e,
+        stackTrace,
+      );
+      return null;
+    }
   }
 
   /// Maps a file extension (from an archive asset name) to a MIME type.
@@ -355,6 +778,90 @@ class DocumentExtractor {
     return cleaned.trim();
   }
 
+  /// Lowercased extension of [filePath]'s basename, or `''` when it has none.
+  /// `split('.').last` would return the whole path for a dotless path.
+  static String _extensionOf(String filePath) {
+    final name = filePath.split(RegExp(r'[/\\]')).last;
+    final dot = name.lastIndexOf('.');
+    return dot <= 0 ? '' : name.substring(dot + 1).normalized;
+  }
+
+  /// Extensions that are genuinely plain text, so the UTF-8 fallback decode
+  /// below is safe for them. Binary containers (pdf/ZIP/office) must never
+  /// be decoded as text — that would persist raw binary as `extractedText`.
+  static const _plainTextExtensions = {
+    'txt',
+    'md',
+    'markdown',
+    'mdown',
+    'csv',
+    'tsv',
+    'json',
+    'jsonl',
+    'tex',
+    'log',
+    'srt',
+    'vtt',
+    'yaml',
+    'yml',
+    'rtf',
+  };
+
+  /// Extensions that are binary containers even when their bytes happen to
+  /// look printable: a scanned PDF's header and object dictionaries are
+  /// ASCII, so the printable-ratio heuristic must never override the
+  /// extension for these. ZIP-based office/epub containers are refused
+  /// earlier by the ZIP magic branch; this set also covers the non-ZIP ones.
+  static const _binaryContainerExtensions = {
+    'pdf',
+    'doc',
+    'dot',
+    'xls',
+    'xlt',
+    'ppt',
+    'pot',
+    'docx',
+    'docm',
+    'xlsx',
+    'xlsm',
+    'pptx',
+    'pptm',
+    'odt',
+    'ods',
+    'odp',
+    'epub',
+    'zip',
+    'rar',
+    '7z',
+    'gz',
+    'tgz',
+    'bz2',
+    'xz',
+    'zst',
+    'tar',
+  };
+
+  /// Heuristic: true when [bytes] look like human-readable text rather than
+  /// a binary container. Any NUL byte disqualifies; otherwise a high
+  /// printable ratio over a prefix sample is required.
+  static bool _looksLikeText(Uint8List bytes) {
+    final sampleLen = bytes.length < 4096 ? bytes.length : 4096;
+    if (sampleLen == 0) return false;
+    var printable = 0;
+    for (var i = 0; i < sampleLen; i++) {
+      final b = bytes[i];
+      if (b == 0) return false;
+      if (b == 0x09 ||
+          b == 0x0A ||
+          b == 0x0D ||
+          (b >= 0x20 && b <= 0x7E) ||
+          b >= 0x80) {
+        printable++;
+      }
+    }
+    return printable / sampleLen >= 0.85;
+  }
+
   Future<ExtractionResult> _extractPdfOrDocument(
     String rawContent,
     SourceType sourceType,
@@ -369,6 +876,24 @@ class DocumentExtractor {
       );
     }
 
+    if (_looksLikeUrl(rawContent) || rawContent.startsWith('data:')) {
+      // A URL, or a web-picked file's base64 data URL, is a reference to
+      // content -- not readable content itself (#1393). Persisting it as
+      // `extractedText` would feed the URL/encoded blob to the LLM as if it
+      // were study material, so fail explicitly with empty text instead.
+      _logger.w(
+        'Refusing to persist a URL/data URL as extracted document text '
+        '(input length ${rawContent.length})',
+      );
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'pdf_url_unsupported',
+        errorMessage: 'This input is a URL or an encoded file, not readable '
+            'document text. Open or fetch the file first, or paste the '
+            'material directly.',
+      );
+    }
+
     if (rawContent.isEmpty) {
       return ExtractionResult(text: '', extractionMethod: 'pdf_empty');
     }
@@ -376,18 +901,32 @@ class DocumentExtractor {
     if (rawContent.startsWith('file://')) {
       final filePath = rawContent.substring(7);
       final file = File(filePath);
-      if (file.existsSync()) {
+      if (await file.exists()) {
         try {
-          final bytes = file.readAsBytesSync();
+          // #494: reject oversized inputs before buffering the whole file
+          // (and before the PDF parser makes its second full copy).
+          final oversized = await _rejectOversizedFile(file, filePath);
+          if (oversized != null) return oversized;
+          final bytes = await file.readAsBytes();
           final isZip = bytes.length >= 4 &&
               bytes[0] == 0x50 && bytes[1] == 0x4B &&
               bytes[2] == 0x03 && bytes[3] == 0x04;
 
           if (isZip) {
-            final extension = filePath.split('.').last.normalized;
+            final extension = _extensionOf(filePath);
             try {
-              final (text, figures) = _extractFromZip(bytes, extension);
-              if (text.isNotEmpty || figures.isNotEmpty) {
+              final extracted = await _extractFromZip(bytes, extension);
+              if (extracted.isFailure) {
+                final error = extracted.error ?? 'unknown archive error';
+                _logger.w('Rejected $extension archive: $error');
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: '${extension}_no_text',
+                  errorMessage: error,
+                );
+              }
+              final (text, figures) = extracted.data!;
+              if (text.isNotEmpty) {
                 final chunks = _chunkContent(text);
                 return ExtractionResult(
                   text: stripImagePlaceholders(text),
@@ -395,6 +934,24 @@ class DocumentExtractor {
                   pageCount: chunks.isNotEmpty ? chunks.length : null,
                   chunks: chunks,
                   figures: figures,
+                );
+              }
+              if (figures.isNotEmpty) {
+                // Figures alone are not a successful text extraction (#3712):
+                // reporting success with empty text made ContentPipeline fall
+                // back to the `file://` URI as the material for classification
+                // and chunking. Keep the figures on the failed result instead.
+                _logger.w(
+                  'No text extracted from $extension archive '
+                  '(${figures.length} figures only); treating as failure',
+                );
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: '${extension}_figures_only',
+                  figures: figures,
+                  errorMessage: 'No readable text could be extracted from this '
+                      '$extension file: it contains images or figures only. '
+                      'Use a text-based version or paste the text directly.',
                 );
               }
             } catch (e) {
@@ -405,11 +962,31 @@ class DocumentExtractor {
                 errorMessage: 'Failed to extract text from $extension file: $e',
               );
             }
+            // ZIP bytes are never text: when no extractor produced content
+            // (unhandled extension, empty archive, missing parts) fail with a
+            // readable error instead of UTF-8 decoding the compressed binary
+            // and persisting garbage as study material (#1909).
+            _logger.w(
+              'No text extracted from $extension archive; '
+              'refusing to decode ZIP bytes as text',
+            );
+            return ExtractionResult(
+              text: '',
+              extractionMethod: '${extension}_no_text',
+              errorMessage: 'No readable text could be extracted from this '
+                  '$extension file. It may be empty, corrupt, or in an '
+                  'unsupported format.',
+            );
           }
 
-          final extension = filePath.split('.').last.normalized;
+          final extension = _extensionOf(filePath);
           if (extension == 'rtf') {
-            final content = utf8.decode(bytes, allowMalformed: true);
+            // RTF is byte-oriented (#1910): decode UTF-8 when valid, else
+            // latin-1 so cp1252 accents survive instead of becoming U+FFFD.
+            final content = _decodeTextBytes(
+              bytes,
+              context: 'RTF file "$filePath"',
+            );
             if (content.startsWith('{\\rtf') || content.length > 50) {
               final text = _extractRtf(content);
               if (text.isNotEmpty) {
@@ -429,7 +1006,10 @@ class DocumentExtractor {
           // decode below used to require > 50 chars, letting short notes
           // fall through to the rawContent fallback (the file URI itself).
           if (extension == 'txt' || extension == 'md' || extension == 'markdown') {
-            final content = utf8.decode(bytes, allowMalformed: true);
+            final content = _decodeTextBytes(
+              bytes,
+              context: 'Text file "$filePath"',
+            );
             if (content.trim().isEmpty) {
               return ExtractionResult(
                 text: '',
@@ -449,10 +1029,19 @@ class DocumentExtractor {
 
           if (!isZip) {
             final pdfResult = await _pdfExtractor.extractFromFile(filePath);
-            final extracted = pdfResult.fold(
+            final extracted = pdfResult.fold<ExtractionResult?>(
               (data) {
                 if (data.text.isNotEmpty) {
-                  final chunks = _chunkContent(data.text);
+                  // Prefer per-page chunks so pageStart/pageEnd carry the
+                  // real PDF page numbers (page-range reads select on them);
+                  // fall back to plain paragraph chunking when the extractor
+                  // did not report pages.
+                  final pages = data.pages;
+                  final pageChunks = (pages == null || pages.isEmpty)
+                      ? const <SourceChunk>[]
+                      : _chunkPdfPages(pages);
+                  final chunks =
+                      pageChunks.isNotEmpty ? pageChunks : _chunkContent(data.text);
                   return ExtractionResult(
                     text: data.text,
                     extractionMethod: data.extractionMethod,
@@ -466,9 +1055,74 @@ class DocumentExtractor {
               (_) => null,
             );
             if (extracted != null) return extracted;
+            // An encrypted PDF must surface as an error, never fall
+            // through to decoding the raw (ciphertext) file as text
+            // below (#1087). Branch on the typed failure kind: the
+            // human-readable message is not a protocol.
+            final pdfErrorKind = pdfResult.errorKind;
+            if (pdfErrorKind == ResultErrorKind.encryptedFile) {
+              _logger.w(
+                'PDF extraction reported an encrypted document; '
+                'not falling back to raw file text',
+              );
+              return ExtractionResult(
+                text: '',
+                extractionMethod: 'pdf',
+                errorKind: pdfErrorKind,
+                errorMessage: pdfResult.error ??
+                    'The PDF is password-protected and cannot be read.',
+              );
+            }
+            if (pdfErrorKind == ResultErrorKind.noTextFound) {
+              final figures = figuresFromPdfImages(
+                  _pdfExtractor.extractImages(bytes));
+              if (figures.isNotEmpty) {
+                // As for office files (#3712): not a successful extraction,
+                // but the page images are kept (#3926).
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: 'pdf_figures_only',
+                  errorKind: pdfErrorKind,
+                  figures: figures,
+                  errorMessage: 'No readable text could be extracted from '
+                      'this pdf file. It may be a scanned or image-only '
+                      'document. Its page images were kept. Try a text-based '
+                      'file or paste the text directly.',
+                );
+              }
+            }
           }
 
-          final content = utf8.decode(bytes, allowMalformed: true);
+          // Structured extraction (PDF text layer) yielded nothing. Never
+          // decode binary containers as text: for a scanned/image-only PDF
+          // that would persist raw binary as `extractedText` and feed it to
+          // every downstream LLM stage. The gate is extension-driven where
+          // the extension is known: a binary container always fails, and the
+          // printable-text heuristic only decides for unknown extensions
+          // (its 4 KB prefix sample cannot see a binary tail).
+          final isBinaryContainer =
+              _binaryContainerExtensions.contains(extension);
+          if (!_plainTextExtensions.contains(extension) &&
+              (isBinaryContainer || !_looksLikeText(bytes))) {
+            final label = extension.isEmpty ? 'file' : '$extension file';
+            _logger.w(
+              'No readable text in binary $label: ${redactPath(filePath)}',
+            );
+            return ExtractionResult(
+              text: '',
+              extractionMethod:
+                  '${extension.isEmpty ? 'file' : extension}_no_text',
+              errorKind: ResultErrorKind.noTextFound,
+              errorMessage: 'No readable text could be extracted from this '
+                  '$label. It may be a scanned or image-only document. Try a '
+                  'text-based file or a clearer scan.',
+            );
+          }
+
+          final content = _decodeTextBytes(
+            bytes,
+            context: 'File "$filePath"',
+          );
           if (content.length > 50) {
             final chunks = _chunkContent(content);
             return ExtractionResult(
@@ -492,6 +1146,7 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: 'file_unreadable',
+        errorKind: ResultErrorKind.unreadableFile,
         errorMessage: 'The file could not be read. It may be missing, empty, '
             'or in an unsupported format.',
       );
@@ -579,14 +1234,14 @@ class DocumentExtractor {
   }
 
   ExtractionResult _extractWebPage(String rawContent, String? sourceUrl) {
-    final isHtml = rawContent.trim().startsWith('<') &&
-        rawContent.contains('</');
-    if (isHtml) {
+    // #2593: any content starting with markup is parsed as HTML, even when it
+    // only carries opening tags (the DOM parser closes them). The raw-text
+    // path is kept only when stripping yields no readable text.
+    if (rawContent.trimLeft().startsWith('<')) {
       final text = stripHtmlToText(rawContent);
-      return ExtractionResult(
-        text: text,
-        extractionMethod: 'html_stripped',
-      );
+      if (text.isNotEmpty) {
+        return ExtractionResult(text: text, extractionMethod: 'html_stripped');
+      }
     }
     // A bare URL is not readable content. The upload screen must scrape it
     // first (Fetch) or the student must paste the material directly. Never
@@ -641,17 +1296,41 @@ class DocumentExtractor {
     );
   }
 
+  /// Resolves a typed transcription failure to a localized message for the
+  /// persisted [ExtractionResult.errorMessage] the UI renders verbatim.
+  String _transcriptionFailureMessage(TranscriptionFailure failure) {
+    final locale = Locale(_localeName);
+    final l10n = AppLocalizations.delegate.isSupported(locale)
+        ? lookupAppLocalizations(locale)
+        : null;
+    return transcriptionFailureMessage(failure, l10n);
+  }
+
   Future<ExtractionResult> _extractVideo(
     String rawContent,
     String? sourceUrl,
   ) async {
     final pipeline = _transcriptionPipeline;
-    final result = pipeline != null
-        ? await pipeline.transcribe(rawContent: rawContent, sourceUrl: sourceUrl)
-        : await _transcriptionExtractor.transcribeVideo(
-            rawContent: rawContent,
-            sourceUrl: sourceUrl,
-          );
+    final TranscriptionResult result;
+    if (pipeline != null) {
+      final pipelineResult = await pipeline.transcribe(
+          rawContent: rawContent, sourceUrl: sourceUrl);
+      if (pipelineResult.isFailure || pipelineResult.data == null) {
+        _logger.w(
+            'Transcription pipeline failed for video', pipelineResult.error);
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'video_transcription_failed',
+          errorMessage: pipelineResult.error ?? 'Transcription failed',
+        );
+      }
+      result = pipelineResult.data!;
+    } else {
+      result = await _transcriptionExtractor.transcribeVideo(
+        rawContent: rawContent,
+        sourceUrl: sourceUrl,
+      );
+    }
 
     if (result.text.isNotEmpty) {
       return ExtractionResult(
@@ -666,12 +1345,14 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
-        errorMessage: result.errorMessage ?? 'Transcription failed',
+        errorMessage: _transcriptionFailureMessage(result.failure!),
         durationSeconds: result.durationSeconds,
       );
     }
-    final effectiveUrl = sourceUrl ?? rawContent;
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
+    if (isYouTubeUrl(effectiveUrl)) {
       return ExtractionResult(
         text: '',
         extractionMethod: 'youtube_transcript_missing',
@@ -702,12 +1383,26 @@ class DocumentExtractor {
     String? sourceUrl,
   ) async {
     final pipeline = _transcriptionPipeline;
-    final result = pipeline != null
-        ? await pipeline.transcribe(rawContent: rawContent, sourceUrl: sourceUrl)
-        : await _transcriptionExtractor.transcribeAudio(
-            rawContent: rawContent,
-            sourceUrl: sourceUrl,
-          );
+    final TranscriptionResult result;
+    if (pipeline != null) {
+      final pipelineResult = await pipeline.transcribe(
+          rawContent: rawContent, sourceUrl: sourceUrl);
+      if (pipelineResult.isFailure || pipelineResult.data == null) {
+        _logger.w(
+            'Transcription pipeline failed for audio', pipelineResult.error);
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'audio_transcription_failed',
+          errorMessage: pipelineResult.error ?? 'Transcription failed',
+        );
+      }
+      result = pipelineResult.data!;
+    } else {
+      result = await _transcriptionExtractor.transcribeAudio(
+        rawContent: rawContent,
+        sourceUrl: sourceUrl,
+      );
+    }
 
     if (result.text.isNotEmpty) {
       return ExtractionResult(
@@ -722,11 +1417,13 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
-        errorMessage: result.errorMessage ?? 'Transcription failed',
+        errorMessage: _transcriptionFailureMessage(result.failure!),
         durationSeconds: result.durationSeconds,
       );
     }
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
     if (effectiveUrl.startsWith('http://') || effectiveUrl.startsWith('https://')) {
       return ExtractionResult(
         text: '',
@@ -767,6 +1464,49 @@ class DocumentExtractor {
     if (chunks.isEmpty ||
         chunks.any((c) => c.text.length > maxCharsPerChunk)) {
       return _splitFallbackText(text);
+    }
+    return chunks;
+  }
+
+  /// Builds chunks from per-page PDF text, setting
+  /// [SourceChunk.pageStart]/[SourceChunk.pageEnd] to each chunk's source
+  /// page so page-range reads select by page rather than chunk index.
+  /// Blank pages yield no chunk; later pages keep their true page numbers.
+  /// Paragraphs larger than [maxCharsPerChunk] are hard-sliced, with every
+  /// slice carrying the same page span.
+  List<SourceChunk> _chunkPdfPages(List<PdfPageText> pages) {
+    final sorted = [...pages]
+      ..sort((a, b) => a.pageNumber.compareTo(b.pageNumber));
+    final chunks = <SourceChunk>[];
+    for (final page in sorted) {
+      final pageText = page.text.trim();
+      if (pageText.isEmpty) continue;
+      for (final rawPara in pageText.split(RegExp(r'\n\s*\n'))) {
+        final para = rawPara.trim();
+        if (para.isEmpty) continue;
+        if (para.length > maxCharsPerChunk) {
+          var start = 0;
+          while (start < para.length) {
+            final end = (start + maxCharsPerChunk).clamp(0, para.length);
+            chunks.add(SourceChunk(
+              chunkIndex: chunks.length,
+              pageStart: page.pageNumber,
+              pageEnd: page.pageNumber,
+              text: para.substring(start, end),
+              heading: start == 0 ? _detectHeading(para) : null,
+            ));
+            start = end;
+          }
+          continue;
+        }
+        chunks.add(SourceChunk(
+          chunkIndex: chunks.length,
+          pageStart: page.pageNumber,
+          pageEnd: page.pageNumber,
+          text: para,
+          heading: _detectHeading(para),
+        ));
+      }
     }
     return chunks;
   }
@@ -1023,35 +1763,121 @@ class DocumentExtractor {
     return common;
   }
 
+  /// CSS selector for [_terminalBlockTags], used to tell an inline-only
+  /// subtree (its text joins the surrounding run) from one that still holds
+  /// block content (it must be walked recursively).
+  static final String _terminalBlockSelector = _terminalBlockTags.join(',');
+
   static String _renderMainText(Element root) {
     final blocks = <String>[];
 
-    void collect(Element e) {
-      for (final node in e.nodes) {
-        if (node is! Element) continue;
-        final tag = node.localName?.toLowerCase();
-        if (tag == null) continue;
-        if (_terminalBlockTags.contains(tag)) {
-          final t = node.text.trim();
-          if (t.isNotEmpty) blocks.add(t);
-        } else {
-          collect(node);
-        }
+    // Ordinary text is split into one block per line, as before. Table
+    // blocks are added whole so their rows stay adjacent.
+    void addText(String text) {
+      for (final line in text.split(RegExp(r'\s*\n\s*'))) {
+        final t = line.trim();
+        if (t.isNotEmpty) blocks.add(t);
       }
     }
 
-    collect(root);
-    if (blocks.isEmpty) {
-      final t = root.text.trim();
-      if (t.isNotEmpty) blocks.add(t);
+    // Emits every piece of text under [e] exactly once, in document order:
+    // a terminal block tag is emitted whole and never descended into (its
+    // `text` already covers nested content), while direct text nodes,
+    // inline wrappers and inline-only subtrees of non-terminal containers
+    // are buffered together (#1908, #1096). Previously only text whose
+    // parent was a terminal block survived, so
+    // `<div><p>Para</p>bare note</div>` dropped the bare note.
+    void collect(Element e) {
+      final buffer = StringBuffer();
+
+      void flush() {
+        // Inline nodes may already include the space between words.
+        addText(buffer.toString().replaceAll(RegExp(r'[ \t]+'), ' '));
+        buffer.clear();
+      }
+
+      for (final node in e.nodes) {
+        if (node is Text) {
+          buffer.write(node.text);
+          buffer.write(' ');
+          continue;
+        }
+        if (node is! Element) continue;
+        final tag = node.localName?.toLowerCase();
+        if (tag == null) continue;
+        if (tag == 'table') {
+          flush();
+          // #2587: render a whole table as one markdown table instead of
+          // emitting every cell as its own paragraph.
+          final caption = node.querySelector('caption')?.text.trim();
+          if (caption != null && caption.isNotEmpty) blocks.add(caption);
+          final rows = <List<String>>[];
+          for (final row in node.querySelectorAll('tr')) {
+            final cells = <String>[];
+            for (final cell in row.children) {
+              final cellTag = cell.localName?.toLowerCase();
+              if (cellTag == 'td' || cellTag == 'th') {
+                cells.add(cell.text.trim());
+              }
+            }
+            if (cells.isNotEmpty) rows.add(cells);
+          }
+          final tableText = renderMarkdownTable(rows);
+          if (tableText.isNotEmpty) blocks.add(tableText.trim());
+        } else if (_terminalBlockTags.contains(tag)) {
+          flush();
+          addText(node.text);
+        } else if (tag == 'br') {
+          flush();
+        } else if (node.querySelectorAll(_terminalBlockSelector).isEmpty) {
+          // Inline content: keep its text in the surrounding run so
+          // words split by a <span>/<b> stay together. An inline wrapper
+          // that still contains block content (<a><h2>..</h2><p>..</p></a>)
+          // is walked below so its blocks stay separated.
+          buffer.write(node.text);
+          buffer.write(' ');
+        } else {
+          flush();
+          collect(node);
+        }
+      }
+      flush();
     }
 
-    final lines = blocks
-        .expand((b) => b.split(RegExp(r'\s*\n\s*')))
-        .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
-        .toList();
-    return lines.join('\n\n');
+    collect(root);
+    if (blocks.isEmpty) addText(root.text);
+
+    return blocks.join('\n\n');
+  }
+
+  /// Renders [rows] as a GitHub-style markdown table: the first row is the
+  /// header, followed by the separator, and every row is padded to the widest
+  /// row so cells stay aligned. Shared by the HTML and DOCX table paths
+  /// (#2587); the ODT path keeps its budget-aware variant that emits the same
+  /// dialect while bounding repeated cells.
+  static String renderMarkdownTable(List<List<String>> rows) {
+    if (rows.isEmpty) return '';
+    final maxCols = rows.fold<int>(
+      0,
+      (max, row) => row.length > max ? row.length : max,
+    );
+    if (maxCols == 0) return '';
+
+    final buffer = StringBuffer();
+    void writeRow(List<String> row) {
+      final cells = List<String>.generate(
+        maxCols,
+        (i) => i < row.length ? row[i].trim() : '',
+      );
+      buffer.writeln('| ${cells.join(' | ')} |');
+    }
+
+    writeRow(rows.first);
+    buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+    for (final row in rows.skip(1)) {
+      writeRow(row);
+    }
+    return buffer.toString();
   }
 
   /// Extracts page metadata (title, description, author, publish date, site
@@ -1112,28 +1938,62 @@ class DocumentExtractor {
     return lines.join('\n\n');
   }
 
-  (String, List<SourceFigure>) _extractFromZip(List<int> bytes, String extension) {
-    final archive = ZipDecoder().decodeBytes(bytes);
-    switch (extension) {
-      case 'docx':
-        return _extractDocx(archive);
-      case 'epub':
-        return _extractEpub(archive);
-      case 'xlsx':
-        return _extractXlsx(archive);
-      case 'pptx':
-        return _extractPptx(archive);
-      case 'odt':
-        return _extractOdt(archive);
-      case 'pages':
-        return _extractIwork(archive, 'pages');
-      case 'numbers':
-        return _extractIwork(archive, 'numbers');
-      case 'key':
-        return _extractIwork(archive, 'keynote');
-      default:
-        return ('', const []);
+  /// Returns a student-readable error when [archive]'s declared
+  /// uncompressed sizes exceed the ceilings (#941), or `null` when
+  /// within budget. This only inspects `ArchiveFile.size` headers —
+  /// no entry `content` is touched, so nothing is inflated before
+  /// the check.
+  @visibleForTesting
+  static String? archiveDeclaredSizeError(Archive archive) {
+    var totalBytes = 0;
+    for (final file in archive.files) {
+      if (file.size < 0 || file.size > maxArchiveEntryBytes) {
+        _logger.w(
+          'Rejecting archive: entry ${file.name} declares '
+          '${file.size} uncompressed bytes (entry budget '
+          '$maxArchiveEntryBytes)',
+        );
+        return 'This document archive is too large to open safely: an '
+            'embedded file declares an uncompressed size over the '
+            'limit. Try a smaller or differently-saved document.';
+      }
+      totalBytes += file.size;
+      if (totalBytes > maxArchiveTotalBytes) {
+        _logger.w(
+          'Rejecting archive: declared uncompressed total exceeds '
+          '$maxArchiveTotalBytes bytes',
+        );
+        return 'This document archive is too large to open safely: '
+            'its embedded files declare a total uncompressed size '
+            'over the limit. Try a smaller or differently-saved '
+            'document.';
+      }
     }
+    return null;
+  }
+
+  Future<Result<(String, List<SourceFigure>)>> _extractFromZip(
+      List<int> bytes, String extension) async {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    // #941: the declared-size ceiling is a failure of this extraction, not an
+    // exception - the caller turns it into a student-readable error like every
+    // other archive parse failure.
+    final sizeError = archiveDeclaredSizeError(archive);
+    if (sizeError != null) return Result.failure(sizeError);
+    // iWork extraction is async (QuickLook preview PDF, #3357) and can fail
+    // with its own student-readable error; every other extractor is sync.
+    final Result<(String, List<SourceFigure>)> extracted = switch (extension) {
+      'docx' => Result.success(_extractDocx(archive)),
+      'epub' => Result.success(_extractEpub(archive)),
+      'xlsx' => _extractXlsx(archive),
+      'pptx' => _extractPptx(archive),
+      'odt' => Result.success(_extractOdt(archive)),
+      'pages' => await _extractIwork(archive, 'pages'),
+      'numbers' => await _extractIwork(archive, 'numbers'),
+      'key' => await _extractIwork(archive, 'keynote'),
+      _ => Result.success(('', const <SourceFigure>[])),
+    };
+    return extracted;
   }
 
   (String, List<SourceFigure>) _extractDocx(Archive archive) {
@@ -1147,10 +2007,21 @@ class DocumentExtractor {
     final buffer = StringBuffer();
     final footnoteBuffer = StringBuffer();
     final figures = <SourceFigure>[];
+    // Archive paths already collected as figures, so a repeated image
+    // (e.g. the same embedded image in several table cells) is only
+    // collected once (#1100).
+    final seenImagePaths = <String>{};
 
     final body = document.findAllElements('w:body').firstOrNull;
     if (body != null) {
-      _walkDocxBody(body, archive, buffer, footnoteBuffer, figures);
+      _walkDocxBody(
+        body,
+        archive,
+        buffer,
+        footnoteBuffer,
+        figures,
+        seenImagePaths,
+      );
     }
 
     final footnotes = _extractDocxFootnotes(archive);
@@ -1182,17 +2053,35 @@ class DocumentExtractor {
     StringBuffer buffer,
     StringBuffer footnoteBuffer,
     List<SourceFigure> figures,
+    Set<String> seenImagePaths,
   ) {
     for (final child in parent.childElements) {
       final localName = child.name.local;
       if (localName == 'p') {
-        _extractDocxParagraph(archive, child, buffer, footnoteBuffer, figures);
+        _extractDocxParagraph(
+          archive,
+          child,
+          buffer,
+          footnoteBuffer,
+          figures,
+          seenImagePaths,
+        );
       } else if (localName == 'tbl') {
         // Table-cell paragraphs are rendered by _extractDocxTable only,
-        // so they are not visited again here (no duplication).
-        buffer.writeln(_extractDocxTable(child));
+        // so they are not visited again here (no duplication). Images
+        // inside cells are still collected as figures (#1100).
+        buffer.writeln(
+          _extractDocxTable(child, archive, figures, seenImagePaths),
+        );
       } else if (_docxBodyWrappers.contains(localName)) {
-        _walkDocxBody(child, archive, buffer, footnoteBuffer, figures);
+        _walkDocxBody(
+          child,
+          archive,
+          buffer,
+          footnoteBuffer,
+          figures,
+          seenImagePaths,
+        );
       } else if (localName == 'altChunk') {
         _extractDocxAltChunk(child, archive, buffer);
       }
@@ -1248,11 +2137,9 @@ class DocumentExtractor {
     StringBuffer buffer,
     StringBuffer footnoteBuffer,
     List<SourceFigure> figures,
+    Set<String> seenImagePaths,
   ) {
     final hasFootnoteRef = paragraph.findAllElements('w:footnoteReference').isNotEmpty;
-    final hasImage = paragraph.findAllElements('a:blip').isNotEmpty ||
-        paragraph.findAllElements('wp:inline').isNotEmpty ||
-        paragraph.findAllElements('wp:anchor').isNotEmpty;
 
     buffer.write(_docxParagraphText(paragraph));
 
@@ -1263,29 +2150,43 @@ class DocumentExtractor {
       }
     }
 
-    if (hasImage) {
-      for (final blip in paragraph.findAllElements('a:blip')) {
-        final rId = blip.getAttribute('r:embed') ?? '';
-        if (rId.isNotEmpty) {
-          final imagePath = _resolveDocxImagePath(archive, rId);
-          if (imagePath.isNotEmpty) {
-            final figure = figureFromArchiveAsset(
-              archive,
-              imagePath,
-              caption: 'Figure (DOCX)',
-            );
-            if (figure != null) {
-              figures.add(figure);
-            }
-          }
-        }
-      }
-    }
+    _collectDocxParagraphFigures(archive, paragraph, figures, seenImagePaths);
 
     buffer.writeln();
   }
 
-  String _extractDocxTable(XmlElement table) {
+  /// Collects every `a:blip` image embedded in [paragraph] (body or
+  /// table-cell paragraph) as a figure, skipping archive paths already
+  /// collected in [seenImagePaths] (#1100).
+  void _collectDocxParagraphFigures(
+    Archive archive,
+    XmlElement paragraph,
+    List<SourceFigure> figures,
+    Set<String> seenImagePaths,
+  ) {
+    for (final blip in paragraph.findAllElements('a:blip')) {
+      // Nothing more can be kept, so do not inflate more (#4026).
+      if (figures.length >= maxFiguresPerSource) return;
+      final rId = blip.getAttribute('r:embed') ?? '';
+      if (rId.isEmpty) continue;
+      final imagePath = _resolveDocxImagePath(archive, rId);
+      if (imagePath.isEmpty) continue;
+      if (!seenImagePaths.add(imagePath)) continue;
+      final figure = _readArchiveFigureSafely(
+        archive,
+        imagePath,
+        caption: 'Figure (DOCX)',
+      );
+      _addFigureWithinBudget(figures, figure);
+    }
+  }
+
+  String _extractDocxTable(
+    XmlElement table,
+    Archive archive,
+    List<SourceFigure> figures,
+    Set<String> seenImagePaths,
+  ) {
     final rows = <List<String>>[];
     for (final row in table.findAllElements('w:tr')) {
       final cells = <String>[];
@@ -1293,6 +2194,13 @@ class DocumentExtractor {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('w:p')) {
           cellText.write(_docxParagraphText(paragraph));
+          // Images inside table cells are figures too (#1100).
+          _collectDocxParagraphFigures(
+            archive,
+            paragraph,
+            figures,
+            seenImagePaths,
+          );
         }
         final gridSpan = int.tryParse(
               cell.findAllElements('w:gridSpan').firstOrNull?.getAttribute('w:val') ??
@@ -1306,26 +2214,7 @@ class DocumentExtractor {
       }
       rows.add(cells);
     }
-
-    if (rows.isEmpty) return '';
-
-    final buffer = StringBuffer();
-    final maxCols = rows.fold<int>(0, (max, row) => row.length > max ? row.length : max);
-
-    if (rows.isNotEmpty) {
-      buffer.writeln('| ${rows[0].join(' | ')} |');
-      buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
-    }
-
-    for (var i = 1; i < rows.length; i++) {
-      final row = rows[i];
-      while (row.length < maxCols) {
-        row.add('');
-      }
-      buffer.writeln('| ${row.join(' | ')} |');
-    }
-
-    return buffer.toString();
+    return renderMarkdownTable(rows);
   }
 
   String _resolveDocxImagePath(Archive archive, String rId) {
@@ -1497,33 +2386,23 @@ class DocumentExtractor {
   }
 
   (String, List<SourceFigure>) _extractEpub(Archive archive) {
-    String stripHtmlTags(String html) {
-      final buffer = StringBuffer();
-      var inTag = false;
-      for (var i = 0; i < html.length; i++) {
-        final char = html[i];
-        if (char == '<') {
-          inTag = true;
-        } else if (char == '>') {
-          inTag = false;
-        } else if (!inTag) {
-          buffer.write(char);
-        }
-      }
-      return buffer.toString().trim();
-    }
-
-    String readFileContent(Archive archive, String path) {
+    List<int>? readFileBytes(Archive archive, String path) {
       final file = archive.files.firstWhere(
         (f) => f.name == path,
         orElse: () => ArchiveFile('', 0, 0),
       );
-      if (file.size == 0) return '';
-      return utf8.decode(file.content, allowMalformed: true);
+      if (file.size == 0) return null;
+      final content = file.content;
+      return content is List<int> ? content : null;
     }
 
     try {
-      final containerXml = readFileContent(archive, 'META-INF/container.xml');
+      final containerBytes = readFileBytes(archive, 'META-INF/container.xml');
+      if (containerBytes == null) return ('', const []);
+      final containerXml = _decodeEpubContent(
+        containerBytes,
+        path: 'META-INF/container.xml',
+      );
       if (containerXml.isEmpty) return ('', const []);
 
       final container = XmlDocument.parse(containerXml);
@@ -1537,7 +2416,9 @@ class DocumentExtractor {
       final opfPath = _resolveEpubHref('', opfPathRaw);
       if (opfPath.isEmpty) return ('', const []);
 
-      final opfContent = readFileContent(archive, opfPath);
+      final opfBytes = readFileBytes(archive, opfPath);
+      if (opfBytes == null) return ('', const []);
+      final opfContent = _decodeEpubContent(opfBytes, path: opfPath);
       if (opfContent.isEmpty) return ('', const []);
 
       final opf = XmlDocument.parse(opfContent);
@@ -1551,11 +2432,13 @@ class DocumentExtractor {
           .toList();
 
       final manifestItems = <String, String>{};
+      final manifestMediaTypes = <String, String>{};
       for (final item in opf.findAllElements('item')) {
         final id = item.getAttribute('id');
         final href = item.getAttribute('href');
         if (id != null && href != null) {
           manifestItems[id] = href;
+          manifestMediaTypes[id] = item.getAttribute('media-type') ?? '';
         }
       }
 
@@ -1570,35 +2453,142 @@ class DocumentExtractor {
         }
 
         final fullPath = _resolveEpubHref(opfDir, href);
-        final content = readFileContent(archive, fullPath);
-        if (content.isEmpty) {
-          _logger.w(
-            'EPUB spine item "$ref" (href "$href") resolved to '
-            '"$fullPath" which is missing or empty in the archive; '
-            'skipping it',
-          );
-          continue;
-        }
-        // XHTML chapters usually carry an <html> root, but spine fragments
-        // without one are still text content: strip tags when markup is
-        // present and keep the raw text otherwise instead of dropping it.
-        final stripped =
-            content.contains('<') ? stripHtmlTags(content) : content.trim();
-        if (stripped.isEmpty) {
+        // #822: one bad spine item must never discard the chapters already
+        // accumulated. Each item is read, decoded and stripped in isolation;
+        // a failing item is logged and skipped, and the buffer is always
+        // returned with the partial success that precedes it.
+        try {
+          final chapterBytes = readFileBytes(archive, fullPath);
+          if (chapterBytes == null) {
+            _logger.w(
+              'EPUB spine item "$ref" (href "$href") resolved to '
+              '"$fullPath" which is missing or empty in the archive; '
+              'skipping it',
+            );
+            continue;
+          }
+          final content = _decodeEpubContent(chapterBytes, path: fullPath);
+          if (content.isEmpty) {
+            _logger.w(
+              'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
+              'is empty; skipping it',
+            );
+            continue;
+          }
+          // XHTML chapters usually carry an <html> root, but spine fragments
+          // without one are still text content: strip markup with the DOM-based
+          // stripper when markup is present (it decodes entities, drops
+          // script/style and keeps block boundaries) and keep the raw text
+          // otherwise instead of dropping it (#1906).
+          final stripped = content.contains('<')
+              ? stripHtmlToText(content)
+              : content.trim();
+          if (stripped.isEmpty) {
+            _logger.w(
+              'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
+              'contains no readable text; skipping it',
+            );
+            continue;
+          }
+          buffer.writeln(stripped);
+        } catch (e, stackTrace) {
           _logger.w(
             'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
-            'contains no readable text; skipping it',
+            'failed to extract; skipping it',
+            e,
+            stackTrace,
           );
-          continue;
         }
-        buffer.writeln(stripped);
       }
 
-      return (buffer.toString().trim(), const []);
+      // Embedded figures (#954): walk OPF manifest items with an
+      // `image/*` media type, spine order first where resolvable,
+      // then remaining manifest images in manifest order. Deduped by
+      // resolved archive path (and, via the budget helper, by content).
+      final imageIdsByManifestOrder = manifestItems.keys
+          .where(
+            (id) =>
+                (manifestMediaTypes[id] ?? '').normalized.startsWith('image/'),
+          )
+          .toList();
+      final orderedImageIds = <String>[
+        for (final ref in spineItemRefs)
+          if (imageIdsByManifestOrder.contains(ref)) ref,
+        for (final id in imageIdsByManifestOrder)
+          if (!spineItemRefs.contains(id)) id,
+      ];
+
+      final figures = <SourceFigure>[];
+      final seenImagePaths = <String>{};
+      for (final id in orderedImageIds) {
+        final href = manifestItems[id];
+        if (href == null) continue;
+        final resolvedPath = _resolveEpubHref(opfDir, href);
+        if (resolvedPath.isEmpty || !seenImagePaths.add(resolvedPath)) {
+          continue;
+        }
+        final figure = _readArchiveFigureSafely(
+          archive,
+          resolvedPath,
+          caption: 'Figure (EPUB)',
+          mimeType: manifestMediaTypes[id] ?? '',
+          source: 'epub',
+        );
+        _addFigureWithinBudget(figures, figure);
+      }
+
+      return (buffer.toString().trim(), figures);
     } catch (e) {
       _logger.w('EPUB extraction failed: $e');
       return ('', const []);
     }
+  }
+
+  /// Decodes an EPUB part's bytes to text (#822). XML is UTF-8 by default,
+  /// but a spine item may legally be UTF-16 (BOM-prefixed), and one malformed
+  /// byte must never discard the whole book: a UTF-8 BOM is dropped, UTF-16
+  /// LE/BE BOMs are decoded as UTF-16, and anything else is decoded as UTF-8,
+  /// salvaging the readable remainder with U+FFFD when it is not valid UTF-8
+  /// (the failure is logged rather than thrown).
+  static String _decodeEpubContent(List<int> bytes, {required String path}) {
+    if (bytes.isEmpty) return '';
+    if (bytes.length >= 2) {
+      if (bytes[0] == 0xFF && bytes[1] == 0xFE) {
+        return _decodeUtf16(bytes, littleEndian: true);
+      }
+      if (bytes[0] == 0xFE && bytes[1] == 0xFF) {
+        return _decodeUtf16(bytes, littleEndian: false);
+      }
+    }
+    final data = bytes.length >= 3 &&
+            bytes[0] == 0xEF &&
+            bytes[1] == 0xBB &&
+            bytes[2] == 0xBF
+        ? bytes.sublist(3)
+        : bytes;
+    try {
+      return utf8.decode(data);
+    } on FormatException catch (e) {
+      _logger.w(
+        'EPUB part "$path" is not valid UTF-8 ($e); '
+        'keeping it with replacement characters',
+      );
+      return utf8.decode(data, allowMalformed: true);
+    }
+  }
+
+  /// Decodes UTF-16 code units after a BOM (#822). [String.fromCharCodes]
+  /// accepts UTF-16 code units, so surrogate pairs survive.
+  static String _decodeUtf16(List<int> bytes, {required bool littleEndian}) {
+    final units = <int>[];
+    for (var i = 2; i + 1 < bytes.length; i += 2) {
+      units.add(
+        littleEndian
+            ? bytes[i] | (bytes[i + 1] << 8)
+            : (bytes[i] << 8) | bytes[i + 1],
+      );
+    }
+    return String.fromCharCodes(units);
   }
 
   /// Compares OOXML part files (e.g. `slide2.xml` vs `slide10.xml`)
@@ -1642,7 +2632,7 @@ class DocumentExtractor {
     return match != null ? int.parse(match.group(1)!) : null;
   }
 
-  (String, List<SourceFigure>) _extractXlsx(Archive archive) {
+  Result<(String, List<SourceFigure>)> _extractXlsx(Archive archive) {
     String readFile(Archive archive, String path) {
       final file = archive.files.firstWhere(
         (f) => f.name == path,
@@ -1656,11 +2646,18 @@ class DocumentExtractor {
       final sharedStringsXml = readFile(archive, 'xl/sharedStrings.xml');
       final sharedStrings = <int, String>{};
       if (sharedStringsXml.isNotEmpty) {
-        final ssDoc = XmlDocument.parse(sharedStringsXml);
-        var index = 0;
-        for (final si in ssDoc.findAllElements('si')) {
-          final textParts = si.findAllElements('t').map((t) => t.innerText).join();
-          sharedStrings[index++] = textParts;
+        // Isolate the shared-string table: when it is malformed the sheets
+        // can still be extracted (only `t="s"` cells lose their text), so a
+        // bad table must not discard the whole workbook (#4075).
+        try {
+          final ssDoc = XmlDocument.parse(sharedStringsXml);
+          var index = 0;
+          for (final si in ssDoc.findAllElements('si')) {
+            final textParts = si.findAllElements('t').map((t) => t.innerText).join();
+            sharedStrings[index++] = textParts;
+          }
+        } catch (e) {
+          _logger.w('Skipping unreadable XLSX shared strings: $e');
         }
       }
 
@@ -1670,9 +2667,72 @@ class DocumentExtractor {
           .toList()
         ..sort(_comparePartNames);
 
-      for (final sheetFile in sheetFiles) {
-        final sheetXml = utf8.decode(sheetFile.content);
-        final sheet = XmlDocument.parse(sheetXml);
+      // #2590: keep worksheet boundaries by emitting `## <sheet name>`
+      // before each sheet's rows. Sheet names and their order live in
+      // xl/workbook.xml, which references the worksheet parts through
+      // xl/_rels/workbook.xml.rels. Without that metadata the worksheets
+      // are still extracted in part-name order, just unnamed.
+      final sheetsInWorkbookOrder = <(String?, ArchiveFile)>[];
+      final workbookXml = readFile(archive, 'xl/workbook.xml');
+      final workbookRelsXml = readFile(archive, 'xl/_rels/workbook.xml.rels');
+      if (workbookXml.isNotEmpty && workbookRelsXml.isNotEmpty) {
+        try {
+          final targets = <String, String>{};
+          for (final rel in XmlDocument.parse(
+            workbookRelsXml,
+          ).findAllElements('Relationship')) {
+            final id = rel.getAttribute('Id');
+            final target = rel.getAttribute('Target');
+            if (id == null || target == null) continue;
+            targets[id] = target.startsWith('/')
+                ? target.substring(1)
+                : 'xl/$target';
+          }
+          for (final sheet in XmlDocument.parse(
+            workbookXml,
+          ).findAllElements('sheet')) {
+            final name = sheet.getAttribute('name');
+            final rId = sheet.getAttribute('r:id');
+            final part = rId != null ? targets[rId] : null;
+            if (part == null) continue;
+            final file = sheetFiles.firstWhere(
+              (f) => f.name == part,
+              orElse: () => ArchiveFile('', 0, 0),
+            );
+            if (file.size > 0) sheetsInWorkbookOrder.add((name, file));
+          }
+        } catch (e) {
+          _logger.w('Failed to read XLSX sheet names: $e');
+        }
+      }
+      final namedParts = sheetsInWorkbookOrder.map((s) => s.$2.name).toSet();
+      for (final file in sheetFiles) {
+        if (!namedParts.contains(file.name)) {
+          sheetsInWorkbookOrder.add((null, file));
+        }
+      }
+
+      var sheetCount = 0;
+      var failedSheets = 0;
+      for (final (sheetName, sheetFile) in sheetsInWorkbookOrder) {
+        sheetCount++;
+        XmlDocument sheet;
+        // Decode and parse each sheet on its own: one malformed part must
+        // only lose that sheet, not every other sheet in the workbook
+        // (#4075).
+        try {
+          final sheetXml = utf8.decode(sheetFile.content);
+          sheet = XmlDocument.parse(sheetXml);
+        } catch (e) {
+          failedSheets++;
+          _logger.w(
+            'Skipping unreadable XLSX sheet ${sheetName ?? sheetFile.name}: $e',
+          );
+          continue;
+        }
+        if (sheetName != null && sheetName.isNotEmpty) {
+          buffer.writeln('## $sheetName');
+        }
 
         for (final row in sheet.findAllElements('row')) {
           // #2329: place each value at its column index (parsed from the
@@ -1713,14 +2773,19 @@ class DocumentExtractor {
         }
       }
 
-      return (buffer.toString().trim(), const []);
+      if (sheetCount > 0 && failedSheets == sheetCount) {
+        return Result.failure(
+          'No readable sheets could be extracted from this XLSX file.',
+        );
+      }
+      return Result.success((buffer.toString().trim(), const []));
     } catch (e) {
       _logger.w('XLSX extraction failed: $e');
-      return ('', const []);
+      return Result.failure('Failed to extract text from this XLSX file: $e');
     }
   }
 
-  (String, List<SourceFigure>) _extractPptx(Archive archive) {
+  Result<(String, List<SourceFigure>)> _extractPptx(Archive archive) {
     String extractSlideText(String xmlContent) {
       try {
         final slide = XmlDocument.parse(xmlContent);
@@ -1764,9 +2829,22 @@ class DocumentExtractor {
       ..sort(_comparePartNames);
 
     var slideNumber = 0;
+    var slideCount = 0;
+    var failedSlides = 0;
     for (final slideFile in slideFiles) {
       slideNumber++;
-      final xmlContent = utf8.decode(slideFile.content);
+      slideCount++;
+      final String xmlContent;
+      // Decode each slide on its own: one slide with malformed bytes must
+      // only lose that slide, not every other slide's text and figures
+      // (#4075).
+      try {
+        xmlContent = utf8.decode(slideFile.content);
+      } catch (e) {
+        failedSlides++;
+        _logger.w('Skipping unreadable PPTX slide ${slideFile.name}: $e');
+        continue;
+      }
       final text = extractSlideText(xmlContent);
       if (text.isNotEmpty) {
         buffer.writeln(text);
@@ -1774,29 +2852,48 @@ class DocumentExtractor {
 
       final slideImages = extractSlideImages(xmlContent);
       for (final rId in slideImages) {
-        final imagePath = _resolvePptxImagePath(archive, rId);
+        final imagePath = _resolvePptxImagePath(archive, slideFile.name, rId);
         if (imagePath.isNotEmpty) {
-          final figure = figureFromArchiveAsset(
+          final figure = _readArchiveFigureSafely(
             archive,
             imagePath,
             pageNumber: slideNumber,
             caption: 'Figure (PPTX slide $slideNumber)',
           );
-          if (figure != null) {
-            figures.add(figure);
-          }
+          _addFigureWithinBudget(figures, figure);
         }
       }
 
       buffer.writeln('---');
     }
 
-    return (stripImagePlaceholders(buffer.toString().trim()), figures);
+    if (slideCount > 0 && failedSlides == slideCount) {
+      return Result.failure(
+        'No readable slides could be extracted from this PPTX file.',
+      );
+    }
+    return Result.success(
+      (stripImagePlaceholders(buffer.toString().trim()), figures),
+    );
   }
 
-  String _resolvePptxImagePath(Archive archive, String rId) {
+  /// Resolves [rId] from the relationship part of the slide [slidePath]
+  /// (`ppt/slides/slideN.xml` → `ppt/slides/_rels/slideN.xml.rels`).
+  ///
+  /// OOXML relationship ids are scoped to the part that references them:
+  /// `rId` from a slide's `<a:blip r:embed>` must never be looked up in
+  /// `presentation.xml.rels` (which only covers slides, masters, themes and
+  /// props), or figures are lost and unrelated XML parts are stored as
+  /// figure bytes (#1905). Targets are URI references resolved against the
+  /// slide's directory (`../media/image1.png` → `ppt/media/image1.png`), and
+  /// only targets that are actual image parts are returned.
+  String _resolvePptxImagePath(Archive archive, String slidePath, String rId) {
+    final separator = slidePath.lastIndexOf('/');
+    final slideDir = separator >= 0 ? slidePath.substring(0, separator + 1) : '';
+    final slideName =
+        separator >= 0 ? slidePath.substring(separator + 1) : slidePath;
     final relsFile = archive.files.firstWhere(
-      (f) => f.name == 'ppt/_rels/presentation.xml.rels',
+      (f) => f.name == '${slideDir}_rels/$slideName.rels',
       orElse: () => ArchiveFile('', 0, 0),
     );
     if (relsFile.size == 0) return '';
@@ -1804,12 +2901,23 @@ class DocumentExtractor {
     try {
       final rels = XmlDocument.parse(utf8.decode(relsFile.content));
       for (final rel in rels.findAllElements('Relationship')) {
-        if (rel.getAttribute('Id') == rId) {
-          final target = rel.getAttribute('Target') ?? '';
-          if (target.isNotEmpty) {
-            return target.startsWith('media/') ? 'ppt/$target' : target;
-          }
+        if (rel.getAttribute('Id') != rId) continue;
+        final target = rel.getAttribute('Target') ?? '';
+        if (target.isEmpty) continue;
+        final resolved = target.startsWith('/')
+            ? _normalizeZipPath(target)
+            : _normalizeZipPath('$slideDir$target');
+        if (resolved.isEmpty) return '';
+        // A relationship may point at a theme, master or props part: only
+        // real image parts may become figures, never arbitrary XML bytes.
+        if (!_mimeTypeFromExtension(resolved).startsWith('image/')) {
+          _logger.w(
+            'PPTX slide "$slidePath" rId "$rId" targets non-image part '
+            '"$resolved"; skipping it',
+          );
+          return '';
         }
+        return resolved;
       }
     } catch (e) {
       _logger.w('Failed to resolve PPTX image relationship: $e');
@@ -1828,6 +2936,11 @@ class DocumentExtractor {
       final document = XmlDocument.parse(utf8.decode(contentFile.content));
       final buffer = StringBuffer();
       final figures = <SourceFigure>[];
+      // One expansion budget for the whole file: file-driven space runs
+      // and repeated-cell copies stop expanding once it is spent, keeping
+      // the extracted text memory-bounded regardless of the counts in the
+      // file.
+      final budget = _OdtExpansionBudget(maxCharsPerSource);
 
       // Walk the body in document order emitting paragraphs, headings
       // (#819: ODF stores headings as <text:h>, not <text:p>) and tables
@@ -1844,10 +2957,10 @@ class DocumentExtractor {
             for (final paragraph in child.findAllElements('text:p')) {
               _collectOdtParagraphFigures(archive, paragraph, figures);
             }
-            final tableText = _extractOdtTable(child);
+            final tableText = _extractOdtTable(child, budget);
             if (tableText.isNotEmpty) buffer.writeln(tableText);
           } else if (qualified == 'text:h') {
-            _extractOdtHeading(archive, child, buffer, figures);
+            _extractOdtHeading(archive, child, buffer, figures, budget);
           } else if (qualified == 'text:p') {
             // Defensive: a paragraph reached here outside a table (tables
             // are terminal above) is body content; one inside a table cell
@@ -1855,7 +2968,7 @@ class DocumentExtractor {
             if (_isInsideOdtTableCell(child)) {
               _collectOdtParagraphFigures(archive, child, figures);
             } else {
-              _extractOdtParagraph(archive, child, buffer, figures);
+              _extractOdtParagraph(archive, child, buffer, figures, budget);
             }
           } else {
             walkOdtBody(child);
@@ -1865,7 +2978,21 @@ class DocumentExtractor {
 
       walkOdtBody(root);
 
-      return (stripImagePlaceholders(buffer.toString().trim()), figures);
+      var text = stripImagePlaceholders(buffer.toString().trim());
+      if (budget.clamped) {
+        _logger.w(
+          'ODT repeated-element expansion clamped to the $maxCharsPerSource '
+          'character budget; content after the limit is dropped',
+        );
+        // The marker pushes the already budget-filling text over the
+        // per-source ceiling so the standard truncation path attaches its
+        // truncation note; it is itself cut off by that truncation. When
+        // the expansion was trimmed away (e.g. a space-only run) the
+        // marker remains as the visible explanation instead.
+        text = '$text\n[truncated: ODT repeated content exceeded the '
+            'size limit]';
+      }
+      return (text, figures);
     } catch (e) {
       _logger.w('ODT extraction failed: $e');
       return ('', const []);
@@ -1886,8 +3013,11 @@ class DocumentExtractor {
   /// Walks [paragraph]'s nodes in document order, writing bare text nodes
   /// verbatim and recursing into inline elements (`span`, `a`, …) so plain
   /// text and link text are not dropped. `text:s`/`text:tab`/
-  /// `text:line-break` map to space/tab/newline.
-  static String _odtParagraphText(XmlElement paragraph) {
+  /// `text:line-break` map to space/tab/newline. `text:s` runs are drawn
+  /// from [budget] so a huge `text:c` count cannot allocate unbounded
+  /// whitespace; plain text nodes are already materialised by the XML
+  /// parser and are written verbatim.
+  static String _odtParagraphText(XmlElement paragraph, _OdtExpansionBudget budget) {
     final buffer = StringBuffer();
 
     void writeNode(XmlNode node) {
@@ -1906,7 +3036,8 @@ class DocumentExtractor {
           case 's':
             final count =
                 int.tryParse(node.getAttribute('text:c') ?? '') ?? 1;
-            buffer.write(' ' * (count > 0 ? count : 1));
+            final allowed = budget.take(count > 0 ? count : 1);
+            if (allowed > 0) buffer.write(' ' * allowed);
             return;
           default:
             for (final child in node.nodes) {
@@ -1927,8 +3058,9 @@ class DocumentExtractor {
     XmlElement paragraph,
     StringBuffer buffer,
     List<SourceFigure> figures,
+    _OdtExpansionBudget budget,
   ) {
-    buffer.write(_odtParagraphText(paragraph));
+    buffer.write(_odtParagraphText(paragraph, budget));
     _collectOdtParagraphFigures(archive, paragraph, figures);
     buffer.writeln();
   }
@@ -1942,8 +3074,9 @@ class DocumentExtractor {
     XmlElement heading,
     StringBuffer buffer,
     List<SourceFigure> figures,
+    _OdtExpansionBudget budget,
   ) {
-    final text = _odtParagraphText(heading).trim();
+    final text = _odtParagraphText(heading, budget).trim();
     _collectOdtParagraphFigures(archive, heading, figures);
     if (text.isEmpty) return;
     final level =
@@ -1968,22 +3101,30 @@ class DocumentExtractor {
             : archive.files.any((f) => f.name == 'Pictures/$href')
                 ? 'Pictures/$href'
                 : href;
-        final figure = figureFromArchiveAsset(
+        final figure = _readArchiveFigureSafely(
           archive,
           resolved,
           caption: 'Figure (ODT)',
         );
-        if (figure != null) {
-          figures.add(figure);
-        }
+        _addFigureWithinBudget(figures, figure);
       }
     }
   }
 
-  String _extractOdtTable(XmlElement table) {
-    final rows = <List<String>>[];
+  String _extractOdtTable(XmlElement table, _OdtExpansionBudget budget) {
+    // Rows are kept compact as (text, copies) pairs: expanding the repeats
+    // into one list entry per copy up front would allocate exactly the
+    // unbounded memory the budget exists to prevent. Each copy is charged
+    // its rendered width (text plus a ' | ' separator) against [budget];
+    // empty cells still cost their separator, so a huge repeat of empty
+    // padding cells is bounded too. Total copies across the table are
+    // therefore bounded by the budget, which also bounds [maxCols] and
+    // the separator line built from it.
+    final rows = <List<({String text, int copies})>>[];
+    var maxCols = 0;
     for (final row in table.findAllElements('table:table-row')) {
-      final cells = <String>[];
+      final cells = <({String text, int copies})>[];
+      var cols = 0;
       for (final cell in row.childElements) {
         final cellName = cell.name.local;
         if (cellName != 'table-cell' && cellName != 'covered-table-cell') {
@@ -1997,45 +3138,102 @@ class DocumentExtractor {
           // ODF stores the covered half of a merged cell as
           // table:covered-table-cell; emit placeholders so later cells stay
           // under their real columns (#2588).
-          for (var i = 0; i < repeat; i++) {
-            cells.add('');
+          final copies = budget.takeCopies(repeat > 0 ? repeat : 0, 3);
+          if (copies > 0) {
+            cells.add((text: '', copies: copies));
+            cols += copies;
           }
           continue;
         }
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
-          cellText.write(_odtParagraphText(paragraph));
+          cellText.write(_odtParagraphText(paragraph, budget));
         }
-        for (var i = 0; i < repeat; i++) {
-          cells.add(cellText.toString());
+        final text = cellText.toString();
+        final copies = budget.takeCopies(
+          repeat > 0 ? repeat : 0,
+          text.length + 3,
+        );
+        if (copies > 0) {
+          cells.add((text: text, copies: copies));
+          cols += copies;
         }
       }
+      if (cols > maxCols) maxCols = cols;
       rows.add(cells);
     }
 
     if (rows.isEmpty) return '';
 
-    final buffer = StringBuffer();
-    final maxCols = rows.fold<int>(0, (max, row) => row.length > max ? row.length : max);
-
-    if (rows.isNotEmpty) {
-      buffer.writeln('| ${rows[0].join(' | ')} |');
-      buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+    List<String> expand(List<({String text, int copies})> row) {
+      final expanded = <String>[];
+      for (final cell in row) {
+        for (var i = 0; i < cell.copies; i++) {
+          expanded.add(cell.text);
+        }
+      }
+      return expanded;
     }
 
+    final buffer = StringBuffer();
+    buffer.writeln('| ${expand(rows[0]).join(' | ')} |');
+    buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+
     for (var i = 1; i < rows.length; i++) {
-      final row = rows[i];
-      while (row.length < maxCols) {
-        row.add('');
+      final expanded = expand(rows[i]);
+      // Padding charges the same budget, so one wide row cannot multiply
+      // into unbounded padding on every following row.
+      final padCopies =
+          budget.takeCopies(maxCols - expanded.length, 3);
+      for (var j = 0; j < padCopies; j++) {
+        expanded.add('');
       }
-      buffer.writeln('| ${row.join(' | ')} |');
+      buffer.writeln('| ${expanded.join(' | ')} |');
     }
 
     return buffer.toString();
   }
 
+  /// Windows-1252 differs from latin-1 only in 0x80–0x9F; RTF files written
+  /// on Windows declare `\ansicpg1252` and store punctuation there.
+  static const Map<int, String> _cp1252Chars = {
+    0x80: '\u20AC',
+    0x82: '\u201A',
+    0x83: '\u0192',
+    0x84: '\u201E',
+    0x85: '\u2026',
+    0x86: '\u2020',
+    0x87: '\u2021',
+    0x88: '\u02C6',
+    0x89: '\u2030',
+    0x8A: '\u0160',
+    0x8B: '\u2039',
+    0x8C: '\u0152',
+    0x8E: '\u017D',
+    0x91: '\u2018',
+    0x92: '\u2019',
+    0x93: '\u201C',
+    0x94: '\u201D',
+    0x95: '\u2022',
+    0x96: '\u2013',
+    0x97: '\u2014',
+    0x98: '\u02DC',
+    0x99: '\u2122',
+    0x9A: '\u0161',
+    0x9B: '\u203A',
+    0x9C: '\u0153',
+    0x9E: '\u017E',
+    0x9F: '\u0178',
+  };
+
   String _extractRtf(String rawContent) {
     var text = rawContent;
+    // `\'hh` escapes are bytes in the document code page declared by
+    // `\ansicpgN` (1252 when absent, the common Windows default).
+    final codePage = int.tryParse(
+          RegExp(r'\\ansicpg(\d+)').firstMatch(rawContent)?.group(1) ?? '',
+        ) ??
+        1252;
 
     text = text.replaceAllMapped(
       RegExp(r'\\par[d]?[ ]?'),
@@ -2056,13 +3254,19 @@ class DocumentExtractor {
       RegExp(r"\\'([0-9a-fA-F]{2})"),
       (match) {
         final hex = match.group(1);
-        if (hex != null) {
-          final code = int.tryParse(hex, radix: 16);
-          if (code != null && code >= 32 && code < 127) {
-            return String.fromCharCode(code);
-          }
+        final code = hex != null ? int.tryParse(hex, radix: 16) : null;
+        if (code == null) return '';
+        // Drop non-printable C0 controls (keep tab/newline/CR).
+        if (code < 0x20 && code != 0x09 && code != 0x0A && code != 0x0D) {
+          return '';
         }
-        return '';
+        if (codePage == 1252) {
+          final cp1252 = _cp1252Chars[code];
+          if (cp1252 != null) return cp1252;
+        }
+        // Keep every byte as a character instead of dropping accents that
+        // fall outside ASCII (#1910).
+        return String.fromCharCode(code);
       },
     );
 
@@ -2093,7 +3297,8 @@ class DocumentExtractor {
     return lines.join('\n\n');
   }
 
-  (String, List<SourceFigure>) _extractIwork(Archive archive, String type) {
+  Future<Result<(String, List<SourceFigure>)>> _extractIwork(
+      Archive archive, String type) async {
     String readFile(String path) {
       final file = archive.files.firstWhere(
         (f) => f.name == path,
@@ -2103,40 +3308,82 @@ class DocumentExtractor {
       return utf8.decode(file.content);
     }
 
+    Uint8List? readBytes(String path) {
+      final file = archive.files.firstWhere(
+        (f) => f.name == path,
+        orElse: () => ArchiveFile('', 0, 0),
+      );
+      if (file.size == 0) return null;
+      final content = file.content;
+      if (content is! List<int>) return null;
+      final bytes = Uint8List.fromList(content);
+      return bytes.isEmpty ? null : bytes;
+    }
+
     try {
       final indexXml = readFile('index.xml');
-      if (indexXml.isEmpty) return ('', const []);
+      if (indexXml.isNotEmpty) {
+        final document = XmlDocument.parse(indexXml);
+        final buffer = StringBuffer();
 
-      final document = XmlDocument.parse(indexXml);
-      final buffer = StringBuffer();
-
-      for (final text in document.findAllElements('t')) {
-        final content = text.innerText;
-        if (content.isNotEmpty) {
-          buffer.write(content);
-          buffer.write(' ');
+        for (final text in document.findAllElements('t')) {
+          final content = text.innerText;
+          if (content.isNotEmpty) {
+            buffer.write(content);
+            buffer.write(' ');
+          }
         }
+
+        for (final text in document.findAllElements('text')) {
+          final content = text.innerText;
+          if (content.isNotEmpty && content.length > 2) {
+            buffer.writeln(content);
+          }
+        }
+
+        final result = buffer.toString().trim();
+        if (result.isNotEmpty) {
+          return Result.success((result, const <SourceFigure>[]));
+        }
+
+        final allText = document.toXmlString();
+        final textOnly = allText.replaceAll(RegExp(r'<[^>]+>'), ' ');
+        final cleaned = textOnly
+            .split(RegExp(r'\s+'))
+            .where((w) => w.length > 2)
+            .join(' ');
+        return Result.success((cleaned, const <SourceFigure>[]));
       }
 
-      for (final text in document.findAllElements('text')) {
-        final content = text.innerText;
-        if (content.isNotEmpty && content.length > 2) {
-          buffer.writeln(content);
+      // Modern iWork packages (2013+) carry no index.xml: the body is binary
+      // IWA protobuf. The QuickLook preview, however, is a real PDF holding
+      // the visible text, so reuse the PDF extractor on it (#3357).
+      final previewPdf = readBytes('QuickLook/Preview.pdf');
+      if (previewPdf != null) {
+        final pdfResult = await _pdfExtractor.extractFromBytes(previewPdf);
+        final previewText = pdfResult.fold((data) => data.text, (_) => '');
+        if (previewText.trim().isNotEmpty) {
+          _logger.w(
+            'Read $type text from the QuickLook preview PDF '
+            '(modern iWork package has no index.xml)',
+          );
+          return Result.success((previewText, const <SourceFigure>[]));
         }
+        return Result.failure(
+          'This $type file is a modern iWork package and its '
+          'QuickLook preview PDF has no readable text. Export the '
+          'document as a PDF and upload that instead.',
+        );
       }
 
-      final result = buffer.toString().trim();
-      if (result.isNotEmpty) return (result, const []);
-
-      final allText = document.toXmlString();
-      final textOnly = allText.replaceAll(RegExp(r'<[^>]+>'), ' ');
-      final cleaned = textOnly.split(RegExp(r'\s+'))
-          .where((w) => w.length > 2)
-          .join(' ');
-      return (cleaned, const []);
+      return Result.failure(
+        'This $type file is a modern iWork package, which cannot be '
+        'read directly. Only legacy iWork packages are supported - '
+        'export the document as a PDF and upload that instead.',
+      );
     } catch (e) {
       _logger.w('$type extraction failed: $e');
-      return ('', const []);
+      return Result.success(('', const <SourceFigure>[]));
     }
   }
 
