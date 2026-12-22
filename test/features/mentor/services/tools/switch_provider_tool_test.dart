@@ -231,9 +231,10 @@ void main() {
 
       expect(result['success'], isTrue);
       expect(result['model'], '42');
-      // #2500: a key passed as a tool argument is never forwarded; the
-      // stored settings key is the only source.
-      expect(receivedCalls.first['apiKey'], 'sk-stored-test-key');
+      // #2500/#3470: a key passed as a tool argument is never forwarded; the
+      // switch callback receives only provider and model, so the stored
+      // settings key cannot be replaced from the agent surface.
+      expect(receivedCalls.first.containsKey('apiKey'), isFalse);
       expect(receivedCalls.first['model'], '42');
     });
 
