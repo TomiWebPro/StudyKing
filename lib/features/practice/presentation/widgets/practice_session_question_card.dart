@@ -69,10 +69,10 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       return Text(AppLocalizations.of(context)!.noOptionsAvailable);
     }
 
-    final selected = <String>{};
-    if (currentAnswer != null && currentAnswer!.isNotEmpty) {
-      selected.addAll(MultiAnswerCodec.decode(currentAnswer!));
-    }
+    // Restore the stored key onto the current options: the key may be
+    // canonical (','/JSON) or legacy ('||') and its labels may differ in
+    // case/outer whitespace from the option text that renders.
+    final selected = MultiAnswerCodec.resolveSelection(currentAnswer, options);
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -225,6 +225,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       case QuestionType.graphDrawing:
         return GraphDrawingWidget(
           instruction: question.text,
+          initialDrawing: currentAnswer,
+          isSubmitted: isSubmitted,
           onDrawingComplete: (data) => onAnswerSelected(base64Encode(data)),
           largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
         );
@@ -419,6 +421,9 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
 
   void _emit() {
     if (_applyingExternalAnswer) return;
+    // A graded answer is read-only: neither the text field nor the symbol
+    // toolbar may change the answer that was submitted (#2454).
+    if (widget.isSubmitted) return;
     final text = _controller.text;
     widget.onAnswerSelected(text.trim().isEmpty ? null : text);
   }
@@ -435,7 +440,7 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
           isSolution: false,
         ),
         const SizedBox(height: 12),
-        MathInputToolbar(controller: _controller),
+        MathInputToolbar(controller: _controller, enabled: !widget.isSubmitted),
         const SizedBox(height: 8),
         Semantics(
           textField: true,
@@ -549,7 +554,8 @@ class _CanvasAnswerWithVisionState
               widget.onAnswerSelected(base64Encode(data)),
           onTextRecognized: (text) => widget.onAnswerSelected(text),
           showInputModeSelector: true,
-          initialDrawing: null,
+          initialDrawing: widget.currentAnswer,
+          isSubmitted: widget.isSubmitted,
           largeTouchTargets: widget.largeTouchTargets,
         ),
         const SizedBox(height: 12),

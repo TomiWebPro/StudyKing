@@ -619,6 +619,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noReviewsScheduled => 'No hay repasos programados.';
 
   @override
+  String noDueQuestionsForTopic(String topic) {
+    return 'No hay preguntas pendientes para $topic.';
+  }
+
+  @override
+  String get practiceWholeSubject => 'Practicar toda la asignatura';
+
+  @override
   String dueQuestionsCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -6711,6 +6719,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get responseInterrupted => 'Respuesta interrumpida. Intente de nuevo.';
 
   @override
+  String get providerFailoverNotice =>
+      'El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.';
+
+  @override
   String get whatIsApiKey => '¿Qué es una clave API?';
 
   @override
@@ -7267,6 +7279,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get pipelineErrorSyllabusTopicExtractionFailed =>
       'La extracción de temas del programa falló; no se creó ningún tema.';
+
+  @override
+  String get pipelineErrorSyllabusTopicExtractionSkipped =>
+      'No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.';
+
+  @override
+  String get pipelineErrorTopicSuggestionFailed =>
+      'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.';
 
   @override
   String get cancelling => 'Cancelando...';
