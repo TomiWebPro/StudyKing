@@ -36,6 +36,9 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
@@ -44,10 +47,7 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
-import 'package:studyking/features/lessons/data/models/lesson_model.dart';
-import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
-import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
@@ -74,6 +74,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(response);
   }
@@ -117,6 +118,7 @@ class ModelCapturingLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     prompts.add(message);
@@ -528,7 +530,7 @@ class FailingLinkSubjectRepository extends SubjectRepository {
   FailingLinkSubjectRepository() : super();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> addTopicToSubject(
@@ -546,7 +548,7 @@ class RecordingSubjectRepository extends SubjectRepository {
   final List<String> linkedTopicIds = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> addTopicToSubject(
@@ -565,7 +567,7 @@ class RecordingLinkSubjectRepository extends SubjectRepository {
   final List<(String subjectId, String topicId)> links = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> addTopicToSubject(
@@ -704,10 +706,12 @@ class FakeLessonAgentService extends LessonAgentService {
   }
 }
 
-/// SlideDeckGenerator stub returning a configurable [Result] (#1901,#1849).
+/// SlideDeckGenerator stub returning a configurable [Result] (#1901,#1849)
+/// and recording the topic it was last asked to render (#1095).
 class FakeSlideDeckGenerator extends SlideDeckGenerator {
   final Result<List<Lesson>> resultToReturn;
   int calls = 0;
+  String? lastTopicId;
 
   FakeSlideDeckGenerator(this.resultToReturn)
       : super(
@@ -726,6 +730,7 @@ class FakeSlideDeckGenerator extends SlideDeckGenerator {
     SlideDeckStyle style = SlideDeckStyle.detailed,
   }) async {
     calls++;
+    lastTopicId = topicId;
     return resultToReturn;
   }
 }
@@ -1216,6 +1221,59 @@ void main() {
       expect(src.topicConfidence, '1.00');
       expect(src.summary, 'fake summary');
       expect(src.processingStatus, 'completed');
+    });
+
+    test('runs the slide-deck stage by default when a generator is wired (#1095)', () async {
+      final generator = FakeSlideDeckGenerator(Result.success([]));
+      final topic = Topic(
+        id: 'topic-1',
+        subjectId: '',
+        title: 'Biology',
+        description: '',
+        syllabusText: '',
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          // Two chunks: classification (which sets topicId) only runs
+          // through classifyChunks when chunks.length > 1.
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+            SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+          ],
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([topic]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        slideDeckGenerator: generator,
+      );
+
+      // No generateSlideDecks argument: the stage must run by default
+      // now that production wiring supplies a generator (#1095).
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-1');
+      expect(generator.calls, 1);
+      expect(generator.lastTopicId, 'topic-1');
     });
 
     test('caps persisted chunks at the ceiling for oversized pdf content',
@@ -2954,6 +3012,70 @@ void main() {
     });
   });
 
+  // --- reprocess slide-deck idempotency (issue #1095) ---
+  // SlideDeckGenerator persists every chapter and the TOC as new lessons and
+  // LessonRepository has no delete API, so a default-on reprocess would
+  // append a second permanent deck for the same topic on each run.
+  group('ContentPipeline reprocess slide-deck idempotency (#1095)', () {
+    test('reprocessing the same source twice persists no extra deck',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final generator = FakeSlideDeckGenerator(Result.success([]));
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        slideDeckGenerator: generator,
+      );
+      final existing = Source(
+        id: 'src-deck',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        studentId: 's1',
+        extractedText: 'extracted text here',
+        topicId: 'topic-1',
+      );
+      await sourceRepo.create(existing);
+
+      final first = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      expect(first.isSuccess, isTrue);
+      final second = await pipeline.reprocessSource(
+        first.data!,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(second.isSuccess, isTrue);
+      // The topic is kept across reprocess (#1898): with the old default-on
+      // stage this was 1 then 2, i.e. a duplicated deck per run.
+      expect(generator.calls, 0);
+      // A successful run must not report a slide-deck problem it does not
+      // have (no-topic skip used to land in errorMessage).
+      expect(second.data!.errorMessage, isEmpty);
+      expect(second.data!.extractionMeta.contains('slideDeckGeneration'),
+          isFalse);
+    });
+  });
+
   // --- reprocess text reuse (issue #3335) ---
   // Reprocessing a source that already has extracted text must use that text
   // as plain text, never re-run media extraction (OCR/ASR) on it, and a failed
@@ -3019,6 +3141,9 @@ void main() {
       expect(stored.content, 'file:///tmp/x.png');
       expect(stored.contentHash, 'original-hash');
       expect(stored.type, SourceType.image);
+      // Reprocess keeps the slide-deck stage off by default (#1095): each run
+      // would append another permanent deck, and with no topic it would only
+      // record a skip problem into a successful source's errorMessage.
       expect(stored.extractionMeta, '{"pageCount":3}');
     });
 

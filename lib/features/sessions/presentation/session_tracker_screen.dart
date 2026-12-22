@@ -18,6 +18,7 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
@@ -175,7 +176,46 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     // A 24h step lands on the previous evening across a DST
     // spring-forward and skips the transition day.
     try {
-      final streakResult = await _sessionRepository.getConsecutiveStudyDays();
+      // Planned rest days are neutral in the streak walk (#3958). The
+      // plan is the only source that knows them; an unreadable id or
+      // plan keeps today's behaviour (no rest days) instead of zeroing
+      // the streak.
+      var studentId = widget.fixedStudentId ?? '';
+      if (studentId.isEmpty) {
+        final idResult = ref.read(studentIdServiceProvider).getStudentId();
+        if (idResult.isFailure || (idResult.data ?? '').isEmpty) {
+          _logger.w(
+            'No student id for streak rest days; using none',
+            idResult.error,
+          );
+        } else {
+          studentId = idResult.data!;
+        }
+      }
+      var restDays = const <DateTime>{};
+      if (studentId.isNotEmpty) {
+        final planRepo = ref.read(planRepositoryProvider);
+        final initResult = await planRepo.init();
+        if (initResult.isFailure) {
+          _logger.w(
+            'Failed to init plan repository for streak rest days',
+            initResult.error,
+          );
+        } else {
+          final planResult = await planRepo.loadPlan(studentId);
+          if (planResult.isFailure) {
+            _logger.w(
+              'Failed to load plan for streak rest days',
+              planResult.error,
+            );
+          } else {
+            restDays = planResult.data?.restDays ?? const <DateTime>{};
+          }
+        }
+      }
+      final streakResult = await _sessionRepository.getConsecutiveStudyDays(
+        restDays: restDays,
+      );
       if (!mounted) return;
       if (streakResult.isFailure) {
         _logger.w('Failed to load consecutive study days', streakResult.error);
@@ -493,6 +533,15 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     super.build(context);
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
+    final subjectDropdown = safeDropdown<String>(
+      items: _subjects.map(
+        (s) => DropdownMenuItem(
+          value: s.id,
+          child: Text(s.name, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+      current: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
+    );
 
     if (_isLoading) {
       return Scaffold(
@@ -596,17 +645,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: DropdownButtonFormField<String>(
-                          initialValue: _selectedSubjectId.isNotEmpty ? _selectedSubjectId : null,
+                          initialValue: subjectDropdown.value,
                           decoration: InputDecoration(
                             labelText: l10n.subject,
                             border: const OutlineInputBorder(),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                             isDense: true,
                           ),
-                          items: _subjects.map((s) => DropdownMenuItem(
-                            value: s.id,
-                            child: Text(s.name, overflow: TextOverflow.ellipsis),
-                          )).toList(),
+                          items: subjectDropdown.items,
                           onChanged: (v) {
                             if (v != null) {
                               setState(() => _selectedSubjectId = v);
