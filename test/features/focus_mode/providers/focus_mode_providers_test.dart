@@ -351,21 +351,13 @@ void main() {
 
       final service = container.read(studyTimerServiceProvider);
       final result = await service.startSession(plannedDurationMinutes: 25);
-      final saved = fakeRepo.sessions.where((s) => s.id == result.data!.id);
-      expect(saved.length, 0);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save failed');
+      expect(fakeRepo.sessions, isEmpty);
     });
 
     test('dependency wiring: fake repo injected through override is used by service methods', () async {
-      final now = DateTime.now();
-      final session = Session(
-        id: 'wired-test',
-        studentId: 'stu1',
-        type: SessionType.focus,
-        startTime: now,
-        actualDurationMs: 1200000,
-        completed: true,
-      );
-      final fakeRepo = FakeSessionRepository(seed: [session]);
+      final fakeRepo = FakeSessionRepository();
       final container = ProviderContainer(
         overrides: [
           sessionRepositoryProvider.overrideWithValue(fakeRepo),
@@ -374,10 +366,19 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
+      final session = Session(
+        id: 'wired-test',
+        studentId: service.studentId,
+        type: SessionType.focus,
+        startTime: DateTime.now(),
+        actualDurationMs: 1200000,
+        completed: true,
+      );
+      fakeRepo.sessions.add(session);
       final sessions = await service.getRecentSessions(limit: 10);
       expect(sessions.data!.length, 1);
       expect(sessions.data![0].id, 'wired-test');
-      expect(sessions.data![0].studentId, 'stu1');
+      expect(sessions.data![0].studentId, service.studentId);
     });
 
     test('focusPracticeServiceProvider creates FocusPracticeService and is singleton', () {

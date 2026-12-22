@@ -14,10 +14,11 @@ class Logger {
   void w(String message, [Object? error, StackTrace? stack]) => _log(LogLevel.warn, message, error, stack);
   void e(String message, [Object? error, StackTrace? stack]) => _log(LogLevel.error, message, error, stack);
 
-  /// Cheap pre-filter: only messages that may carry key material pay for
-  /// JSON decoding and structured redaction (#1182).
+  /// Cheap pre-filter: only text that may carry key material pays for JSON
+  /// decoding and structured redaction (#1182). It has to know every shape
+  /// the redactor does (#4034).
   static final RegExp _maybeKeyMaterial = RegExp(
-    r'api|key|sk-',
+    r'api|key|sk-|bearer|aiza|ghp_|github_pat_|akia|xox',
     caseSensitive: false,
   );
 
@@ -49,7 +50,8 @@ class Logger {
       // without forwarding the caught stack. Fall back to the current stack
       // so the trace is never silently dropped (#1283).
       final effectiveStack = stack ?? StackTrace.current;
-      debugPrint('$output\nError: $error\nStack: $effectiveStack');
+      debugPrint('$output\nError: ${_redactSecrets('$error')}\n'
+          'Stack: ${_redactSecrets('$effectiveStack')}');
     } else {
       debugPrint(output);
     }

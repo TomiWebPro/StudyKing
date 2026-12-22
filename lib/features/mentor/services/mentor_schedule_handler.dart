@@ -88,7 +88,8 @@ class MentorScheduleHandler {
   Future<Result<String>> confirmSchedule(ScheduleProposal proposal) async {
     final result = await Result.capture(() => _confirmScheduleInner(proposal),
         context: 'confirmSchedule');
-    if (result.isSuccess) return result.data!;
+    final confirmData = result.data;
+    if (result.isSuccess && confirmData != null) return confirmData;
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final msg = l10n.mentorScheduleFail;
     await _memory.addAssistantMessage(msg);
@@ -283,7 +284,10 @@ class MentorScheduleHandler {
     final result = await Result.capture(
         () => _suggestRescheduleInner(sessionId),
         context: 'suggestReschedule');
-    if (result.isSuccess) return result.data!;
+    final rescheduleData = result.data;
+    if (result.isSuccess && rescheduleData != null) {
+      return rescheduleData;
+    }
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final msg = l10n.mentorRescheduleNoFreeSlot(sessionId);
     await _memory.addSystemMessage(msg);
@@ -430,6 +434,7 @@ class MentorScheduleHandler {
       topicTitle: topicTitle,
       sessionId: sessionId,
       payload: {
+        'sessionId': sessionId,
         'topicId': topicId,
         'subjectId': subjectId,
         'scheduledTime': nextFree.toIso8601String(),

@@ -262,10 +262,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
     });
@@ -278,10 +275,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
       final confirm = tester.widget<FilledButton>(
@@ -298,10 +292,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
 
@@ -323,10 +314,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'schedule a lesson about algebra');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
 
@@ -350,17 +338,16 @@ void main() {
       await tester.enterText(find.byType(TextField), 'schedule a lesson about calculus');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
     });
 
-    testWidgets('240-minute proposal clamps the duration slider into range',
-        (tester) async {
+    testWidgets('240-minute proposal keeps its duration on the 5-480 slider '
+        'and books it unchanged (#3565)', (tester) async {
+      final planner = FakePlannerService();
       await tester.pumpWidget(buildMentorTestApp(
+        plannerService: planner,
         llmService: FakeLlmService(planningIntentResponse: scheduleAlgebra240ResolvedIntentResponse),
         topicRepository: FakeTopicListRepo([
           Topic(id: 'topic-algebra', title: 'Algebra', subjectId: 'subject-1', description: '', syllabusText: ''),
@@ -372,23 +359,20 @@ void main() {
           'schedule a lesson about algebra for 240 min');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
       final slider = tester.widget<Slider>(find.byType(Slider));
       expect(slider.min, 5);
-      expect(slider.max, 180);
-      expect(slider.value, 180);
+      expect(slider.max, 480);
+      expect(slider.value, 240);
       await tester.ensureVisible(find.byType(Slider));
       await tester.pump(const Duration(milliseconds: 400));
       final data = tester.getSemantics(find.byType(Slider)).getSemanticsData();
       expect(data.label, contains('Duration'));
       expect(data.hasAction(SemanticsAction.decrease), isTrue);
-      expect(find.text('Duration: 180 minutes'), findsOneWidget);
+      expect(find.text('Duration: 240 minutes'), findsOneWidget);
 
       await tester.tap(find.text('Confirm'));
       for (var i = 0; i < 40; i++) {
@@ -397,11 +381,43 @@ void main() {
       }
       await tester.pump(const Duration(milliseconds: 500));
 
-      // Confirm pops the snapped slider value (asserted above as both
-      // the Slider value and the 'Duration: 180 minutes' label), and
-      // that popped value is what _showScheduleConfirmationDialog
-      // passes to confirmSchedule as durationMinutes.
       expect(find.byType(AlertDialog), findsNothing);
+      expect(planner.lastScheduledDurationMinutes, 240);
+    });
+
+    testWidgets('1-minute proposal floors onto the 5-minute slider step and '
+        'books 5 minutes (#3565)', (tester) async {
+      final planner = FakePlannerService();
+      await tester.pumpWidget(buildMentorTestApp(
+        plannerService: planner,
+        llmService: FakeLlmService(planningIntentResponse: scheduleAlgebra1ResolvedIntentResponse),
+        topicRepository: FakeTopicListRepo([
+          Topic(id: 'topic-algebra', title: 'Algebra', subjectId: 'subject-1', description: '', syllabusText: ''),
+        ]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField),
+          'schedule a lesson about algebra for 1 min');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await pumpUntilFound(tester, find.byType(AlertDialog));
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.value, 5);
+      expect(find.text('Duration: 5 minutes'), findsOneWidget);
+
+      await tester.tap(find.text('Confirm'));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.byType(AlertDialog).evaluate().isEmpty) break;
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(planner.lastScheduledDurationMinutes, 5);
     });
 
     testWidgets('off-grid 37-minute proposal snaps onto the 5-minute '
@@ -413,10 +429,7 @@ void main() {
           'schedule a lesson about algebra for 37 min');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -437,10 +450,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'plan for learning calculus in 30 days');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.text('Create Roadmap').evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.text('Create Roadmap'));
 
       expect(find.text('Create Roadmap'), findsWidgets);
       expect(find.textContaining('30-day learning roadmap'), findsOneWidget);
@@ -456,10 +466,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
 
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.text('Create Roadmap').evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.text('Create Roadmap'));
 
       expect(find.text('Create Roadmap'), findsWidgets);
 
@@ -484,10 +491,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
 
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.text('Create Roadmap').evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.text('Create Roadmap'));
 
       expect(find.text('Create Roadmap'), findsWidgets);
       await tester.tap(find.widgetWithText(FilledButton, 'Create Roadmap'));
@@ -505,10 +509,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'plan 60 days');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 60; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-        if (find.textContaining('Mentor response').evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.textContaining('Mentor response'), maxPumps: 60, step: const Duration(milliseconds: 50));
 
       expect(find.textContaining('Mentor response'), findsOneWidget);
     });
