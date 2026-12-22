@@ -291,8 +291,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _startBreakTimer();
     });
     unawaited(_loadStats());
-    _recordAdherence(session);
-    _checkBadges(session);
+    // Both log their own failures; neither holds up the screen.
+    unawaited(_recordAdherence(session));
+    unawaited(_checkBadges(session));
   }
 
   Future<void> _checkBadges(Session session) async {
