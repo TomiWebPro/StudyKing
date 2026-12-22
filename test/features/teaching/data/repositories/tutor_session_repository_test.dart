@@ -4,9 +4,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/core/errors/result.dart';
+
+class _FixedClock implements Clock {
+  _FixedClock(this._now);
+
+  DateTime _now;
+
+  set current(DateTime value) => _now = value;
+
+  @override
+  DateTime now() => _now;
+}
 
 class _FakeTutorSessionBox implements Box<TutorSession> {
   final Map<dynamic, TutorSession> _storage = {};
@@ -567,25 +579,33 @@ void main() {
         expect(stats['averageAccuracy'], 0.8);
       });
 
-      test('totalHours is computed from elapsed time for completed sessions', () async {
-        final start = DateTime.now().subtract(const Duration(hours: 2));
+      test('totalHours uses endTime for completed sessions', () async {
+        final clock = _FixedClock(DateTime(2026, 1, 1, 12));
+        repository = TutorSessionRepository(clock: clock)
+          ..attachBox(fakeBox);
+        final start = DateTime(2026, 1, 1, 10);
         await repository.saveSession(createSession(
           id: 's1', studentId: 'stu1', status: SessionStatus.completed,
           startTime: start,
+          endTime: start.add(const Duration(hours: 2)),
         ));
         final statsResult = await repository.getSessionStats('stu1');
         expect(statsResult.isSuccess, true);
         final stats = statsResult.data!;
         expect(stats['totalSessions'], 1);
         expect(stats['completedSessions'], 1);
-        expect(stats['totalHours'], greaterThan(0.0));
+        expect(stats['totalHours'], 2.0);
       });
 
       test('getSessionStats totalHours precision with fixed elapsed minutes', () async {
-        final start = DateTime.now().subtract(const Duration(minutes: 90));
+        final clock = _FixedClock(DateTime(2026, 1, 1, 12));
+        repository = TutorSessionRepository(clock: clock)
+          ..attachBox(fakeBox);
+        final start = DateTime(2026, 1, 1, 10);
         await repository.saveSession(createSession(
           id: 's1', studentId: 'stu1', status: SessionStatus.completed,
           startTime: start,
+          endTime: start.add(const Duration(minutes: 90)),
           questionsAsked: 10, questionsCorrect: 5,
         ));
         final statsResult = await repository.getSessionStats('stu1');
@@ -593,9 +613,42 @@ void main() {
         final stats = statsResult.data!;
         expect(stats['totalSessions'], 1);
         expect(stats['completedSessions'], 1);
-        expect(stats['totalHours'], greaterThanOrEqualTo(1.0));
+        expect(stats['totalHours'], 1.5);
         expect((stats['totalQuestions'] as int), 10);
         expect((stats['averageAccuracy'] as double), 0.5);
+      });
+
+      test('completed totalHours is stable as the clock advances', () async {
+        final clock = _FixedClock(DateTime(2026, 1, 1, 12));
+        repository = TutorSessionRepository(clock: clock)
+          ..attachBox(fakeBox);
+        final start = DateTime(2026, 1, 1, 10);
+        await repository.saveSession(createSession(
+          id: 's1', studentId: 'stu1', status: SessionStatus.completed,
+          startTime: start,
+          endTime: start.add(const Duration(minutes: 90)),
+        ));
+        final before =
+            (await repository.getSessionStats('stu1')).data!['totalHours'];
+        clock.current = DateTime(2026, 1, 1, 23);
+        final after =
+            (await repository.getSessionStats('stu1')).data!['totalHours'];
+        expect(after, before);
+        expect(after, 1.5);
+      });
+
+      test('a completed session without endTime contributes no study hours',
+          () async {
+        final clock = _FixedClock(DateTime(2026, 1, 1, 12));
+        repository = TutorSessionRepository(clock: clock)
+          ..attachBox(fakeBox);
+        await repository.saveSession(createSession(
+          id: 's1', studentId: 'stu1', status: SessionStatus.completed,
+          startTime: DateTime(2026, 1, 1, 10),
+        ));
+        final stats = (await repository.getSessionStats('stu1')).data!;
+        expect(stats['completedSessions'], 1);
+        expect(stats['totalHours'], 0.0);
       });
     });
   });

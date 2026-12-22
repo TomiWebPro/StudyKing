@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/lesson_pace_estimator.dart';
@@ -178,16 +179,46 @@ final dashboardWeeklyFocusMsProvider =
 final dashboardAdherenceDataProvider =
     FutureProvider.family<AdherenceData, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
+  // Recompute when the active plan switches so the card never blends
+  // an abandoned plan's adherence into the active plan's (#1800).
+  final activePlanId = ref.watch(activePlanIdProvider);
   try {
     final adherenceRepo = ref.watch(engagementAdherenceRepoProvider);
-    final avgResult = await adherenceRepo.getAverageAdherence(studentId);
+    // Resolve the persisted active plan when no switch has been
+    // published to activePlanIdProvider yet (cold start on dashboard).
+    String? planId = activePlanId;
+    if (planId == null || planId.isEmpty) {
+      try {
+        final plannerService = ref.watch(plannerServiceProvider);
+        final planResult = await plannerService.loadExistingPlan();
+        final loadedId = planResult.data?.planId;
+        if (loadedId != null && loadedId.isNotEmpty) planId = loadedId;
+      } catch (e) {
+        _dashboardLogger.w('Failed to resolve active plan for dashboard adherence', e);
+      }
+    }
+    final avgResult = planId != null
+        ? await adherenceRepo.getAverageAdherenceForPlan(studentId, planId)
+        : await adherenceRepo.getAverageAdherence(studentId);
+    if (avgResult.isFailure) {
+      _dashboardLogger.w(
+        'Failed to load average adherence',
+        avgResult.error,
+      );
+    }
     final averageAdherence = avgResult.data ?? 0.0;
-    final weeklyResult = await adherenceRepo.getWeekly(studentId);
-    final weeklyRecords = weeklyResult.data ?? [];
-    final weeklyAdherence = weeklyRecords.isEmpty
+    final weeklyResult = planId != null
+        ? await adherenceRepo.getWeeklyForPlan(studentId, planId)
+        : await adherenceRepo.getWeekly(studentId);
+    // Weight each calendar day once (shared rule
+    // PlanAdherenceRepository.meanAdherenceByDay) instead of weighting a day
+    // by how many sessions it happened to record.
+    final weeklyDayScores =
+        PlanAdherenceRepository.meanAdherenceByDay(weeklyResult.data ?? []);
+    final weeklyAdherence = weeklyDayScores.isEmpty
         ? 0.0
-        : weeklyRecords.fold<double>(0.0, (sum, r) => sum + r.adherenceScore) /
-            weeklyRecords.length;
+        : weeklyDayScores.values.fold<double>(0.0, (sum, s) => sum + s) /
+            weeklyDayScores.length;
     return AdherenceData(
       averageAdherence: averageAdherence,
       weeklyAdherence: weeklyAdherence,

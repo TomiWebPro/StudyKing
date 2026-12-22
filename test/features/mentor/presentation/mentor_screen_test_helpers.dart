@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -229,6 +230,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     lastSystemPrompt = systemPrompt;
     if (shouldThrow) throw Exception('Simulated LLM error');
@@ -247,6 +249,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(planningIntentResponse);
   }
@@ -647,4 +650,24 @@ class FakeMentorAnalytics extends LearningMethodAnalyticsService {
 
   @override
   Future<Result<Map<String,dynamic>>> getLearningInsights(String studentId) async => Result.success({});
+}
+
+/// Pumps in bounded steps until [finder] matches, then asserts it did.
+///
+/// Bounded instead of `pumpAndSettle`: the mentor screens can keep an
+/// animation running, which makes settling time out or advance fake time
+/// too far. The final [expect] is unconditional, so a timeout fails the
+/// test instead of silently continuing.
+Future<void> pumpUntilFound(
+  WidgetTester tester,
+  Finder finder, {
+  int maxPumps = 80,
+  Duration step = const Duration(milliseconds: 100),
+}) async {
+  var remaining = maxPumps;
+  while (remaining > 0 && finder.evaluate().isEmpty) {
+    remaining--;
+    await tester.pump(step);
+  }
+  expect(finder, findsWidgets, reason: 'never appeared after $maxPumps pumps');
 }

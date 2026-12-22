@@ -12,10 +12,12 @@ class FakeMasteryStateRepo extends MasteryStateRepository {
   final Map<String, MasteryState> _masteryStates = {};
   bool failOnGet = false;
   bool failOnUpdate = false;
+  bool failOnInit = false;
   String? failureMessage;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async =>
+      failOnInit ? Result.failure('box not open') : Result.success(null);
 
   @override
   Future<Result<MasteryState>> getMasteryState(String studentId, String topicId, {String? subjectId}) async {
@@ -220,6 +222,16 @@ void main() {
 
         expect(result.isFailure, isTrue);
         expect(result.error, 'evaluation box failed');
+      });
+
+      test('propagates a failed repository init instead of reporting success',
+          () async {
+        mockMasteryStateRepo.failOnInit = true;
+
+        final result = await service.init();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('box not open'));
       });
     });
 

@@ -33,14 +33,36 @@ class MasteryGraphService {
         questionEvaluationRepo = questionEvaluationRepo ?? QuestionEvaluationRepository(),
         _calculationService = calculationService ?? MasteryCalculationService();
 
+  /// Opens every repository box. Each repository reports an open failure by
+  /// returning `Result.failure`, so the first failure is propagated instead of
+  /// being discarded inside a capture that only sees thrown exceptions.
   Future<Result<void>> init() async {
-    final mastery = await masteryStateRepo.init();
-    if (mastery.isFailure) return mastery;
-    final questions = await questionMasteryRepo.init();
-    if (questions.isFailure) return questions;
-    final dependencies = await topicDependencyRepo.init();
-    if (dependencies.isFailure) return dependencies;
-    return questionEvaluationRepo.init();
+    final masteryStateInit = await masteryStateRepo.init();
+    if (masteryStateInit.isFailure) {
+      _logger.w('MasteryStateRepository init failed', masteryStateInit.error);
+      return masteryStateInit;
+    }
+
+    final questionMasteryInit = await questionMasteryRepo.init();
+    if (questionMasteryInit.isFailure) {
+      _logger.w(
+          'QuestionMasteryStateRepository init failed', questionMasteryInit.error);
+      return questionMasteryInit;
+    }
+
+    final topicDependencyInit = await topicDependencyRepo.init();
+    if (topicDependencyInit.isFailure) {
+      _logger.w(
+          'TopicDependencyRepository init failed', topicDependencyInit.error);
+      return topicDependencyInit;
+    }
+
+    final evaluationInit = await questionEvaluationRepo.init();
+    if (evaluationInit.isFailure) {
+      _logger.w(
+          'QuestionEvaluationRepository init failed', evaluationInit.error);
+    }
+    return evaluationInit;
   }
 
   Future<Result<void>> recordTopicAttempt({
