@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
+import '../data/adapters/datetime_codec.dart';
 import '../../l10n/generated/app_localizations.dart';
 
 String _getDurationDays(int count, AppLocalizations l10n) {
@@ -61,7 +62,9 @@ String _durationPart(int count, AppLocalizations? l10n, String Function(int, App
 String formatDate(DateTime? date, {AppLocalizations? l10n, DateTime? now}) {
   // covariant: l10n is always non-null in production (AppLocalizations.of(context) is called upstream)
   final unknown = l10n?.unknown ?? 'Unknown';
-  if (date == null) return unknown;
+  // A persisted timestamp that was missing when restored decodes to the
+  // shared epoch sentinel - show the unknown label, never a 1970 date.
+  if (date == null || DateTimeCodec.isUnknown(date)) return unknown;
   final today = (now ?? DateTime.now()).dateOnly;
   final sessionDate = date.dateOnly;
   if (sessionDate.isSameDay(today)) {
@@ -107,6 +110,15 @@ String formatDateFromContext(BuildContext context, DateTime? date) {
   final l10n = AppLocalizations.of(context);
   return formatDate(date, l10n: l10n);
 }
+
+/// Serializes a timestamp for data exports (CSV/JSON/backup artifacts).
+///
+/// Exports are data, not display: they always carry an explicit UTC
+/// offset (`Z`) so an artifact shared off-device stays unambiguous,
+/// regardless of the device timezone it was produced in. Localized
+/// rendering (PDF, UI) must keep using [formatDate]/[localizedDateTime].
+String formatExportTimestamp(DateTime value) =>
+    value.toUtc().toIso8601String();
 
 /// Adds [days] calendar days to [date] using local wall-clock
 /// arithmetic, so the result names the calendar day that is

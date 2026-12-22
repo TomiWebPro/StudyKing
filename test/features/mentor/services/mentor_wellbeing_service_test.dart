@@ -453,6 +453,74 @@ void main() {
         });
       });
 
+      group('inactivity nudge types (#1799)', () {
+        Session completedAt(String id, DateTime startTime) => Session(
+              id: id,
+              studentId: 'test-student',
+              startTime: startTime,
+              completed: true,
+            );
+
+        // Every inactivity branch (48h / 7d / 14d / 30d) must persist
+        // as planAdjustment — never overwork — so disabling overwork
+        // alerts cannot silence re-engagement nudges.
+        for (final (label, daysAgo) in [
+          ('48h', 3),
+          ('7d', 8),
+          ('14d', 15),
+          ('30d', 31),
+        ]) {
+          test('$label inactivity nudge is planAdjustment, not overwork',
+              () async {
+            final sessionRepo = _FakeSessionRepo();
+            sessionRepo.setAllSessions([
+              completedAt(
+                  's1', DateTime.now().subtract(Duration(days: daysAgo))),
+            ]);
+
+            final nudgeRepo = _FakeNudgeRepo();
+            final service = _createService(
+              sessionRepository: sessionRepo,
+              nudgeRepo: nudgeRepo,
+            );
+
+            final result = await service.checkWellbeingAndGenerateNudges();
+            expect(result.data, isNotEmpty);
+            final inactivity = nudgeRepo.createdNudges.where(
+              (n) => n.id.startsWith('inactive_'),
+            );
+            expect(inactivity, hasLength(1));
+            expect(inactivity.single.nudgeType,
+                equals(NudgeType.planAdjustment.name));
+            expect(nudgeRepo.createdNudges
+                .where((n) => n.nudgeType == NudgeType.overwork.name), isEmpty);
+          });
+        }
+
+        test('late-night nudge intentionally stays overwork', () async {
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          await service.checkWellbeingAndGenerateNudges();
+          final lateNight = nudgeRepo.createdNudges
+              .where((n) => n.message.contains('late-night'));
+          expect(lateNight, hasLength(1));
+          expect(lateNight.single.nudgeType, equals(NudgeType.overwork.name));
+        });
+      });
+
       group('nudge cap limit', () {
         test('prevents additional nudges at max per day with default settings', () async {
           // Default configuration: no daily study cap configured, so

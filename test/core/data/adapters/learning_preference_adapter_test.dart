@@ -5,6 +5,8 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 
+import '../../../helpers/hive_test_utils.dart';
+
 late String _hivePath;
 
 void main() {
@@ -24,6 +26,20 @@ void main() {
 
   group('LearningPreferenceAdapter', () {
     test('typeId is 43', () => expect(LearningPreferenceAdapter().typeId, 43));
+
+    test('read without lastUpdated uses epoch sentinel, not now', () {
+      final adapter = LearningPreferenceAdapter();
+      // numOfFields=1, field 0 (studentId); no field 7 (lastUpdated).
+      final cache = <int, dynamic>{0: 1, 1: 0, 2: 'stu-missing'};
+      final restored = adapter.read(TestBinaryReader(cache));
+      expect(restored.studentId, 'stu-missing');
+      expect(restored.lastUpdated, DateTime.fromMillisecondsSinceEpoch(0));
+    });
+
+    test('equality', () {
+      expect(LearningPreferenceAdapter() == LearningPreferenceAdapter(), isTrue);
+      expect(LearningPreferenceAdapter() == Object(), isFalse);
+    });
 
     test('write/read round-trip', () async {
       final box = await Hive.openBox<LearningPreference>('lp_rt');
