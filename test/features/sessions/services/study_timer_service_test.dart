@@ -246,6 +246,21 @@ void main() {
         )).data!;
         expect(session.studentId, '');
       });
+
+      test('#855 started session is returned by getByStudent for its student', () async {
+        final session = (await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        )).data!;
+        expect(session.studentId, 'student-1');
+
+        final byStudent = (await repository.getByStudent('student-1')).data!;
+        expect(byStudent.map((s) => s.id), contains(session.id));
+
+        // Stored under '' it would be invisible to per-student stats.
+        final byEmpty = (await repository.getByStudent('')).data!;
+        expect(byEmpty, isEmpty);
+      });
     });
 
     group('pause and resume', () {
@@ -390,6 +405,53 @@ void main() {
         expect(result.data!.actualDurationMs, 120000);
         final storedResult = await repository.get(result.data!.id);
         expect(storedResult.data!.actualDurationMs, 120000);
+      });
+
+      // #989: a background resume must never add the suspended gap again.
+      // Master folds suspended time out at the lifecycle boundary
+      // (ActiveElapsed pause/resume), so a resumed session that reaches its
+      // plan saves exactly the plan - not the plan plus the suspended gap.
+      test('background resume never adds the suspended gap (#989)', () {
+        fakeAsync((async) {
+          final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+          final svc = StudyTimerService(repository: repository, clock: clock);
+          Session? completed;
+          svc.addOnSessionComplete((s) => completed = s);
+
+          unawaited(svc.startSession(
+            plannedDurationMinutes: 25,
+            studentId: 'student-1',
+          ));
+          async.flushMicrotasks();
+          expect(svc.hasActiveSession, isTrue);
+
+          // 20 of 25 minutes studied in the foreground.
+          clock.advance(const Duration(minutes: 20));
+          async.elapse(const Duration(minutes: 20));
+          final beforeBackground = svc.elapsedMs;
+          expect(
+            beforeBackground,
+            inInclusiveRange(20 * 60 * 1000, 20 * 60 * 1000 + 1000),
+          );
+
+          // 30 suspended minutes are not study time.
+          svc.pauseForLifecycle();
+          clock.advance(const Duration(minutes: 30));
+          async.elapse(const Duration(minutes: 30));
+          expect(svc.elapsedMs, beforeBackground);
+
+          // Resume continues from the folded total: the remaining 5
+          // minutes complete the session at its plan, never at 45+.
+          svc.resumeFromLifecycle();
+          clock.advance(const Duration(minutes: 5));
+          async.elapse(const Duration(minutes: 5));
+          async.flushMicrotasks();
+          expect(completed, isNotNull);
+          expect(completed!.actualDurationMs, 25 * 60 * 1000);
+
+          unawaited(svc.dispose());
+          async.flushMicrotasks();
+        });
       });
 
       test('fires onSessionComplete callback', () async {

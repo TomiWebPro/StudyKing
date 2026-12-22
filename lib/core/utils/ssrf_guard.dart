@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:typed_data' show Uint8List;
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' show IOClient;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -8,6 +10,22 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// Resolves a hostname to its IP addresses for SSRF validation. Injectable
 /// so tests can stub DNS without network access.
 typedef PublicHostResolver = Future<List<InternetAddress>> Function(String host);
+
+/// Opens the TCP connection (and, for `https`, performs the TLS handshake)
+/// to [address] for [uri]. Injectable so tests can observe which address a
+/// guarded fetch pins without real network I/O.
+typedef PinnedConnector =
+    Future<ConnectionTask<Socket>> Function(Uri uri, InternetAddress address);
+
+/// Thrown when a URL fails the SSRF guard: no request was sent for it.
+class SsrfBlockedException implements Exception {
+  final Uri uri;
+
+  const SsrfBlockedException(this.uri);
+
+  @override
+  String toString() => 'SSRF guard blocked $uri';
+}
 
 /// Terminal (non-redirect) HTTP response reached through
 /// [SsrfGuard.fetchFollowingRedirects], carrying the final hop URI so callers
@@ -28,6 +46,11 @@ class GuardedHttpResponse {
 /// and rejected when any resolved address is
 /// loopback/private/link-local/unique-local/metadata or otherwise
 /// non-routable. Fails closed on DNS errors.
+///
+/// [guardedGet] closes the DNS-rebinding TOCTOU window of a pure validator:
+/// the host is resolved exactly once, every address is validated, and the
+/// connection is pinned to the validated address while the `Host` header
+/// and TLS SNI keep the original hostname.
 class SsrfGuard {
   static final Logger _logger = const Logger('SsrfGuard');
 
@@ -43,35 +66,139 @@ class SsrfGuard {
     required Set<String> allowedSchemes,
     PublicHostResolver? hostResolver,
   }) async {
+    final address = await resolveAllowedAddress(
+      uri,
+      allowedSchemes: allowedSchemes,
+      hostResolver: hostResolver,
+    );
+    return address != null;
+  }
+
+  /// Resolves [uri]'s host exactly once and validates every resolved
+  /// address. Returns the address a connection must be pinned to, or `null`
+  /// when the URL is blocked. Nothing may re-resolve the host after this:
+  /// a second lookup is exactly the rebinding window this guard closes.
+  static Future<InternetAddress?> resolveAllowedAddress(
+    Uri uri, {
+    required Set<String> allowedSchemes,
+    PublicHostResolver? hostResolver,
+  }) async {
     if (!allowedSchemes.contains(uri.scheme) ||
         uri.userInfo.isNotEmpty ||
         uri.host.isEmpty) {
-      return false;
+      return null;
     }
     final host = uri.host.normalized;
-    if (host.isEmpty || _isBlockedHostname(host)) return false;
+    if (host.isEmpty || _isBlockedHostname(host)) return null;
 
     if (host.contains(':')) {
       try {
-        return !_isBlockedAddress(InternetAddress(host));
+        final address = InternetAddress(host);
+        return _isBlockedAddress(address) ? null : address;
       } catch (e) {
         _logger.w('Blocked URL with unparseable IP host $host: $e');
-        return false;
+        return null;
       }
     }
     if (_looksLikeNumericIpForm(host)) {
       final octets = _parseStrictIpv4(host);
-      if (octets == null) return false;
-      return !_isBlockedIpv4Bytes(octets);
+      if (octets == null || _isBlockedIpv4Bytes(octets)) return null;
+      return InternetAddress.fromRawAddress(Uint8List.fromList(octets));
     }
     try {
       final resolver = hostResolver ?? (host) => InternetAddress.lookup(host);
       final addresses = await resolver(host);
-      if (addresses.isEmpty) return false;
-      return !addresses.any(_isBlockedAddress);
+      if (addresses.isEmpty) return null;
+      if (addresses.any(_isBlockedAddress)) return null;
+      return addresses.first;
     } catch (e) {
       _logger.w('Blocked URL whose host $host failed DNS validation: $e');
-      return false;
+      return null;
+    }
+  }
+
+  /// Sends a `GET` for [uri] over a connection pinned to the address that
+  /// passed validation, so the address actually connected to is the one that
+  /// was checked (no second DNS lookup a hostile resolver could answer
+  /// differently).
+  ///
+  /// Redirects are never followed: callers re-validate every hop. The
+  /// returned response stream must be consumed or cancelled; a client
+  /// created internally is closed when it is.
+  ///
+  /// [client] is for callers/tests that already own an HTTP client: the URL
+  /// is still guard-validated, but requests go through that client (no
+  /// socket pinning applies). [connector] overrides the socket connect step
+  /// (tests).
+  static Future<http.StreamedResponse> guardedGet(
+    Uri uri, {
+    required Set<String> allowedSchemes,
+    PublicHostResolver? hostResolver,
+    http.Client? client,
+    PinnedConnector? connector,
+    Map<String, String>? headers,
+  }) async {
+    final address = await resolveAllowedAddress(
+      uri,
+      allowedSchemes: allowedSchemes,
+      hostResolver: hostResolver,
+    );
+    if (address == null) throw SsrfBlockedException(uri);
+
+    final request = http.Request('GET', uri)..followRedirects = false;
+    if (headers != null) request.headers.addAll(headers);
+
+    if (client != null) return client.send(request);
+
+    final ioClient = IOClient(
+      HttpClient()
+        ..findProxy = ((_) => 'DIRECT')
+        ..connectionFactory = (url, proxyHost, proxyPort) =>
+            (connector ?? _connectPinned)(url, address),
+    );
+    try {
+      final response = await ioClient.send(request);
+      return http.StreamedResponse(
+        _closingStream(response.stream, ioClient),
+        response.statusCode,
+        contentLength: response.contentLength,
+        request: response.request,
+        headers: response.headers,
+        isRedirect: response.isRedirect,
+        persistentConnection: false,
+        reasonPhrase: response.reasonPhrase,
+      );
+    } catch (e) {
+      ioClient.close();
+      rethrow;
+    }
+  }
+
+  /// Connects to the already-validated [address]. For `https` the TLS
+  /// handshake is done here (HttpClient does not wrap factory-provided
+  /// sockets) with the original hostname so SNI and certificate checks still
+  /// target the URL's host, never the pinned address.
+  static Future<ConnectionTask<Socket>> _connectPinned(
+    Uri uri,
+    InternetAddress address,
+  ) async {
+    final task = await Socket.startConnect(address, uri.port);
+    if (uri.scheme != 'https') return task;
+    final secure = task.socket.then(
+      (socket) => SecureSocket.secure(socket, host: uri.host),
+    );
+    return ConnectionTask.fromSocket(secure, task.cancel);
+  }
+
+  /// Closes [client] when [source] completes, errors, or is cancelled.
+  static Stream<List<int>> _closingStream(
+    Stream<List<int>> source,
+    http.Client client,
+  ) async* {
+    try {
+      yield* source;
+    } finally {
+      client.close();
     }
   }
 

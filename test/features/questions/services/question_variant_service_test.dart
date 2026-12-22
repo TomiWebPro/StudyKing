@@ -119,6 +119,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     requestedMessages.add(message);
     requestedFeatures.add(feature);
@@ -223,6 +224,7 @@ class GatedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     callCount++;
     await gate.future;
