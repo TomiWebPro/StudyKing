@@ -534,10 +534,14 @@ void main() {
           studyRemindersEnabled: false,
           requestTimeoutSeconds: 60,
         ));
+        // Close so the record is decoded from disk by the registered adapter
+        // on reopen; while the box stays open Hive serves the cached object
+        // and the legacy-safe read() is never exercised.
+        await box.close();
 
         final initResult = await repository.init();
         expect(initResult.isSuccess, isTrue);
-        expect(box.get('settings'), isA<Map>());
+        expect(Hive.box(HiveBoxNames.settings).get('settings'), isA<Map>());
 
         final result = await repository.getSettings();
         expect(result.isSuccess, isTrue);
