@@ -1,6 +1,7 @@
 import '../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -359,6 +360,7 @@ Widget sessionApp({
   LlmAnswerEvaluator? llmEvaluator,
   SessionDraftRepository? draftRepo,
   SettingsController? settingsController,
+  StudyCapGuard? capGuard,
 }) {
   return ProviderScope(
     overrides: [
@@ -380,6 +382,8 @@ Widget sessionApp({
         planOrchestratorProvider.overrideWithValue(planOrchestrator),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
+      if (capGuard != null)
+        studyCapGuardProvider.overrideWithValue(capGuard),
       sessionDraftRepositoryProvider
           .overrideWithValue(draftRepo ?? FakeSessionDraftRepository()),
       if (clock != null) practiceClockProvider.overrideWithValue(clock),

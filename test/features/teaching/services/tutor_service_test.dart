@@ -144,6 +144,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     if (_shouldThrowOnChat) throw Exception('LLM failure');
@@ -162,6 +163,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Tutor response';
   }
@@ -2154,7 +2156,7 @@ void main() {
         expect(completedSessions.isNotEmpty, isTrue);
       });
 
-      test('records attempt in mastery service when questions were asked', () async {
+      test('records no mastery for a session without graded exercises', () async {
         final manager = (await tutorService.startLesson(
           studentId: 'student-1',
           subjectId: 'math',
@@ -2169,10 +2171,8 @@ void main() {
 
         await tutorService.endLesson();
 
-        expect(masteryService.recordedAttempts.length, equals(1));
-        expect(masteryService.recordedAttempts.first['studentId'], equals('student-1'));
-        expect(masteryService.recordedAttempts.first['topicId'], equals('topic-1'));
-        expect(masteryService.recordedAttempts.first['isCorrect'], isTrue);
+        // 2 of 3 is an accuracy, not a verdict (AGENTS.md, #3589).
+        expect(masteryService.recordedAttempts, isEmpty);
       });
 
       test(
@@ -2361,31 +2361,6 @@ void main() {
         );
       });
 
-      test('preserves confidence rating correctly without overflow', () async {
-        final manager = (await tutorService.startLesson(
-          studentId: 'student-1',
-          subjectId: 'math',
-          topicId: 'topic-1',
-          topicTitle: 'Algebra',
-          localeName: 'en',
-        )).data!;
-        await manager.sendMessage('Hello').toList();
-        manager.recordCorrectAnswer();
-        manager.recordIncorrectAnswer();
-
-        await tutorService.endLesson();
-
-        final recordedConfidence = masteryService.recordedAttempts.first['confidence'] as int;
-        // confidenceRating should be 0-5 range, not multiplied by 20
-        // With 1/2 = 0.5 accuracy, confidence = (0.5 * 1.0).clamp(0,1) = 0.5
-        // toSession: (0.5 * 5).round() = 3 (or 2)
-        // endLesson: should use session.confidenceRating directly (no * 20)
-        expect(recordedConfidence, inInclusiveRange(0, 5));
-        // The old bug would produce confidence = 100 when there were 0 questions,
-        // or with our test setup, the confidence should never exceed 5
-        expect(recordedConfidence, lessThanOrEqualTo(5));
-      });
-
       test('persists tutor exercise with default difficulty independent of eval score', () async {
         // Perfect answer: the old bug stored difficulty 5 (hardest).
         exerciseEvaluator.score = 1.0;
@@ -2415,6 +2390,7 @@ void main() {
 
         expect(fakeQuestionRepo.createdQuestions.length, equals(2));
         for (final question in fakeQuestionRepo.createdQuestions) {
+          expect(question.model, isNotEmpty);
           // Difficulty is a property of the question itself, not of the
           // student's performance, so it must not vary with the eval score.
           expect(question.difficulty, equals(3));
@@ -3670,61 +3646,6 @@ void main() {
         final session = await tutorService.getActiveSession('student-1');
         expect(session.data, isNotNull);
         expect(session.data!.status, equals(SessionStatus.inProgress));
-      });
-    });
-
-    group('recordAttempt accuracy threshold', () {
-      test('records isCorrect=false when accuracy is <= 0.5', () async {
-        final manager = (await tutorService.startLesson(
-          studentId: 'student-1',
-          subjectId: 'math',
-          topicId: 'topic-1',
-          topicTitle: 'Algebra',
-          localeName: 'en',
-        )).data!;
-        await manager.sendMessage('Hello').toList();
-
-        manager.recordCorrectAnswer();
-        manager.recordIncorrectAnswer();
-
-        await tutorService.endLesson();
-
-        expect(masteryService.recordedAttempts.length, equals(1));
-        expect(masteryService.recordedAttempts.first['isCorrect'], isFalse);
-      });
-
-      test('logs a warning when the lesson mastery write fails', () async {
-        masteryService.shouldFailRecordAttempt = true;
-        final logs = <String>[];
-        final originalDebugPrint = debugPrint;
-        debugPrint = (String? message, {int? wrapWidth}) {
-          if (message != null) logs.add(message);
-        };
-        try {
-          final manager = (await tutorService.startLesson(
-            studentId: 'student-1',
-            subjectId: 'math',
-            topicId: 'topic-1',
-            topicTitle: 'Algebra',
-            localeName: 'en',
-          )).data!;
-          await manager.sendMessage('Hello').toList();
-
-          manager.recordCorrectAnswer();
-
-          final result = await tutorService.endLesson();
-
-          // Best-effort teardown: lesson end still succeeds, but the failed
-          // mastery write must be logged rather than silently discarded.
-          expect(result.isSuccess, isTrue);
-          expect(masteryService.recordedAttempts.length, equals(1));
-          final joined = logs.join('\n');
-          expect(joined,
-              contains('Failed to record lesson mastery attempt'));
-          expect(joined, contains('Simulated mastery write failure'));
-        } finally {
-          debugPrint = originalDebugPrint;
-        }
       });
     });
 

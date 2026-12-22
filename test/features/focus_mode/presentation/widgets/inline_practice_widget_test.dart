@@ -76,6 +76,20 @@ class _FakeQuestionRepository extends QuestionRepository {
   Future<Result<List<Question>>> getAll() async => Result.success(List.from(_questions));
 }
 
+void _ignoreCompletion(int correct, int total, Map<String, TopicAccuracy> _) {}
+
+class _FailingPracticeService extends Fake implements FocusPracticeService {
+  @override
+  Future<Result<List<Question>>> getQuestionsForSessionType({
+    required FocusSessionType sessionType,
+    required String studentId,
+    List<String>? subjectIds,
+    String? topicId,
+    int limit = 10,
+  }) async =>
+      Result.failure('box closed');
+}
+
 class _FakeMasteryRecorder extends MasteryRecorder {
   int recordAttemptCallCount = 0;
   bool? lastIsCorrect;
@@ -190,6 +204,31 @@ void main() {
         InlinePracticeWidget(onComplete: _noopOnComplete),
       ));
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('a failed load offers a retry (#620)', (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          focusPracticeServiceProvider
+              .overrideWithValue(_FailingPracticeService()),
+          masteryRecorderProvider.overrideWithValue(_FakeMasteryRecorder()),
+          studentIdValueProvider.overrideWithValue('s1'),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: InlinePracticeWidget(
+              sessionType: FocusSessionType.quickPractice,
+              onComplete: _ignoreCompletion,
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
     });
 
     testWidgets('shows empty state when no questions available', (tester) async {

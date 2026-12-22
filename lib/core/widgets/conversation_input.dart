@@ -124,7 +124,7 @@ class _ConversationInputState extends State<ConversationInput> {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter): _debouncedSend,
+        // Ctrl+Enter stays composer-wide: it only edits the draft.
         const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
           if (!widget.isEnabled || widget.isLoading) return;
           final value = widget.controller.value;
@@ -159,37 +159,48 @@ class _ConversationInputState extends State<ConversationInput> {
                 builder: (context, constraints) {
                   final stack =
                       constraints.maxWidth < 480 && widget.leading != null;
-                  final field = Semantics(
-                    label: widget.semanticsLabel,
-                    hint: widget.semanticsHint,
-                    child: TextField(
-                      controller: widget.controller,
-                      focusNode: widget.focusNode,
-                      maxLines: 4,
-                      minLines: 1,
-                      textInputAction: TextInputAction.send,
-                      enabled: widget.isEnabled && !widget.isLoading,
-                      decoration: InputDecoration(
-                        hintText: widget.hintText,
-                        hintMaxLines: 1,
-                        constraints: const BoxConstraints(minHeight: 48),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 12,
-                        ),
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        disabledBorder: InputBorder.none,
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: AppRadius.circularSm,
-                          borderSide: BorderSide(
-                            color: colorScheme.primary,
-                            width: 2,
+                  final field = CallbackShortcuts(
+                    // Plain Enter sends only while the text field is focused.
+                    // Scoping it here keeps the composer's buttons on the
+                    // default Enter -> ActivateIntent, so a focused mic /
+                    // image / send button activates instead of sending the
+                    // draft (#3984).
+                    bindings: {
+                      const SingleActivator(LogicalKeyboardKey.enter):
+                          _debouncedSend,
+                    },
+                    child: Semantics(
+                      label: widget.semanticsLabel,
+                      hint: widget.semanticsHint,
+                      child: TextField(
+                        controller: widget.controller,
+                        focusNode: widget.focusNode,
+                        maxLines: 4,
+                        minLines: 1,
+                        textInputAction: TextInputAction.send,
+                        enabled: widget.isEnabled && !widget.isLoading,
+                        decoration: InputDecoration(
+                          hintText: widget.hintText,
+                          hintMaxLines: 1,
+                          constraints: const BoxConstraints(minHeight: 48),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: AppRadius.circularSm,
+                            borderSide: BorderSide(
+                              color: colorScheme.primary,
+                              width: 2,
+                            ),
                           ),
                         ),
+                        onSubmitted: (_) => _debouncedSend(),
                       ),
-                      onSubmitted: (_) => _debouncedSend(),
                     ),
                   );
                   final actions = Row(

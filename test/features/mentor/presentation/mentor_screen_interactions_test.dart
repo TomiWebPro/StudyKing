@@ -261,10 +261,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
     });
@@ -277,10 +274,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
       final confirm = tester.widget<FilledButton>(
@@ -297,10 +291,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'I want to schedule a lesson about algebra');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
 
@@ -322,10 +313,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'schedule a lesson about algebra');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
 
@@ -349,10 +337,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'schedule a lesson about calculus');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
     });
@@ -373,10 +358,7 @@ void main() {
           'schedule a lesson about algebra for 240 min');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -413,10 +395,7 @@ void main() {
           'schedule a lesson about algebra for 1 min');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -444,10 +423,7 @@ void main() {
           'schedule a lesson about algebra for 37 min');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.byType(AlertDialog));
 
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -468,10 +444,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'plan for learning calculus in 30 days');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.text('Create Roadmap').evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.text('Create Roadmap'));
 
       expect(find.text('Create Roadmap'), findsWidgets);
       expect(find.textContaining('30-day learning roadmap'), findsOneWidget);
@@ -487,10 +460,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
 
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.text('Create Roadmap').evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.text('Create Roadmap'));
 
       expect(find.text('Create Roadmap'), findsWidgets);
 
@@ -515,10 +485,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
 
-      for (var i = 0; i < 80; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.text('Create Roadmap').evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.text('Create Roadmap'));
 
       expect(find.text('Create Roadmap'), findsWidgets);
       await tester.tap(find.widgetWithText(FilledButton, 'Create Roadmap'));
@@ -536,10 +503,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'plan 60 days');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 60; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-        if (find.textContaining('Mentor response').evaluate().isNotEmpty) break;
-      }
+      await pumpUntilFound(tester, find.textContaining('Mentor response'), maxPumps: 60, step: const Duration(milliseconds: 50));
 
       expect(find.textContaining('Mentor response'), findsOneWidget);
     });

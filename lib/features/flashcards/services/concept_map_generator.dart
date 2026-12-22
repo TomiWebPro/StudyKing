@@ -39,7 +39,7 @@ class ConceptMapGenerator {
 
       if (result.isFailure) {
         _logger.w('Concept map generation failed: ${result.error}');
-        return Result.failure(result.error!);
+        return Result.failure(result.error ?? 'Failed to generate the concept map');
       }
 
       final parsed = _parseConceptMap(
@@ -57,7 +57,7 @@ class ConceptMapGenerator {
       final saveResult = await _repository.create(parsed);
       if (saveResult.isFailure) {
         _logger.w('Failed to save concept map: ${saveResult.error}');
-        return Result.failure(saveResult.error!);
+        return Result.failure(saveResult.error ?? 'Failed to save the concept map');
       }
 
       _logger.d('Generated concept map with ${parsed.nodes.length} nodes and ${parsed.edges.length} edges');
