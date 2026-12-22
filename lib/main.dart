@@ -258,13 +258,14 @@ Future<void> _performAutoBackupCheck({
       return;
     }
     final service = backupService ?? DataBackupService();
-    final snapshot = service.collectAllBoxData();
+    // The settings box is included (preferences + prep budget) with its
+    // credential material and bookkeeping stripped (#1568, #2077).
+    final snapshot = service.collectAutoBackupBoxData();
     if (snapshot.isFailure) {
       _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
       return;
     }
     final boxData = snapshot.data!.boxData;
-    boxData.remove(HiveBoxNames.settings);
     if (!snapshot.data!.isComplete) {
       // A partial snapshot would overwrite the last good auto-backup with
       // an incomplete one; keep the old file and retry on the next check.
@@ -361,17 +362,19 @@ Future<Result<void>> _runAppInitialization({
       tutorSessionRepository: TutorSessionRepository(),
     );
     final dbInitResult = await mainDb.init();
-    initDatabaseService(mainDb);
     if (dbInitResult.isFailure) {
       _mainLogger.w('Failed to init database: ${dbInitResult.error}');
       return Result<void>.failure(
         dbInitResult.error ?? 'Database initialization failed',
       );
     }
+    // Publish the service only after a successful init: installing it first
+    // left the provider handing out a half-initialized DatabaseService on a
+    // failed startup (#1550).
+    initDatabaseService(mainDb);
 
     // Initialize settings repository
     final initSettingsRepo = SettingsRepository();
-    initSettingsRepository(initSettingsRepo);
     final initResult = await initSettingsRepo.init();
     if (initResult.isFailure) {
       _mainLogger.w('Failed to init settings: ${initResult.error}');
@@ -379,6 +382,7 @@ Future<Result<void>> _runAppInitialization({
         initResult.error ?? 'Settings initialization failed',
       );
     }
+    initSettingsRepository(initSettingsRepo);
 
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
@@ -429,53 +433,60 @@ Future<Result<void>> _runAppInitialization({
     await studentIdService.init();
 
     // Load initial settings, reading API keys from secure storage if available
-    var settingsResult = await initSettingsRepo.getSettings();
-    if (settingsResult.isSuccess) {
-      final loadedSettings = settingsResult.data;
-      if (loadedSettings == null) {
-        _mainLogger.w('Error loading initial settings: null payload');
-      } else {
-        settings = loadedSettings;
-        // Hand the loaded settings to the caller, which applies them
-        // explicitly to the SettingsController (#1790) so startup settings
-        // do not depend on provider creation order.
-        onSettingsLoaded?.call(settings);
-        final secureKeyResult = await secureApiKeyService.getApiKey();
-        if (secureKeyResult.isFailure) {
-          _mainLogger.w(
-            'Failed to load API key from secure storage: '
-            '${secureKeyResult.error}',
-          );
-        }
-        final secureBackupKeyResult =
-            await secureApiKeyService.getBackupApiKey();
-        if (secureBackupKeyResult.isFailure) {
-          _mainLogger.w(
-            'Failed to load backup API key from secure storage: '
-            '${secureBackupKeyResult.error}',
-          );
-        }
-        final jevKey = await secureApiKeyService
-            .getForService(JevClassifierDescriptor.credentialService);
-        if (jevKey.isFailure) {
-          _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
-        }
-        _effectiveJevApiKey = ApiCredential.resolve(
-          jevKey,
-          _effectiveJevApiKey,
-        );
-        _effectiveApiKey = ApiCredential.resolve(
-          secureKeyResult,
-          _effectiveApiKey,
-        );
-        _effectiveBackupApiKey = ApiCredential.resolve(
-          secureBackupKeyResult,
-          _effectiveBackupApiKey,
-        );
-      }
-    } else {
+    final settingsResult = await initSettingsRepo.getSettings();
+    if (settingsResult.isFailure) {
+      // Settings are a required startup resource: continuing with a default
+      // SettingsBox rendered the shell as if the user's preferences had
+      // loaded when they had not (#1550).
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
+      return Result<void>.failure(
+        settingsResult.error ?? 'Settings could not be loaded',
+      );
     }
+    final loadedSettings = settingsResult.data;
+    if (loadedSettings == null) {
+      // A success without a payload is the same lie as a failure: the shell
+      // would run on defaults (#1550).
+      _mainLogger.w('Error loading initial settings: null payload');
+      return Result<void>.failure('Settings could not be loaded');
+    }
+    settings = loadedSettings;
+    // Hand the loaded settings to the caller, which applies them
+    // explicitly to the SettingsController (#1790) so startup settings
+    // do not depend on provider creation order.
+    onSettingsLoaded?.call(settings);
+    final secureKeyResult = await secureApiKeyService.getApiKey();
+    if (secureKeyResult.isFailure) {
+      _mainLogger.w(
+        'Failed to load API key from secure storage: '
+        '${secureKeyResult.error}',
+      );
+    }
+    final secureBackupKeyResult =
+        await secureApiKeyService.getBackupApiKey();
+    if (secureBackupKeyResult.isFailure) {
+      _mainLogger.w(
+        'Failed to load backup API key from secure storage: '
+        '${secureBackupKeyResult.error}',
+      );
+    }
+    final jevKey = await secureApiKeyService
+        .getForService(JevClassifierDescriptor.credentialService);
+    if (jevKey.isFailure) {
+      _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
+    }
+    _effectiveJevApiKey = ApiCredential.resolve(
+      jevKey,
+      _effectiveJevApiKey,
+    );
+    _effectiveApiKey = ApiCredential.resolve(
+      secureKeyResult,
+      _effectiveApiKey,
+    );
+    _effectiveBackupApiKey = ApiCredential.resolve(
+      secureBackupKeyResult,
+      _effectiveBackupApiKey,
+    );
 
     // Run auto-backup check
     unawaited(_runAutoBackupCheck());
@@ -1435,6 +1446,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           barrierDismissible: false,
           builder: (_) => const OnboardingDialog(),
         );
+        // Shown with the first launch only; onboarding is not repeated (#3992).
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (_) => const LocalDataNotice(),
+          );
+        }
       }
 
       if (mounted) {
@@ -1517,6 +1535,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
+      // The absence gate needs the persisted device activity tracked by
+      // StudentIdService. A forced [MainScreen.fixedStudentId] is a test
+      // seam with no such history, so skip the check rather than reach the
+      // singleton the seam exists to avoid (#1566).
+      final fixedStudentId = widget.fixedStudentId;
+      if (fixedStudentId != null && fixedStudentId.isNotEmpty) return;
+
       final daysSinceLastActivity =
           ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
@@ -1577,7 +1602,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final studentId = await ref.read(studentIdProvider.future);
+      // Honor the fixed-id seam instead of always resolving the singleton:
+      // tests pass fixedStudentId precisely so no Hive-backed service is
+      // touched (#1566).
+      final fixedStudentId = widget.fixedStudentId;
+      final studentId = fixedStudentId != null && fixedStudentId.isNotEmpty
+          ? fixedStudentId
+          : await ref.read(studentIdProvider.future);
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
@@ -1874,22 +1905,34 @@ class StudyKingShell extends StatelessWidget {
         ),
         bottomNavigationBar: isWideScreen
             ? null
-            : MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.35,
-                child: NavigationBar(
-                  selectedIndex: selectedIndex,
-                  onDestinationSelected: onSelected,
-                  labelBehavior: MediaQuery.textScalerOf(context).scale(14) > 18
-                      ? NavigationDestinationLabelBehavior.onlyShowSelected
-                      : NavigationDestinationLabelBehavior.alwaysShow,
-                  destinations: _buildDestinations(l10n).map((d) {
-                    return NavigationDestination(
-                      icon: Icon(d.icon),
-                      selectedIcon: Icon(d.selectedIcon),
-                      tooltip: d.tooltip,
-                      label: d.label,
-                    );
-                  }).toList(),
+            // The same edge the rail has, on the side facing the page (#295).
+            : DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      width: Theme.of(context).dividerTheme.thickness ?? 1,
+                    ),
+                  ),
+                ),
+                // Labels are capped, so they can all stay (#266).
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.35,
+                  child: NavigationBar(
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: onSelected,
+                    labelBehavior:
+                        NavigationDestinationLabelBehavior.alwaysShow,
+                    destinations: _buildDestinations(l10n).map((d) {
+                      return NavigationDestination(
+                        icon: Icon(d.icon),
+                        selectedIcon: Icon(d.selectedIcon),
+                        tooltip: d.tooltip,
+                        label: d.label,
+                      );
+                    }).toList(),
+                  ),
                 ),
               ),
       ),

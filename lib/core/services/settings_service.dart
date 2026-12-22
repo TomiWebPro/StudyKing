@@ -144,10 +144,13 @@ class SettingsService {
   static int getTeachingDurationMinutes() =>
       _readSessionDurationMinutes(defaultSessionDurationMinutes);
 
-  /// Wellbeing reminder keys stored in the settings box as a JSON-encoded list.
+  /// Wellbeing reminder keys stored in the settings box as a list of maps.
   /// Each entry is a map with `reminderType` (bedtime|break|pacing), `time`
   /// (HH:MM), `enabled` (bool), and optional `note` (String).
-  static const String _wellbeingRemindersKey = 'wellbeing_reminders';
+  ///
+  /// Public so the backup restore contract validates the same storage key
+  /// this service writes and reads, instead of duplicating the literal.
+  static const String wellbeingRemindersKey = 'wellbeing_reminders';
 
   /// Reads all persisted wellbeing reminders from the settings box.
   /// Returns an empty list when the box is closed or the key is absent.
@@ -163,7 +166,7 @@ class SettingsService {
     }
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final raw = box.get(_wellbeingRemindersKey);
+      final raw = box.get(wellbeingRemindersKey);
       if (raw == null) return [];
       if (raw is! List) {
         _logger.w(
@@ -243,7 +246,7 @@ class SettingsService {
       } else {
         existing.add(reminder);
       }
-      await box.put(_wellbeingRemindersKey, existing);
+      await box.put(wellbeingRemindersKey, existing);
       return true;
     } catch (e) {
       _logger.w('saveWellbeingReminder failed to persist reminder', e);

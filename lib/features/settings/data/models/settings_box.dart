@@ -112,27 +112,30 @@ class SettingsBox {
   @HiveField(32)
   late String ocrMode;
 
+  /// Whether low-mastery topic nudges are sent (#3905).
+  @HiveField(33)
+  late bool weakTopicsEnabled;
+
   // SR / focus configuration used to live as untyped raw Hive keys ('srMin
   // IntervalDays', 'dailyCapMinutes', ...) read by static SettingsService
   // getters. They are typed fields now so one channel (SettingsBox via
   // SettingsController) owns every setting; the repository migrates legacy
   // raw keys on first read. New HiveField ids with defaults are
   // read-compatible with older boxes.
-  @HiveField(33)
+  @HiveField(34)
   late int srMinIntervalDays;
 
-  @HiveField(34)
+  @HiveField(35)
   late int srMaxIntervalDays;
 
-  @HiveField(35)
+  @HiveField(36)
   late int srDailyReviewLimit;
 
-  @HiveField(36)
+  @HiveField(37)
   late int dailyCapMinutes;
 
-  @HiveField(37)
+  @HiveField(38)
   late int autoBackupIntervalDays;
-
 
   SettingsBox({
     this.apiKey = '',
@@ -168,6 +171,7 @@ class SettingsBox {
     this.backupModel = '',
     this.weeklyDigestEnabled = true,
     this.ocrMode = defaultOcrMode,
+    this.weakTopicsEnabled = true,
     this.srMinIntervalDays = SrConfig.defaultMinIntervalDays,
     this.srMaxIntervalDays = SrConfig.defaultMaxIntervalDays,
     this.srDailyReviewLimit = SrConfig.defaultDailyReviewLimit,
@@ -219,6 +223,7 @@ class SettingsBox {
       'backupModel': backupModel,
       'weeklyDigestEnabled': weeklyDigestEnabled,
       'ocrMode': ocrMode,
+      'weakTopicsEnabled': weakTopicsEnabled,
       'srMinIntervalDays': srMinIntervalDays,
       'srMaxIntervalDays': srMaxIntervalDays,
       'srDailyReviewLimit': srDailyReviewLimit,
@@ -302,6 +307,9 @@ class SettingsBox {
       ocrMode: json['ocrMode'] is String
           ? OcrMode.fromString(json['ocrMode'] as String).name
           : defaultOcrMode,
+      weakTopicsEnabled: json['weakTopicsEnabled'] is bool
+          ? json['weakTopicsEnabled'] as bool
+          : true,
       srMinIntervalDays: (json['srMinIntervalDays'] as num?)?.toInt() ??
           SrConfig.defaultMinIntervalDays,
       srMaxIntervalDays: (json['srMaxIntervalDays'] as num?)?.toInt() ??
@@ -348,6 +356,7 @@ class SettingsBox {
     String? backupModel,
     bool? weeklyDigestEnabled,
     String? ocrMode,
+    bool? weakTopicsEnabled,
     int? srMinIntervalDays,
     int? srMaxIntervalDays,
     int? srDailyReviewLimit,
@@ -388,6 +397,7 @@ class SettingsBox {
       backupModel: backupModel ?? this.backupModel,
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
       ocrMode: ocrMode ?? this.ocrMode,
+      weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
       srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
       srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
       srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,

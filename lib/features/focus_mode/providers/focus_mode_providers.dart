@@ -14,11 +14,13 @@ final _focusModeLogger = const Logger('FocusModeProviders');
 final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
   final repository = ref.watch(sessionRepositoryProvider);
   final notificationService = ref.watch(notificationServiceProvider);
-  return StudyTimerService(
+  final service = StudyTimerService(
     repository: repository,
     notificationService: notificationService,
     dailyCapMinutes: () => ref.read(settingsProvider).dailyCapMinutes,
   );
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {

@@ -37,6 +37,7 @@ class SettingsUpdate {
   final int? srDailyReviewLimit;
   final int? dailyCapMinutes;
   final int? autoBackupIntervalDays;
+  final bool? weakTopicsEnabled;
 
   const SettingsUpdate({
     this.apiKey,
@@ -74,6 +75,7 @@ class SettingsUpdate {
     this.srDailyReviewLimit,
     this.dailyCapMinutes,
     this.autoBackupIntervalDays,
+    this.weakTopicsEnabled,
   });
 
   SettingsUpdate copyWith({
@@ -112,6 +114,7 @@ class SettingsUpdate {
     int? srDailyReviewLimit,
     int? dailyCapMinutes,
     int? autoBackupIntervalDays,
+    bool? weakTopicsEnabled,
   }) {
     return SettingsUpdate(
       apiKey: apiKey ?? this.apiKey,
@@ -150,6 +153,7 @@ class SettingsUpdate {
       dailyCapMinutes: dailyCapMinutes ?? this.dailyCapMinutes,
       autoBackupIntervalDays:
           autoBackupIntervalDays ?? this.autoBackupIntervalDays,
+      weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
     );
   }
 
@@ -193,6 +197,7 @@ class SettingsUpdate {
       srDailyReviewLimit: srDailyReviewLimit,
       dailyCapMinutes: dailyCapMinutes,
       autoBackupIntervalDays: autoBackupIntervalDays,
+      weakTopicsEnabled: weakTopicsEnabled,
     );
   }
 
@@ -237,6 +242,9 @@ class SettingsUpdate {
     if (srDailyReviewLimit != null) map['srDailyReviewLimit'] = srDailyReviewLimit;
     if (dailyCapMinutes != null) map['dailyCapMinutes'] = dailyCapMinutes;
     if (autoBackupIntervalDays != null) map['autoBackupIntervalDays'] = autoBackupIntervalDays;
+    if (weakTopicsEnabled != null) {
+      map['weakTopicsEnabled'] = weakTopicsEnabled;
+    }
     return map;
   }
 }

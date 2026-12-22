@@ -78,6 +78,8 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
     dailyCapMinutesProvider: () => ref.read(settingsProvider).dailyCapMinutes,
+    // Without it reconcileLessonReminders does nothing (#3365).
+    notificationService: ref.watch(notificationServiceProvider),
   );
 });
 

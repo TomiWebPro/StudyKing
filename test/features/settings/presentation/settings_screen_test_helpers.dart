@@ -433,7 +433,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   bool openBackupImport = false,
 }) async {
   tester.view.devicePixelRatio = 1.0;
-  tester.view.physicalSize = const Size(800, 3500);
+  tester.view.physicalSize = const Size(800, 3700);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(buildSettingsScreen(
     initialSettings: initialSettings,
@@ -461,6 +461,8 @@ Future<void> scrollToWidget(WidgetTester tester, Finder target) async {
     target,
     find.byType(Scrollable).first,
     const Offset(0, -300),
+    // The default of 50 steps stops short of the end of this page at 2x text.
+    maxIteration: 80,
   );
   await tester.pump();
 }
