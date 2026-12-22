@@ -575,18 +575,24 @@ class _CanvasAnswerWithVisionState
         if (_recognizedPreview != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              l10n.recognizedFromImage(_recognizedPreview!),
-              style: Theme.of(context).textTheme.bodySmall,
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.recognizedFromImage(_recognizedPreview!),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           ),
         if (_visionFailed)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              l10n.visionInterpretationFailed,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.error,
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.visionInterpretationFailed,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.error,
+                ),
               ),
             ),
           ),

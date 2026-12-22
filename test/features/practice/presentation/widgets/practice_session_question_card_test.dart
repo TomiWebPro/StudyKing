@@ -1042,6 +1042,91 @@ void main() {
     );
   });
 
+  group('PracticeSessionQuestionCard - #3678 vision outcome live region',
+      () {
+    Future<void> pumpCanvasAndTapUpload(
+      WidgetTester tester,
+      Completer<Result<String>> interpretation,
+    ) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+        overrides: [
+          visionInterpretationServiceProvider.overrideWithValue(
+            FakeVisionInterpretationService(interpretation.future),
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Upload a photo of your work'));
+      await tester.pump();
+    }
+
+    Finder liveRegionAncestorOf(Finder child) => find.ancestor(
+          of: child,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.liveRegion == true,
+          ),
+        );
+
+    testWidgets('announces a successful recognition in a live region',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _FakeImageFilePickerPlatform();
+      final interpretation = Completer<Result<String>>();
+      try {
+        await pumpCanvasAndTapUpload(tester, interpretation);
+        interpretation.complete(Result.success('4'));
+        await tester.pumpAndSettle();
+
+        final preview = find.text('Recognized from image: 4');
+        expect(preview, findsOneWidget);
+        expect(liveRegionAncestorOf(preview), findsOneWidget);
+        expect(
+          tester.getSemantics(preview),
+          isSemantics(isLiveRegion: true),
+        );
+      } finally {
+        FilePickerPlatform.instance = previousPlatform;
+        handle.dispose();
+      }
+    });
+
+    testWidgets('announces a failed interpretation in a live region',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _FakeImageFilePickerPlatform();
+      final interpretation = Completer<Result<String>>();
+      try {
+        await pumpCanvasAndTapUpload(tester, interpretation);
+        interpretation.complete(Result.failure('vision unavailable'));
+        await tester.pumpAndSettle();
+
+        final failure = find.text(
+          'Could not read the image. Please try again or type your answer.',
+        );
+        expect(failure, findsOneWidget);
+        expect(liveRegionAncestorOf(failure), findsOneWidget);
+        expect(
+          tester.getSemantics(failure),
+          isSemantics(isLiveRegion: true),
+        );
+      } finally {
+        FilePickerPlatform.instance = previousPlatform;
+        handle.dispose();
+      }
+    });
+  });
+
   group('PracticeSessionQuestionCard - locale switch', () {
     testWidgets('vision error message follows locale switch',
         (tester) async {
