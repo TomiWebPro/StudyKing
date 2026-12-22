@@ -6,6 +6,7 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -271,13 +272,24 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // PDF ingestion: 1.23 spent, 200K cap - 50K spent = 150K remaining.
+      // PDF ingestion: 1.23 spent, 50K used, so remaining = cap - 50K.
+      // Caps come from PrepBudget.defaults (a partition of one budget,
+      // #1041), so derive them instead of hardcoding today's numbers.
+      final pdfRemaining =
+          PrepBudget.defaults.caps[PrepCategory.pdfIngestion]! - 50000;
+      final questionVariantsCap =
+          PrepBudget.defaults.caps[PrepCategory.questionVariants]!;
       // Assert on the formatted amounts (currency symbol is locale-dependent).
-      expect(find.textContaining('1.23 · 150K tokens remaining'), findsOneWidget);
+      expect(
+          find.textContaining(
+              '1.23 · ${formatCompactNumber(pdfRemaining, 'en')} tokens remaining'),
+          findsOneWidget);
       // A category with no spend still shows its zero cost and full
-      // remaining allowance (question variants: 150K cap, 0 spent), so
-      // two bars read "150K tokens remaining" (PDF + question variants).
-      expect(find.textContaining('150K tokens remaining'), findsNWidgets(2));
+      // remaining allowance (question variants: full cap, 0 spent).
+      expect(
+          find.textContaining(
+              '${formatCompactNumber(questionVariantsCap, 'en')} tokens remaining'),
+          findsOneWidget);
       expect(find.textContaining('0.00'), findsWidgets);
     });
 
@@ -286,7 +298,8 @@ void main() {
       final manager = _FakeTaskManager();
       manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final meter = _FakeMeter(
-        {'pdf_ingestion': 200000}, // exactly the 200K PDF-ingestion cap
+        // Exactly the PDF-ingestion cap, so the bar is at (not over) its limit.
+        {'pdf_ingestion': PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!},
         perTaskTypeCost: {'pdf_ingestion': 2.50},
       );
 
