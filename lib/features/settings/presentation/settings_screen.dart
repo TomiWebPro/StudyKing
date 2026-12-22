@@ -109,6 +109,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   /// `false` means the system blocks every notification regardless of the
   /// persisted toggles below.
   bool? _notificationsAllowed;
+
   /// Minimum length for a backup encryption password. Shorter passwords
   /// are rejected in the export dialog before any file is written (#1503).
   static const int _minBackupPasswordLength = 8;
