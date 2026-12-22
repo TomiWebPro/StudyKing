@@ -197,9 +197,14 @@ void main() {
         expect((await repository.get('a1')).data?.status, 'pending');
       });
 
-      test('returns failure for non-existent action', () async {
+      test('returns failure for non-existent action and leaves others untouched', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+
         final result = await repository.markCompleted('none');
+
         expect(result.isFailure, isTrue);
+        // The unrelated action keeps its status.
+        expect((await repository.get('a1')).data?.status, 'pending');
       });
     });
 
@@ -322,7 +327,14 @@ void main() {
       });
 
       test('does nothing for non-existent id', () async {
-        await repository.delete('none');
+        await repository.create(createTestAction(id: 'a1'));
+
+        final result = await repository.delete('none');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('none')).data, isNull);
+        // The unrelated action must survive the no-op delete.
+        expect((await repository.get('a1')).data, isNotNull);
       });
     });
 
@@ -338,7 +350,13 @@ void main() {
       });
 
       test('does nothing when student has no actions', () async {
-        await repository.clearAll('none');
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+
+        final result = await repository.clearAll('none');
+
+        expect(result.isSuccess, isTrue);
+        // Other students' actions must survive the no-op clear.
+        expect((await repository.get('a1')).data, isNotNull);
       });
     });
 

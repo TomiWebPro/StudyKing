@@ -81,6 +81,33 @@ void main() {
       expect(find.text('Course/Subject 1'), findsOneWidget);
     });
 
+    testWidgets(
+      'stale selected subject id shows the hint instead of asserting',
+      (tester) async {
+        final entry = SyllableEntry()..selectedSubjectId = 'deleted-subject';
+        await tester.pumpWidget(
+          buildApp(
+            MultiSyllabusInput(
+              entries: [entry],
+              allSubjects: _createSubjects(),
+              onAddEntry: () {},
+              onRemoveEntry: (_) {},
+              onSubjectChanged: (_, __) {},
+            ),
+            topicRepository: FakeTopicRepository(topicCount: 2),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, isNull);
+        expect(find.text('e.g., Organic Chemistry'), findsOneWidget);
+      },
+    );
+
     testWidgets('shows add button', (tester) async {
       await tester.pumpWidget(buildApp(
         MultiSyllabusInput(

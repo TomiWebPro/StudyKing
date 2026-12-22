@@ -49,6 +49,7 @@ class _StubLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.success('{}');
 
@@ -64,6 +65,7 @@ class _StubLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {}
 }
 
@@ -106,7 +108,7 @@ class _FakeLessonRepository extends LessonRepository {
   Future<Result<List<Lesson>>> getAll() async => Result.success(_lessons);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async => Result.success(null);
