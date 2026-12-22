@@ -1,7 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
-import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

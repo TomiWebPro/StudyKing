@@ -148,7 +148,7 @@ class PdfExtractor {
       final parser = _PdfParser(
           headerOffset == 0 ? bytes : bytes.sublist(headerOffset));
       if (parser.isEncrypted()) return const [];
-      return parser.parse().images ?? const [];
+      return parser.parse().images;
     } catch (e, st) {
       _logger.w('Failed to read the images of a PDF without text', e, st);
       return const [];

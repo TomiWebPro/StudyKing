@@ -1,5 +1,5 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/semantics.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -190,11 +190,11 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 onPageChanged: (index) {
                   setState(() => _currentIndex = index);
                   // Nothing else tells a screen reader it changed (#3677).
-                  SemanticsService.sendAnnouncement(
+                  unawaited(SemanticsService.sendAnnouncement(
                     View.of(context),
                     l10n.pageIndicator(index + 1, widget.blocks.length),
                     Directionality.of(context),
-                  );
+                  ));
                 },
                 itemCount: widget.blocks.length,
                 itemBuilder: (context, index) => InteractiveViewer(

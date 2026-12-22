@@ -3,11 +3,8 @@ import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'dart:math';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
-import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
-import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/utils/serialized_write_queue.dart';
 
 class LearningMethodAnalyticsService {
 

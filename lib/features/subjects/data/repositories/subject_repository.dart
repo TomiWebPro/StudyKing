@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show protected;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -149,7 +150,7 @@ class SubjectRepository extends Repository<Subject> {
     late final Future<void> tail;
     tail = result.then((_) {
       if (identical(_pendingLinks[subjectId], tail)) {
-        _pendingLinks.remove(subjectId);
+        unawaited(_pendingLinks.remove(subjectId));
       }
     });
     _pendingLinks[subjectId] = tail;

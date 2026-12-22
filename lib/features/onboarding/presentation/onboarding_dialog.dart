@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -264,11 +265,11 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
       l10n.focusMode,
       l10n.settings,
     ];
-    SemanticsService.sendAnnouncement(
+    unawaited(SemanticsService.sendAnnouncement(
       View.of(context),
       '${l10n.pageIndicator(page + 1, total)}. ${titles[page]}',
       Directionality.of(context),
-    );
+    ));
   }
 
   List<Widget> _buildPages(AppLocalizations l10n, ThemeData theme) {
