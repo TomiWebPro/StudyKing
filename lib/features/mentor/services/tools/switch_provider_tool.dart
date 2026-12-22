@@ -24,8 +24,9 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// surface (#3470): a model-originated tool call must never repoint the LLM
 /// host or replace the stored credential. Those belong to Settings.
 ///
-/// Ollama (local) does not require an API key; all other providers require one
-/// already stored for that provider.
+/// Ollama (local), or a custom provider on a loopback/LAN endpoint (#1030),
+/// runs without an API key; every other provider requires one already stored.
+/// The callback fails closed when a required key is missing.
 class SwitchProviderTool extends AgentTool {
   static final Logger _logger = const Logger('SwitchProviderTool');
 
@@ -50,7 +51,8 @@ class SwitchProviderTool extends AgentTool {
       'confirms they want to switch providers. The endpoint and API key are '
       'never changed by this tool: if the target provider has no stored key '
       '(or no custom endpoint is configured), the switch fails and the student '
-      'must set it up in Settings first. Ollama is local and needs no key. '
+      'must set it up in Settings first; never ask the student for a key in '
+      'chat. Ollama is local and needs no key. '
       'After switching, the new configuration takes effect from the next turn '
       'onwards; the current reply finishes with the previous provider.';
 

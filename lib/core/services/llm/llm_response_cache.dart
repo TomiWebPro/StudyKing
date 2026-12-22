@@ -9,6 +9,7 @@ import 'package:studyking/core/constants/app_runtime_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 class LlmResponseCache with InitGate {
@@ -104,6 +105,16 @@ class LlmResponseCache with InitGate {
       unawaited(_write(() => _box!.delete(key)));
       return null;
     }
+    if (!isSafeToCacheLlmResponse(response)) {
+      // Legacy entry written before secret-bearing responses were refused
+      // at write time: never replay it, and purge it from the box.
+      _logger.w(
+        'Discarded cached LLM response containing a tool-call marker '
+        'or secret material',
+      );
+      unawaited(_write(() => _box!.delete(key)));
+      return null;
+    }
     return response;
   }
 
@@ -117,6 +128,17 @@ class LlmResponseCache with InitGate {
     // Never store an empty answer (#580): it would be replayed as the
     // canonical reply for the whole TTL.
     if (response.isEmpty) return;
+    if (!isSafeToCacheLlmResponse(response)) {
+      // Never persist agent tool-call turns or secret-shaped values (e.g. a
+      // switch_provider API key) in the general-purpose Hive cache, where
+      // they would sit outside secure storage until expiry. The response is
+      // still returned to the caller; it is simply not cached/replayed.
+      _logger.w(
+        'Refused to cache LLM response containing a tool-call marker '
+        'or secret material',
+      );
+      return;
+    }
     final key = buildKey(modelId, systemPrompt, message);
     final expiresAt = DateTime.now().add(ttl).millisecondsSinceEpoch;
     final entry = <String, dynamic>{
