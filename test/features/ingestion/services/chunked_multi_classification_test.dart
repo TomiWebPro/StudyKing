@@ -31,6 +31,7 @@ class _SequenceLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     final response = script[calls % script.length];
     calls++;
@@ -60,6 +61,7 @@ class _FailingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.failure('llm down');
 }

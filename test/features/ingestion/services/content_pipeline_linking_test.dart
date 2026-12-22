@@ -62,6 +62,7 @@ class _ScriptLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedMessages.add(message);
     final response = script[calls % script.length];
@@ -288,6 +289,7 @@ class _FailingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.failure('simulated llm failure');
 }
@@ -315,6 +317,7 @@ class _ThrowingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     throw StateError('simulated llm throw');
   }
