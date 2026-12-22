@@ -33,8 +33,8 @@ Provides typed access to Hive-stored settings:
 
 - `init()` — Open settings and profile boxes
 - `saveApiKey(service, key)` / `getApiKey(service)` — API key management
-- `saveSettings(update)` / `getAllSettings()` — Bulk read/write of `SettingsUpdate` fields
-- `saveProfile(profile)` / `getProfileData()` / `updateProfile(updates)` — Profile CRUD
+- `updateSettings(update)` / `getSettings()` — Apply a `SettingsUpdate` / read the `SettingsBox`
+- `saveProfileData(profile)` / `getProfileData()` / `clearProfile()` — Profile storage
 
 ## Settings Categories
 
@@ -44,14 +44,13 @@ Provides typed access to Hive-stored settings:
 - Primary API key and base URL
 - Backup LLM provider with separate API key, base URL, and model
 - Test connection button with real-time validation
-- Model selection with search and pricing display
+- Model selection from a list, or a custom model name
 
 ### Profile (ProfileScreen)
 
 - User name, avatar icon, learning goal
 - Language/locale selection (English, Spanish)
 - Notification preferences toggle
-- Preferred study time setting
 
 ### Accessibility & Display
 

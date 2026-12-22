@@ -218,5 +218,38 @@ void main() {
               'conversation memory, so it must never carry key material');
       expect(jsonEncode(result), isNot(contains(rawKey)));
     });
+
+    test('accepts numeric model/apiKey arguments without throwing (#739)',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'provider': 'openRouter',
+        'apiKey': 12345,
+        'model': 42,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['model'], '42');
+      // #2500/#3470: a key passed as a tool argument is never forwarded; the
+      // switch callback receives only provider and model, so the stored
+      // settings key cannot be replaced from the agent surface.
+      expect(receivedCalls.first.containsKey('apiKey'), isFalse);
+      expect(receivedCalls.first['model'], '42');
+    });
+
+    test('numeric provider name returns unknown-provider error (#739)',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'provider': 42,
+        'apiKey': 'sk-test',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Unknown provider'));
+      expect(receivedCalls, isEmpty);
+    });
   });
 }
