@@ -430,6 +430,35 @@ void main() {
       expect(find.text('Math'), findsOneWidget);
     });
 
+    testWidgets(
+      'duplicate subject ids do not trip the dropdown value assertion (#209)',
+      (tester) async {
+        final repo = _FakeSessionRepository();
+        final subjectRepo = _FakeSubjectRepository(
+          subjects: [
+            Subject(id: 'dup', name: 'Math'),
+            Subject(id: 'dup', name: 'Math duplicate'),
+          ],
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(repo, subjectRepository: subjectRepo),
+        );
+        await tester.pumpAndSettle();
+
+        // The screen auto-selects the first subject id. With two subjects
+        // sharing that id the raw items list had two entries matching the
+        // selected value, which trips DropdownButton's "exactly one item
+        // with this value" assertion; safeDropdown de-duplicates them.
+        expect(tester.takeException(), isNull);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'dup');
+        expect(dropdown.items, hasLength(1));
+      },
+    );
+
     testWidgets('loads sessions and shows recent entries', (tester) async {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [

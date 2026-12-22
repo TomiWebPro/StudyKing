@@ -251,4 +251,58 @@ void main() {
     expect(media.lastAudioData, 'expected');
     expect(media.fileCalls, 1);
   });
+
+  group('answerForHistory keeps binary payloads out of history (#3798)', () {
+    final pngBytes = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4];
+    final png = base64Encode(pngBytes);
+    final jpeg = base64Encode([0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
+
+    test('canvas and graph drawing images become a compact descriptor', () {
+      for (final type in [QuestionType.canvas, QuestionType.graphDrawing]) {
+        final history = answerForHistory(_question(id: 'q', type: type), png);
+        expect(history, binaryAnswerDescriptor('image/png', pngBytes.length));
+        expect(history, isNot(contains('iVBOR')));
+        expect(isBinaryAnswerDescriptor(history), isTrue);
+        expect(isBinaryAnswer(history), isTrue);
+      }
+    });
+
+    test('jpeg payloads keep their mime type', () {
+      final history = answerForHistory(
+        _question(id: 'q', type: QuestionType.graphDrawing),
+        jpeg,
+      );
+      expect(history, contains('image/jpeg'));
+      expect(history, contains('6 bytes'));
+    });
+
+    test('recognized canvas text and non-binary types stay readable', () {
+      final canvas = _question(id: 'q', type: QuestionType.canvas);
+      expect(answerForHistory(canvas, 'x = 2'), 'x = 2');
+      expect(
+        answerForHistory(
+          _question(id: 'q', type: QuestionType.typedAnswer),
+          png,
+        ),
+        png,
+      );
+    });
+
+    test('upload answers keep only the file name', () {
+      expect(
+        answerForHistory(
+          _question(id: 'q', type: QuestionType.fileUpload),
+          'worksheet.pdf||$png',
+        ),
+        'worksheet.pdf',
+      );
+    });
+
+    test('legacy raw payloads are still recognized as binary', () {
+      expect(isBinaryAnswerDescriptor(png), isFalse);
+      expect(isBinaryAnswer(png), isTrue);
+      expect(isBinaryAnswer('hello'), isFalse);
+      expect(isBinaryAnswer(''), isFalse);
+    });
+  });
 }

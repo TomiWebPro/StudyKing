@@ -14,7 +14,7 @@ class _FakeSubjectRepository extends SubjectRepository {
   bool throwOnGetAll = false;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String key) async =>
