@@ -26,6 +26,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 import 'package:studyking/features/planner/services/redistribution_window.dart';
 
@@ -836,7 +837,8 @@ class PersonalLearningPlanService {
       final planInitResult = await _planRepository.init();
       if (planInitResult.isFailure) {
         _logger.w(
-            'Failed to init plan repository for adherence record for $studentId',
+            'Failed to init plan repository for adherence record for '
+            '${redactIdentifier(studentId)}',
             planInitResult.error);
         return Result.failure(
             planInitResult.error ?? 'Failed to init plan repository');

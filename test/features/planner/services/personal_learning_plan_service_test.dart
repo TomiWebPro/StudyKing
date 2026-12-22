@@ -413,7 +413,7 @@ class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> questions = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async => Result.success(questions);
@@ -430,6 +430,8 @@ Question _questionWithDueDate(String id, String topicId, DateTime? due) {
     updatedAt: DateTime(2026, 1, 1),
     nextReview: due,
   );
+}
+
 /// Hand-written fake resolver that records every subject id it is
 /// called with, so #963 regressions (student id passed as subject id,
 /// or only the first syllabus subject resolved) fail loudly.
@@ -1898,8 +1900,15 @@ void main() {
           final half = (await roadmapRepo.loadRoadmap('rm-gate')).data!;
           expect(half.milestones.every((m) => !m.isCompleted), isTrue);
 
-          // Finishing the day reaches full adherence: only now do the
-          // planned topics count as studied.
+          // Topic attempts are the evidence that marks a topic studied:
+          // inject today's attempts for both planned topics, then finish
+          // the day. Only now do the planned topics count as studied.
+          masteryRepo.injectedMasteryStates = [
+            MasteryState.initial(studentId: 'student1', topicId: 'topic-1')
+                .copyWith(totalAttempts: 1, lastAttempt: now),
+            MasteryState.initial(studentId: 'student1', topicId: 'topic-2')
+                .copyWith(totalAttempts: 1, lastAttempt: now),
+          ];
           await svc.recordDailyAdherence(
             studentId: 'student1',
             actualQuestions: 7,
