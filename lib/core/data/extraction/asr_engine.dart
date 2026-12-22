@@ -3,6 +3,7 @@ import 'dart:io' show File;
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/utils/http_body_decoding.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'transcription_extractor.dart';
 
@@ -18,6 +19,9 @@ abstract class AsrEngine {
 class WhisperApiAsrEngine implements AsrEngine {
   final String? _apiKey;
   final Uri _apiUrl;
+
+  /// Whether a plaintext endpoint on the local network may be used.
+  final bool _allowLocalHttp;
   final http.Client _httpClient;
 
   /// Whether [_httpClient] was created internally (and must be closed by
@@ -29,7 +33,9 @@ class WhisperApiAsrEngine implements AsrEngine {
     String? apiKey,
     String? baseUrl,
     http.Client? httpClient,
+    bool allowLocalHttp = true,
   })  : _apiKey = apiKey,
+        _allowLocalHttp = allowLocalHttp,
         _apiUrl = _resolveApiUrl(baseUrl),
         _httpClient = httpClient ?? http.Client(),
         _ownsClient = httpClient == null;
@@ -77,7 +83,10 @@ class WhisperApiAsrEngine implements AsrEngine {
 
       final bytes = await file.readAsBytes();
       final fileName = filePath.split('/').last;
-      if (!isAllowedEndpoint(_apiUrl.toString(), localService: true)) {
+      // As for chat requests: only a custom endpoint may be plaintext on the
+      // local network, or a cloud key would travel unencrypted (#3955).
+      if (!isAllowedEndpoint(_apiUrl.toString(),
+          localService: _allowLocalHttp)) {
         throw const FormatException('Insecure transcription endpoint');
       }
       final request = http.MultipartRequest('POST', _apiUrl)
@@ -98,7 +107,10 @@ class WhisperApiAsrEngine implements AsrEngine {
       final response = await http.Response.fromStream(streamedResponse);
 
       if (response.statusCode != 200) {
-        _logger.w('Whisper API returned status ${response.statusCode}: ${response.body}');
+        _logger.w(
+          'Whisper API returned status ${response.statusCode}: '
+          '${decodeHttpResponseBody(response)}',
+        );
         return TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
@@ -110,7 +122,7 @@ class WhisperApiAsrEngine implements AsrEngine {
         );
       }
 
-      return _parseWhisperResponse(response.body);
+      return _parseWhisperResponse(decodeHttpResponseBody(response));
     } catch (e) {
       _logger.w('Whisper API transcription failed', e);
       return TranscriptionResult(
