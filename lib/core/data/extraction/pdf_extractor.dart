@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 
 /// Page-level extraction metadata for a single PDF page.
 class PdfPageText {
@@ -144,7 +145,7 @@ class PdfExtractor {
       final length = file.lengthSync();
       if (length > maxFileBytes) {
         _logger.w(
-          'PDF file too large: $filePath is $length bytes '
+          'PDF file too large: ${redactPath(filePath)} is $length bytes '
           '(limit $maxFileBytes); rejecting before read',
         );
         return Result.failure(
