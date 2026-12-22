@@ -284,6 +284,10 @@ class _StubStudentIdService extends StudentIdService {
   final String studentId;
   final int daysSinceLastActivity;
 
+  // No Hive in widget tests: the real init opens the student-id box.
+  @override
+  Future<void> init() async {}
+
   @override
   Result<String> getStudentId() => Result.success(studentId);
 
@@ -314,6 +318,8 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
   Future<Result<List<TutorSession>>> getActiveSessions(
       String studentId) async {
     lastRequestedStudentId = studentId;
+    // One orphaned session regardless of the id: this fake only drives the
+    // orphaned-session dialog in its own test.
     return Result.success([session]);
   }
 
@@ -660,8 +666,8 @@ void main() {
     setUpAll(() async {
       try {
         Hive.init(Directory.systemTemp.createTempSync('main_screen_').path);
-      } catch (_) {
-        // Hive may already be initialized by the global test bootstrap.
+      } catch (e) {
+        debugPrint('Ignored test fixture error: $e');
       }
       HiveInitializer.registerAdapters();
       await SubjectRepository().init();
@@ -1835,6 +1841,9 @@ void main() {
         await tester.pumpWidget(
           _buildTestApp(
             databaseService: databaseService,
+            // The orphaned-session check reads studentIdProvider; the real
+            // service needs Hive, which widget tests do not set up.
+            studentIdService: _StubStudentIdService(),
             onboardingService: OnboardingService(
               storage: InMemoryOnboardingStorage({
                 OnboardingService.onboardingKey: true,
