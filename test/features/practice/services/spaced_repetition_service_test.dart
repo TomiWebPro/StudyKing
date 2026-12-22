@@ -160,6 +160,16 @@ class FakeAttemptRepository extends AttemptRepository {
   Map<dynamic, StudentAttempt> get _storage => _box._storage;
 }
 
+/// Attempt repository whose reads always fail (closed box / storage error),
+/// used to assert that a read failure is propagated instead of being
+/// reported as `notFound`.
+class _FailingReadAttemptRepository extends AttemptRepository {
+  @override
+  Future<Result<List<StudentAttempt>>> getByQuestion(String questionId) async {
+    return Result.failure('attempts box not available');
+  }
+}
+
 /// Spy engine that records whether the service delegated to it.
 class _SpyEngine extends SpacedRepetitionEngine {
   bool scheduleCalled = false;
@@ -498,9 +508,11 @@ void main() {
     });
 
     test('returns the attempt due time when the attempt exists', () async {
-      // Attempts are persisted under their attempt id, not the question id.
-      attemptRepo._storage['q1_1735689600000'] = StudentAttempt(
-        id: 'q1_1735689600000',
+      // Attempts are persisted under their attempt id (a v4 uuid in
+      // production), not under the question id.
+      const attemptId = '3f2b8c1e-9d4a-4c7b-8e2f-1a5d6c9b0e3f';
+      attemptRepo._storage[attemptId] = StudentAttempt(
+        id: attemptId,
         studentId: 's1',
         questionId: 'q1',
         subjectId: 'math',
@@ -554,6 +566,21 @@ void main() {
     test('returns a failure when no attempt exists', () async {
       final result = await service.getQuestionDueTimes('q1');
       expect(result.isFailure, isTrue);
+      expect(result.error, contains('notFound'));
+    });
+
+    test('propagates a failed attempt read instead of reporting notFound',
+        () async {
+      final failingService = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: _FailingReadAttemptRepository(),
+      );
+
+      final result = await failingService.getQuestionDueTimes('q1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('attempts box not available'));
+      expect(result.error, isNot(contains('notFound')));
     });
   });
 
