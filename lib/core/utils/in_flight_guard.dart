@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
+
 /// One shared re-entrancy guard for work that must not overlap per key.
 ///
 /// This is the single helper behind both layers of an in-flight guard:
@@ -53,6 +55,32 @@ class InFlightGuard {
   void _release(String key, Future<dynamic> future) {
     if (identical(_running[key], future)) {
       _running.removeWhere((k, _) => k == key);
+    }
+  }
+}
+
+/// [State] mixin that owns an [InFlightGuard] for UI entry points.
+///
+/// Use [runInFlight] to start an action and [isInFlight] to disable the entry
+/// points while it is pending, instead of declaring another private
+/// `bool _isBusy`. The mixin rebuilds the widget when a run starts or ends.
+mixin InFlightStateMixin<T extends StatefulWidget> on State<T> {
+  final InFlightGuard inFlight = InFlightGuard();
+
+  /// Whether [key] currently has a pending run.
+  bool isInFlight(String key) => inFlight.isInFlight(key);
+
+  /// Runs [action] unless [key] is already in flight.
+  ///
+  /// Returns the action's value, or `null` when the run was dropped.
+  Future<R?> runInFlight<R>(String key, Future<R> Function() action) async {
+    if (!inFlight.tryEnter(key)) return null;
+    setState(() {});
+    try {
+      return await action();
+    } finally {
+      inFlight.leave(key);
+      if (mounted) setState(() {});
     }
   }
 }

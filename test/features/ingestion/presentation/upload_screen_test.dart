@@ -33,7 +33,7 @@ class _Subjects extends SubjectRepository {
   final response = Completer<Result<List<Subject>>>();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() => response.future;
@@ -57,6 +57,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('');
   }
@@ -64,7 +65,7 @@ class _FakeLlmService extends LlmService {
 
 class _FakeSourceRepo extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async => Result.success(null);
@@ -82,7 +83,7 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeQuestionRepo extends QuestionRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeContentPipeline extends ContentPipeline {
@@ -2443,6 +2444,32 @@ void main() {
           expect(pipeline.lastSourceUrl, url);
         });
       }
+
+      testWidgets('infers video source type for YouTube shorts URLs (#1641)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Shorts Notes');
+        await tester.pump();
+        await enterTextInLastField(
+            tester, 'https://www.youtube.com/shorts/abc123');
+
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pump();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastSourceType, SourceType.video);
+      });
 
       testWidgets('keeps plain web URLs as external resources',
           (tester) async {

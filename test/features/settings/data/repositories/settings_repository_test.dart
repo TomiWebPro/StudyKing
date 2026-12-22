@@ -176,7 +176,6 @@ class InMemorySettingsRepository implements FakeSettingsRepository {
     _profile.clear();
     return Result.success(null);
   }
-
 }
 
 void main() {

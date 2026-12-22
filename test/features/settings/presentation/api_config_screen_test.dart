@@ -45,6 +45,26 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async => Result.success(_settings);
 
   @override
+  Future<Result<LlmProvider>> getProvider() async {
+    final provider = LlmProvider.tryParse(_settings.llmProviderName);
+    if (provider == null) {
+      return Result.failure(
+        'Unknown stored LLM provider: ${_settings.llmProviderName}',
+      );
+    }
+    return Result.success(provider);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (_shouldThrowOnSave) {
+      throw Exception('Simulated save failure');
+    }
+    _settings = _settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (_shouldThrowOnSave) {
       throw Exception('Simulated save failure');
@@ -119,10 +139,11 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> clearSettings() async => Result.success(null);
 
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
-
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
+      Result.success(defaultValue);
   @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async =>
+      Result.success(null);
 }
 
 final fakeApiRepo = FakeSettingsRepository();
@@ -1057,6 +1078,48 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
+    testWidgets('rejects saving a custom provider without a base URL (#985)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialProvider: LlmProvider.custom,
+        initialBaseUrl: '',
+        initialApiKey: 'sk-custom',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Base URL is required for a custom provider.'),
+          findsOneWidget);
+      expect(find.byType(ApiConfigScreen), findsOneWidget,
+          reason: 'The rejected save must not persist or navigate away');
+    });
+
+    testWidgets('saves a keyless local custom provider (#1030)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialProvider: LlmProvider.custom,
+        initialBaseUrl: 'http://localhost:1234/v1',
+        initialApiKey: '',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('API keys saved successfully'), findsOneWidget);
+    });
+
     testWidgets('toggling visibility shows/hides API key', (tester) async {
       await tester.pumpWidget(buildApiConfigScreen());
       await tester.pumpAndSettle();
@@ -1135,6 +1198,21 @@ void main() {
 
       expect(find.text('API keys saved successfully'), findsOneWidget);
       expect(find.byIcon(Icons.save), findsWidgets);
+    });
+
+    testWidgets('saves the selected provider into the settings map (#2634)', (tester) async {
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-test',
+        initialProvider: LlmProvider.ollama,
+      );
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(fakeApiRepo._settings.llmProviderName, LlmProvider.ollama.name);
     });
 
     testWidgets('saving navigates back to previous screen', (tester) async {

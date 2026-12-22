@@ -182,7 +182,10 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(
+    SettingsUpdate update, {
+    LlmProvider? llmProvider,
+  }) async {
     // Persist the provider in the same settings record that startup reads
     // (SettingsBox.llmProviderName in main.dart), not in a second raw Hive
     // key that nothing reads (#585).
