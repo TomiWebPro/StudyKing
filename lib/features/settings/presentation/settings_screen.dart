@@ -101,6 +101,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   @override
   void initState() {
     super.initState();
+    unawaited(_refreshNotificationPermission());
     if (widget.openBackupImport) {
       // Route argument from the post-reset restore entry (#3403): the
       // chooser needs a mounted context and an inherited navigator, so
@@ -109,7 +110,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (mounted) unawaited(_offerLocalBackups());
       });
     }
-    _refreshNotificationPermission();
   }
 
   /// Re-reads the OS notification permission so the reminder section can
