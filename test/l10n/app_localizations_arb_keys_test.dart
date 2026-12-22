@@ -59,6 +59,7 @@ void main() {
     test('adherenceLowDaysRegenerate', () => expect(l10n.adherenceLowDaysRegenerate(3), isNotEmpty));
     test('adherenceLowToday', () => expect(l10n.adherenceLowToday(3, 3), isNotEmpty));
     test('adherencePartialToday', () => expect(l10n.adherencePartialToday(3, 3), isNotEmpty));
+    test('adherenceWeeklyTrend', () => expect(l10n.adherenceWeeklyTrend, '7-Day Trend'));
     test('adjustPlan', () => expect(l10n.adjustPlan, 'Adjust Plan'));
     test('aiConfiguration', () => expect(l10n.aiConfiguration, 'AI Configuration'));
     test('aiDefaultSystemPrompt', () => expect(l10n.aiDefaultSystemPrompt, 'You are a helpful AI study assistant called StudyKing. Keep responses concise and educational.'));
@@ -373,8 +374,10 @@ void main() {
     test('currentUser', () => expect(l10n.currentUser, 'Current User'));
     test('curriculumBasedTopics', () => expect(l10n.curriculumBasedTopics, 'These topics are based on our standard curriculum. You can edit them anytime.'));
     test('curriculumTopicsAvailable', () => expect(l10n.curriculumTopicsAvailable, 'Curriculum topics available'));
+    test('customBackupProviderBaseUrlRequired', () => expect(l10n.customBackupProviderBaseUrlRequired, 'Base URL is required for a custom backup provider.'));
     test('customEndpointKeyDescription', () => expect(l10n.customEndpointKeyDescription, 'Sent as a Bearer token to your custom endpoint.'));
     test('customModelEllipsis', () => expect(l10n.customModelEllipsis, 'Custom model…'));
+    test('customProviderBaseUrlRequired', () => expect(l10n.customProviderBaseUrlRequired, 'Base URL is required for a custom provider.'));
     test('dailyActivity', () => expect(l10n.dailyActivity, 'Today'));
     test('dailyCapWarningBody', () => expect(l10n.dailyCapWarningBody(3, 3), isNotEmpty));
     test('dailyCapWarningTitle', () => expect(l10n.dailyCapWarningTitle, 'Daily Cap Warning'));
@@ -859,6 +862,7 @@ void main() {
     test('localProviderNoKeyNeeded', () => expect(l10n.localProviderNoKeyNeeded('test_provider'), isNotEmpty));
     test('localeEn', () => expect(l10n.localeEn, 'English'));
     test('localeEs', () => expect(l10n.localeEs, 'Español'));
+    test('lowAdherenceDays', () => expect(l10n.lowAdherenceDays, 'Low Days'));
     test('maintainPace', () => expect(l10n.maintainPace, 'Maintain a steady teaching pace.'));
     test('malformedRowsSkipped', () => expect(l10n.malformedRowsSkipped(3), isNotEmpty));
     test('manageQuestions', () => expect(l10n.manageQuestions, 'Manage Questions'));
@@ -1052,6 +1056,8 @@ void main() {
     test('moreLessonsCount', () => expect(l10n.moreLessonsCount(3), isNotEmpty));
     test('moreOptions', () => expect(l10n.moreOptions, 'More options'));
     test('moveLessonConfirm', () => expect(l10n.moveLessonConfirm('test_topicTitle', 'test_oldTime', 'test_newTime'), isNotEmpty));
+    test('moveTopicDown', () => expect(l10n.moveTopicDown, 'Move down'));
+    test('moveTopicUp', () => expect(l10n.moveTopicUp, 'Move up'));
     test('multipleChoice', () => expect(l10n.multipleChoice, 'Multiple Choice'));
     test('multipleSelect', () => expect(l10n.multipleSelect, 'Multiple Select'));
     test('myRoadmaps', () => expect(l10n.myRoadmaps, 'My Roadmaps'));
@@ -1364,6 +1370,7 @@ void main() {
     test('practiceWeakAreas', () => expect(l10n.practiceWeakAreas, 'Practice weak areas'));
     test('preferredContentLabel', () => expect(l10n.preferredContentLabel, 'Preferred Content'));
     test('prepBudgetDisabled', () => expect(l10n.prepBudgetDisabled, 'Preparation budget is off — prep tasks are paused'));
+    test('prepBudgetTotalShare', () => expect(l10n.prepBudgetTotalShare(3), isNotEmpty));
     test('prepCapPercent', () => expect(l10n.prepCapPercent(3), isNotEmpty));
     test('prepCategoryBackground', () => expect(l10n.prepCategoryBackground, 'Background tasks'));
     test('prepCategoryCost', () => expect(l10n.prepCategoryCost, 'Category cost'));
@@ -1510,6 +1517,7 @@ void main() {
     test('reminderTime', () => expect(l10n.reminderTime, 'Reminder Time'));
     test('removeFile', () => expect(l10n.removeFile, 'Remove'));
     test('renderedGraph', () => expect(l10n.renderedGraph, 'Rendered Graph'));
+    test('reorderTopic', () => expect(l10n.reorderTopic, 'Reorder topic'));
     test('reprocess', () => expect(l10n.reprocess, 'Reprocess'));
     test('reprocessSource', () => expect(l10n.reprocessSource, 'Reprocess Source'));
     test('reprocessing', () => expect(l10n.reprocessing, 'Reprocessing...'));
@@ -2104,6 +2112,7 @@ void main() {
     test('adherenceLowDaysRegenerate', () => expect(l10n.adherenceLowDaysRegenerate(3), isNotEmpty));
     test('adherenceLowToday', () => expect(l10n.adherenceLowToday(3, 3), isNotEmpty));
     test('adherencePartialToday', () => expect(l10n.adherencePartialToday(3, 3), isNotEmpty));
+    test('adherenceWeeklyTrend', () => expect(l10n.adherenceWeeklyTrend, 'Tendencia de 7 días'));
     test('adjustPlan', () => expect(l10n.adjustPlan, 'Ajustar plan'));
     test('aiConfiguration', () => expect(l10n.aiConfiguration, 'Configuración de IA'));
     test('aiDefaultSystemPrompt', () => expect(l10n.aiDefaultSystemPrompt, 'Usted es un asistente de estudio de IA útil llamado StudyKing. Mantenga las respuestas concisas y educativas.'));
@@ -2418,8 +2427,10 @@ void main() {
     test('currentUser', () => expect(l10n.currentUser, 'Usuario actual'));
     test('curriculumBasedTopics', () => expect(l10n.curriculumBasedTopics, 'Estos temas se basan en nuestro plan de estudios estándar. Puedes editarlos en cualquier momento.'));
     test('curriculumTopicsAvailable', () => expect(l10n.curriculumTopicsAvailable, 'Temas del plan de estudios disponibles'));
+    test('customBackupProviderBaseUrlRequired', () => expect(l10n.customBackupProviderBaseUrlRequired, 'Se requiere una URL base para un proveedor de respaldo personalizado.'));
     test('customEndpointKeyDescription', () => expect(l10n.customEndpointKeyDescription, 'Se envía como token Bearer a su endpoint personalizado.'));
     test('customModelEllipsis', () => expect(l10n.customModelEllipsis, 'Modelo personalizado…'));
+    test('customProviderBaseUrlRequired', () => expect(l10n.customProviderBaseUrlRequired, 'Se requiere una URL base para un proveedor personalizado.'));
     test('dailyActivity', () => expect(l10n.dailyActivity, 'Hoy'));
     test('dailyCapWarningBody', () => expect(l10n.dailyCapWarningBody(3, 3), isNotEmpty));
     test('dailyCapWarningTitle', () => expect(l10n.dailyCapWarningTitle, 'Advertencia de límite diario'));
@@ -2904,6 +2915,7 @@ void main() {
     test('localProviderNoKeyNeeded', () => expect(l10n.localProviderNoKeyNeeded('test_provider'), isNotEmpty));
     test('localeEn', () => expect(l10n.localeEn, 'Inglés'));
     test('localeEs', () => expect(l10n.localeEs, 'Español'));
+    test('lowAdherenceDays', () => expect(l10n.lowAdherenceDays, 'Días bajos'));
     test('maintainPace', () => expect(l10n.maintainPace, 'Mantenga un ritmo de enseñanza constante.'));
     test('malformedRowsSkipped', () => expect(l10n.malformedRowsSkipped(3), isNotEmpty));
     test('manageQuestions', () => expect(l10n.manageQuestions, 'Gestionar preguntas'));
@@ -3097,6 +3109,8 @@ void main() {
     test('moreLessonsCount', () => expect(l10n.moreLessonsCount(3), isNotEmpty));
     test('moreOptions', () => expect(l10n.moreOptions, 'Más opciones'));
     test('moveLessonConfirm', () => expect(l10n.moveLessonConfirm('test_topicTitle', 'test_oldTime', 'test_newTime'), isNotEmpty));
+    test('moveTopicDown', () => expect(l10n.moveTopicDown, 'Mover hacia abajo'));
+    test('moveTopicUp', () => expect(l10n.moveTopicUp, 'Mover hacia arriba'));
     test('multipleChoice', () => expect(l10n.multipleChoice, 'Opción múltiple'));
     test('multipleSelect', () => expect(l10n.multipleSelect, 'Selección múltiple'));
     test('myRoadmaps', () => expect(l10n.myRoadmaps, 'Mis rutas de aprendizaje'));
@@ -3409,6 +3423,7 @@ void main() {
     test('practiceWeakAreas', () => expect(l10n.practiceWeakAreas, 'Practicar áreas débiles'));
     test('preferredContentLabel', () => expect(l10n.preferredContentLabel, 'Contenido preferido'));
     test('prepBudgetDisabled', () => expect(l10n.prepBudgetDisabled, 'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas'));
+    test('prepBudgetTotalShare', () => expect(l10n.prepBudgetTotalShare(3), isNotEmpty));
     test('prepCapPercent', () => expect(l10n.prepCapPercent(3), isNotEmpty));
     test('prepCategoryBackground', () => expect(l10n.prepCategoryBackground, 'Tareas en segundo plano'));
     test('prepCategoryCost', () => expect(l10n.prepCategoryCost, 'Costo de la categoría'));
@@ -3555,6 +3570,7 @@ void main() {
     test('reminderTime', () => expect(l10n.reminderTime, 'Hora del recordatorio'));
     test('removeFile', () => expect(l10n.removeFile, 'Eliminar'));
     test('renderedGraph', () => expect(l10n.renderedGraph, 'Gráfico generado'));
+    test('reorderTopic', () => expect(l10n.reorderTopic, 'Reordenar tema'));
     test('reprocess', () => expect(l10n.reprocess, 'Reprocesar'));
     test('reprocessSource', () => expect(l10n.reprocessSource, 'Reprocesar fuente'));
     test('reprocessing', () => expect(l10n.reprocessing, 'Reprocesando...'));

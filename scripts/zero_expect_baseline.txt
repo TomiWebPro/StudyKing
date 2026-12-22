@@ -16,7 +16,6 @@ test/core/data/repository_test.dart::delete is idempotent
 test/core/services/conversation_memory_test.dart::does not persist when repository is null
 test/core/services/engagement_scheduler_test.dart::updateSettings stores settings box reference
 test/core/services/instrumentation_service_test.dart::initializes successfully
-test/core/services/mastery_graph_service_test.dart::initializes successfully
 test/core/services/voice_service_test.dart::multiple dispose calls do not throw
 test/core/theme/app_theme_test.dart::high contrast never lowers text contrast and keeps AAA (#258)
 test/core/utils/logger_test.dart::log methods do not throw

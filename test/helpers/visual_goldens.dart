@@ -96,6 +96,10 @@ Widget screenGoldenApp(
   );
 }
 
+/// Renders [sizes] x both theme modes, and additionally sweeps [scales] on
+/// the sizes listed in [sweep] (the explicit opt-in list; every sweep entry
+/// must be part of [sizes]). For `scale != 1` the render must differ from the
+/// 1x render unless [assertTextScaleDiffers] is disabled for a textless widget.
 void visualMatrix(
   String name,
   Widget Function(Locale, ThemeMode, double) build, {
@@ -108,9 +112,16 @@ void visualMatrix(
   ],
   List<Size> sweep = const [phone, desktop],
   List<double> scales = const [1, 1.5, 2],
+  bool assertTextScaleDiffers = true,
   bool checkPhoneAccessibility = false,
   AccessibilityGuideline contrastGuideline = textContrastGuideline,
 }) {
+  // A sweep entry that is not part of sizes would be silently dropped:
+  // fail loudly instead of rendering nothing for it.
+  assert(
+    sweep.every(sizes.contains),
+    'sweep $sweep must be a subset of sizes $sizes',
+  );
   if (const {
     'app_shell',
     'dashboard_screen',
@@ -173,7 +184,20 @@ void visualMatrix(
               pixelRatio: 2,
             );
 
-            if (scale == 1) expect(scaled, orderedEquals(png));
+            if (scale == 1) {
+              expect(scaled, orderedEquals(png));
+            } else if (assertTextScaleDiffers) {
+              // A build callback that ignores its scale argument produces
+              // byte-identical "scaled" renders that still match their own
+              // goldens - the sweep would pass while text scaling is broken.
+              // Textless widgets may opt out explicitly.
+              expect(
+                listEquals(scaled, png),
+                isFalse,
+                reason: '$name ${locale.languageCode} ${size.width} '
+                    '${mode.name} ${scale}x must differ from the 1x render',
+              );
+            }
             await expectVisualGolden(
               scaled,
               buildGoldenPathWithTextScale(name, locale, size, scale, mode),
@@ -219,14 +243,20 @@ void _accessibilityMatrix(
 }
 
 /// Capture a real screen after interactions, using the same output paths
-/// and pixel ratio as visualMatrix. Phone text-scale variants use light mode.
+/// and pixel ratio as visualMatrix.
+///
+/// Every [ThemeMode] x scale variant is rendered at both phone and desktop
+/// width: [modes] and [scales] are honoured at every size instead of being
+/// silently dropped at desktop. [desktopModes], when given, replaces
+/// [modes] at desktop width. Every variant must differ from the 1x light
+/// baseline, so a build callback that ignores its scale argument fails.
 void interactiveGoldens(
   String name,
   Widget Function(Locale, ThemeMode, double) build,
   Future<void> Function(WidgetTester, Locale) interact, {
   List<ThemeMode> modes = const [ThemeMode.light],
   List<double> scales = const [1],
-  List<ThemeMode> desktopModes = const [ThemeMode.light],
+  List<ThemeMode>? desktopModes,
 }) {
   for (final locale in visualLocales) {
     for (final size in [phone, desktop]) {
@@ -234,12 +264,11 @@ void interactiveGoldens(
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
-        final variants = {
+        final sizeModes = size == desktop ? desktopModes ?? modes : modes;
+        final variants = <(ThemeMode, double)>{
           (ThemeMode.light, 1.0),
-          for (final mode in size == desktop ? desktopModes : modes)
-            (mode, 1.0),
-          if (size == phone)
-            for (final scale in scales) (ThemeMode.light, scale),
+          for (final mode in sizeModes)
+            for (final scale in scales) (mode, scale),
         };
         late final Uint8List baseline;
         for (final (mode, scale) in variants) {

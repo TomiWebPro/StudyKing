@@ -524,9 +524,24 @@ class TranscriptionPipeline {
       }
     }
 
-    return const TranscriptionResult(
+    // A text LLM can neither fetch nor hear a URL, so it is never used as a
+    // URL handler (#1633, #2324): without a successful ASR download there is
+    // no transcript to obtain here.
+    final hasAsr = _asrEngine != null && _asrEngine.isAvailable;
+    _logger.w(
+      'Pipeline: no transcript for URL (ASR ${hasAsr ? 'failed' : 'not configured'})',
+    );
+    // Carry a typed failure so the presentation boundary can explain the
+    // empty result instead of it reading as a silent success; the data layer
+    // never builds user-facing prose (see TranscriptionFailure).
+    return TranscriptionResult(
       text: '',
       extractionMethod: 'pipeline_no_handler',
+      failure: hasAsr
+          ? const TranscriptionFailure(TranscriptionErrorCode.downloadFailed)
+          : const TranscriptionFailure(
+              TranscriptionErrorCode.asrNotConfigured,
+            ),
     );
   }
 
