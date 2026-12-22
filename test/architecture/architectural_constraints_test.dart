@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -53,10 +54,11 @@ String? importedFeatureOf(String importingFile, String importUri) {
 List<String> tautologicalHashCodeAsserts(String content) {
   // A doc comment that quotes the anti-pattern is not a test assertion, so
   // comments are blanked before matching (strings are kept: a real assertion
-  // can never live inside a string literal).
-  final code = content
-      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-      .split('\n')
+  // can never live inside a string literal). LineSplitter also drops the `\r`
+  // of CRLF checkouts, which `.*$` cannot match past.
+  final code = LineSplitter.split(
+    content.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), ''),
+  )
       .map((line) => line.replaceFirst(RegExp(r'//.*$'), ''))
       .join('\n');
   final pattern = RegExp(
@@ -259,7 +261,6 @@ void main() {
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
         'lib/core/routes/app_router.dart',
-        'lib/core/utils/sr_data_codec.dart',
         'lib/core/widgets/practice_performance_card.dart',
         'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
@@ -535,14 +536,14 @@ void main() {
 
       test('seeded bare saves are detected (positive control)', () {
         const seeded = '''
-Future<void> f() async {
-  await _planRepository.savePlan(plan);
-  final saveResult = await _planRepository.savePlan(plan);
-  final multi =
-      await roadmapRepo.saveRoadmap(roadmap);
-  await roadmapRepo.saveRoadmap(roadmap);
-}
-''';
+        Future<void> f() async {
+          await _planRepository.savePlan(plan);
+          final saveResult = await _planRepository.savePlan(plan);
+          final multi =
+              await roadmapRepo.saveRoadmap(roadmap);
+          await roadmapRepo.saveRoadmap(roadmap);
+        }
+        ''';
         final hits = uncheckedSaveCalls(seeded);
         expect(hits, hasLength(2));
         expect(hits[0], contains('savePlan'));
@@ -722,6 +723,11 @@ Future<void> f() async {
         expect(
           tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);'),
           isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);\r\n'),
+          isEmpty,
+          reason: 'comments must also be ignored in CRLF checkouts',
         );
       });
     });

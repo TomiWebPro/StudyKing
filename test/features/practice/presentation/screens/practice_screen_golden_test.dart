@@ -53,10 +53,12 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart'
     show sessionRepositoryProvider;
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/fakes.dart';
 import '../../../../helpers/visual_goldens.dart';
 
 /// ---------------------------------------------------------------------------
@@ -432,6 +434,7 @@ Widget _buildPracticeScreen({
         sessionRepositoryProvider.overrideWithValue(
           _FakeSessionRepository(_kSessions),
         ),
+        planRepositoryProvider.overrideWithValue(FakePlanRepository()),
         studyProgressTrackerProvider.overrideWithValue(
           _FakeStudyProgressTracker(overallStats: _kStats),
         ),
