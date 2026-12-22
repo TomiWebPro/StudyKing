@@ -9,6 +9,57 @@ class AppLocalizationsEs extends AppLocalizations {
   AppLocalizationsEs([String locale = 'es']) : super(locale);
 
   @override
+  String get lessonByCall => 'Clase por llamada';
+
+  @override
+  String get callConsent =>
+      '¿Iniciar una llamada de pago por internet? El proveedor recibirá el audio, los objetivos, el tema y hasta seis mensajes de texto recientes. La transcripción se añadirá al historial de la clase. Si sale de StudyKing, la llamada finalizará.';
+
+  @override
+  String get liveMute => 'Silenciar';
+
+  @override
+  String get liveUnmute => 'Activar micrófono';
+
+  @override
+  String get liveMuted =>
+      'Micrófono silenciado · La llamada sigue generando cargos.';
+
+  @override
+  String get liveVoice => 'Voz en directo';
+
+  @override
+  String get liveUnavailable =>
+      'Use la aplicación nativa y configure en Ajustes una clave de API directa de OpenAI con acceso a GPT-Live. Puede continuar en el chat.';
+
+  @override
+  String get liveConsent =>
+      '¿Iniciar una llamada de pago? El proveedor recibirá el audio del micrófono, el tema y hasta seis mensajes de texto recientes. Puede interrumpir en cualquier momento. La llamada no modificará el chat, las calificaciones ni el plan.';
+
+  @override
+  String get liveConnecting => 'Conectando el micrófono…';
+
+  @override
+  String get liveActive => 'Micrófono activo · Hable cuando esté listo.';
+
+  @override
+  String get liveFailed =>
+      'La voz en directo se detuvo. Revise los permisos del micrófono, la conexión y los límites de la API.';
+
+  @override
+  String get liveDenied => 'Revise su clave de API y el acceso al modelo.';
+
+  @override
+  String get liveEnd => 'Finalizar llamada';
+
+  @override
+  String get liveEnded => 'Llamada finalizada';
+
+  @override
+  String get liveBusy =>
+      'Detenga la grabación antes de iniciar la voz en directo.';
+
+  @override
   String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
 
   @override
@@ -459,6 +510,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get yourAnswer => 'Su respuesta';
 
   @override
+  String get binaryAnswerPlaceholder => 'Respuesta de dibujo o imagen';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Su Respuesta ($count caracteres)';
   }
@@ -563,6 +617,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get noReviewsScheduled => 'No hay repasos programados.';
+
+  @override
+  String noDueQuestionsForTopic(String topic) {
+    return 'No hay preguntas pendientes para $topic.';
+  }
+
+  @override
+  String get practiceWholeSubject => 'Practicar toda la asignatura';
 
   @override
   String dueQuestionsCount(int count) {
@@ -1641,6 +1703,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'La clave API no puede estar vacía';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor personalizado.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor de respaldo personalizado.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'Claves API guardadas exitosamente';
 
   @override
@@ -1784,6 +1854,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get thisWeek => 'Esta semana';
+
+  @override
+  String get lowAdherenceDays => 'Días bajos';
+
+  @override
+  String get adherenceWeeklyTrend => 'Tendencia de 7 días';
 
   @override
   String get totalTopics => 'Temas totales';
@@ -2156,6 +2232,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get errorOccurred => 'Ocurrió un error. Intente de nuevo.';
+
+  @override
+  String get remainingTopics => 'Pendientes';
 
   @override
   String get inProgress => 'En progreso';
@@ -2950,6 +3029,30 @@ class AppLocalizationsEs extends AppLocalizations {
   String milestoneOfWithDeadline(String title, String deadline) {
     return '$title - Vence $deadline';
   }
+
+  @override
+  String get toggleSlideControls =>
+      'Mostrar u ocultar los controles de las diapositivas';
+
+  @override
+  String get noQuestionsMatchFilters =>
+      'Ninguna pregunta coincide con los filtros';
+
+  @override
+  String get voiceListeningFailed => 'No se pudo empezar a escuchar';
+
+  @override
+  String get weakTopicAlerts => 'Recordatorios de temas débiles';
+
+  @override
+  String get weakTopicAlertsDescription =>
+      'Avisos sobre los temas que menos dominas.';
+
+  @override
+  String get milestoneStatusOverdue => 'Atrasado';
+
+  @override
+  String get milestoneStatusUpcoming => 'Próximo';
 
   @override
   String get enableNotifications => 'Habilitar notificaciones';
@@ -6643,6 +6746,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get responseInterrupted => 'Respuesta interrumpida. Intente de nuevo.';
 
   @override
+  String get providerFailoverNotice =>
+      'El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.';
+
+  @override
   String get whatIsApiKey => '¿Qué es una clave API?';
 
   @override
@@ -7099,6 +7206,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get fullScreenTooltip => 'Pantalla completa';
 
   @override
+  String get slideAnswerCorrect => 'Respuesta correcta desde las diapositivas';
+
+  @override
+  String get slideAnswerIncorrect =>
+      'Respuesta incorrecta desde las diapositivas';
+
+  @override
+  String get slideAnswerUngraded =>
+      'No se pudo calificar la respuesta de la diapositiva';
+
+  @override
   String get slideGridTooltip => 'Cuadrícula de diapositivas';
 
   @override
@@ -7166,6 +7284,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.';
 
   @override
+  String get pipelineErrorEncryptedFile =>
+      'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.';
+
+  @override
+  String get pipelineErrorNoTextFound =>
+      'No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.';
+
+  @override
   String get pipelineErrorDuplicate =>
       'Este contenido ya se había subido. No se volvió a subir.';
 
@@ -7180,6 +7306,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get pipelineErrorSyllabusTopicExtractionFailed =>
       'La extracción de temas del programa falló; no se creó ningún tema.';
+
+  @override
+  String get pipelineErrorSyllabusTopicExtractionSkipped =>
+      'No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.';
+
+  @override
+  String get pipelineErrorTopicSuggestionFailed =>
+      'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.';
 
   @override
   String get cancelling => 'Cancelando...';
@@ -7266,6 +7400,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas';
+
+  @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total asignado: $percent% del presupuesto de preparación';
+  }
 
   @override
   String get prepQueuedSectionTitle => 'Preparación en cola';
@@ -7450,6 +7589,23 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get providerLabelCustom => 'Personalizado';
+
+  @override
+  String get localProviderNoKeyHint => 'No se requiere para Ollama local';
+
+  @override
+  String get apiKeyHintCustom => 'tu-clave-api';
+
+  @override
+  String get openAiKeyDescription =>
+      'Se envía a OpenAI. Obtenga su clave en https://platform.openai.com/api-keys';
+
+  @override
+  String get customEndpointKeyDescription =>
+      'Se envía como token Bearer a su endpoint personalizado.';
+
+  @override
   String get refreshModels => 'Actualizar modelos disponibles';
 
   @override
@@ -7497,6 +7653,12 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'El texto de la pregunta es obligatorio';
+
+  @override
+  String get optionCannotBeEmpty => 'La opción no puede estar vacía';
 
   @override
   String get transcriptionUnavailable =>
@@ -7578,4 +7740,69 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restaurar copia';
+
+  @override
+  String get reorderTopic => 'Reordenar tema';
+
+  @override
+  String get moveTopicUp => 'Mover hacia arriba';
+
+  @override
+  String get moveTopicDown => 'Mover hacia abajo';
+
+  @override
+  String insertMathSymbol(String name) {
+    return 'Insertar $name';
+  }
+
+  @override
+  String get mathSymbolPower => 'potencia';
+
+  @override
+  String get mathSymbolSubscript => 'subíndice';
+
+  @override
+  String get mathSymbolSquareRoot => 'raíz cuadrada';
+
+  @override
+  String get mathSymbolPi => 'pi';
+
+  @override
+  String get mathSymbolTheta => 'theta';
+
+  @override
+  String get mathSymbolAlpha => 'alfa';
+
+  @override
+  String get mathSymbolBeta => 'beta';
+
+  @override
+  String get mathSymbolInfinity => 'infinito';
+
+  @override
+  String get mathSymbolSum => 'sumatoria';
+
+  @override
+  String get mathSymbolIntegral => 'integral';
+
+  @override
+  String get mathSymbolFraction => 'fracción';
+
+  @override
+  String get mathSymbolPlusMinus => 'más menos';
+
+  @override
+  String get mathSymbolTimes => 'multiplicación';
+
+  @override
+  String get mathSymbolRightArrow => 'flecha a la derecha';
+
+  @override
+  String get mathSymbolGreaterOrEqual => 'mayor o igual que';
+
+  @override
+  String get mathSymbolLessOrEqual => 'menor o igual que';
+
+  @override
+  String get mathSymbolNotEqual => 'distinto de';
 }

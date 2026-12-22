@@ -178,6 +178,18 @@ Future<void> tapButtonAndSettle(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
+void _announcementTests() {
+  testWidgets('a page change is announced (#3677)', (tester) async {
+    await pumpOnboardingDialogOverHome(tester, const OnboardingDialog());
+    tester.takeAnnouncements();
+
+    await navigateToPage(tester, 1);
+
+    expect(tester.takeAnnouncements().map((a) => a.message),
+        contains(endsWith('Practice')));
+  });
+}
+
 /// Pumps enough frames to complete the PageView scroll animation (300ms).
 Future<void> pumpThroughAnimation(WidgetTester tester) async {
   await tester.pump();
@@ -201,6 +213,8 @@ Future<void> navigateToApiKeyPage(WidgetTester tester) async {
 }
 
 void main() {
+  _announcementTests();
+
   group('OnboardingDialog', () {
     testWidgets('renders first page title', (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
@@ -1364,22 +1378,22 @@ void main() {
 
 class _SlowInMemoryStorage extends InMemoryOnboardingStorage {
   @override
-  Future<void> setBool(String key, bool value) async {
+  Future<Result<void>> setBool(String key, bool value) async {
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    await super.setBool(key, value);
+    return super.setBool(key, value);
   }
 }
 
 /// Storage whose writes always fail (reads report "not stored").
 class _FailingOnboardingStorage implements OnboardingStorage {
   @override
-  Future<bool> getBool(String key, {bool defaultValue = false}) async {
-    return defaultValue;
+  Future<Result<bool>> getBool(String key, {bool defaultValue = false}) async {
+    return Result.success(defaultValue);
   }
 
   @override
-  Future<void> setBool(String key, bool value) async {
-    throw Exception('Storage write failure');
+  Future<Result<void>> setBool(String key, bool value) async {
+    return Result.failure('Storage write failure');
   }
 }
 

@@ -3,6 +3,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 
 void main() {
   group('LlmUsageRecord', () {
@@ -138,6 +139,51 @@ void main() {
       );
       expect(record.sessionId, isNull);
     });
+
+    test('fromJson tolerates numeric strings for token and cost fields', () {
+      final restored = LlmUsageRecord.fromJson({
+        'id': 's1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': '100',
+        'outputTokens': 50.0,
+        'cost': '0.002',
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+      expect(restored.inputTokens, equals(100));
+      expect(restored.outputTokens, equals(50));
+      expect(restored.cost, closeTo(0.002, 1e-9));
+      expect(restored.success, isTrue, reason: 'missing legacy field defaults');
+    });
+
+    test('fromJson throws for a malformed timestamp', () {
+      expect(
+        () => LlmUsageRecord.fromJson({
+          'id': 'bad',
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'inputTokens': 10,
+          'outputTokens': 5,
+          'cost': 0.001,
+          'timestamp': 'not-a-timestamp',
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
+
+    test('fromJson throws for a missing required field', () {
+      expect(
+        () => LlmUsageRecord.fromJson({
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'inputTokens': 10,
+          'outputTokens': 5,
+          'cost': 0.001,
+          'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
   });
 
   group('LlmUsageMeter', () {
@@ -154,6 +200,55 @@ void main() {
       expect(meter.getTotalCost(), equals(0.0));
       expect(meter.getTotalTokens(), equals(0));
       expect(meter.getRecords(), isEmpty);
+    });
+
+    test('init skips a corrupt record and keeps the valid one', () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      await box.put('good', {
+        'id': 'good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 100,
+        'outputTokens': 50,
+        'cost': 0.001,
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+      await box.put('bad', {
+        'id': 'bad',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 'many',
+        'outputTokens': 5,
+        'cost': 0.001,
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      final ids = reloaded.getRecords().map((r) => r.id);
+      expect(ids, contains('good'));
+      expect(ids, isNot(contains('bad')));
+    });
+
+    test('init skips a non-map entry and keeps the valid record', () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      await box.put('good', {
+        'id': 'good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 100,
+        'outputTokens': 50,
+        'cost': 0.001,
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+      await box.put('not_a_map', 'garbage');
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      expect(reloaded.getRecords().map((r) => r.id), contains('good'));
+      expect(reloaded.getRecords(), hasLength(1));
     });
 
     test('Jev meters only input and switches prices at the UTC cutoff', () {
@@ -499,8 +594,12 @@ void main() {
       meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
       meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 50, outputTokens: 25);
 
-      final total = meter.getTotalCost();
-      expect(total, greaterThan(meter.getTotalCostPerFeature()['chat']! - total));
+      final expected =
+          meter.getRecords().fold<double>(0, (sum, record) => sum + record.cost);
+      expect(meter.getRecords(), hasLength(2));
+      expect(expected, greaterThan(0));
+      expect(meter.getTotalCost(), closeTo(expected, 1e-12));
+      expect(meter.getTotalCostPerFeature()['chat'], closeTo(expected, 1e-12));
     });
 
     test('getTotalTokens sums all records', () {
@@ -815,3 +914,4 @@ void main() {
     });
   });
 }
+

@@ -421,7 +421,7 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
 /// query sources.
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
@@ -486,7 +486,7 @@ class FakeLearningMethodAnalyticsService
 /// access in LessonsNeedingReviewCard.
 class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getAll() async =>
