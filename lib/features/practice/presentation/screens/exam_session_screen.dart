@@ -1362,6 +1362,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                   children: [
                     Icon(
                       qr.isCorrect ? Icons.check_circle : Icons.cancel,
+                      semanticLabel: qr.wasSkipped
+                          ? l10n.skippedLabel
+                          : qr.isCorrect
+                              ? l10n.correctFeedback
+                              : l10n.incorrectFeedback,
                       size: AppIconSize.small,
                       color: qr.isCorrect
                           ? Theme.of(context).colorScheme.primary
