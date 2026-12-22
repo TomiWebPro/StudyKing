@@ -45,12 +45,43 @@ flutter pub get
 # Generate localizations
 flutter gen-l10n
 
+# Generate the runner folder for each platform you target (see below)
+flutter create --platforms=web --project-name studyking .
+
 # Run the app
 flutter run
 # Or for a specific platform:
 flutter run -d linux
 flutter run -d chrome
 ```
+
+### Platform folders
+
+The runner folders (`android/`, `ios/`, `linux/`, `macos/`, `web/`,
+`windows/`) are not tracked, so a fresh clone has to generate the ones it
+targets before `flutter run` or `flutter build`:
+
+```bash
+flutter create --platforms=windows --project-name studyking .
+```
+
+Use `web`, `linux`, `macos`, `android` or `ios` in place of `windows`, or a
+comma-separated list. `flutter create` also adds `test/widget_test.dart`, the
+counter-app template test; delete it, as it does not compile against this app.
+
+Each desktop or mobile target needs its own toolchain (`flutter doctor`
+reports what is missing):
+
+- **Windows:** Visual Studio with the "Desktop development with C++" workload,
+  and Developer Mode turned on (plugins are linked with symlinks).
+- **Linux:** the Flutter desktop packages plus `libsecret-1-dev`, which secure
+  storage needs.
+- **macOS and iOS:** Xcode and CocoaPods.
+- **Android:** Android Studio with the Android SDK.
+
+The generated Android, iOS and macOS projects do not declare the microphone,
+camera or notification permissions that voice, capture and reminder features
+need. Add them before using those features on these platforms.
 
 ### Environment Configuration
 

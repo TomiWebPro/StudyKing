@@ -156,6 +156,8 @@ class BadgeDefinitions {
       checkKey: 'accuracyExact',
       checkOperator: CheckOperator.greaterOrEqual,
       checkValue: 90,
+      // One lucky answer is not 90% accuracy (#539).
+      minAttempts: 20,
     ),
     BadgeDefinition(
       id: 'daily_streak',
@@ -177,7 +179,8 @@ class BadgeDefinitions {
       id: 'week_streak',
       iconName: 'calendar_month',
       category: 'consistency',
-      checkKey: 'weeklyActivity',
+      // "A full week" means seven different days, not seven answers (#539).
+      checkKey: 'activeDaysLast7',
       checkOperator: CheckOperator.greaterOrEqual,
       checkValue: 7,
     ),
@@ -210,6 +213,9 @@ class BadgeDefinition {
   final CheckOperator checkOperator;
   final num checkValue;
 
+  /// Fewest attempts before the badge can unlock at all.
+  final int minAttempts;
+
   const BadgeDefinition({
     required this.id,
     String? name,
@@ -219,11 +225,16 @@ class BadgeDefinition {
     required this.checkKey,
     required this.checkOperator,
     required this.checkValue,
+    this.minAttempts = 0,
   }) : _name = name, _description = description;
 
   bool isSatisfiedBy(Map<String, dynamic> stats) {
     final value = stats[checkKey];
     if (value == null) return false;
+    if (minAttempts > 0 &&
+        ((stats['totalAttempts'] as num?) ?? 0) < minAttempts) {
+      return false;
+    }
 
     final numValue = value is String ? num.tryParse(value) ?? 0 : value as num;
 

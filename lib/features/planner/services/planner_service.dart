@@ -276,7 +276,8 @@ class PlannerService {
     try {
       await planContextRepo.init();
       final result = await planContextRepo.getActivePlanId(studentId);
-      return Result.success(result.isSuccess ? result.data : null);
+      if (result.isFailure) return Result.failure(result.error);
+      return Result.success(result.data);
     } catch (e) {
       _logger.w('getActivePlanId failed', e);
       return Result.failure(e.toString());
