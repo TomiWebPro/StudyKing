@@ -2234,6 +2234,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get errorOccurred => 'Ocurrió un error. Intente de nuevo.';
 
   @override
+  String get remainingTopics => 'Pendientes';
+
+  @override
   String get inProgress => 'En progreso';
 
   @override
@@ -3026,6 +3029,30 @@ class AppLocalizationsEs extends AppLocalizations {
   String milestoneOfWithDeadline(String title, String deadline) {
     return '$title - Vence $deadline';
   }
+
+  @override
+  String get toggleSlideControls =>
+      'Mostrar u ocultar los controles de las diapositivas';
+
+  @override
+  String get noQuestionsMatchFilters =>
+      'Ninguna pregunta coincide con los filtros';
+
+  @override
+  String get voiceListeningFailed => 'No se pudo empezar a escuchar';
+
+  @override
+  String get weakTopicAlerts => 'Recordatorios de temas débiles';
+
+  @override
+  String get weakTopicAlertsDescription =>
+      'Avisos sobre los temas que menos dominas.';
+
+  @override
+  String get milestoneStatusOverdue => 'Atrasado';
+
+  @override
+  String get milestoneStatusUpcoming => 'Próximo';
 
   @override
   String get enableNotifications => 'Habilitar notificaciones';

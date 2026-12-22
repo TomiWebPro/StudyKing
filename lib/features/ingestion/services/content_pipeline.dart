@@ -41,11 +41,15 @@ typedef ProcessingProgressCallback = void Function(ProcessingStatus status, Stri
 class _QuestionValidationOutcome {
   final int validatedCount;
   final int needsReviewCount;
+
+  /// Questions that passed or failed but whose status could not be saved.
+  final int unsavedCount;
   final List<String> warnings;
 
   const _QuestionValidationOutcome({
     required this.validatedCount,
     required this.needsReviewCount,
+    this.unsavedCount = 0,
     required this.warnings,
   });
 
@@ -661,8 +665,10 @@ class ContentPipeline {
           chunks: updated.chunks,
           // #1898: a failed reprocess must not wipe figures from the
           // stored source; they are only replaced when a run regenerates
-          // them (fresh sources have '' here anyway).
-          figuresJson: updated.figuresJson,
+          // them, as a figures-only file does (#3712, #3926).
+          figuresJson: extractionResult.figures.isNotEmpty
+              ? extractionResult.figuresToJson()
+              : updated.figuresJson,
           extractionMeta: jsonEncode(extractionResult.toMetaJson()),
           errorMessage: extractionResult.errorMessage ?? 'Extraction failed',
         );
@@ -1120,6 +1126,19 @@ class ContentPipeline {
           }
           updated = recorded.data!;
         }
+        if (validation.unsavedCount > 0) {
+          final recorded = await _recordStageProblem(
+            updated,
+            'questionValidationUnsavedCount',
+            validation.unsavedCount,
+            '${validation.unsavedCount} generated question(s) could not have '
+                'their validation status saved.',
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
+        }
         updated = _updateStatus(updated, ProcessingStatus.completed);
 
         if (updated.topicId.isEmpty && questionIds.isNotEmpty) {
@@ -1501,6 +1520,7 @@ class ContentPipeline {
 
     var validatedCount = 0;
     var needsReviewCount = 0;
+    var unsavedCount = 0;
     final seenNormalizedTexts = <String>{};
 
     for (final questionId in questionIds) {
@@ -1526,12 +1546,15 @@ class ContentPipeline {
       }
       final targetStatus = _questionValidator.statusForReasons(reasons);
 
+      var saved = true;
       if (question.validationStatus != targetStatus) {
         final updateResult = await _questionRepository.setValidationStatus(
           questionId,
           targetStatus,
         );
         if (updateResult.isFailure) {
+          saved = false;
+          unsavedCount++;
           _logger.w(
             'Failed to transition question $questionId to '
             '${targetStatus.name}',
@@ -1544,7 +1567,7 @@ class ContentPipeline {
       }
 
       if (reasons.isEmpty) {
-        validatedCount++;
+        if (saved) validatedCount++;
       } else {
         needsReviewCount++;
         warnings.add(
@@ -1556,6 +1579,7 @@ class ContentPipeline {
     return _QuestionValidationOutcome(
       validatedCount: validatedCount,
       needsReviewCount: needsReviewCount,
+      unsavedCount: unsavedCount,
       warnings: warnings,
     );
   }
@@ -1948,22 +1972,24 @@ class ContentPipeline {
         }
       }
     } catch (e) {
-      _logger.w('Chunked question generation failed, falling back to single-call', e);
+      _logger.w('Chunked question generation failed, falling back to per-chunk calls', e);
       // Merge instead of replace (#936): ids already persisted stay linked
-      // to the source, and the fallback dedupes against their texts so it
-      // cannot recreate them.
-      final fallbackIds = await _generateQuestions(
-        chunks.map((c) => c.text).join('\n\n'),
-        subjectId,
-        topicId,
-        sourceId,
-        studentId,
-        generationModelId,
-        validator: validator,
-        allowedTypes: allowedTypes,
-        existingNormalizedTexts: seenTexts,
-      );
-      return <String>{...questionIds, ...fallbackIds}.toList();
+      // to the source, and [seenTexts] stops the fallback recreating them.
+      // One call per chunk, so no prompt outgrows the model's context.
+      for (final chunk in chunks) {
+        questionIds.addAll(await _generateQuestions(
+          chunk.text,
+          subjectId,
+          topicId,
+          sourceId,
+          studentId,
+          generationModelId,
+          validator: validator,
+          allowedTypes: allowedTypes,
+          seenNormalizedTexts: seenTexts,
+        ));
+      }
+      return questionIds;
     }
     return questionIds;
   }
@@ -2245,12 +2271,12 @@ class ContentPipeline {
     String generationModelId, {
     QuestionDataValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
-    Set<String>? existingNormalizedTexts,
+    Set<String>? seenNormalizedTexts,
   }) async {
     final questionIds = <String>[];
-    // Dedupe against texts the chunked pass already persisted (#936), so a
-    // fallback can never recreate a saved question.
-    final seenTexts = <String>{...?existingNormalizedTexts};
+    // Shared with the caller and added to, so neither the chunked pass nor an
+    // earlier fallback call can have its questions saved twice (#936).
+    final seenTexts = seenNormalizedTexts ?? <String>{};
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
       final prompt = l10n.generateQuestionUserPrompt(content);

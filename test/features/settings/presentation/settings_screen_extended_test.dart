@@ -724,6 +724,26 @@ void main() {
       expect(find.text('Back up before signing out'), findsOneWidget);
     });
 
+    testWidgets('a failed key clear keeps study data (#3965)', (tester) async {
+      final backup = _FailingSignOutBackup();
+      await pumpWithSettings(
+        tester,
+        apiKey: 'test-key',
+        secureApiKeyService: _FailingClearKeyService(),
+        backupService: backup,
+      );
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear all study data'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(backup.clearCalled, isFalse);
+    });
+
     testWidgets('a failed backup preserves study data and credentials', (tester) async {
       final backup = _FailingSignOutBackup();
       final secureStorage = FakeSecureApiKeyService();
@@ -768,4 +788,9 @@ void main() {
       expect(secureService.clearAllCalled, isTrue);
     });
   });
+}
+
+class _FailingClearKeyService extends FakeSecureApiKeyService {
+  @override
+  Future<Result<void>> clearAll() async => Result.failure('keychain locked');
 }
