@@ -616,6 +616,8 @@ void main() {
     });
 
     group('authenticated backup', () {
+      // Five key derivations of 600000 PBKDF2 rounds each can take more than
+      // the default 30 s in a debug VM.
       test('requires a password and rejects modified ciphertext', () async {
         const name = 'encrypted-roundtrip';
         const password = 'correct password';
@@ -655,7 +657,7 @@ void main() {
           encryptionPassword: password,
         );
         expect(corrupt.error, DataBackupService.decryptionFailed);
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
 
       test('does not silently write a plaintext password-protected backup', () async {
         final result = await service.exportAllData(
