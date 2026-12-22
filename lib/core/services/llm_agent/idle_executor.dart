@@ -478,16 +478,29 @@ class IdleExecutor with InitGate {
     }
   }
 
+  /// Test seam: injects the backing box directly (a hand-written fake with
+  /// a gated `put`) so a save can be held mid-flight while the live queue is
+  /// mutated, proving the save writes its snapshot (issue #1037).
+  @visibleForTesting
+  set boxForTesting(Box<dynamic> box) => _box = box;
+
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
     try {
+      // Snapshot before the first await (issue #1037): enqueue/cancel/
+      // removeTasksWhere mutate _queue synchronously while this save is
+      // suspended on a Hive write, and iterating the live list across those
+      // awaits threw ConcurrentModificationError, aborting the save with a
+      // partially written box. The chained follow-up save still persists
+      // the newer state afterwards.
+      final snapshot = List<IdleTask>.of(_queue);
       // The clear must fully complete before the puts start. Firing both
       // unawaited lets Hive's async keystore updates interleave, which
       // nondeterministically drops just-written tasks or leaves stale ones
       // behind for the next init() (mirrors LlmTaskManager._saveToBox).
       await box.clear();
-      for (final task in _queue) {
+      for (final task in snapshot) {
         await box.put(task.id, task.toPersistJson());
       }
     } catch (e) {

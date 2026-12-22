@@ -117,6 +117,7 @@ class _FailingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.failure('LLM service failure');
   }
@@ -147,6 +148,7 @@ class _ModelCapturingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     capturedFeatures.add(feature);

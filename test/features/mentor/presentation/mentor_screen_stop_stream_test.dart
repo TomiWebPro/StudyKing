@@ -23,6 +23,7 @@ class _ControllableLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Partial answer';
     await release.future;
