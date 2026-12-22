@@ -2343,9 +2343,10 @@ void main() {
     });
 
     group('collectAllBoxData sensitive-box exclusion', () {
-      test('excluded export omits profile PII and settings credentials', () async {
+      test('excluded export omits profile PII and settings credentials but keeps preferences', () async {
         final settings = await Hive.openBox(HiveBoxNames.settings);
-        await settings.put('llmProvider', 'openRouter');
+        await settings.put('fontSize', 18.0);
+        await settings.put('apiKey', 'sk-secret');
         final profile = await Hive.openBox(HiveBoxNames.profile);
         await profile.put('current_profile', 'p1');
         await profile.put('p1', {
@@ -2362,14 +2363,27 @@ void main() {
         expect(full[HiveBoxNames.profile], isNotEmpty);
         expect(full[HiveBoxNames.sessions], hasLength(1));
 
-        final redacted =
-            service.collectAllBoxData(excludeSensitive: true).data!.boxData;
-        expect(redacted.containsKey(HiveBoxNames.settings), isFalse);
+        final redacted = service
+            .collectAllBoxData(excludeSensitive: true)
+            .data!
+            .boxData;
         expect(redacted.containsKey(HiveBoxNames.profile), isFalse);
+        // The settings box survives with its preferences: dropping it reset
+        // theme, font, accessibility and prep budget on restore (#2077).
+        final settingsRecords = redacted[HiveBoxNames.settings]!;
+        expect(
+          settingsRecords.any((record) => record['_backupKey'] == 'fontSize'),
+          isTrue,
+        );
+        expect(
+          settingsRecords.any((record) => record['_backupKey'] == 'apiKey'),
+          isFalse,
+        );
         // Non-sensitive study data is still backed up.
         expect(redacted[HiveBoxNames.sessions], hasLength(1));
 
-        // The exported archive itself contains no profile field values.
+        // The exported archive itself contains no profile field values and
+        // no credential material.
         final exported = await service.exportAllData(
           boxData: redacted,
           compress: false,
@@ -2378,6 +2392,19 @@ void main() {
         expect(payload.contains('Ada Lovelace'), isFalse);
         expect(payload.contains('student-1'), isFalse);
         expect(payload.contains('Master analysis'), isFalse);
+        expect(payload.contains('sk-secret'), isFalse);
+      });
+
+      test('automatic backup leaves the profile PII box out', () async {
+        final profile = await Hive.openBox(HiveBoxNames.profile);
+        await profile.put('current_profile', 'p1');
+        await profile.put('p1', {'id': 'p1', 'name': 'Ada Lovelace'});
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('fontSize', 18.0);
+
+        final automatic = service.collectAutoBackupBoxData().data!;
+        expect(automatic.boxData.containsKey(HiveBoxNames.profile), isFalse);
+        expect(automatic.boxData[HiveBoxNames.settings], isNotEmpty);
       });
     });
 

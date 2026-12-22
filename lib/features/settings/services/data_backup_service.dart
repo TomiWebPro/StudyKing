@@ -207,11 +207,14 @@ class DataBackupService {
   /// instead of being dropped silently, so callers can warn before sharing an
   /// incomplete backup (#2210).
   ///
-  /// With [excludeSensitive], the boxes listed in
-  /// [HiveBoxNames.sensitiveBackupBoxes] are skipped entirely: the settings
-  /// box (API keys, provider configuration) and the profile box (name,
-  /// student id, learning goal, ...) never reach the exported archive (#2262).
-  /// They are excluded up front, not reported as skipped.
+  /// With [excludeSensitive] the archive carries no personal data (#2262):
+  /// the boxes listed in [HiveBoxNames.piiBackupBoxes] (the profile box:
+  /// name, student id, learning goal, ...) are skipped entirely, up front and
+  /// not reported as skipped, and the settings box keeps the user's
+  /// preferences while every credential entry is removed by
+  /// [stripSensitiveSettings] (#2077). Dropping the whole settings box
+  /// instead reset theme, font, accessibility and prep-budget preferences on
+  /// restore.
   ///
   /// Individual records that cannot be read or converted no longer abort the
   /// whole collection: they are reported per box in
@@ -223,8 +226,9 @@ class DataBackupService {
     final data = <String, List<Map<String, dynamic>>>{};
     final skipped = <String>[];
     final unreadable = <String, List<String>>{};
-    final excluded =
-        excludeSensitive ? HiveBoxNames.sensitiveBackupBoxes : const <String>[];
+    final excluded = excludeSensitive
+        ? HiveBoxNames.piiBackupBoxes
+        : const <String>[];
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
       if (excluded.contains(boxName)) continue;
@@ -277,6 +281,11 @@ class DataBackupService {
         }
       }
       if (records.isNotEmpty) data[boxName] = records;
+    }
+    if (excludeSensitive) {
+      // Keep the restorable preferences, drop only credential material
+      // (#2077, #2262).
+      stripSensitiveSettings(data);
     }
     return Result.success(
       BackupSnapshot(
@@ -339,13 +348,16 @@ class DataBackupService {
   /// config, prep budget, ...), and excluding it meant a disaster restore
   /// silently reset all of them (#1568). Credential material
   /// ([stripSensitiveSettings], #2077) and the auto-backup bookkeeping keys
-  /// are stripped.
+  /// are stripped, and the profile box is left out entirely: auto backups are
+  /// plaintext files and the profile box carries the student's name, student
+  /// id and learning goal (#2262).
   Result<BackupSnapshot> collectAutoBackupBoxData() {
     final result = collectAllBoxData();
     if (result.isFailure) return result;
     final snapshot = result.data!;
     final boxData = snapshot.boxData;
     stripSensitiveSettings(boxData);
+    boxData.remove(HiveBoxNames.profile);
     final settingsRecords = boxData[HiveBoxNames.settings];
     settingsRecords?.removeWhere((record) {
       final key = record['_backupKey'];
