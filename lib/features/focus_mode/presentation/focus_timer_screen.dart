@@ -700,13 +700,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
   }
 
-  void _startFullPracticeSession(Subject subject) async {
-    await Navigator.pushNamed(context, AppRoutes.practiceSession,
-      arguments: PracticeSessionArgs(subjectId: subject.id),
-    );
-    _loadDueCounts();
-  }
-
   /// A hub launcher whose read failed: say so, rather than claiming there is
   /// nothing to study.
   void _showLaunchError(AppLocalizations l10n, String what, Object? error) {
