@@ -1,6 +1,6 @@
-import 'dart:convert';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 
@@ -178,13 +178,10 @@ class LlmPlannerAdvisorStrategy implements PlannerAdvisorStrategy {
 
   AdvisorAnalysis _parseResponse(String response) {
     try {
-      Map<String, dynamic> json;
-      final jsonMatch = RegExp(r'\{[^{}]*\}', dotAll: true).firstMatch(response);
-      if (jsonMatch != null) {
-        json = jsonDecode(jsonMatch.group(0)!) as Map<String, dynamic>;
-      } else {
-        json = jsonDecode(response.trim()) as Map<String, dynamic>;
-      }
+      // The shared decoder copes with fences, prose and nested objects (#3017).
+      final decoded = LlmJson.decodeObject(response, context: 'PlannerAdvisor');
+      if (decoded.isFailure) throw FormatException('${decoded.error}');
+      final json = decoded.data!;
 
       return AdvisorAnalysis(
         workloadEstimate: json['workloadEstimate'] as String?,
@@ -193,7 +190,6 @@ class LlmPlannerAdvisorStrategy implements PlannerAdvisorStrategy {
         adaptationReasoning: json['adaptationReasoning'] as String?,
         metadata: {
           'raw_response': response,
-          'parse_method': jsonMatch != null ? 'regex_extract' : 'full_parse',
         },
       );
     } catch (e) {
