@@ -51,7 +51,8 @@ import 'package:studyking/features/mentor/services/tools/revisit_sources_tool.da
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart'
+    show LlmConfiguration, LlmProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
@@ -508,9 +509,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 3):
     // the mentor agent can switch AI provider at runtime. The callback
-    // persists the new provider/endpoint/model and API key (#2125) and then
-    // updates the Riverpod StateProviders so the switch takes effect for
-    // subsequent LlmService reads AND survives the next launch.
+    // persists the new provider/model and restores that provider's stored key
+    // (#2125), then updates the Riverpod StateProviders so the switch takes
+    // effect for subsequent LlmService reads AND survives the next launch.
+    //
+    // Endpoint and key are never model-supplied (#3470): the host is always
+    // the provider's default, or the custom host already configured in
+    // Settings, and the key always comes from secure storage.
     SwitchProviderTool(
       // Keys come only from secure stored settings (#2500): never from chat
       // tool arguments, which would expose them to the previous provider
@@ -519,48 +524,38 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       // configuration screen and this tool write it together with the
       // endpoint and model (#417), so a switch can never inherit another
       // provider's credential.
-      resolveStoredApiKey: (provider) async {
-        final keys = ref.read(secureApiKeyServiceProvider);
-        final scoped = await keys.getForService(
-          ProviderSwitchController.serviceFor(provider, backup: false),
-        );
-        if (scoped.isFailure) {
-          // A storage failure is not an empty key: surface it instead of
-          // silently discarding the Result and treating it as "no key".
-          throw StateError(
-            scoped.error ?? 'Failed to read the stored API key',
-          );
-        }
-        final scopedKey = scoped.data ?? '';
-        if (scopedKey.isNotEmpty) return scopedKey;
-        // Migration only: the legacy single slot mirrors the ACTIVE
-        // provider's key (startup seeding reads it). Serving it to any other
-        // provider would send one provider's credential to another host.
-        if (provider != ref.read(llmProviderProvider)) return null;
-        final primary = await keys.getApiKey();
-        if (primary.isFailure) {
-          throw StateError(
-            primary.error ?? 'Failed to read the stored API key',
-          );
-        }
-        return primary.data;
-      },
       onSwitch: ({
         required LlmProvider provider,
-        required String? apiKey,
-        required String? baseUrl,
         required String? model,
       }) async {
+        final currentBaseUrl = ref.read(apiBaseUrlProvider);
+        final keepingCustomHost = provider == LlmProvider.custom &&
+            currentBaseUrl.isNotEmpty &&
+            !ProviderSwitchController.knownDefaultUrls
+                .contains(currentBaseUrl);
+        if (provider == LlmProvider.custom && !keepingCustomHost) {
+          return Result.failure(
+            'No custom endpoint is configured. Set the custom base URL and '
+            'API key in Settings first.',
+          );
+        }
         // Resolve the endpoint for the NEW provider before mutating any
-        // state: a switch without an explicit baseUrl resets to the new
-        // provider's default instead of keeping the previous host, so the
-        // new key is never sent to the previous endpoint.
-        final effectiveBaseUrl = (baseUrl != null && baseUrl.isNotEmpty)
-            ? baseUrl
+        // state: a switch always resets to the new provider's default (or
+        // keeps the configured custom host), so the new key is never sent to
+        // the previous endpoint.
+        final effectiveBaseUrl = keepingCustomHost
+            ? currentBaseUrl
             : defaultBaseUrlForProvider(provider);
+        // Custom has no safe default host: switching to it without an
+        // explicit base URL is rejected before any state changes, so the
+        // new key is never paired with another provider's endpoint (#985).
+        if (provider == LlmProvider.custom && effectiveBaseUrl.isEmpty) {
+          return Result.failure('Base URL required for custom provider');
+        }
         if (effectiveBaseUrl.isNotEmpty &&
             !isAllowedEndpoint(effectiveBaseUrl,
-                ollama: provider == LlmProvider.ollama)) {
+                ollama: provider == LlmProvider.ollama,
+                localService: provider == LlmProvider.custom)) {
           return Result.failure('Insecure provider endpoint');
         }
         // Always apply the resolved model: keeping the previous provider's
@@ -570,20 +565,48 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             : defaultModelForProvider(provider);
 
         // One controller owns the provider-scoped state (#417): the outgoing
-        // provider's key is remembered, the incoming provider's key is
-        // restored, and an explicit key wins over stored state.
+        // provider's key is remembered and the incoming provider's key is
+        // restored from secure storage.
         final controller = ref.read(providerSwitchControllerProvider);
+        // Read the incoming key before mutating anything so a storage failure
+        // fails closed with a Settings-directed message instead of being read
+        // as "no key" (#2500).
+        final keys = ref.read(secureApiKeyServiceProvider);
+        final scoped =
+            await controller.storedKey(provider: provider, backup: false);
+        if (scoped.isFailure) {
+          return Result.failure(
+            'Could not read the stored API key for ${provider.name}. '
+            'Open Settings (API configuration) and retry.',
+          );
+        }
+        var incomingKey = scoped.data ?? '';
+        // Migration only: the legacy single slot mirrors the ACTIVE
+        // provider's key (startup seeding reads it). Serving it to any other
+        // provider would send one provider's credential to another host, so
+        // it is consulted only when switching to the currently active
+        // provider and only when the provider-scoped slot is empty (#2500).
+        if (incomingKey.isEmpty &&
+            provider == ref.read(llmProviderProvider)) {
+          final primary = await keys.getApiKey();
+          if (primary.isFailure) {
+            return Result.failure(
+              'Could not read the stored API key for ${provider.name}. '
+              'Open Settings (API configuration) and retry.',
+            );
+          }
+          incomingKey = primary.data ?? '';
+        }
         final switched = await controller.switchProvider(
           from: ref.read(llmProviderProvider),
           to: provider,
           backup: false,
           currentKey: ref.read(apiKeyProvider).reveal(),
-          currentBaseUrl: ref.read(apiBaseUrlProvider),
+          currentBaseUrl: currentBaseUrl,
           currentModel: ref.read(selectedModelProvider),
-          apiKey: apiKey,
-          baseUrl: effectiveBaseUrl,
           model: effectiveModel,
-          keepCustomBaseUrl: false,
+          apiKey: incomingKey.isEmpty ? null : incomingKey,
+          keepCustomBaseUrl: keepingCustomHost,
         );
         if (switched.isFailure) {
           return Result.failure(
@@ -591,6 +614,19 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
           );
         }
         final resolved = switched.data!;
+        // Fail closed before persisting anything: an endpoint that needs a key
+        // must have one stored for it, otherwise the student would switch to
+        // an unusable configuration. The key itself is never taken from the
+        // model; it is added in Settings. The capability rule is endpoint-aware
+        // (#1030): Ollama and a custom provider on a loopback/LAN host run
+        // keyless, so a keyless local server must not be rejected.
+        if (!LlmConfiguration.isKeylessEndpoint(provider, resolved.baseUrl) &&
+            resolved.apiKey.trim().isEmpty) {
+          return Result.failure(
+            'No API key is stored for ${provider.name}. Add one in Settings '
+            'before switching.',
+          );
+        }
 
         // Persist BEFORE mutating the in-memory providers (#2125):
         // main.dart seeds apiKey/llmProvider/apiBaseUrl/selectedModel from

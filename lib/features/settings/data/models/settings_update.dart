@@ -31,6 +31,7 @@ class SettingsUpdate {
   final String? backupBaseUrl;
   final String? backupModel;
   final String? ocrMode;
+  final bool? weakTopicsEnabled;
   final int? srMinIntervalDays;
   final int? srMaxIntervalDays;
   final int? srDailyReviewLimit;
@@ -67,6 +68,7 @@ class SettingsUpdate {
     this.backupBaseUrl,
     this.backupModel,
     this.ocrMode,
+    this.weakTopicsEnabled,
     this.srMinIntervalDays,
     this.srMaxIntervalDays,
     this.srDailyReviewLimit,
@@ -104,6 +106,7 @@ class SettingsUpdate {
     String? backupBaseUrl,
     String? backupModel,
     String? ocrMode,
+    bool? weakTopicsEnabled,
     int? srMinIntervalDays,
     int? srMaxIntervalDays,
     int? srDailyReviewLimit,
@@ -140,6 +143,7 @@ class SettingsUpdate {
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
       ocrMode: ocrMode ?? this.ocrMode,
+      weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
       srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
       srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
       srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
@@ -183,6 +187,9 @@ class SettingsUpdate {
     if (backupBaseUrl != null) map['backupBaseUrl'] = backupBaseUrl;
     if (backupModel != null) map['backupModel'] = backupModel;
     if (ocrMode != null) map['ocrMode'] = ocrMode;
+    if (weakTopicsEnabled != null) {
+      map['weakTopicsEnabled'] = weakTopicsEnabled;
+    }
     if (srMinIntervalDays != null) map['srMinIntervalDays'] = srMinIntervalDays;
     if (srMaxIntervalDays != null) map['srMaxIntervalDays'] = srMaxIntervalDays;
     if (srDailyReviewLimit != null) map['srDailyReviewLimit'] = srDailyReviewLimit;

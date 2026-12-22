@@ -77,6 +77,14 @@ class FakePlannerService extends PlannerService {
           topicRepository: topicRepository,
         );
 
+  final List<String> deletedPlanIds = [];
+
+  @override
+  Future<Result<void>> deletePlan(String planId) async {
+    deletedPlanIds.add(planId);
+    return Result.success(null);
+  }
+
   @override
   Future<Result<bool>> scheduleLesson({
     required String topicId,
@@ -1007,6 +1015,29 @@ void main() {
             },
           );
         }
+
+        test('a confirmed replacement deletes the plan it replaces', () async {
+          final result = await executor.execute(createPlanAction(
+            args: {
+              'course': 'Mathematics',
+              'daysValue': 7,
+              'hoursValue': 2,
+              'replaceExisting': true,
+            },
+            expectedActivePlanId: 'old-plan',
+          ));
+
+          expect(result.data, isTrue);
+          expect(plannerService.deletedPlanIds, ['old-plan']);
+        });
+
+        test('keeps the existing plan when not asked to replace it', () async {
+          await executor.execute(
+            createPlanAction(expectedActivePlanId: 'old-plan'),
+          );
+
+          expect(plannerService.deletedPlanIds, isEmpty);
+        });
 
         test('executes the confirmed proposal through generatePlan', () async {
           final result = await executor.execute(createPlanAction());

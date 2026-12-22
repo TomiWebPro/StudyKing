@@ -112,19 +112,22 @@ class SettingsBox {
   @HiveField(32)
   late String ocrMode;
 
+  /// Whether low-mastery topic nudges are sent (#3905).
+  @HiveField(33)
+  late bool weakTopicsEnabled;
   /// Spaced-repetition bounds/limit (#2773). They live in the settings
   /// record so every reader goes through [SettingsRepository] and the
   /// SettingsController instead of opening the Hive box directly.
-  @HiveField(33)
+  @HiveField(34)
   late int srMinIntervalDays;
 
-  @HiveField(34)
+  @HiveField(35)
   late int srMaxIntervalDays;
 
-  @HiveField(35)
+  @HiveField(36)
   late int srDailyReviewLimit;
 
-  @HiveField(36)
+  @HiveField(37)
   late double srMinEaseFactor;
 
   SettingsBox({
@@ -161,6 +164,7 @@ class SettingsBox {
     this.backupModel = '',
     this.weeklyDigestEnabled = true,
     this.ocrMode = defaultOcrMode,
+    this.weakTopicsEnabled = true,
     this.srMinIntervalDays = SrConfig.defaultMinIntervalDays,
     this.srMaxIntervalDays = SrConfig.defaultMaxIntervalDays,
     this.srDailyReviewLimit = SrConfig.defaultDailyReviewLimit,
@@ -211,6 +215,7 @@ class SettingsBox {
       'backupModel': backupModel,
       'weeklyDigestEnabled': weeklyDigestEnabled,
       'ocrMode': ocrMode,
+      'weakTopicsEnabled': weakTopicsEnabled,
       SrConfig.keyMinIntervalDays: srMinIntervalDays,
       SrConfig.keyMaxIntervalDays: srMaxIntervalDays,
       SrConfig.keyDailyReviewLimit: srDailyReviewLimit,
@@ -293,6 +298,9 @@ class SettingsBox {
       ocrMode: json['ocrMode'] is String
           ? OcrMode.fromString(json['ocrMode'] as String).name
           : defaultOcrMode,
+      weakTopicsEnabled: json['weakTopicsEnabled'] is bool
+          ? json['weakTopicsEnabled'] as bool
+          : true,
       srMinIntervalDays: (json[SrConfig.keyMinIntervalDays] as num?)?.toInt() ??
           SrConfig.defaultMinIntervalDays,
       srMaxIntervalDays: (json[SrConfig.keyMaxIntervalDays] as num?)?.toInt() ??
@@ -338,6 +346,7 @@ class SettingsBox {
     String? backupModel,
     bool? weeklyDigestEnabled,
     String? ocrMode,
+    bool? weakTopicsEnabled,
     int? srMinIntervalDays,
     int? srMaxIntervalDays,
     int? srDailyReviewLimit,
@@ -377,6 +386,7 @@ class SettingsBox {
       backupModel: backupModel ?? this.backupModel,
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
       ocrMode: ocrMode ?? this.ocrMode,
+      weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
       srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
       srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
       srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
