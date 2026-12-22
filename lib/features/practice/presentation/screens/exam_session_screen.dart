@@ -22,6 +22,8 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show studyCapGuardProvider;
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/widgets/widgets.dart';
@@ -83,6 +85,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   bool _isLoadingConfig = true;
   bool _isReloadingQuestions = false;
   bool _isExamActive = false;
+  /// Reentrancy guard: the cap gate awaits before the exam starts, so a
+  /// second tap must not stack another dialog or start the exam twice.
+  bool _isStartingExam = false;
 
   final List<ExamQuestionResult> _results = [];
   ExamResult? _examResult;
@@ -404,6 +409,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       _draftId = draft.id;
       _questionStartTime = DateTime.now();
     });
+    // Resuming an in-progress draft is a continuation, not a new study
+    // period: the cap gate belongs to the original start, and blocking the
+    // resume would strand the exam. No second gate here (#3945).
     _examService.startExam(config, startedAt: draft.startedAt);
     // An already-expired draft opens its report directly: the countdown is
     // over, so leaving the live exam up would auto-submit on the next tick
@@ -545,28 +553,43 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         hardCount: _hardCount > 0 ? _hardCount : null,
       );
 
-  void _startExam() {
-    if (_pool.isEmpty) return;
-    // Rebuild from the live fields: duration chips and difficulty sliders
-    // only mutate the fields, so reusing the load-time snapshot would run
-    // the exam with stale duration/questions.
-    _config = _buildConfig();
-    _questions = _examService.selectQuestions(pool: _pool, config: _config!);
-    if (_questions.isEmpty) return;
-    _examService.startExam(_config!);
-    setState(() {
-      _isExamActive = true;
-      _currentIndex = 0;
-      _currentAnswer = null;
-      _isSubmitted = false;
-      _isSubmitting = false;
-      _pendingSubmit = null;
-      _isFinishingExam = false;
-      _isFeedbackVisible = false;
-      _questionStartTime = DateTime.now();
-      // A fresh exam is a fresh draft: never overwrite the previous one.
-      _draftId = null;
-    });
+  Future<void> _startExam() async {
+    if (_pool.isEmpty || _isStartingExam) return;
+    _isStartingExam = true;
+    try {
+      // The Daily Study Cap also covers exams (#3945): check before the
+      // timer starts so an exhausted cap is surfaced instead of silently
+      // ignored.
+      final capAllowsStart = await enforceStudyCapBeforeStart(
+        context,
+        guard: ref.read(studyCapGuardProvider),
+        additionalMinutes: _durationMinutes,
+        plannedMinutes: _durationMinutes,
+      );
+      if (!capAllowsStart || !mounted) return;
+      // Rebuild from the live fields: duration chips and difficulty sliders
+      // only mutate the fields, so reusing the load-time snapshot would run
+      // the exam with stale duration/questions.
+      _config = _buildConfig();
+      _questions = _examService.selectQuestions(pool: _pool, config: _config!);
+      if (_questions.isEmpty) return;
+      _examService.startExam(_config!);
+      setState(() {
+        _isExamActive = true;
+        _currentIndex = 0;
+        _currentAnswer = null;
+        _isSubmitted = false;
+        _isSubmitting = false;
+        _pendingSubmit = null;
+        _isFinishingExam = false;
+        _isFeedbackVisible = false;
+        _questionStartTime = DateTime.now();
+        // A fresh exam is a fresh draft: never overwrite the previous one.
+        _draftId = null;
+      });
+    } finally {
+      _isStartingExam = false;
+    }
   }
 
   void _onAnswerSelected(String? answer) {
@@ -731,12 +754,27 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   Future<void> _finishExam() async {
     if (_config == null || _isFinishingExam) return;
     _isFinishingExam = true;
-    // Snapshot: a late submit completion must never mutate the list the
-    // persisted [ExamResult] was built from.
+    await _saveExam(autoSubmitted: false);
+  }
+
+  Future<void> _saveExam({required bool autoSubmitted}) async {
+    // Only the save snapshot includes unanswered questions. A failed save
+    // leaves the active exam free to accept answers or retry (#1352, #3567).
+    final remaining = _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0));
     final finishResult = await _examService.finishExam(
       config: _config!,
-      questionResults: List<ExamQuestionResult>.unmodifiable(_results),
-      autoSubmitted: false,
+      questionResults: List<ExamQuestionResult>.unmodifiable([
+        ..._results,
+        for (final question in remaining)
+          ExamQuestionResult(
+            question: question,
+            userAnswer: null,
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+      ]),
+      autoSubmitted: autoSubmitted,
     );
     if (!mounted) return;
     if (finishResult.isFailure) {
@@ -780,50 +818,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       if (!mounted) return;
     }
 
-    // Mirror _onWillPop's guard: when the timer expires while the
-    // feedback of the just-submitted question is still showing
-    // (_isSubmitted, _currentIndex not yet advanced), that question
-    // is already in _results with its real answer — skip it here so
-    // it is not appended a second time as skipped.
-    final appendedSkipped = <ExamQuestionResult>[];
-    for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
-      final skipped = ExamQuestionResult(
-        question: q,
-        userAnswer: null,
-        isCorrect: false,
-        timeSpentMs: 0,
-        wasSkipped: true,
-      );
-      _results.add(skipped);
-      appendedSkipped.add(skipped);
-    }
-
-    final finishResult = await _examService.finishExam(
-      config: _config!,
-      questionResults: List<ExamQuestionResult>.unmodifiable(_results),
-      autoSubmitted: true,
-    );
-    if (!mounted) return;
-    if (finishResult.isFailure) {
-      // The exam stays active after a failed save, so roll the skipped
-      // entries back: a retry must not persist a skipped and an answered
-      // entry for the same question (#1352).
-      _results.removeWhere(appendedSkipped.contains);
-      _isFinishingExam = false;
-      _logger.w('Failed to auto-submit exam', finishResult.error);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
-        );
-      }
-      return;
-    }
-    setState(() {
-      _examResult = finishResult.data;
-      _examFinished = true;
-      _isExamActive = false;
-    });
-    await _clearExamDraft();
+    await _saveExam(autoSubmitted: true);
   }
 
   void _showMistakeReview() {
@@ -1006,6 +1001,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
 
   Future<bool> _onWillPop() async {
     if (!_isExamActive || _examFinished) return true;
+    if (_isFinishingExam) return false;
     final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<bool>(
       context: context,
@@ -1024,12 +1020,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         ],
       ),
     );
+    if (!mounted || _isFinishingExam || !_isExamActive) return false;
     if (result == true) {
       if (_currentAnswer != null && !_isSubmitted && !_gradingUnavailable) {
         // Await the in-flight submit (or start one now) before deciding
         // the current question's outcome. Previously this returned
         // immediately while a submit was pending, or after a failed
-        // mastery write, and the loop below then recorded the answered
+        // mastery write, and the save snapshot then recorded the answered
         // question as skipped.
         await _submitAnswer();
         if (!mounted) return false;
@@ -1041,15 +1038,6 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
               'Keeping exam open on exit: current answer was not submitted');
           return false;
         }
-      }
-      for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
-        _results.add(ExamQuestionResult(
-          question: q,
-          userAnswer: null,
-          isCorrect: false,
-          timeSpentMs: 0,
-          wasSkipped: true,
-        ));
       }
       await _finishExam();
       return false;
