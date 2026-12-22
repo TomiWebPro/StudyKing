@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/adapters/plan_adherence_model_adapter.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -273,6 +274,129 @@ void main() {
       });
     });
 
+    group('plan-scoped queries (#1800)', () {
+      test('getByPlan returns only the requested plan plus legacy rows', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a', adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b', adherenceScore: 0.1));
+        await repository.create(createTestAdherence(
+          id: 'legacy', studentId: 's1', adherenceScore: 0.5));
+        await repository.create(createTestAdherence(
+          id: 'other-student', studentId: 's2', planId: 'plan-a',
+          adherenceScore: 0.9));
+
+        final result = await repository.getByPlan('s1', 'plan-a');
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((m) => m.id).toSet(),
+            containsAll(<String>['a1', 'legacy']));
+        expect(result.data!.map((m) => m.id), isNot(contains('b1')));
+        expect(result.data!.map((m) => m.id), isNot(contains('other-student')));
+      });
+
+      test('getAverageAdherenceForPlan does not blend two plans', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a', adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', planId: 'plan-a', adherenceScore: 0.7));
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b', adherenceScore: 0.1));
+        await repository.create(createTestAdherence(
+          id: 'legacy', studentId: 's1', adherenceScore: 0.5));
+
+        // Active plan + legacy: (0.9 + 0.7 + 0.5) / 3, not the
+        // student-wide blend (2.2 / 4 = 0.55).
+        expect((await repository.getAverageAdherenceForPlan('s1', 'plan-a')).data,
+            closeTo(0.7, 0.001));
+        expect((await repository.getAverageAdherenceForPlan('s1', 'plan-b')).data,
+            closeTo(0.3, 0.001));
+      });
+
+      test('getConsecutiveLowAdherenceDaysForPlan ignores other plan low days',
+          () async {
+        // Fake clock is fixed at 2024-06-03.
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b',
+          date: DateTime(2024, 6, 3), adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'b2', studentId: 's1', planId: 'plan-b',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.3));
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 3), adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.8));
+
+        expect(
+          (await repository.getConsecutiveLowAdherenceDaysForPlan(
+                  's1', 'plan-a'))
+              .data,
+          0,
+        );
+        expect(
+          (await repository.getConsecutiveLowAdherenceDaysForPlan(
+                  's1', 'plan-b'))
+              .data,
+          2,
+        );
+      });
+
+      test('getConsecutiveLowAdherenceDaysForPlan treats rest days as neutral',
+          () async {
+        // Fake clock is fixed at 2024-06-03.
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 3), adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 1), adherenceScore: 0.3));
+
+        expect(
+            (await repository
+                    .getConsecutiveLowAdherenceDaysForPlan('s1', 'plan-a'))
+                .data,
+            1,
+            reason: '6-02 is a missing day without rest data');
+        expect(
+            (await repository.getConsecutiveLowAdherenceDaysForPlan(
+                    's1', 'plan-a',
+                    restDays: {DateTime(2024, 6, 2)}))
+                .data,
+            2,
+            reason: 'the rest day bridges the run without being counted');
+      });
+
+      test('getWeeklyForPlan returns only the requested plan this week',
+          () async {
+        // Fake clock is fixed at 2024-06-03 (Monday): the calendar week is
+        // [2024-06-03, 2024-06-10), the same window getWeekly uses.
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 4)));
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b',
+          date: DateTime(2024, 6, 4)));
+        await repository.create(createTestAdherence(
+          id: 'a-old', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 5, 20)));
+
+        final result = await repository.getWeeklyForPlan('s1', 'plan-a');
+        expect(result.data!.map((m) => m.id), ['a1']);
+      });
+
+      test('student-wide reads stay unscoped for export/backup', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a', adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'b1', studentId: 's1', planId: 'plan-b', adherenceScore: 0.1));
+
+        expect((await repository.getByStudent('s1')).data, hasLength(2));
+        expect((await repository.getAverageAdherence('s1')).data,
+            closeTo(0.5, 0.001));
+      });
+    });
+
     group('getConsecutiveLowAdherenceDays', () {
       test('counts consecutive low adherence days', () async {
         final today = DateTime(2024, 6, 3);
@@ -461,7 +585,12 @@ void main() {
       });
 
       test('does nothing for non-existent id', () async {
-        await repository.delete('none');
+        await repository.create(createTestAdherence(id: 'a1'));
+        final result = await repository.delete('none');
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('none')).data, isNull);
+        // The unrelated record must survive the no-op delete.
+        expect((await repository.get('a1')).data, isNotNull);
       });
     });
 
@@ -477,8 +606,41 @@ void main() {
       });
 
       test('does nothing when student has no records', () async {
-        await repository.deleteByStudent('none');
+        await repository.create(createTestAdherence(id: 'a1', studentId: 's1'));
+        final result = await repository.deleteByStudent('none');
+        expect(result.isSuccess, isTrue);
+        // Other students' records must survive the no-op delete.
+        expect((await repository.get('a1')).data, isNotNull);
       });
+    });
+  });
+
+  group('day aggregation helpers', () {
+    test('meanAdherenceByDay collapses a day to the mean of its records', () {
+      final scores = PlanAdherenceRepository.meanAdherenceByDay([
+        createTestAdherence(
+            id: 'a1', date: DateTime(2024, 6, 3, 9), adherenceScore: 0.2),
+        createTestAdherence(
+            id: 'a2', date: DateTime(2024, 6, 3, 15), adherenceScore: 0.6),
+        createTestAdherence(
+            id: 'a3', date: DateTime(2024, 6, 2, 9), adherenceScore: 0.9),
+      ]);
+      expect(scores[DateTime(2024, 6, 3)], closeTo(0.4, 0.001));
+      expect(scores[DateTime(2024, 6, 2)], closeTo(0.9, 0.001));
+      expect(scores, hasLength(2));
+    });
+
+    test('isDayCompleted honours the shared lowAdherenceThreshold', () {
+      expect(PlanAdherenceRepository.isDayCompleted(null), isFalse);
+      expect(
+        PlanAdherenceRepository.isDayCompleted(lowAdherenceThreshold - 0.01),
+        isFalse,
+      );
+      expect(
+        PlanAdherenceRepository.isDayCompleted(lowAdherenceThreshold),
+        isTrue,
+      );
+      expect(PlanAdherenceRepository.isDayCompleted(0.9), isTrue);
     });
   });
 
@@ -529,6 +691,14 @@ void main() {
       expect(result.data, isNull);
     });
 
+    test('getAverageAdherenceForPlan propagates a box read failure', () async {
+      final repo = PlanAdherenceRepository();
+      repo.attachBox(_ThrowingAdherenceBox());
+      final result = await repo.getAverageAdherenceForPlan('test', 'plan-a');
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
     test('getConsecutiveLowAdherenceDays returns failure when box throws',
         () async {
       final repo = PlanAdherenceRepository();
@@ -537,6 +707,25 @@ void main() {
       // Distinguishable from a genuine 0-day streak.
       expect(result.isFailure, isTrue);
       expect(result.data, isNull);
+    });
+
+    test('getConsecutiveLowAdherenceDaysForPlan returns failure when box throws',
+        () async {
+      final repo = PlanAdherenceRepository();
+      repo.attachBox(_ThrowingAdherenceBox());
+      final result =
+          await repo.getConsecutiveLowAdherenceDaysForPlan('test', 'plan-a');
+      // Distinguishable from a genuine 0-day streak.
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('getByDateRangeForPlan returns failure when box throws', () async {
+      final repo = PlanAdherenceRepository();
+      repo.attachBox(_ThrowingAdherenceBox());
+      final result = await repo.getByDateRangeForPlan(
+          'test', 'plan-a', DateTime(2024, 6, 1), DateTime(2024, 7, 1));
+      expect(result.isFailure, isTrue);
     });
 
     test('getToday returns failure when box throws', () async {
@@ -867,6 +1056,70 @@ void main() {
       final result = await repository.getConsecutiveLowAdherenceDays('s1');
       expect(result.isSuccess, isTrue);
       expect(result.data, 0);
+    });
+
+    test('a rest day bridges the low run without being counted (#3372)',
+        () async {
+      // Clock is 2026-10-26: low on 26, 25, 23, 22 with rest on 24.
+      for (final dayNumber in [26, 25, 23, 22]) {
+        await repository.create(createTestAdherence(
+          id: 'bridge-$dayNumber', studentId: 's1',
+          date: DateTime(2026, 10, dayNumber, 10, 0),
+          adherenceScore: 0.2));
+      }
+      final without =
+          await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(without.isSuccess, isTrue);
+      expect(without.data, 2, reason: '24 is a missing day without rest data');
+
+      final withRest = await repository.getConsecutiveLowAdherenceDays(
+        's1',
+        restDays: {DateTime(2026, 10, 24)},
+      );
+      expect(withRest.isSuccess, isTrue);
+      expect(withRest.data, 4,
+          reason: 'the rest day is neutral: 26, 25, rest, 23, 22');
+    });
+
+    test('a record on a rest day neither extends nor breaks the run',
+        () async {
+      await repository.create(createTestAdherence(
+        id: 'after-rest', studentId: 's1', date: DateTime(2026, 10, 26, 10, 0),
+        adherenceScore: 0.2));
+      await repository.create(createTestAdherence(
+        id: 'on-rest', studentId: 's1', date: DateTime(2026, 10, 25, 10, 0),
+        adherenceScore: 0.9));
+      await repository.create(createTestAdherence(
+        id: 'before-rest', studentId: 's1',
+        date: DateTime(2026, 10, 24, 10, 0), adherenceScore: 0.2));
+
+      final without =
+          await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(without.data, 1, reason: 'the high rest-day record breaks it');
+
+      final withRest = await repository.getConsecutiveLowAdherenceDays(
+        's1',
+        restDays: {DateTime(2026, 10, 25)},
+      );
+      expect(withRest.data, 2,
+          reason: 'the rest-day record is ignored, not counted');
+    });
+
+    test('a non-rest gap still breaks the run with rest days supplied',
+        () async {
+      // Clock is 2026-10-26: low on 26, rest on 25, low on 23, gap on 24.
+      for (final dayNumber in [26, 23]) {
+        await repository.create(createTestAdherence(
+          id: 'gap-$dayNumber', studentId: 's1',
+          date: DateTime(2026, 10, dayNumber, 10, 0),
+          adherenceScore: 0.2));
+      }
+      final result = await repository.getConsecutiveLowAdherenceDays(
+        's1',
+        restDays: {DateTime(2026, 10, 25)},
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
     });
   });
 

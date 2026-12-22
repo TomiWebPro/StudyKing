@@ -12,6 +12,7 @@ import '../../core/errors/result.dart';
 import 'csv_encoding.dart';
 import 'csv_utils.dart';
 import 'logger.dart';
+import 'time_utils.dart';
 import 'secret_redaction.dart';
 import 'share_helper.dart';
 import 'share_origin.dart';
@@ -70,9 +71,9 @@ class QuestionExportUtils {
       csvCell(tagsStr),
       csvCell(q.model ?? ''),
       csvCell(q.difficultyText ?? ''),
-      q.nextReview?.toIso8601String() ?? '',
-      q.createdAt.toIso8601String(),
-      q.updatedAt.toIso8601String(),
+      q.nextReview == null ? '' : formatExportTimestamp(q.nextReview!),
+      formatExportTimestamp(q.createdAt),
+      formatExportTimestamp(q.updatedAt),
       csvCell(q.srDataJson ?? ''),
     ].join(',');
   }

@@ -492,6 +492,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 
 class _FakeErrorPlannerService extends PlannerService {
   final bool throwOnScheduleLesson;
+  final bool returnFalseOnScheduleLesson;
   final bool throwOnAcceptPendingAction;
   final bool throwOnDismissPendingAction;
   final bool failOnDismissPendingAction;
@@ -517,6 +518,7 @@ class _FakeErrorPlannerService extends PlannerService {
     super.fixedStudentId,
     super.repository,
     this.throwOnScheduleLesson = false,
+    this.returnFalseOnScheduleLesson = false,
     this.throwOnAcceptPendingAction = false,
     this.throwOnDismissPendingAction = false,
     this.failOnDismissPendingAction = false,
@@ -574,6 +576,7 @@ class _FakeErrorPlannerService extends PlannerService {
     int durationMinutes = 30,
   }) async {
     if (throwOnScheduleLesson) throw Exception('schedule error');
+    if (returnFalseOnScheduleLesson) return Result.success(false);
     return super.scheduleLesson(
       topicId: topicId,
       topicTitle: topicTitle,
@@ -687,6 +690,7 @@ _FakeErrorPlannerService _createErrorService({
   _FakePlanAdherenceOrchestrator? planOrchestrator,
   PersonalLearningPlanService? planService,
   bool throwOnScheduleLesson = false,
+  bool returnFalseOnScheduleLesson = false,
   bool throwOnAcceptPendingAction = false,
   bool throwOnDismissPendingAction = false,
   bool failOnDismissPendingAction = false,
@@ -712,6 +716,7 @@ _FakeErrorPlannerService _createErrorService({
         _FakePlanService(throwsOnRedistribute: throwOnRedistribute),
     fixedStudentId: 'test-student',
     throwOnScheduleLesson: throwOnScheduleLesson,
+    returnFalseOnScheduleLesson: returnFalseOnScheduleLesson,
     throwOnAcceptPendingAction: throwOnAcceptPendingAction,
     throwOnDismissPendingAction: throwOnDismissPendingAction,
     failOnDismissPendingAction: failOnDismissPendingAction,
@@ -1347,6 +1352,32 @@ void main() {
         expect(result, false);
         expect(throwingNotifier.currentState.error, 'Failed to schedule lesson');
       });
+
+      test('sets error when service returns false without throwing', () async {
+        final fakeService = _createErrorService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          returnFalseOnScheduleLesson: true,
+        );
+        final failingNotifier = PlannerNotifier(fakeService);
+
+        final result = await failingNotifier.scheduleLesson(
+          topicId: 'topic-1',
+          topicTitle: 'Kinematics',
+          subjectId: 'sub_physics',
+          scheduledTime: DateTime.now(),
+          l10n: l10n,
+        );
+
+        expect(result, false);
+        expect(
+            failingNotifier.currentState.error, 'Failed to schedule lesson');
+      });
     });
 
     group('cancelLesson', () {
@@ -1419,6 +1450,7 @@ void main() {
           l10n: l10n,
         );
         expect(result, false);
+        expect(notifier.currentState.error, 'Failed to schedule lesson');
       });
     });
 
@@ -1768,6 +1800,52 @@ void main() {
             reason: 'only a clearMessages call may dismiss a pending error');
       });
 
+      test('a successful load clears a stale error banner (#3675)', () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, isNull,
+            reason: 'a load that succeeds leaves no failure banner behind');
+      });
+
+      test('a successful load with a plan clears a stale error (#3675)',
+          () async {
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, isNull);
+        expect(notifier.currentState.plan, isNotNull);
+      });
+
+      test('keeps a roadmaps-load failure: only its own retry clears it (#3675)',
+          () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'failedToLoadRoadmaps');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, 'failedToLoadRoadmaps',
+            reason: 'a plan success says nothing about the roadmaps');
+      });
+
       test('handles exception gracefully', () async {
         planRepo.setThrowOnLoadPlan();
 
@@ -1804,6 +1882,26 @@ void main() {
 
         expect(notifier.currentState.isLoadingRoadmaps, false);
         expect(notifier.currentState.roadmaps, isEmpty);
+      });
+
+      test('a successful load clears a stale error banner (#3675)', () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadRoadmaps();
+
+        expect(notifier.currentState.error, isNull);
+      });
+
+      test('keeps a plan-load failure: only its own retry clears it (#3675)',
+          () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'failedToLoadPlan');
+
+        await notifier.loadRoadmaps();
+
+        expect(notifier.currentState.error, 'failedToLoadPlan',
+            reason: 'a roadmaps success says nothing about the plan');
       });
     });
 

@@ -227,6 +227,31 @@ void main() {
   });
 
   group('QuestionImportUtils.importFromCsv', () {
+    test('keeps multi-line cells from its own export in one row (#3833)',
+        () async {
+      final now = DateTime(2026, 1, 1);
+      final question = Question(
+        id: 'q_multi',
+        text: 'Line one\nLine two, with a "quote"',
+        type: QuestionType.singleChoice,
+        subjectId: 's',
+        topicId: 't',
+        explanation: 'Because\r\nreasons',
+        createdAt: now,
+        updatedAt: now,
+      );
+      final file = File('${Directory.systemTemp.path}/multi_line_'
+          '${DateTime.now().microsecondsSinceEpoch}.csv');
+      addTearDown(() => file.delete());
+      await file.writeAsString(QuestionExportUtils.buildCsv([question]));
+
+      final report = (await QuestionImportUtils.importFromCsv(file.path)).data!;
+
+      expect(report.malformedCount, 0);
+      expect(report.questions.single.text, question.text);
+      expect(report.questions.single.explanation, question.explanation);
+    });
+
     test('imports from CSV file with 18-column format', () async {
       final csv = '''id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt
  q_imp_1,Imported question,0,1,subj_1,topic_1,,src_1,opt1|opt2,text,opt1,Explanation text,tag1;tag2,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000''';
