@@ -92,8 +92,8 @@ LessonFeedbackModel makeFeedback({
 class _FailingOpenBoxLessonFeedbackRepository
     extends LessonFeedbackRepository {
   @override
-  Future<void> openBox(String boxName) async {
-    throw Exception('Failed to open box');
+  Future<Result<void>> openBox(String boxName) async {
+    return Result.failure('Failed to open box');
   }
 }
 

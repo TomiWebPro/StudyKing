@@ -182,8 +182,8 @@ Subject createTestSubject({
 
 class _FailingOpenBoxSubjectRepository extends SubjectRepository {
   @override
-  Future<void> openBox(String boxName) async {
-    throw Exception('Failed to open box');
+  Future<Result<void>> openBox(String boxName) async {
+    return Result.failure('Failed to open box');
   }
 }
 

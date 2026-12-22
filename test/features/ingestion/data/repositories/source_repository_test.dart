@@ -133,8 +133,8 @@ Source createTestSource({
 
 class _FailingOpenBoxSourceRepository extends SourceRepository {
   @override
-  Future<void> openBox(String boxName) async {
-    throw Exception('Failed to open box');
+  Future<Result<void>> openBox(String boxName) async {
+    return Result.failure('Failed to open box');
   }
 }
 
