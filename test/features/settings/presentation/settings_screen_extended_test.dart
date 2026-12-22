@@ -5,9 +5,11 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiKeyProvider, selectedModelProvider;
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'settings_screen_test_helpers.dart';
 
 class _FailingSignOutBackup extends FakeDataBackupService {
@@ -17,7 +19,7 @@ class _FailingSignOutBackup extends FakeDataBackupService {
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
-    String? outputDir,
+    BackupDirectory outputDir = BackupDirectory.temporary,
     bool compress = true,
     String? encryptionPassword,
   }) async {
@@ -34,6 +36,7 @@ class _FailingSignOutBackup extends FakeDataBackupService {
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -105,9 +108,22 @@ void main() {
         matching: find.byType(Slider),
       );
       expect(slider, findsOneWidget);
+      expect(tester.widget<Slider>(slider).value, equals(16.0));
 
       await tester.drag(slider, const Offset(100, 0));
       await tester.pumpAndSettle();
+
+      // The thumb and label must stay at the chosen value: a rebuild used to
+      // re-initialise the local value from the dialog-open size (#2641).
+      final valueAfterDrag = tester.widget<Slider>(slider).value;
+      expect(valueAfterDrag, greaterThan(16.0));
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(valueAfterDrag.round().toString()),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('master enable notifications toggle updates state', (tester) async {
@@ -328,24 +344,27 @@ void main() {
       expect(find.text('Not tested'), findsOneWidget);
     });
 
-    testWidgets('shows connection health tile with success', (tester) async {
+    testWidgets('shows connection health tile with last tested time', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(
-        lastConnectionTestMs: 1234567890,
+        lastConnectionTestMs: 120,
         lastLlmError: '',
       ));
 
       expect(find.text('Connection Health'), findsOneWidget);
-      expect(find.textContaining('Connection successful'), findsOneWidget);
+      // The stored latency is rendered, not a hard-coded 0 (#1372).
+      expect(find.text('Connection successful! Latency: 120ms'), findsOneWidget);
     });
 
     testWidgets('shows connection health tile with error state', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(
-        lastConnectionTestMs: 1234567890,
+        lastConnectionTestMs: 0,
         lastLlmError: 'Connection refused',
       ));
 
       expect(find.text('Connection Health'), findsOneWidget);
+      // A failed test is an error state even when no test ever succeeded.
       expect(find.textContaining('An error occurred'), findsOneWidget);
+      expect(find.textContaining('Connection successful'), findsNothing);
     });
 
     testWidgets('shows all break duration options', (tester) async {
@@ -497,6 +516,38 @@ void main() {
       expect(find.text('No active AI tasks'), findsOneWidget);
     });
 
+    testWidgets('updates when a task starts or finishes (#2642)', (tester) async {
+      final taskManager = FakeLlmTaskManager();
+      await pumpWithSettings(tester, taskManager: taskManager);
+      expect(find.text('No active AI tasks'), findsOneWidget);
+
+      final runningTask = LlmTask(
+        id: 'task_1',
+        feature: 'general',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.running,
+        startTime: DateTime.now(),
+      );
+      taskManager.setTasks(tasks: [runningTask], activeTasks: [runningTask]);
+      await tester.pump();
+
+      expect(find.text('View active AI inference tasks and token usage'), findsOneWidget);
+      expect(find.text('No active AI tasks'), findsNothing);
+
+      taskManager.setTasks(tasks: [], activeTasks: []);
+      await tester.pump();
+      expect(find.text('No active AI tasks'), findsOneWidget);
+    });
+
+    testWidgets('removes its listener on dispose (#2642)', (tester) async {
+      final taskManager = FakeLlmTaskManager();
+      await pumpWithSettings(tester, taskManager: taskManager);
+      expect(taskManager.listenerCount, greaterThan(0));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(taskManager.listenerCount, equals(0));
+    });
+
     testWidgets('opens token usage dialog with feature breakdown', (tester) async {
       final usageMeter = FakeLlmUsageMeter(
         totalTokens: 5000,
@@ -512,6 +563,31 @@ void main() {
 
       expect(find.text('Token Usage Summary'), findsAtLeastNWidgets(1));
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets('token totals update when usage is recorded through the meter (#992)',
+        (tester) async {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+
+      await pumpWithSettings(tester, usageMeter: meter);
+
+      await scrollToWidget(tester, find.text('Total Tokens'));
+      expect(find.text('0 tokens'), findsOneWidget);
+
+      meter.recordUsage(
+        id: 'live-1',
+        feature: 'general',
+        modelId: 'test-model',
+        inputTokens: 100,
+        outputTokens: 50,
+      );
+      await tester.pump();
+
+      // No further interaction: the summary must rebuild from the meter
+      // notification alone.
+      expect(find.text('150 tokens'), findsOneWidget);
+      expect(find.text('0 tokens'), findsNothing);
     });
   });
 

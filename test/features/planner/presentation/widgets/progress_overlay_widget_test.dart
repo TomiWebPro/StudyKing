@@ -132,6 +132,22 @@ void main() {
       expect(textWidget.style?.color, isNot(cs.error));
     });
 
+    testWidgets('caps badge and bar to 100% when progress exceeds the target',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        ProgressOverlayWidget(
+          data: const PlanProgressData(todayProgress: 1.5),
+        ),
+      ));
+
+      expect(find.text('150%'), findsNothing);
+      expect(find.text('100%'), findsOneWidget);
+      final indicator = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(indicator.value, 1.0);
+    });
+
     testWidgets('empty weeklyProgress hides weekly section', (tester) async {
       await tester.pumpWidget(buildApp(
         ProgressOverlayWidget(

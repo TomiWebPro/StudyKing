@@ -6,13 +6,16 @@ import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
-/// Writes a frame in the pre-field-20 format (indices 0..19, no `status`).
-void writeLegacySessionFrame(
-  BinaryWriterImpl writer, {
-  required bool completed,
-  int? endTimeMs,
-}) {
+/// Builds a legacy record with fields 0..19 and no field 20 (`status`),
+/// as written before the status field was persisted.
+Session _readLegacySession({required bool completed, required int? endTimeMs}) {
+  final registry = TypeRegistryImpl()
+    ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+    ..registerAdapter(SessionAdapter());
+  final adapter = SessionAdapter();
   final now = DateTime(2025, 6, 15);
+
+  final writer = BinaryWriterImpl(registry);
   writer.writeByte(20);
   writer.writeByte(0); writer.write('legacy-status');
   writer.writeByte(1); writer.write('student-1');
@@ -34,6 +37,9 @@ void writeLegacySessionFrame(
   writer.writeByte(17); writer.write(null);
   writer.writeByte(18); writer.write(true);
   writer.writeByte(19); writer.write(null);
+
+  final reader = BinaryReaderImpl(writer.toBytes(), registry);
+  return adapter.read(reader);
 }
 
 void main() {
@@ -69,6 +75,7 @@ void main() {
         completed: true,
         sourceId: 'source-abc',
         sourceIds: ['src-1', 'src-2'],
+        subjectIds: ['subject-math', 'subject-physics'],
         lessonIds: ['lesson-1', 'lesson-2'],
         tags: ['algebra', 'equations'],
         createdAt: createdAt,
@@ -105,6 +112,7 @@ void main() {
       expect(restored.completed, isTrue);
       expect(restored.sourceId, 'source-abc');
       expect(restored.sourceIds, ['src-1', 'src-2']);
+      expect(restored.subjectIds, ['subject-math', 'subject-physics']);
       expect(restored.lessonIds, ['lesson-1', 'lesson-2']);
       expect(restored.tags, ['algebra', 'equations']);
       expect(restored.createdAt.millisecondsSinceEpoch, createdAt.millisecondsSinceEpoch);
@@ -118,6 +126,89 @@ void main() {
       expect(restored.lessonReady, isFalse);
       expect(restored.tutorSessionId, 'tutor-42');
       expect(restored.status, SessionStatus.completed);
+    });
+
+    test('UTC DateTimes round-trip with isUtc and equality intact (#2416)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final startTime = DateTime.utc(2025, 6, 15, 10, 30, 0, 250);
+      final endTime = DateTime.utc(2025, 6, 15, 11, 45);
+      final createdAt = DateTime.utc(2025, 6, 15, 9);
+      final source = Session(
+        id: 'session-utc',
+        studentId: 'student-1',
+        startTime: startTime,
+        endTime: endTime,
+        createdAt: createdAt,
+      );
+
+      final writer = BinaryWriterImpl(registry);
+      adapter.write(writer, source);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.startTime, startTime);
+      expect(restored.startTime.isUtc, isTrue);
+      expect(restored.endTime, endTime);
+      expect(restored.endTime!.isUtc, isTrue);
+      expect(restored.createdAt, createdAt);
+      expect(restored.createdAt.isUtc, isTrue);
+      expect(restored.startTime.toIso8601String(),
+          startTime.toIso8601String());
+    });
+
+    test('local DateTimes round-trip unchanged (#2416)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final startTime = DateTime(2025, 6, 15, 10, 30);
+      final endTime = DateTime(2025, 6, 15, 11, 45);
+      final createdAt = DateTime(2025, 6, 15, 9);
+      final source = Session(
+        id: 'session-local',
+        studentId: 'student-1',
+        startTime: startTime,
+        endTime: endTime,
+        createdAt: createdAt,
+      );
+
+      final writer = BinaryWriterImpl(registry);
+      adapter.write(writer, source);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.startTime, startTime);
+      expect(restored.startTime.isUtc, isFalse);
+      expect(restored.endTime, endTime);
+      expect(restored.endTime!.isUtc, isFalse);
+      expect(restored.createdAt, createdAt);
+      expect(restored.createdAt.isUtc, isFalse);
+    });
+
+    test('legacy record without isUtc fields reads back as local time', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final startMs = DateTime.utc(2025, 6, 15, 10).millisecondsSinceEpoch;
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(6);
+      writer.writeByte(0); writer.write('legacy-utc');
+      writer.writeByte(1); writer.write('student-1');
+      writer.writeByte(2); writer.write(null);
+      writer.writeByte(3); writer.write(null);
+      writer.writeByte(4); writer.write(SessionType.focus.index);
+      writer.writeByte(5); writer.write(startMs);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.startTime.isUtc, isFalse);
+      expect(restored.startTime.millisecondsSinceEpoch, startMs);
     });
 
     test('write/read with minimal fields (null optionals, defaults)', () {
@@ -548,42 +639,11 @@ void main() {
       expect(restored.tutorSessionId, isNull);
     });
 
-    test('legacy frame without status reads completed from the completed flag',
-        () {
-      final registry = TypeRegistryImpl()
-        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
-        ..registerAdapter(SessionAdapter());
-      final adapter = SessionAdapter();
-
-      final writer = BinaryWriterImpl(registry);
-      writeLegacySessionFrame(
-        writer,
-        completed: true,
-        endTimeMs: DateTime(2025, 6, 15, 11).millisecondsSinceEpoch,
-      );
-
-      final reader = BinaryReaderImpl(writer.toBytes(), registry);
-      final restored = adapter.read(reader);
-
-      expect(restored.completed, isTrue);
-      expect(restored.status, SessionStatus.completed);
-    });
-
     test('legacy frame without status reads inProgress from endTime', () {
-      final registry = TypeRegistryImpl()
-        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
-        ..registerAdapter(SessionAdapter());
-      final adapter = SessionAdapter();
-
-      final writer = BinaryWriterImpl(registry);
-      writeLegacySessionFrame(
-        writer,
+      final restored = _readLegacySession(
         completed: false,
         endTimeMs: DateTime(2025, 6, 15, 11).millisecondsSinceEpoch,
       );
-
-      final reader = BinaryReaderImpl(writer.toBytes(), registry);
-      final restored = adapter.read(reader);
 
       expect(restored.completed, isFalse);
       expect(restored.status, SessionStatus.inProgress);
@@ -623,6 +683,32 @@ void main() {
       final reader = BinaryReaderImpl(writer.toBytes(), registry);
       final restored = adapter.read(reader);
 
+      expect(restored.status, SessionStatus.planned);
+    });
+
+    test(
+      'legacy record with completed=true and an end time reads as completed',
+      () {
+        final endMs = DateTime(2025, 6, 15, 11).millisecondsSinceEpoch;
+        final restored = _readLegacySession(completed: true, endTimeMs: endMs);
+
+        expect(restored.completed, isTrue);
+        expect(restored.status, SessionStatus.completed);
+        expect(restored.status, isNot(SessionStatus.planned));
+      },
+    );
+
+    test('legacy record with completed=true and no end time reads as inProgress', () {
+      final restored = _readLegacySession(completed: true, endTimeMs: null);
+
+      expect(restored.completed, isTrue);
+      expect(restored.status, SessionStatus.inProgress);
+    });
+
+    test('legacy record with completed=false reads as planned', () {
+      final restored = _readLegacySession(completed: false, endTimeMs: null);
+
+      expect(restored.completed, isFalse);
       expect(restored.status, SessionStatus.planned);
     });
   });

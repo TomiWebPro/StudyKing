@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 enum SessionType { practice, focus, tutoring, manual }
 enum SessionStatus { planned, inProgress, completed, cancelled }
 
@@ -74,7 +76,7 @@ class TutorMetadata {
           lessonPlanJson == other.lessonPlanJson &&
           confidenceRating == other.confidenceRating &&
           tutorNotes == other.tutorNotes &&
-          topicsCovered == other.topicsCovered &&
+          listEquals(topicsCovered, other.topicsCovered) &&
           totalMessages == other.totalMessages &&
           totalTokensUsed == other.totalTokensUsed;
 
@@ -93,7 +95,14 @@ class TutorMetadata {
 class Session {
   final String id;
   final String studentId;
+  /// Primary subject of the session (legacy single-value field).
+  ///
+  /// A session can cover several subjects; the full list lives in
+  /// [subjectIds]. This stays the first/primary id for readers that have not
+  /// moved to the list yet, and for records written before it existed.
   final String? subjectId;
+  /// Every subject the session covered, in order. Empty for legacy records.
+  final List<String> subjectIds;
   final String? topicId;
   final SessionType type;
   final DateTime startTime;
@@ -124,6 +133,7 @@ class Session {
     required this.id,
     required this.studentId,
     this.subjectId,
+    this.subjectIds = const [],
     this.topicId,
     this.type = SessionType.practice,
     required this.startTime,
@@ -152,14 +162,23 @@ class Session {
           ? Duration(minutes: plannedDurationMinutes!)
           : null;
 
+  /// All subjects covered by this session.
+  ///
+  /// Falls back to the legacy single [subjectId] so aggregation can switch to
+  /// this getter without losing attribution for old records.
+  List<String> get allSubjectIds => subjectIds.isNotEmpty
+      ? subjectIds
+      : (subjectId != null ? [subjectId!] : const []);
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'studentId': studentId,
     'subjectId': subjectId,
+    'subjectIds': subjectIds,
     'topicId': topicId,
     'type': type.name,
-    'startTime': startTime.toIso8601String(),
-    'endTime': endTime?.toIso8601String(),
+    'startTime': startTime.toUtc().toIso8601String(),
+    'endTime': endTime?.toUtc().toIso8601String(),
     'plannedDurationMinutes': plannedDurationMinutes,
     'actualDurationMs': actualDurationMs,
     'questionsAnswered': questionsAnswered,
@@ -172,7 +191,7 @@ class Session {
     'lessonIds': lessonIds,
     'lessonReady': lessonReady,
     'tags': tags,
-    'createdAt': createdAt.toIso8601String(),
+    'createdAt': createdAt.toUtc().toIso8601String(),
     'tutorMetadata': tutorMetadata?.toJson(),
     'reminderScheduled': reminderScheduled,
   };
@@ -204,17 +223,27 @@ class Session {
   }
 
   factory Session.fromJson(Map<String, dynamic> json) => Session(
-    id: json['id'],
+    // A persisted record may be missing or have mistyped required fields;
+    // restore must not abort because one session row is malformed (#1845).
+    id: json['id'] is String ? json['id'] as String : '',
     studentId: json['studentId'] ?? '',
     subjectId: json['subjectId'],
+    subjectIds: json['subjectIds'] != null
+        ? List<String>.from(json['subjectIds'])
+        : const [],
     topicId: json['topicId'],
     type: json['type'] != null
         ? SessionType.values.firstWhere(
             (e) => e.name == json['type'],
             orElse: () => SessionType.practice)
         : SessionType.practice,
-    startTime: DateTime.parse(json['startTime']),
-    endTime: json['endTime'] != null ? DateTime.parse(json['endTime']) : null,
+    startTime: _parseJsonDate(
+      json['startTime'],
+      DateTime.fromMillisecondsSinceEpoch(0),
+    ),
+    endTime: json['endTime'] != null
+        ? _parseJsonDate(json['endTime'], DateTime.fromMillisecondsSinceEpoch(0))
+        : null,
     plannedDurationMinutes: json['plannedDurationMinutes'],
     actualDurationMs: json['actualDurationMs'] ?? 0,
     questionsAnswered: json['questionsAnswered'] ?? 0,
@@ -228,7 +257,7 @@ class Session {
     lessonReady: json['lessonReady'] as bool? ?? true,
     tags: json['tags'] != null ? List<String>.from(json['tags']) : [],
     createdAt: json['createdAt'] != null
-        ? DateTime.parse(json['createdAt'])
+        ? _parseJsonDate(json['createdAt'], DateTime.now())
         : DateTime.now(),
     tutorMetadata: json['tutorMetadata'] != null
         ? TutorMetadata.fromJson(json['tutorMetadata'])
@@ -236,10 +265,19 @@ class Session {
     reminderScheduled: json['reminderScheduled'] as bool? ?? false,
   );
 
+  /// Parses a persisted date without throwing: unparseable input falls back
+  /// to [fallback] so one corrupt record cannot abort a whole restore.
+  static DateTime _parseJsonDate(Object? value, DateTime fallback) {
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value) ?? fallback;
+    return fallback;
+  }
+
   Session copyWith({
     String? id,
     String? studentId,
     String? subjectId,
+    List<String>? subjectIds,
     String? topicId,
     SessionType? type,
     DateTime? startTime,
@@ -271,6 +309,7 @@ class Session {
       id: id ?? this.id,
       studentId: studentId ?? this.studentId,
       subjectId: clearSubjectId ? null : (subjectId ?? this.subjectId),
+      subjectIds: subjectIds ?? this.subjectIds,
       topicId: clearTopicId ? null : (topicId ?? this.topicId),
       type: type ?? this.type,
       startTime: startTime ?? this.startTime,

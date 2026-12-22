@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class LearningPreferenceAdapter extends TypeAdapter<LearningPreference> {
   @override
@@ -26,9 +27,10 @@ class LearningPreferenceAdapter extends TypeAdapter<LearningPreference> {
       methodObservationCounts:
           (fields[8] as Map?)?.map((k, v) => MapEntry(k as String, (v as num).toInt())) ??
               {},
-      lastUpdated: fields[7] as DateTime? ?? DateTime.now(),
+      lastUpdated: DateTimeCodec.orUnknown(fields[7] as DateTime?, context: 'LearningPreference ${fields[0]} lastUpdated'),
     );
   }
+
 
   @override
   void write(BinaryWriter writer, LearningPreference obj) {

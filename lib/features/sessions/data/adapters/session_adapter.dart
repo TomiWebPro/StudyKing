@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/hive_type_ids.dart';
 
@@ -12,23 +13,27 @@ class SessionAdapter extends TypeAdapter<Session> {
     final fields = <int, dynamic>{
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
-    final endTime = fields[6] != null
-        ? DateTime.fromMillisecondsSinceEpoch(fields[6] as int)
-        : null;
-    final completed = fields[11] as bool? ?? false;
     return Session(
       id: fields[0] as String,
       studentId: fields[1] as String,
       subjectId: fields[2] as String?,
       topicId: fields[3] as String?,
       type: SessionType.values[fields[4] as int],
-      startTime: DateTime.fromMillisecondsSinceEpoch(fields[5] as int),
-      endTime: endTime,
+      startTime: DateTimeCodec.decode(
+        fields[5] as int,
+        isUtc: fields[22] as bool? ?? false,
+      ),
+      endTime: fields[6] != null
+          ? DateTimeCodec.decode(
+              fields[6] as int,
+              isUtc: fields[23] as bool? ?? false,
+            )
+          : null,
       plannedDurationMinutes: fields[7] as int?,
       actualDurationMs: fields[8] as int? ?? 0,
       questionsAnswered: fields[9] as int? ?? 0,
       correctAnswers: fields[10] as int? ?? 0,
-      completed: completed,
+      completed: fields[11] as bool? ?? false,
       sourceId: fields[12] as String?,
       sourceIds: fields[13] != null
           ? List<String>.from(fields[13] as List)
@@ -40,7 +45,10 @@ class SessionAdapter extends TypeAdapter<Session> {
           ? List<String>.from(fields[15] as List)
           : const [],
       createdAt: fields[16] != null
-          ? DateTime.fromMillisecondsSinceEpoch(fields[16] as int)
+          ? DateTimeCodec.decode(
+              fields[16] as int,
+              isUtc: fields[24] as bool? ?? false,
+            )
           : DateTime.now(),
       tutorMetadata: fields[17] != null
           ? _readTutorMetadata(fields[17] as Map)
@@ -49,27 +57,33 @@ class SessionAdapter extends TypeAdapter<Session> {
       tutorSessionId: fields[19] as String?,
       status: _readStatus(
         fields[20] as int?,
-        completed: completed,
-        endTime: endTime,
+        completed: fields[11] as bool? ?? false,
+        hasEndTime: fields[6] != null,
       ),
       reminderScheduled: fields[21] as bool? ?? false,
+      subjectIds: fields[25] != null
+          ? List<String>.from(fields[25] as List)
+          : const [],
     );
   }
 
   SessionStatus _readStatus(
     int? index, {
     required bool completed,
-    DateTime? endTime,
+    required bool hasEndTime,
   }) {
-    if (index == null ||
-        index < 0 ||
-        index >= SessionStatus.values.length) {
-      // Field 20 was added after the first session frames were written.
-      // Legacy frames still carry `completed` and `endTime`, so infer the
-      // status from those instead of defaulting finished history to planned.
-      return Session.legacyStatus(completed: completed, endTime: endTime);
+    if (index != null && index >= 0 && index < SessionStatus.values.length) {
+      return SessionStatus.values[index];
     }
-    return SessionStatus.values[index];
+    // Legacy records written before the status field existed have no
+    // field 20. Derive the status from the persisted completed flag
+    // (and end time) instead of defaulting to planned, which would make
+    // finished sessions reappear as scheduled lessons.
+    if (completed && hasEndTime) return SessionStatus.completed;
+    if (completed) return SessionStatus.inProgress;
+    // An end time without the completed flag still means the session ran.
+    if (hasEndTime) return SessionStatus.inProgress;
+    return SessionStatus.planned;
   }
 
   TutorMetadata _readTutorMetadata(Map fields) {
@@ -100,7 +114,7 @@ class SessionAdapter extends TypeAdapter<Session> {
 
   @override
   void write(BinaryWriter writer, Session obj) {
-    writer.writeByte(22);
+    writer.writeByte(26);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -112,9 +126,11 @@ class SessionAdapter extends TypeAdapter<Session> {
     writer.writeByte(4);
     writer.write(obj.type.index);
     writer.writeByte(5);
-    writer.write(obj.startTime.millisecondsSinceEpoch);
+    writer.write(DateTimeCodec.encode(obj.startTime));
     writer.writeByte(6);
-    writer.write(obj.endTime?.millisecondsSinceEpoch);
+    writer.write(
+      obj.endTime == null ? null : DateTimeCodec.encode(obj.endTime!),
+    );
     writer.writeByte(7);
     writer.write(obj.plannedDurationMinutes);
     writer.writeByte(8);
@@ -134,7 +150,7 @@ class SessionAdapter extends TypeAdapter<Session> {
     writer.writeByte(15);
     writer.write(obj.tags);
     writer.writeByte(16);
-    writer.write(obj.createdAt.millisecondsSinceEpoch);
+    writer.write(DateTimeCodec.encode(obj.createdAt));
     writer.writeByte(17);
     writer.write(obj.tutorMetadata != null
         ? _writeTutorMetadata(obj.tutorMetadata!)
@@ -147,5 +163,13 @@ class SessionAdapter extends TypeAdapter<Session> {
     writer.write(obj.status.index);
     writer.writeByte(21);
     writer.write(obj.reminderScheduled);
+    writer.writeByte(22);
+    writer.write(DateTimeCodec.encodeIsUtc(obj.startTime));
+    writer.writeByte(23);
+    writer.write(obj.endTime != null && DateTimeCodec.encodeIsUtc(obj.endTime!));
+    writer.writeByte(24);
+    writer.write(DateTimeCodec.encodeIsUtc(obj.createdAt));
+    writer.writeByte(25);
+    writer.write(obj.subjectIds);
   }
 }
