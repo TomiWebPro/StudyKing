@@ -64,6 +64,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatFeatures.add(feature);
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
@@ -81,6 +82,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Mock tutor response for: $message';
   }
@@ -106,6 +108,7 @@ class _SlowStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -122,6 +125,7 @@ class _SlowStreamLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'partial tutor reply';
     await Future.delayed(const Duration(seconds: 2));
@@ -160,6 +164,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -176,6 +181,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -188,6 +194,54 @@ class _MidStreamFailureLlmService extends LlmService {
       await _beforeFailure;
     }
     throw Exception('Connection refused');
+  }
+}
+
+/// LLM whose stream still surfaces the legacy failover marker (#1140)
+/// before the backup's answer, to prove the screen shows the localized
+/// banner out of band and the marker never reaches a chat bubble or the
+/// persisted history.
+class _FailoverMarkerLlmService extends LlmService {
+  _FailoverMarkerLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async* {
+    yield llmProviderFailoverMarker;
+    yield 'Backup tutor reply';
   }
 }
 
@@ -216,6 +270,7 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -232,6 +287,7 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 2) {
@@ -269,6 +325,7 @@ class _FailSubsequentStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -285,6 +342,7 @@ class _FailSubsequentStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -564,6 +622,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -580,6 +639,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -1158,6 +1218,42 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       expect(find.text('Hello tutor'), findsOneWidget);
+    });
+
+    testWidgets(
+        'provider failover shows localized banner and keeps marker out of '
+        'chat and history (#1140)', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final tutorService = _FakeTutorService(
+        llmService: _FailoverMarkerLlmService(),
+      );
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Localized out-of-band banner is visible...
+      expect(find.text(l10n.providerFailoverNotice), findsOneWidget);
+      // ...the backup answer renders as the tutor reply...
+      expect(find.text('Backup tutor reply'), findsOneWidget);
+      // ...and the English control marker appears in no Text widget.
+      final markerInUi = find.byWidgetPredicate(
+        (w) => w is Text && (w.data ?? '').contains('Primary provider failed'),
+      );
+      expect(markerInUi, findsNothing);
+      // Persisted history is clean too.
+      final persisted = tutorService.lastManager!.messages
+          .map((m) => m.content)
+          .join();
+      expect(persisted, isNot(contains('Primary provider failed')));
+      expect(persisted, contains('Backup tutor reply'));
     });
 
     testWidgets('displays tutor reply progressively while streaming', (tester) async {
