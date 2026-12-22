@@ -179,7 +179,6 @@ void main() {
       expect(router.resolveMultimodal(preferredModelId: 'google/gemma-2-2b-it'),
           isNot('google/gemma-2-2b-it'));
     });
-    });
 
     test('transcription keeps a multimodal-configured model', () {
       const router = ModelRouter(
