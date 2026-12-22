@@ -83,6 +83,9 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, bounds) {
+                    // Seven columns cannot each be 48dp wide below 336dp: on
+                    // the narrowest phones the whole cell is the tap target,
+                    // a knowing exception to the 48dp minimum (#4039).
                     final cellWidth = bounds.maxWidth / 7;
                     final preferred = ResponsiveUtils.breakpointOf(context).isXs
                         ? cellWidth / .85

@@ -159,8 +159,8 @@ class PersonalLearningPlanService {
     final dependencyMap = {for (var d in dependencies) d.topicId: d};
 
     var completedTopicIds = topicMastery
-        .where((s) => MasteryThresholds.isMastered(
-              s.accuracy,
+        .where((s) => MasteryThresholds.isStateMastered(
+              s,
               threshold: config.masteryThreshold,
             ))
         .map((s) => s.topicId)
@@ -211,8 +211,8 @@ class PersonalLearningPlanService {
               } else {
                 topicMastery = filteredMastery;
                 completedTopicIds = topicMastery
-                    .where((s) => MasteryThresholds.isMastered(
-                          s.accuracy,
+                    .where((s) => MasteryThresholds.isStateMastered(
+                          s,
                           threshold: config.masteryThreshold,
                         ))
                     .map((s) => s.topicId)
@@ -261,8 +261,10 @@ class PersonalLearningPlanService {
             .where((s) => selectedTopicIds.contains(s.topicId))
             .toList();
         completedTopicIds = topicMastery
-            .where(
-                (s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+            .where((s) => MasteryThresholds.isStateMastered(
+                  s,
+                  threshold: config.masteryThreshold,
+                ))
             .map((s) => s.topicId)
             .toSet();
       }
@@ -303,16 +305,63 @@ class PersonalLearningPlanService {
     final resolver = _syllabusResolver;
     if (resolver != null) {
       try {
-        final subjectId = syllabusGoals != null
-            ? syllabusGoals.first.subjectId
-            : studentId;
-        final resolved = await resolver.resolveSyllabus(
-          subjectId: subjectId,
-          studentId: studentId,
-          l10n: _l10n,
-        );
-        if (resolved.isSuccess && resolved.data!.isNotEmpty) {
-          learningLevels = resolver.buildLearningLevels(resolved.data!);
+        // Resolve levels per distinct subject id present in this plan:
+        // the syllabus goals' subjects, the syllabus topics fetched
+        // above, and the subjects backing the recommendations. The
+        // student id is never a subject id — passing it queried
+        // `getBySubject(studentId)`, matched nothing, and silently
+        // dropped learning-level ordering on the primary path.
+        final subjectIds = <String>{};
+        if (syllabusGoals != null) {
+          for (final goal in syllabusGoals) {
+            if (goal.subjectId.isNotEmpty) subjectIds.add(goal.subjectId);
+          }
+        }
+        for (final topic in allTopics.values) {
+          if (topic.subjectId.isNotEmpty) subjectIds.add(topic.subjectId);
+        }
+        try {
+          await _topicRepository.init();
+          final topicsResult = await _topicRepository.getAll();
+          if (topicsResult.isSuccess) {
+            final recommendationTopicIds =
+                recommendations.map((r) => r.topicId).toSet();
+            for (final topic in topicsResult.data ?? const <Topic>[]) {
+              if (recommendationTopicIds.contains(topic.id) &&
+                  topic.subjectId.isNotEmpty) {
+                subjectIds.add(topic.subjectId);
+              }
+            }
+          } else {
+            _logger.w(
+              'Failed to load topics for syllabus resolution: '
+              '${topicsResult.error ?? 'unknown error'}',
+            );
+          }
+        } catch (e) {
+          _logger.w('Failed to read topics for syllabus resolution', e);
+        }
+
+        if (subjectIds.isNotEmpty) {
+          final allNodes = <SyllabusTopicNode>[];
+          for (final subjectId in subjectIds) {
+            final resolved = await resolver.resolveSyllabus(
+              subjectId: subjectId,
+              studentId: studentId,
+              l10n: _l10n,
+            );
+            if (resolved.isSuccess && resolved.data!.isNotEmpty) {
+              allNodes.addAll(resolved.data!);
+            } else if (resolved.isFailure) {
+              _logger.w(
+                'Failed to resolve syllabus for subject $subjectId: '
+                '${resolved.error ?? 'unknown error'}',
+              );
+            }
+          }
+          if (allNodes.isNotEmpty) {
+            learningLevels = resolver.buildLearningLevels(allNodes);
+          }
         }
       } catch (e) {
         _logger.w('Failed to resolve syllabus', e);
