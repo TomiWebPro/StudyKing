@@ -1057,7 +1057,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                       l10n,
                       onRetry: () {
                         setState(() => _upcomingError = false);
-                        _loadUpcomingLessons();
+                        unawaited(_loadUpcomingLessons());
                       },
                       onDismiss: () => setState(() => _upcomingError = false),
                     ),
