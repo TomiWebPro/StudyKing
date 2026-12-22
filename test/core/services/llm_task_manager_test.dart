@@ -13,6 +13,19 @@ void main() {
     // #2429: init() is called fire-and-forget by the provider, so a failed
     // box open must be logged and swallowed instead of escaping as an
     // unhandled async error.
+    test('Retry is offered only for tasks the handler can re-run (#3845)', () {
+      final manager = LlmTaskManager()
+        ..onRetry = ((_) {})
+        ..retryableTask = (task) => task.sourceId != null;
+      final owned = manager.createTask(
+          feature: 'prep', modelId: 'm', sourceId: 'idle-1');
+      final foreground = manager.createTask(feature: 'chat', modelId: 'm');
+      LlmTask byId(String id) => manager.tasks.firstWhere((t) => t.id == id);
+
+      expect(manager.canRetryTask(byId(owned)), isTrue);
+      expect(manager.canRetryTask(byId(foreground)), isFalse);
+    });
+
     test('init never throws when the task box cannot be opened (#2429)',
         () async {
       final lines = <String?>[];
@@ -1284,9 +1297,9 @@ void main() {
       await racing.persistenceComplete;
       await racing.persistenceComplete;
 
-      final writtenByFirstSave = box.storeAtSecondClear;
+      final writtenByFirstSave = box.storeAtFirstDelete;
       expect(writtenByFirstSave, isNotNull,
-          reason: 'the second save must have started');
+          reason: 'the first save must have finished writing');
       // The task created mid-save is legitimately written by the repair save,
       // not the first one; every task that existed when the first save started
       // and survived its mutation must already be on disk.
@@ -1448,6 +1461,15 @@ class _GatedFakeBox implements Box<dynamic> {
   final Map<dynamic, dynamic> storage = {};
   final List<String> ops = [];
 
+  @override
+  Iterable<dynamic> get keys => storage.keys;
+
+  @override
+  Future<void> delete(dynamic key) async {
+    storage.remove(key);
+  }
+
+
   bool _gateArmed = false;
   Completer<void> _putGate = Completer<void>();
   final Completer<void> putStarted = Completer<void>();
@@ -1493,9 +1515,10 @@ class _GatedFakeBox implements Box<dynamic> {
 class _RecordingBox implements Box<dynamic> {
   final Map<dynamic, dynamic> store = {};
   void Function(int putNumber)? onPut;
-  Map<dynamic, dynamic>? storeAtSecondClear;
-  int _putsSinceClear = 0;
-  int _clears = 0;
+  /// The box as it was when a save first removed a stale key, which happens
+  /// only after that save wrote every row.
+  Map<dynamic, dynamic>? storeAtFirstDelete;
+  int _puts = 0;
 
   /// When true, reading [values] (as `_loadFromBox` does) throws, simulating
   /// a box whose stored frames cannot be read.
@@ -1536,21 +1559,22 @@ class _RecordingBox implements Box<dynamic> {
 
   @override
   Future<void> put(dynamic key, dynamic value) async {
-    _putsSinceClear++;
+    _puts++;
     store[key] = value;
-    onPut?.call(_putsSinceClear);
+    onPut?.call(_puts);
   }
 
   @override
   Future<int> clear() async {
-    _clears++;
-    if (_clears == 2) {
-      storeAtSecondClear = Map<dynamic, dynamic>.of(store);
-    }
     final removed = store.length;
     store.clear();
-    _putsSinceClear = 0;
     return removed;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    storeAtFirstDelete ??= Map<dynamic, dynamic>.of(store);
+    store.remove(key);
   }
 
   @override

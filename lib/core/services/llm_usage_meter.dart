@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -462,15 +463,14 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     final records = List<LlmUsageRecord>.of(_records);
     final aggregates = _aggregatesToJson();
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // records or leaves stale ones behind for the next init().
-      await box.clear();
-      await box.put(aggregatesBoxKey, aggregates);
-      for (final record in records) {
-        await box.put(record.id, record.toJson());
-      }
+      // rewriteBox writes the new rows before deleting stale keys, so an
+      // interrupted save keeps the old rows instead of an emptied box. The
+      // aggregates entry rides along: buckets back the totals, so they must
+      // persist with the raw records they summarize.
+      await rewriteBox(box, {
+        aggregatesBoxKey: aggregates,
+        for (final record in records) record.id: record.toJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
     }
@@ -511,10 +511,14 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     DateTime? timestamp,
   }) {
     final recordedAt = timestamp ?? DateTime.now();
+    // Last line of defence: a negative record would raise the remaining
+    // preparation budget above its cap (#3865).
+    final input = inputTokens < 0 ? 0 : inputTokens;
+    final output = outputTokens < 0 ? 0 : outputTokens;
     final cost = TokenPricingResolver.instance.calculateCost(
       modelId,
-      inputTokens,
-      outputTokens,
+      input,
+      output,
       provider: provider,
       at: recordedAt,
     );
@@ -522,8 +526,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       id: id,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cost: cost,
       timestamp: recordedAt,
       success: success,

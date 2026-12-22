@@ -928,6 +928,17 @@ class _SourceListTile extends StatelessWidget {
                     tooltip: l10n.reprocess,
                     onPressed: onReprocess,
                   ),
+                // Same confirm-and-delete flow as the swipe, exposed as a
+                // focusable button so keyboard and screen-reader users can
+                // delete a source without performing a gesture (#3904).
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  tooltip: l10n.deleteSourceTitle,
+                  onPressed: () async {
+                    final deleted = await onConfirmDismiss();
+                    if (deleted) onDismissed();
+                  },
+                ),
                 const SizedBox(width: 4),
                 DirectionalChevron(),
               ],

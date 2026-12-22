@@ -4503,6 +4503,48 @@ void main() {
         );
       });
 
+      test('caps a very long Retry-After (#3983)', () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls == 1) {
+            return http.Response(
+              'rate limited',
+              429,
+              headers: {'retry-after': '3600'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'ok'}},
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 1,
+            maxRetryAfter: Duration.zero,
+          ),
+        );
+
+        final result = await service
+            .chat(message: 'Hi', modelId: 'm')
+            .timeout(const Duration(seconds: 10));
+
+        expect(result.data, 'ok');
+        expect(calls, 2);
+      });
+
       test('fails over to the backup provider when 429 retries are exhausted',
           () async {
         final client = _FakeHttpClient();
