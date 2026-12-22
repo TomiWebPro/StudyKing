@@ -1197,35 +1197,47 @@ void main() {
       Finder valueBoxFor(String label) =>
           find.ancestor(of: valueTextFor(label), matching: find.byType(FittedBox)).first;
 
-      void expectSharedValueHeight(
+      /// Mismatches of the shared KPI value height (and per-row caption
+      /// baseline) for [labels]; empty means the layout is consistent. The
+      /// test asserts on the result so the assertion lives in the test body.
+      List<String> sharedValueHeightProblems(
         WidgetTester tester,
         List<String> labels, {
         required int perRow,
       }) {
+        final problems = <String>[];
         final heights = [
           for (final label in labels) tester.getSize(valueBoxFor(label)).height,
         ];
         for (final height in heights.skip(1)) {
-          expect(height, closeTo(heights.first, 1.0), reason: '$labels: $heights');
+          if ((height - heights.first).abs() > 1.0) {
+            problems.add('$labels: $heights');
+          }
         }
         for (var start = 0; start < labels.length; start += perRow) {
           final row = labels.skip(start).take(perRow).toList();
           for (final label in row.skip(1)) {
-            expect(
-              tester.getTopLeft(find.text(label)).dy,
-              closeTo(tester.getTopLeft(find.text(row.first)).dy, 1.0),
-              reason: 'caption baseline of $label vs ${row.first}',
-            );
+            final dy = tester.getTopLeft(find.text(label)).dy;
+            final firstDy = tester.getTopLeft(find.text(row.first)).dy;
+            if ((dy - firstDy).abs() > 1.0) {
+              problems.add(
+                'caption baseline of $label vs ${row.first}: $dy vs $firstDy',
+              );
+            }
           }
         }
+        return problems;
       }
 
       testWidgets('375px at 2.0x gives every activity KPI value one height', (tester) async {
         await pumpScreen(tester, size: const Size(375, 800), textScale: 2.0);
-        expectSharedValueHeight(
-          tester,
-          ['Accuracy', 'This Week', 'Current Streak'],
-          perRow: 2,
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Accuracy', 'This Week', 'Current Streak'],
+            perRow: 2,
+          ),
+          isEmpty,
         );
       });
 
@@ -1236,10 +1248,13 @@ void main() {
           textScale: 2.0,
           locale: const Locale('es'),
         );
-        expectSharedValueHeight(
-          tester,
-          ['Precisión', 'Esta semana', 'Racha actual'],
-          perRow: 2,
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Precisión', 'Esta semana', 'Racha actual'],
+            perRow: 2,
+          ),
+          isEmpty,
         );
       });
 
@@ -1252,10 +1267,13 @@ void main() {
             reason: '$label is scaled down at 1200px',
           );
         }
-        expectSharedValueHeight(
-          tester,
-          ['Accuracy', 'This Week', 'Current Streak'],
-          perRow: 3,
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Accuracy', 'This Week', 'Current Streak'],
+            perRow: 3,
+          ),
+          isEmpty,
         );
       });
     });

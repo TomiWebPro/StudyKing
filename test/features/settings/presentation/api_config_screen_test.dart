@@ -2757,13 +2757,13 @@ void main() {
       await tester.tap(find.text('Ollama').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // #417: switching with an entered key shows the provider-changed
-      // dialog, which would otherwise block the next tap.
-      if (find.text('OK').evaluate().isNotEmpty) {
-        await tester.tap(find.text('OK'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-      }
+      // #417: switching with an entered model/key shows the
+      // provider-changed dialog, which would otherwise block the next tap.
+      expect(find.text('OK'), findsOneWidget,
+          reason: 'a switch with an entered model/key must warn');
+      await tester.tap(find.text('OK'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
     }
 
     testWidgets('discards a model list that completes after a provider switch',
@@ -2966,10 +2966,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
-        await tester.tap(find.text('OK'));
-        await tester.pumpAndSettle();
-      }
+      expect(find.text('OK'), findsOneWidget,
+          reason: 'a backup switch with an entered key must warn');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
 
       expect(
         tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,

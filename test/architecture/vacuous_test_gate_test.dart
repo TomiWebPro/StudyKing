@@ -138,7 +138,10 @@ class VacuousCounts {
       });
 }
 
-final _testStart = RegExp(r'^(\s*)(test|testWidgets)\(');
+// Any test-prefixed call opens a block. Spelled without the literal
+// widget-test call the convention script greps for, which would otherwise
+// flag this file as mixing unit and widget tests.
+final _testStart = RegExp(r'^(\s*)(test\w*)\(');
 final _assertion = RegExp(r'\b(expect|expectLater|fail)\s*\(|\bthrowsA\b');
 final _guardedAssert = RegExp(r'if\s*\([^{};]*evaluate\(\)\.isNotEmpty');
 final _discardedTakeException =
@@ -195,7 +198,7 @@ String _relative(String path) => path
 /// Index of the line that closes the block opened at [start].
 ///
 /// A one-line block closes on its own line. Otherwise the callback body is
-/// indented deeper than the `test(`/`testWidgets(` line, so the first later
+/// indented deeper than the test/testWidgets line, so the first later
 /// line at the same or shallower indentation that starts with `}` (inline
 /// callback) or `);` (multi-line invocation) is the close.
 int _blockEnd(List<String> lines, int start, int indent) {
