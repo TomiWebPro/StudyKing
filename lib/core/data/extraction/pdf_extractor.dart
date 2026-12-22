@@ -144,7 +144,6 @@ class PdfExtractor {
         const PdfExtractionResult(text: '', extractionMethod: 'empty_content'),
       );
     }
-
     try {
       final headerOffset = _findPdfHeaderOffset(bytes);
       if (headerOffset == -1) {
@@ -329,8 +328,24 @@ class _PdfParser {
       buffer.write(pageTexts[i].text);
     }
 
+    // Filled form values (#2223): a widget's /AP /N appearance is painted per
+    // page above, but fields without a usable appearance only expose their
+    // value through /AcroForm /Fields /V. Values already painted are skipped.
+    var text = buffer.toString().trim();
+    final formValues = _collectAcroFormValues(catalog);
+    if (formValues.isNotEmpty) {
+      final missing = <String>[];
+      for (final value in formValues) {
+        if (text.contains(value) || missing.contains(value)) continue;
+        missing.add(value);
+      }
+      if (missing.isNotEmpty) {
+        text = [text, ...missing].where((t) => t.isNotEmpty).join('\n');
+      }
+    }
+
     return _ParsedPdf(
-      buffer.toString().trim(),
+      text,
       pageTexts.isNotEmpty ? pageTexts.length : null,
       pageTexts,
       pageImages,
@@ -1209,9 +1224,150 @@ class _PdfParser {
         buffer,
       );
     }
+    _appendAnnotationTexts(pageDict, resources, buffer);
     // NULs are never legitimate extracted text; unmapped CID bytes would
     // otherwise survive as NUL-laden garbage reported as success (#817).
     return buffer.toString().replaceAll('\x00', '').trim();
+  }
+
+  /// Paints the normal appearance (`/AP /N`) of each page annotation through
+  /// the content scanner (#2223), so filled form widgets and free-text
+  /// annotations whose text only exists in appearance streams are extracted.
+  void _appendAnnotationTexts(
+    Map<String, dynamic> pageDict,
+    dynamic resources,
+    StringBuffer buffer,
+  ) {
+    final annots = _resolveArrayValue(pageDict['/Annots']);
+    if (annots == null) return;
+    for (final entry in annots) {
+      final annotDict = _resolveDictValue(entry);
+      if (annotDict == null) continue;
+      final ap = _resolveDictValue(annotDict['/AP']);
+      if (ap == null) continue;
+      final normal = ap['/N'];
+      if (normal == null) continue;
+      final annotResources = _mergeResources(
+        resources,
+        annotDict['/Resources'],
+      );
+      _appendAppearanceText(
+        normal,
+        _nameValue(annotDict['/AS']),
+        annotResources,
+        buffer,
+      );
+    }
+  }
+
+  /// Decodes the appearance stream selected by [normal] (an indirect
+  /// reference to a stream, or a sub-dictionary of appearance states keyed by
+  /// the annotation's [/AS] value) and appends its text.
+  void _appendAppearanceText(
+    dynamic normal,
+    String? state,
+    dynamic resources,
+    StringBuffer buffer,
+  ) {
+    dynamic candidate = normal;
+    final stateDict = _resolveDictValue(normal);
+    if (stateDict != null && !stateDict.containsKey('/Length')) {
+      // /N as a sub-dictionary: pick the active appearance state.
+      if (state != null && stateDict.containsKey('/$state')) {
+        candidate = stateDict['/$state'];
+      } else {
+        for (final value in stateDict.values) {
+          if (value is int) {
+            candidate = value;
+            break;
+          }
+        }
+      }
+    }
+    if (candidate is! int) return;
+    final obj = _objects[candidate];
+    if (obj == null) return;
+    final streamBytes = obj.streamBytes;
+    if (streamBytes == null) return;
+    final decoded = _decodeStreamBytes(streamBytes, obj.dict);
+    if (decoded == null) {
+      PdfExtractor._logger.w(
+        'Could not decode annotation appearance stream object $candidate',
+      );
+      return;
+    }
+    _appendTextFromContent(
+      String.fromCharCodes(decoded),
+      resources,
+      <int>{},
+      <int, String>{},
+      0,
+      buffer,
+    );
+  }
+
+  /// Resolves a value that may be an array or an indirect reference to one,
+  /// returning its elements (used for page `/Annots`, #2223).
+  List<dynamic>? _resolveArrayValue(dynamic value) {
+    if (value is List) return value;
+    if (value is int) {
+      final obj = _objects[value];
+      if (obj == null) return null;
+      final parsed = _parseTopLevelValue(obj.dict);
+      if (parsed is List) return parsed;
+    }
+    return null;
+  }
+
+  /// Text-field values declared in the document's `/AcroForm /Fields`,
+  /// walking the field tree (`/Kids`) so values on child widgets are found
+  /// too (#2223). Values are the field `/V` strings (literal or hex) and
+  /// names; empty values are ignored.
+  List<String> _collectAcroFormValues(Map<String, dynamic> catalog) {
+    final acroForm = _resolveDictValue(catalog['/AcroForm']);
+    if (acroForm == null) return const [];
+    final values = <String>[];
+    final visited = <int>{};
+
+    void addValue(dynamic raw) {
+      if (raw is String) {
+        final decoded = raw.startsWith('/')
+            ? raw.substring(1)
+            : _decodeStringToken(raw, null).trim();
+        if (decoded.isNotEmpty && !values.contains(decoded)) {
+          values.add(decoded);
+        }
+      } else if (raw is int) {
+        final obj = _objects[raw];
+        if (obj != null) addValue(obj.dict.trim());
+      }
+    }
+
+    void walk(dynamic fieldValue, int depth) {
+      if (depth > 16) return;
+      if (fieldValue is int && !visited.add(fieldValue)) return;
+      final field = _resolveDictValue(fieldValue);
+      if (field == null) return;
+      addValue(field['/V']);
+      final kids = field['/Kids'];
+      if (kids is List) {
+        for (final kid in kids) {
+          walk(kid, depth + 1);
+        }
+      } else if (kids is int) {
+        walk(kids, depth + 1);
+      }
+    }
+
+    final fields = acroForm['/Fields'];
+    if (fields is List) {
+      for (final field in fields) {
+        walk(field, 0);
+      }
+    } else if (fields is int) {
+      walk(fields, 0);
+    }
+    return values;
   }
 
   /// Resolves a page `/Contents` value to the object numbers of its content
@@ -1300,10 +1456,15 @@ class _PdfParser {
     return result;
   }
 
-  /// Scans decoded content in operator order, following `/Name Do` into
-  /// Form XObjects so text painted only inside a form is extracted.
-  /// Tracks the active font (`Tf`) so strings can be decoded through the
-  /// font's `/ToUnicode` CMap / `/Encoding` instead of byte-by-byte (#817).
+  /// Scans decoded content in operator order with a real tokenizer: strings,
+  /// arrays, names, numbers, dictionaries and operators are read in sequence,
+  /// so only the operands actually preceding an operator are used (an earlier
+  /// `[2 2] 0 d` can never swallow a later `TJ`). Follows `/Name Do` into Form
+  /// XObjects so text painted only inside a form is extracted. Tracks the
+  /// active font (`Tf`) so strings can be decoded through the font's
+  /// `/ToUnicode` CMap / `/Encoding` instead of byte-by-byte (#817), and skips
+  /// `BI … ID … EI` inline images as binary so their payload is never read as
+  /// text (#2222).
   void _appendTextFromContent(
     String content,
     dynamic resources,
@@ -1327,6 +1488,16 @@ class _PdfParser {
     var i = 0;
     while (i < content.length) {
       final c = content[i];
+      if (c == 'B' &&
+          content.startsWith('BI', i) &&
+          (i == 0 || _isContentDelimiter(content.codeUnitAt(i - 1))) &&
+          (i + 2 >= content.length ||
+              _isContentDelimiter(content.codeUnitAt(i + 2)))) {
+        // Inline image: skip the dictionary and binary payload so
+        // its bytes are never tokenized as text (#2222).
+        i = _skipInlineImage(content, i + 2);
+        continue;
+      }
       if (c == '(') {
         final end = _scanLiteralStringEnd(content, i);
         if (end == -1) {
@@ -1449,6 +1620,129 @@ class _PdfParser {
       }
       i++;
     }
+  }
+
+  static bool _isContentWhitespace(int unit) =>
+      unit == 0x00 ||
+      unit == 0x09 ||
+      unit == 0x0A ||
+      unit == 0x0C ||
+      unit == 0x0D ||
+      unit == 0x20;
+
+  static bool _isContentDelimiter(int unit) {
+    if (_isContentWhitespace(unit)) return true;
+    return unit == 0x28 || // (
+        unit == 0x29 || // )
+        unit == 0x3C || // <
+        unit == 0x3E || // >
+        unit == 0x5B || // [
+        unit == 0x5D || // ]
+        unit == 0x7B || // {
+        unit == 0x7D || // }
+        unit == 0x2F || // /
+        unit == 0x25; // %
+  }
+
+  static bool _isContentLetter(String c) {
+    final unit = c.codeUnitAt(0);
+    return (unit >= 0x41 && unit <= 0x5A) || (unit >= 0x61 && unit <= 0x7A);
+  }
+
+
+
+  /// Index just past the literal string starting at [start] (`(`), honouring
+  /// nested parentheses and `\` escapes.
+  static int _literalStringEnd(String content, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < content.length) {
+      final c = content[i];
+      if (c == '\\') {
+        i += 2;
+        continue;
+      }
+      if (c == '(') {
+        depth++;
+      } else if (c == ')') {
+        depth--;
+        if (depth == 0) return i + 1;
+      }
+      i++;
+    }
+    return content.length;
+  }
+
+
+  /// Reads the name starting at [start] (`/`), returning its decoded value
+  /// and the index just past it.
+  static (String, int) _readNameOperand(String content, int start) {
+    var end = start + 1;
+    while (end < content.length &&
+        !_isContentDelimiter(content.codeUnitAt(end))) {
+      end++;
+    }
+    return (_decodePdfName(content.substring(start + 1, end)), end);
+  }
+
+
+  /// Skips an inline image starting just after its `BI` operator: the
+  /// key/value pairs up to `ID`, then the binary payload up to a
+  /// whitespace-delimited `EI`. Returns the index just past `EI` (or the end
+  /// of [content]), so the binary bytes are never tokenized as text.
+  static int _skipInlineImage(String content, int start) {
+    var i = start;
+    var inBinary = false;
+    while (i < content.length) {
+      final c = content[i];
+      final unit = content.codeUnitAt(i);
+      if (!inBinary) {
+        if (_isContentWhitespace(unit)) {
+          i++;
+          continue;
+        }
+        if (c == '/') {
+          final (_, next) = _readNameOperand(content, i);
+          i = next;
+          continue;
+        }
+        if (c == '(') {
+          i = _literalStringEnd(content, i);
+          continue;
+        }
+        if (c == '<') {
+          final close = content.indexOf('>', i + 1);
+          i = close == -1 ? content.length : close + 1;
+          continue;
+        }
+        if (_isContentLetter(c)) {
+          final startWord = i;
+          while (i < content.length && _isContentLetter(content[i])) {
+            i++;
+          }
+          if (content.substring(startWord, i) == 'ID') {
+            inBinary = true;
+            // Exactly one whitespace byte separates ID from the payload.
+            if (i < content.length &&
+                _isContentWhitespace(content.codeUnitAt(i))) {
+              i++;
+            }
+          }
+          continue;
+        }
+        i++;
+        continue;
+      }
+      final ei = content.indexOf('EI', i);
+      if (ei == -1) return content.length;
+      final beforeOk =
+          ei > 0 && _isContentWhitespace(content.codeUnitAt(ei - 1));
+      final afterOk = ei + 2 >= content.length ||
+          _isContentWhitespace(content.codeUnitAt(ei + 2));
+      if (beforeOk && afterOk) return ei + 2;
+      i = ei + 2;
+    }
+    return content.length;
   }
 
   void _appendFormText(
@@ -3180,6 +3474,13 @@ class _PdfParser {
     return Uint8List.fromList(out);
   }
 }
+
+/// A PDF string operand from a content stream (literal `(…)` or hex `<…>`),
+/// kept raw so font decoding can inspect its bytes.
+
+/// A PDF name operand (`/Name`) from a content stream.
+
+/// A PDF dictionary operand (`<< … >>`) from a content stream; opaque.
 
 /// Decoding information resolved for one font: whether it is a composite
 /// (Type0/CID) font whose codes need a `/ToUnicode` CMap, the CMap itself
