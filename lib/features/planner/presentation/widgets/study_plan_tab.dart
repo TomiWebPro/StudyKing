@@ -13,6 +13,7 @@ import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/planner/presentation/widgets/progress_overlay_widget.dart';
 import 'adherence_banner.dart';
@@ -287,6 +288,15 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     final subjectsAsync = ref.watch(subjectListProvider);
     final subjects = subjectsAsync.valueOrNull ?? const <Subject>[];
     final effectiveSubjectId = _effectiveSubjectId(subjects);
+    final subjectDropdown = safeDropdown<String>(
+      items: subjects.map(
+        (s) => DropdownMenuItem(
+          value: s.id,
+          child: Text(s.name, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+      current: effectiveSubjectId,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -319,9 +329,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           const MissedLessonsSection(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
-        Text(
-          l10n.createStudyPlan,
-          style: Theme.of(context).textTheme.titleLarge,
+        // Already large: scaling it further than 1.5x only wraps it (#234).
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.5,
+          child: Text(
+            l10n.createStudyPlan,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         Align(
@@ -444,18 +458,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           DropdownButtonFormField<String>(
             isDense: true,
             style: Theme.of(context).textTheme.bodyLarge,
-            initialValue: effectiveSubjectId,
+            initialValue: subjectDropdown.value,
             decoration: InputDecoration(labelText: l10n.courseSubject),
             hint: Text(l10n.courseHint),
             isExpanded: true,
-            items: subjects
-                .map(
-                  (s) => DropdownMenuItem(
-                    value: s.id,
-                    child: Text(s.name, overflow: TextOverflow.ellipsis),
-                  ),
-                )
-                .toList(),
+            items: subjectDropdown.items,
             onChanged: (v) => setState(() => _selectedSubjectId = v),
           ),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
@@ -536,15 +543,35 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               color: Theme.of(context).colorScheme.errorContainer,
               borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
-            child: Text(
-              switch (state.error) {
-                'failedToLoadPlan' ||
-                'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
-                _ => state.error!,
-              },
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onErrorContainer,
-              ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    switch (state.error) {
+                      'failedToLoadPlan' ||
+                      'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
+                      _ => state.error!,
+                    },
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+                // The banner outlives its source (an error set while this tab
+                // was unmounted is never consumed by the screen listener), so
+                // it must be dismissable (#3675).
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor:
+                        Theme.of(context).colorScheme.onErrorContainer,
+                  ),
+                  onPressed: () =>
+                      ref.read(plannerProvider.notifier).clearError(),
+                  icon: const Icon(Icons.close, size: AppIconSize.small),
+                  label: Text(l10n.dismiss),
+                ),
+              ],
             ),
           ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
@@ -604,7 +631,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         subjectId: subjectId,
         plannerService: plannerService,
         onSchedule: (scheduledTime, durationMinutes) async {
-          await ref
+          return ref
               .read(plannerProvider.notifier)
               .scheduleLesson(
                 topicId: topicId,
