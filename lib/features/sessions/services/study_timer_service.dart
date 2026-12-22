@@ -175,7 +175,22 @@ class StudyTimerService {
     }
   }
 
-  Future<Result<bool>> isDailyCapExceededMidSession() async {
+  Future<Result<bool>> isDailyCapExceededMidSession() {
+    return isDailyCapExceeded(
+      currentSessionElapsed: Duration(milliseconds: elapsedMs),
+    );
+  }
+
+  /// True when today's study total plus [currentSessionElapsed] reaches the
+  /// configured daily cap.
+  ///
+  /// Focus mode passes its active session elapsed (via
+  /// [isDailyCapExceededMidSession]); practice, exam and tutor surfaces track
+  /// elapsed themselves and pass it here so the same overwork limit covers
+  /// them too (#3945).
+  Future<Result<bool>> isDailyCapExceeded({
+    Duration currentSessionElapsed = Duration.zero,
+  }) async {
     try {
       final capResult = await getDailyCapMinutes();
       if (capResult.isFailure) return Result.failure(capResult.error);
@@ -191,7 +206,7 @@ class StudyTimerService {
       // Add the current session's elapsed time (mirrors isDailyCapReached's
       // `todayMinutes + additionalMinutes`) instead of subtracting it, which
       // double-removes it and delays the daily-limit dialog.
-      final withCurrent = totalMs + elapsedMs;
+      final withCurrent = totalMs + currentSessionElapsed.inMilliseconds;
       return Result.success((withCurrent ~/ msPerMinute) >= capMinutes);
     } catch (e) {
       _logger.w('Failed to check mid-session cap', e);

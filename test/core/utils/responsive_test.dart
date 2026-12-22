@@ -2,219 +2,146 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/responsive.dart';
 
+/// Evaluates [query] against a screen [width] wide.
+Future<T> _at<T>(
+  WidgetTester tester,
+  double width,
+  T Function(BuildContext context) query,
+) async {
+  late T value;
+  await tester.pumpWidget(MediaQuery(
+    data: MediaQueryData(size: Size(width, 800)),
+    child: Builder(builder: (context) {
+      value = query(context);
+      return const SizedBox();
+    }),
+  ));
+  return value;
+}
+
+/// One width inside each breakpoint: xs, sm, md, lg.
+const _widths = [400.0, 700.0, 1000.0, 1400.0];
+
 void main() {
   group('ScreenBreakpoint', () {
-    test('isXs returns true only for xs', () {
-      expect(ScreenBreakpoint.xs.isXs, isTrue);
-      expect(ScreenBreakpoint.sm.isXs, isFalse);
-      expect(ScreenBreakpoint.md.isXs, isFalse);
-      expect(ScreenBreakpoint.lg.isXs, isFalse);
+    test('has one flag per breakpoint', () {
+      for (final bp in ScreenBreakpoint.values) {
+        expect(
+          [bp.isXs, bp.isSm, bp.isMd, bp.isLg],
+          [for (final other in ScreenBreakpoint.values) other == bp],
+        );
+      }
     });
 
-    test('isSm returns true only for sm', () {
-      expect(ScreenBreakpoint.sm.isSm, isTrue);
-      expect(ScreenBreakpoint.xs.isSm, isFalse);
-    });
-
-    test('isMd returns true only for md', () {
-      expect(ScreenBreakpoint.md.isMd, isTrue);
-      expect(ScreenBreakpoint.lg.isMd, isFalse);
-    });
-
-    test('isLg returns true only for lg', () {
-      expect(ScreenBreakpoint.lg.isLg, isTrue);
-    });
-
-    test('isMobile returns true for xs and sm', () {
-      expect(ScreenBreakpoint.xs.isMobile, isTrue);
-      expect(ScreenBreakpoint.sm.isMobile, isTrue);
-      expect(ScreenBreakpoint.md.isMobile, isFalse);
-      expect(ScreenBreakpoint.lg.isMobile, isFalse);
-    });
-
-    test('isTablet returns true for md and lg', () {
-      expect(ScreenBreakpoint.xs.isTablet, isFalse);
-      expect(ScreenBreakpoint.sm.isTablet, isFalse);
-      expect(ScreenBreakpoint.md.isTablet, isTrue);
-      expect(ScreenBreakpoint.lg.isTablet, isTrue);
+    test('groups xs and sm as mobile, md and lg as tablet', () {
+      expect(ScreenBreakpoint.values.map((bp) => bp.isMobile),
+          [true, true, false, false]);
+      expect(ScreenBreakpoint.values.map((bp) => bp.isTablet),
+          [false, false, true, true]);
     });
   });
 
   group('ResponsiveUtils', () {
-    test('constants are correct', () {
-      expect(ResponsiveUtils.xsMax, equals(600));
-      expect(ResponsiveUtils.smMax, equals(840));
-      expect(ResponsiveUtils.mdMax, equals(1200));
+    testWidgets('breakpointOf switches exactly at each limit', (tester) async {
+      const expected = [
+        (400.0, ScreenBreakpoint.xs),
+        (599.0, ScreenBreakpoint.xs),
+        (600.0, ScreenBreakpoint.sm),
+        (839.0, ScreenBreakpoint.sm),
+        (840.0, ScreenBreakpoint.md),
+        (1199.0, ScreenBreakpoint.md),
+        (1200.0, ScreenBreakpoint.lg),
+      ];
+      for (final (width, breakpoint) in expected) {
+        expect(await _at(tester, width, ResponsiveUtils.breakpointOf),
+            breakpoint,
+            reason: 'width $width');
+      }
     });
 
-    test('minTouchTarget is 48', () {
-      expect(ResponsiveUtils.minTouchTarget, equals(48.0));
-    });
+    void valuesPerBreakpoint<T>(
+      String name,
+      T Function(BuildContext context) query,
+      List<T> expected,
+    ) {
+      testWidgets('$name per breakpoint', (tester) async {
+        for (var i = 0; i < _widths.length; i++) {
+          expect(await _at(tester, _widths[i], query), expected[i],
+              reason: 'width ${_widths[i]}');
+        }
+      });
+    }
 
-    test('breakpointOf returns correct breakpoint for given widths', () {
-      // xs: < 600
-      expect(_breakpointForWidth(400), equals(ScreenBreakpoint.xs));
-      expect(_breakpointForWidth(599), equals(ScreenBreakpoint.xs));
-      // sm: 600-840
-      expect(_breakpointForWidth(600), equals(ScreenBreakpoint.sm));
-      expect(_breakpointForWidth(700), equals(ScreenBreakpoint.sm));
-      expect(_breakpointForWidth(839), equals(ScreenBreakpoint.sm));
-      // md: 840-1200
-      expect(_breakpointForWidth(840), equals(ScreenBreakpoint.md));
-      expect(_breakpointForWidth(1000), equals(ScreenBreakpoint.md));
-      expect(_breakpointForWidth(1199), equals(ScreenBreakpoint.md));
-      // lg: >= 1200
-      expect(_breakpointForWidth(1200), equals(ScreenBreakpoint.lg));
-      expect(_breakpointForWidth(1400), equals(ScreenBreakpoint.lg));
-    });
+    valuesPerBreakpoint('screenPadding', ResponsiveUtils.screenPadding, const [
+      EdgeInsets.all(12),
+      EdgeInsets.all(16),
+      EdgeInsets.all(24),
+      EdgeInsets.all(32),
+    ]);
+    valuesPerBreakpoint('listPadding', ResponsiveUtils.listPadding, const [
+      EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+    ]);
+    valuesPerBreakpoint('cardPadding', ResponsiveUtils.cardPadding, const [
+      EdgeInsets.all(12),
+      EdgeInsets.all(16),
+      EdgeInsets.all(20),
+      EdgeInsets.all(20),
+    ]);
+    valuesPerBreakpoint('gridCrossAxisCount',
+        ResponsiveUtils.gridCrossAxisCount, const [2, 2, 4, 4]);
+    valuesPerBreakpoint('horizontalSpacing', ResponsiveUtils.horizontalSpacing,
+        const <double>[8, 12, 16, 20]);
+    valuesPerBreakpoint('verticalSpacing', ResponsiveUtils.verticalSpacing,
+        const <double>[8, 12, 16, 20]);
+    valuesPerBreakpoint('emptyStateIconSize',
+        ResponsiveUtils.emptyStateIconSize, const <double>[64, 80, 96, 96]);
 
-    test('screenPadding returns correct values for breakpoints', () {
-      expect(_paddingForWidth(400), equals(const EdgeInsets.all(12)));
-      expect(_paddingForWidth(700), equals(const EdgeInsets.all(16)));
-      expect(_paddingForWidth(1000), equals(const EdgeInsets.all(24)));
-      expect(_paddingForWidth(1400), equals(const EdgeInsets.all(32)));
-    });
-
-    test('listPadding returns correct values', () {
-      expect(_listPaddingForWidth(400), equals(const EdgeInsets.symmetric(horizontal: 12, vertical: 8)));
-      expect(_listPaddingForWidth(700), equals(const EdgeInsets.symmetric(horizontal: 16, vertical: 8)));
-    });
-
-    test('cardPadding returns correct values', () {
-      expect(_cardPaddingForWidth(400), equals(const EdgeInsets.all(12)));
-      expect(_cardPaddingForWidth(1400), equals(const EdgeInsets.all(24)));
-    });
-
-    test('gridCrossAxisCount returns correct values for breakpoints', () {
-      expect(_gridCountForWidth(400), equals(2));
-      expect(_gridCountForWidth(700), equals(3));
-      expect(_gridCountForWidth(1000), equals(4));
-      expect(_gridCountForWidth(1400), equals(4));
-    });
-
-    test('horizontalSpacing returns correct values', () {
-      expect(_horizontalSpacingForWidth(400), equals(8));
-      expect(_horizontalSpacingForWidth(700), equals(12));
-    });
-
-    test('verticalSpacing returns correct values', () {
-      expect(_verticalSpacingForWidth(400), equals(8));
-      expect(_verticalSpacingForWidth(700), equals(12));
-    });
-
-    test('emptyStateIconSize returns correct values', () {
-      expect(_iconSizeForWidth(400), equals(64));
-      expect(_iconSizeForWidth(700), equals(80));
-      expect(_iconSizeForWidth(1000), equals(96));
-    });
-
-    test('ensureMinTouchTarget wraps child in SizedBox with min dimensions', () {
-      final widget = ResponsiveUtils.ensureMinTouchTarget(
-        child: const Text('tap'),
-        onTap: () {},
+    testWidgets('the context getters delegate to ResponsiveUtils',
+        (tester) async {
+      final values = await _at(
+        tester,
+        700,
+        (context) => [
+          context.breakpoint,
+          context.screenPadding,
+          context.listPadding,
+          context.cardPadding,
+        ],
       );
-      expect(widget, isA<Semantics>());
+
+      expect(values, const [
+        ScreenBreakpoint.sm,
+        EdgeInsets.all(16),
+        EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        EdgeInsets.all(16),
+      ]);
     });
 
-    test('ensureMinTouchTarget works without onTap', () {
-      final widget = ResponsiveUtils.ensureMinTouchTarget(
-        child: const Text('no tap'),
+    testWidgets('ensureMinTouchTarget gives its child a 48dp box',
+        (tester) async {
+      await tester.pumpWidget(Center(
+        child: ResponsiveUtils.ensureMinTouchTarget(
+          child: const SizedBox(width: 10, height: 10),
+          onTap: () {},
+        ),
+      ));
+
+      expect(
+        tester.getSize(find.byType(Semantics).first),
+        const Size.square(ResponsiveUtils.minTouchTarget),
       );
-      expect(widget, isA<Semantics>());
     });
 
-    test('loaderInTouchTarget returns SizedBox', () {
-      final widget = ResponsiveUtils.loaderInTouchTarget();
-      expect(widget, isA<SizedBox>());
-    });
+    testWidgets('loaderInTouchTarget sizes the indicator inside 48dp',
+        (tester) async {
+      final widget =
+          ResponsiveUtils.loaderInTouchTarget(size: 24, strokeWidth: 3);
 
-    test('loaderInTouchTarget respects custom size', () {
-      final widget = ResponsiveUtils.loaderInTouchTarget(size: 24, strokeWidth: 3);
-      expect(widget, isA<SizedBox>());
+      expect((widget as SizedBox).width, ResponsiveUtils.minTouchTarget);
+      expect(((widget.child! as Center).child! as SizedBox).width, 24);
     });
   });
-
-  group('ResponsiveContext extension', () {
-    test('uses ResponsiveUtils internally', () {
-      // The extension delegates to ResponsiveUtils methods
-      // Verified by testing ResponsiveUtils directly
-    });
-  });
-}
-
-ScreenBreakpoint _breakpointForWidth(double width) {
-  if (width < ResponsiveUtils.xsMax) return ScreenBreakpoint.xs;
-  if (width < ResponsiveUtils.smMax) return ScreenBreakpoint.sm;
-  if (width < ResponsiveUtils.mdMax) return ScreenBreakpoint.md;
-  return ScreenBreakpoint.lg;
-}
-
-EdgeInsets _paddingForWidth(double width) {
-  final bp = _breakpointForWidth(width);
-  switch (bp) {
-    case ScreenBreakpoint.xs: return const EdgeInsets.all(12);
-    case ScreenBreakpoint.sm: return const EdgeInsets.all(16);
-    case ScreenBreakpoint.md: return const EdgeInsets.all(24);
-    case ScreenBreakpoint.lg: return const EdgeInsets.all(32);
-  }
-}
-
-EdgeInsets _listPaddingForWidth(double width) {
-  final bp = _breakpointForWidth(width);
-  switch (bp) {
-    case ScreenBreakpoint.xs: return const EdgeInsets.symmetric(horizontal: 12, vertical: 8);
-    case ScreenBreakpoint.sm: return const EdgeInsets.symmetric(horizontal: 16, vertical: 8);
-    case ScreenBreakpoint.md: return const EdgeInsets.symmetric(horizontal: 24, vertical: 12);
-    case ScreenBreakpoint.lg: return const EdgeInsets.symmetric(horizontal: 32, vertical: 16);
-  }
-}
-
-EdgeInsets _cardPaddingForWidth(double width) {
-  final bp = _breakpointForWidth(width);
-  switch (bp) {
-    case ScreenBreakpoint.xs: return const EdgeInsets.all(12);
-    case ScreenBreakpoint.sm: return const EdgeInsets.all(16);
-    case ScreenBreakpoint.md: return const EdgeInsets.all(20);
-    case ScreenBreakpoint.lg: return const EdgeInsets.all(24);
-  }
-}
-
-int _gridCountForWidth(double width) {
-  final bp = _breakpointForWidth(width);
-  switch (bp) {
-    case ScreenBreakpoint.xs: return 2;
-    case ScreenBreakpoint.sm: return 3;
-    case ScreenBreakpoint.md: return 4;
-    case ScreenBreakpoint.lg: return 4;
-  }
-}
-
-double _horizontalSpacingForWidth(double width) {
-  final bp = _breakpointForWidth(width);
-  switch (bp) {
-    case ScreenBreakpoint.xs: return 8;
-    case ScreenBreakpoint.sm: return 12;
-    case ScreenBreakpoint.md: return 16;
-    case ScreenBreakpoint.lg: return 20;
-  }
-}
-
-double _verticalSpacingForWidth(double width) {
-  final bp = _breakpointForWidth(width);
-  switch (bp) {
-    case ScreenBreakpoint.xs: return 8;
-    case ScreenBreakpoint.sm: return 12;
-    case ScreenBreakpoint.md: return 16;
-    case ScreenBreakpoint.lg: return 20;
-  }
-}
-
-double _iconSizeForWidth(double width) {
-  final bp = _breakpointForWidth(width);
-  switch (bp) {
-    case ScreenBreakpoint.xs: return 64;
-    case ScreenBreakpoint.sm: return 80;
-    case ScreenBreakpoint.md: return 96;
-    case ScreenBreakpoint.lg: return 96;
-  }
 }
