@@ -24,6 +24,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -116,8 +117,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   /// warn when system settings block every notification the toggles
   /// pretend to enable (#1444).
   Future<void> _refreshNotificationPermission() async {
-    final permissionResult =
-        await ref.read(notificationServiceProvider).checkPermissions();
+    final NotificationService notificationService;
+    try {
+      notificationService = ref.read(notificationServiceProvider);
+    } on StateError catch (e) {
+      // A route-only harness can mount this screen without a ProviderScope;
+      // build() already renders its error state there, so skip the refresh
+      // instead of leaking an unhandled async error into that test.
+      _logger.w('Skipped notification permission refresh without a ProviderScope', e);
+      return;
+    }
+    final permissionResult = await notificationService.checkPermissions();
     if (!mounted) return;
     if (permissionResult.isFailure) {
       _logger.w(
