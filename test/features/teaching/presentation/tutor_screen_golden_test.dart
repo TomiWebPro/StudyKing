@@ -14,7 +14,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show SemanticsData;
 import 'package:flutter/services.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -77,6 +76,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(
       '{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}]}',
@@ -95,6 +95,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield fixtureLocale.languageCode == 'es'
         ? r'''## Funciones lineales
@@ -304,6 +305,7 @@ class _FakeTutorService extends TutorService {
       topicId: topicId,
       exerciseEvaluator: _FakeExerciseEvaluator(),
       localeName: localeName,
+      intentResolver: FakeConversationIntentResolver(),
     );
     await manager.initialize();
     lastManager = manager;
@@ -330,26 +332,14 @@ class _FakeTutorService extends TutorService {
 /// All Riverpod overrides use hand-written fakes (not `mockito`/`mocktail`)
 /// per `AGENTS.md`. No Hive I/O: `StudentIdService.getStudentId()` returns a
 /// UUID without requiring Hive box initialization.
+///
+/// `pushed: true` mirrors production, where the tutor is reached through the
+/// app router, so the AppBar back affordance and pushed title gutter are
+/// captured instead of the root-route layout.
 Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
-  final themeData = theme == ThemeMode.dark
-      ? AppTheme.darkTheme()
-      : AppTheme.lightTheme();
-  return MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: locale,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    theme: themeData,
-    darkTheme: themeData,
-    themeMode: theme,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
+  return screenGoldenApp(
     // TutorScreen already contains its own Scaffold.
-    home: ProviderScope(
+    ProviderScope(
       overrides: [
         studentIdValueProvider.overrideWith((ref) => 'test-student-id'),
         studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
@@ -367,6 +357,10 @@ Widget _buildScreen(Locale locale, ThemeMode theme, double textScale) {
         tutorService: _FakeTutorService(llmService: _FakeLlmService(locale)),
       ),
     ),
+    locale: locale,
+    theme: theme,
+    textScale: textScale,
+    pushed: true,
   );
 }
 
@@ -439,8 +433,11 @@ void main() {
       final inset = size == phone
           ? 12.0
           : (size.width - ResponsiveUtils.formMaxWidth) / 2;
-      expect(title, closeTo(inset, 1));
-      expect(bar.left, closeTo(title, 1));
+      // Production pushes the tutor route, so ScreenAppBar reserves the
+      // leading back control (inset + 48) before the title; the lesson body
+      // keeps the plain form column.
+      expect(title, closeTo(inset + 48, 1));
+      expect(bar.left, closeTo(inset, 1));
       expect(bar.right, closeTo(size.width - inset, 1));
       await tester.pumpWidget(const SizedBox());
     }

@@ -638,7 +638,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
               children: [
                 const LoadingIndicator(),
                 const SizedBox(height: 16),
-                Text(_reprocessingStage),
+                // Announce each stage change to screen readers (#3861):
+                // reprocessing can take minutes and the stage text is the
+                // only progress feedback on this screen.
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: _reprocessingStage,
+                  child: Text(_reprocessingStage),
+                ),
               ],
             ),
           )
@@ -1192,6 +1201,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 children: [
                   ..._topics.map((t) => ListTile(
                         title: Text(t.title),
+                        selected: t.id == _source?.topicId,
                         trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
                         onTap: () {
                           Navigator.pop(ctx);
@@ -1267,11 +1277,12 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
     if (confirmed != true || !mounted || _isReprocessing) return;
 
-    // Cancel any in-flight pipeline work (e.g. bulk ingestion on the shared
-    // singleton) so it cannot re-save this source by id after the delete
-    // and resurrect the deleted record.
+    // Cancel the in-flight pipeline run that owns this source (e.g. bulk
+    // ingestion on the shared singleton) so it cannot re-save this source by
+    // id after the delete and resurrect the deleted record. Scoped by source:
+    // the global cancel() would abort unrelated runs too (#3329).
     try {
-      ref.read(contentPipelineProvider).cancel();
+      ref.read(contentPipelineProvider).cancelForSource(widget.sourceId);
     } catch (e) {
       _logger.w('Failed to cancel pipeline before deleting source ${widget.sourceId}', e);
     }
@@ -1481,6 +1492,8 @@ class _FigureCard extends StatelessWidget {
                 figure.bytes,
                 width: double.infinity,
                 fit: BoxFit.contain,
+                // The caption below names the figure (#3785).
+                excludeFromSemantics: true,
                 errorBuilder: (context, error, stackTrace) {
                   return Padding(
                     padding: const EdgeInsets.all(16),

@@ -61,6 +61,37 @@ import 'database_migration.dart';
 import 'hive_box_names.dart';
 import 'hive_type_ids.dart';
 
+/// Why the Hive data key could not be used.
+///
+/// Only the permanent kinds justify offering an in-app data reset: for
+/// them the key cannot come back by retrying. [unreadable] and
+/// [unwritable] stay retry-only because a Keystore error is often
+/// transient (device still locked, key temporarily invalidated) and
+/// [docs/storage.md] says never to reset on a read failure (#1698,
+/// #3403).
+enum HiveKeyFailureKind {
+  /// No key is stored on this device although encrypted data exists.
+  missingKey,
+
+  /// Secure storage could not be read (often transient).
+  unreadable,
+
+  /// A freshly provisioned key could not be written back.
+  unwritable,
+
+  /// Encrypted boxes exist but the encryption manifest is gone.
+  manifestMissing,
+
+  /// The stored key does not decrypt the existing manifest/boxes.
+  keyMismatch;
+
+  /// Whether retrying can never succeed without external data (the
+  /// original device key or a backup): the data is unreadable with the
+  /// current key, so a confirmed reset is a legitimate exit.
+  bool get isPermanent =>
+      this == missingKey || this == manifestMissing || this == keyMismatch;
+}
+
 /// The Hive data key is missing, unreadable, or cannot decrypt the
 /// existing boxes.
 ///
@@ -68,12 +99,14 @@ import 'hive_type_ids.dart';
 /// retry action, because a Keystore error is often transient (device still
 /// locked, key temporarily invalidated) and retrying after the device is
 /// unlocked can succeed. Encrypted boxes are never deleted in this state
-/// (#1698).
+/// (#1698). [kind] lets the startup UI distinguish the permanent cases,
+/// where it may additionally offer a confirmed local-data reset (#3403).
 class HiveKeyUnavailableException implements Exception {
   final String message;
+  final HiveKeyFailureKind kind;
   final Object? cause;
 
-  const HiveKeyUnavailableException(this.message, [this.cause]);
+  const HiveKeyUnavailableException(this.message, this.kind, [this.cause]);
 
   const HiveKeyUnavailableException.missingKey()
     : this(
@@ -81,12 +114,14 @@ class HiveKeyUnavailableException implements Exception {
         'key is missing from this device. Retry after unlocking the '
         'device. If the key was lost, restore the app data from a device '
         'backup.',
+        HiveKeyFailureKind.missingKey,
       );
 
   HiveKeyUnavailableException.unreadable(Object cause)
     : this(
         'Your encrypted study data cannot be opened because its storage '
         'key is unavailable. Retry after unlocking the device.',
+        HiveKeyFailureKind.unreadable,
         cause,
       );
 
@@ -94,6 +129,7 @@ class HiveKeyUnavailableException implements Exception {
     : this(
         'The storage key for your study data could not be saved on this '
         'device. Retry after unlocking the device.',
+        HiveKeyFailureKind.unwritable,
       );
 
   const HiveKeyUnavailableException.manifestMissing()
@@ -101,6 +137,7 @@ class HiveKeyUnavailableException implements Exception {
         'Encrypted study data exists on this device but its encryption '
         'manifest is missing. Restore the original device key or the app '
         'data from a backup. A new key will not be created over it.',
+        HiveKeyFailureKind.manifestMissing,
       );
 
   HiveKeyUnavailableException.keyMismatch(Object cause)
@@ -108,6 +145,7 @@ class HiveKeyUnavailableException implements Exception {
         'Your encrypted study data cannot be opened because the storage '
         'key on this device does not match the existing data. Restore the '
         'original device key or the app data from a backup.',
+        HiveKeyFailureKind.keyMismatch,
         cause,
       );
 
@@ -146,6 +184,7 @@ class HiveInitializer {
     visit<RoadmapModel>(HiveBoxNames.roadmaps);
     visit<String>(HiveBoxNames.sessions);
     visit<Session>(HiveBoxNames.sessionsTyped);
+    visit<dynamic>(HiveBoxNames.sessionDrafts);
     visit<dynamic>(HiveBoxNames.settings);
     visit<dynamic>(HiveBoxNames.profile);
     visit<Source>(HiveBoxNames.sources);
@@ -234,6 +273,9 @@ class HiveInitializer {
 
   static const _manifestName = 'sk_cipher_v1';
   static const _keyName = 'studyking_data_key_v1';
+
+  /// Byte length [HiveAesCipher] requires (256-bit AES key).
+  static const _keyLengthBytes = 32;
   static Future<({Box<int> manifest, List<int> key})>? _unlocking;
 
   /// Dedicated secure storage for the Hive data key.
@@ -278,8 +320,13 @@ class HiveInitializer {
         // Verified copy: drop the unprotected original so an API-key
         // storage reset can no longer take the data key with it.
         await _legacyDataKeyStorage.delete(key: _keyName);
+      } else {
+        // Keep the key that is known to open the data, and drop the bad copy
+        // so the next launch copies it again (#4009).
+        _logger.w('The copied Hive data key does not match the original');
+        await dataKeyStorage.delete(key: _keyName);
       }
-      return migrated ?? legacy;
+      return legacy;
     } catch (e) {
       _logger.w('Failed to migrate the Hive data key to isolated storage', e);
       throw HiveKeyUnavailableException.unreadable(e);
@@ -317,7 +364,26 @@ class HiveInitializer {
       // encrypted and must not be opened as plaintext.
       throw const HiveKeyUnavailableException.manifestMissing();
     }
-    final key = base64Decode(encoded);
+    // A mangled stored value must be classified before use (#3981): a raw
+    // FormatException or ArgumentError would escape as a generic startup
+    // error with a retry that can never succeed, while the key is in fact
+    // permanently unusable and the confirmed reset is the legitimate exit.
+    final List<int> key;
+    try {
+      key = base64Decode(encoded);
+    } on FormatException catch (e) {
+      _logger.w('Stored Hive data key is not valid base64', e);
+      throw HiveKeyUnavailableException.keyMismatch(e);
+    }
+    if (key.length != _keyLengthBytes) {
+      final error = ArgumentError.value(
+        key.length,
+        'dataKey.length',
+        'must be $_keyLengthBytes bytes',
+      );
+      _logger.w('Stored Hive data key has an invalid length', error);
+      throw HiveKeyUnavailableException.keyMismatch(error);
+    }
     // Hive recovery can truncate undecodable frames on a key mismatch.
     try {
       final manifest = await _open<int>(_manifestName, HiveAesCipher(key));
@@ -549,43 +615,152 @@ class HiveInitializer {
   static Future<void> initialize() =>
       _starting ??= _initialize().whenComplete(() => _starting = null);
 
+  /// Opens every box in [opens] independently so one unopenable box cannot
+  /// abort the remaining opens, then runs [migrate] with the set of boxes
+  /// that failed (so it can run only the migrations whose boxes are
+  /// healthy). Throws a combined [StateError] afterwards if any open or
+  /// the migration itself failed.
+  @visibleForTesting
+  static Future<void> openIsolatedlyAndMigrate(
+    Map<String, Future<dynamic> Function()> opens, {
+    required Future<void> Function(Set<String> failedBoxes) migrate,
+  }) async {
+    final failed = <String>{};
+    Object? keyVaultError;
+    StackTrace? keyVaultStack;
+    await Future.wait(opens.entries.map((entry) async {
+      try {
+        await entry.value();
+      } catch (error, stack) {
+        failed.add(entry.key);
+        _logger.w('Failed to open box "${entry.key}"', error, stack);
+        if (error is HiveKeyUnavailableException) {
+          keyVaultError = error;
+          keyVaultStack = stack;
+        }
+      }
+    }));
+    var migrationFailed = false;
+    Object? migrationError;
+    StackTrace? migrationStack;
+    try {
+      await migrate(failed);
+    } catch (error, stack) {
+      migrationFailed = true;
+      migrationError = error;
+      migrationStack = stack;
+      _logger.w('Database migration failed', error, stack);
+    }
+    if (keyVaultError != null) {
+      // The storage key itself is unusable: keep the user-facing key-vault
+      // error (the startup error screen offers retry for it, #1698/#787)
+      // instead of burying it in the aggregated StateError.
+      Error.throwWithStackTrace(
+        keyVaultError!,
+        keyVaultStack ?? StackTrace.current,
+      );
+    }
+    if (migrationError is UnsupportedDatabaseVersionException) {
+      // A downgrade explains itself on the startup error screen (#2417):
+      // keep the typed exception instead of burying its user-facing
+      // message in the aggregated StateError.
+      Error.throwWithStackTrace(
+        migrationError,
+        migrationStack ?? StackTrace.current,
+      );
+    }
+    if (failed.isNotEmpty || migrationFailed) {
+      throw StateError(
+        'Hive initialization incomplete: failed boxes '
+        '[${failed.join(', ')}]'
+        '${migrationFailed ? '; migrations failed' : ''}',
+      );
+    }
+  }
+
   static Future<void> _initialize() async {
     registerAdapters();
-    final opens = <Future<Box<dynamic>>>[];
-    visitBoxes(<T>(String name) => opens.add(box<T>(name)));
-    await Future.wait(opens);
-    if (kIsWeb) await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
-    await DatabaseMigration.runMigrations();
-    final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
-    final versions = Hive.box<int>(HiveBoxNames.dbVersion);
-    if (versions.get('recaps45') != 1) {
-      try {
-        if (recaps.isNotEmpty) {
-          // Rewrite record by record: one unreadable recap must neither
-          // abort startup nor be retried on every launch (#564).
-          for (final key in recaps.keys.toList()) {
-            try {
-              final recap = recaps.get(key);
-              if (recap != null) await recaps.put(key, recap);
-            } catch (e) {
-              _logger.w(
-                'Skipping unreadable lesson recap "$key" during rewrite',
-                e,
-              );
-            }
-          }
-          await recaps.compact();
-        }
-      } catch (e) {
-        _logger.w(
-          'Lesson recap rewrite failed; marking it done to avoid a retry loop',
-          e,
-        );
-      } finally {
-        await versions.put('recaps45', 1);
-      }
-    }
+    final opens = <String, Future<dynamic> Function()>{};
+    visitBoxes(<T>(String name) {
+      opens[name] = () => box<T>(name);
+    });
+    await openIsolatedlyAndMigrate(opens, migrate: migrateOpenedBoxes);
     _logger.i('Hive initialized successfully with migrations');
+  }
+
+  /// Runs the post-open migrations for the boxes that opened healthy.
+  ///
+  /// Split out of [_initialize] so tests can drive the real gating (a failed
+  /// session box skips [DatabaseMigration], a failed lesson-recap box skips
+  /// the `recaps45` marker) without faking Hive box opens.
+  @visibleForTesting
+  static Future<void> migrateOpenedBoxes(Set<String> failed) async {
+    bool healthy(String name) =>
+        !failed.contains(name) && Hive.isBoxOpen(name);
+    if (kIsWeb && healthy(HiveBoxNames.llmResponseCache)) {
+      await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
+    }
+    final sessionBoxes = [
+      HiveBoxNames.dbVersion,
+      HiveBoxNames.sessions,
+      HiveBoxNames.focusSessions,
+      HiveBoxNames.sessionsTyped,
+    ];
+    Object? migrationError;
+    StackTrace? migrationStack;
+    if (sessionBoxes.every(healthy)) {
+      try {
+        await DatabaseMigration.runMigrations();
+      } catch (error, stack) {
+        migrationError = error;
+        migrationStack = stack;
+      }
+    } else {
+      _logger.w(
+        'Skipping database migrations; unavailable box(es): '
+        '${sessionBoxes.where((name) => !healthy(name)).join(', ')}',
+      );
+    }
+    if (healthy(HiveBoxNames.lessonRecaps) &&
+        healthy(HiveBoxNames.dbVersion)) {
+      final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
+      final versions = Hive.box<int>(HiveBoxNames.dbVersion);
+      if (versions.get('recaps45') != 1) {
+        try {
+          if (recaps.isNotEmpty) {
+            // Rewrite record by record: one unreadable recap must neither
+            // abort startup nor be retried on every launch (#564).
+            for (final key in recaps.keys.toList()) {
+              try {
+                final recap = recaps.get(key);
+                if (recap != null) await recaps.put(key, recap);
+              } catch (e) {
+                _logger.w(
+                  'Skipping unreadable lesson recap "$key" during rewrite',
+                  e,
+                );
+              }
+            }
+            await recaps.compact();
+          }
+        } catch (e) {
+          _logger.w(
+            'Lesson recap rewrite failed; marking it done to avoid a retry loop',
+            e,
+          );
+        } finally {
+          await versions.put('recaps45', 1);
+        }
+      }
+    } else {
+      _logger.w(
+        'Skipping recaps45 rewrite; unavailable box(es): '
+        '${[HiveBoxNames.lessonRecaps, HiveBoxNames.dbVersion].where((name) => !healthy(name)).join(', ')}',
+      );
+    }
+    if (migrationError != null) {
+      Error.throwWithStackTrace(migrationError, migrationStack!);
+    }
   }
 
   /// Repositories borrow shared handles. Close only after all users have
