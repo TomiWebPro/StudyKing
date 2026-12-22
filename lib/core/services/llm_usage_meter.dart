@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/init_gate.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
@@ -85,17 +86,23 @@ class LlmUsageRecord {
     'sessionId': sessionId,
   };
 
+  /// Decodes one persisted usage record through the shared [JsonDecode]
+  /// policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmUsageRecord.fromJson(Map<String, dynamic> json) => LlmUsageRecord(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    inputTokens: (json['inputTokens'] as num).toInt(),
-    outputTokens: (json['outputTokens'] as num).toInt(),
-    cost: (json['cost'] as num).toDouble(),
-    timestamp: DateTime.parse(json['timestamp'] as String),
-    success: json['success'] as bool? ?? true,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens'),
+    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens'),
+    cost: JsonDecode.toDouble(json['cost'], 'cost'),
+    timestamp: JsonDecode.toDateTime(json['timestamp'], 'timestamp'),
+    success: JsonDecode.toBool(json['success'], 'success', fallback: true),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
   );
 }
 
@@ -163,6 +170,8 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
         } catch (e) {
           _logger.w('Skipping corrupt usage record', e);
         }
+      } else {
+        _logger.w('Skipping non-map usage record');
       }
     }
     // Merge rather than clear: records created while init was in

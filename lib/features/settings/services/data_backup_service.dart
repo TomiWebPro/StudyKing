@@ -331,8 +331,9 @@ class DataBackupService {
   /// rolled back to their snapshots before the failure is returned.
   ///
   /// The returned [RestoreOutcome] reports what was actually applied: in
-  /// merge mode records whose key already exists (or that have no restorable
-  /// key) are counted as skipped instead of being silently dropped.
+  /// merge mode records whose key already exists are counted as skipped
+  /// instead of being silently dropped, and records without a restorable key
+  /// are skipped (and counted) in both modes.
   Future<Result<RestoreOutcome>> applyRestore(
     Map<String, List<Map<String, dynamic>>> data, {
     required bool merge,
@@ -366,7 +367,10 @@ class DataBackupService {
             (HiveBoxNames.studentAvailability, String student, _, _) =>
               student,
             (HiveBoxNames.settings, _, _, _) => storedKey ?? 'settings',
-            _ => storedKey ?? record['id'],
+            _ =>
+              storedKey ??
+                  _legacyRestoreKey(entry.key, record) ??
+                  record['id'],
           };
           if (studentIdRemap != null) {
             key = _reconciledRestoreKey(
@@ -376,13 +380,17 @@ class DataBackupService {
             );
           }
           if (key is! String && key is! int) {
-            // Old backups did not retain the storage key for these records.
-            // There is no reliable way to restore them to their original place.
-            if (merge) {
-              skippedRecords++;
-              continue;
-            }
-            return Result.failure('Missing backup key in ${entry.key}');
+            // Old backups did not retain the storage key for these records
+            // and the record carries no identity field a key could be
+            // derived from. Restoring it somewhere arbitrary would corrupt
+            // the box, so skip it and report the count instead of aborting
+            // the whole restore (#3901).
+            _logger.w(
+              'Skipping backup record without a restorable key in '
+              '${entry.key}',
+            );
+            skippedRecords++;
+            continue;
           }
           // Hive stores a String key's length as one byte of its UTF-8
           // byte length, so a 100-unit multi-byte key can still overflow it.
@@ -452,6 +460,55 @@ class DataBackupService {
       _logger.w('Could not apply backup', e, stackTrace);
       return Result.failure('Could not apply backup: $e');
     }
+  }
+
+  /// Derives a storage key for a backup record exported before `_backupKey`
+  /// existed (commit 57b72573) from the identity field its repository stores
+  /// it under:
+  ///
+  /// - `learning_plans` -> `planId` (the plan's `id` getter; the repository
+  ///   stores plans under it),
+  /// - `topic_dependencies` -> `topicId`,
+  /// - `question_evaluations` -> `questionId` (the box's single identity
+  ///   field, so the composite is just the question id),
+  /// - `mastery_improvement_metrics` -> [_legacyMetricKey].
+  ///
+  /// Returns null when the record carries no such identity; the caller then
+  /// skips it (counting it in [RestoreOutcome.skippedRecords]) instead of
+  /// aborting the restore.
+  static String? _legacyRestoreKey(
+    String boxName,
+    Map<String, dynamic> record,
+  ) {
+    String? nonEmptyString(String field) {
+      final value = record[field];
+      return value is String && value.isNotEmpty ? value : null;
+    }
+
+    return switch (boxName) {
+      HiveBoxNames.learningPlans => nonEmptyString('planId'),
+      HiveBoxNames.topicDependencies => nonEmptyString('topicId'),
+      HiveBoxNames.questionEvaluations => nonEmptyString('questionId'),
+      HiveBoxNames.masteryImprovementMetrics => _legacyMetricKey(record),
+      _ => null,
+    };
+  }
+
+  /// Deterministic key for a pre-`_backupKey` mastery metric row.
+  ///
+  /// Metrics are appended with Hive's auto-increment int keys, so the
+  /// original key carried no identity. A composite of the row's own fields is
+  /// stable across exports: merging the same backup twice skips identical
+  /// rows, and a String key never collides with the existing int keys.
+  static String? _legacyMetricKey(Map<String, dynamic> record) {
+    final studentId = record['studentId'];
+    final topicId = record['topicId'];
+    final date = record['date'];
+    if (studentId is! String || studentId.isEmpty) return null;
+    if (topicId is! String || topicId.isEmpty) return null;
+    if (date is! String || date.isEmpty) return null;
+    return 'metric_${studentId}_${topicId}_${date}_'
+        '${record['previousAccuracy']}_${record['currentAccuracy']}';
   }
 
   /// Rewrites a validated restore [storedKey] from the previous student id to
@@ -559,7 +616,15 @@ class DataBackupService {
       _logger.w('Could not open study data boxes for clearing', e, stackTrace);
       return Result.failure('Could not clear study data: $e');
     }
-    final failure = await runAtomicBoxBatch(steps);
+    AtomicBoxBatchFailure? failure;
+    try {
+      failure = await runAtomicBoxBatch(steps);
+    } catch (e, stackTrace) {
+      // Snapshotting happens before the first clear; a failing snapshot must
+      // still surface as a Result, never as an uncaught exception (#920).
+      _logger.w('Could not snapshot study data boxes for clearing', e, stackTrace);
+      return Result.failure('Could not clear study data: $e');
+    }
     if (failure == null) return Result.success(null);
     _logger.w('Could not clear study data', failure.error);
     return Result.failure('Could not clear study data: ${failure.message}');
@@ -1494,7 +1559,8 @@ class RestoreOutcome {
   /// Records actually written to storage.
   final int appliedRecords;
 
-  /// Records left untouched because merge mode already had their key.
+  /// Records left untouched: merge mode already had their key, or the
+  /// record carried no restorable key (any mode).
   final int skippedRecords;
 
   /// Set when the restore writes succeeded but the follow-up legacy session

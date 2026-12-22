@@ -843,6 +843,65 @@ void main() {
       });
     });
 
+    group('fromDailyPlans', () {
+      test('folds the day targets into the totals', () {
+        final days = [
+          DailyPlan(
+            date: DateTime(2026, 1, 1),
+            dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 15,
+            targetMinutes: 30,
+          ),
+          DailyPlan(
+            date: DateTime(2026, 1, 2),
+            dayNumber: 2,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 0,
+            targetMinutes: 0,
+            isRestDay: true,
+          ),
+          DailyPlan(
+            date: DateTime(2026, 1, 3),
+            dayNumber: 3,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 10,
+            targetMinutes: 20,
+          ),
+        ];
+
+        final summary = PlanSummary.fromDailyPlans(
+          days,
+          newTopics: 2,
+          reviewTopics: 1,
+          estimatedCoverage: 0.5,
+          focusAreas: ['Algebra'],
+          workloadDistribution: {'mon': 30},
+        );
+
+        // Zero-target rest days contribute nothing.
+        expect(summary.totalQuestions, 25);
+        expect(summary.totalMinutes, 50);
+        expect(summary.newTopics, 2);
+        expect(summary.reviewTopics, 1);
+        expect(summary.estimatedCoverage, 0.5);
+        expect(summary.focusAreas, ['Algebra']);
+        expect(summary.workloadDistribution, {'mon': 30});
+      });
+
+      test('is empty for an empty plan', () {
+        final summary = PlanSummary.fromDailyPlans(const []);
+        expect(summary.totalQuestions, 0);
+        expect(summary.totalMinutes, 0);
+      });
+    });
+
     group('toJson / fromJson', () {
       test('serialization roundtrip preserves data', () {
         final original = PlanSummary(
