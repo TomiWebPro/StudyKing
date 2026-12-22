@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -394,9 +393,6 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
-
-  @override
-  String get comingSoon => 'Próximamente';
 
   @override
   String get spacedRepetition => 'Repetición espaciada';
@@ -1508,13 +1504,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get gotIt => 'Entendido';
 
   @override
-  String get addAnswerBeforeSubmitting =>
-      'Agregue una respuesta antes de enviar.';
-
-  @override
-  String get nextQuestion => 'Siguiente pregunta';
-
-  @override
   String get type => 'Tipo';
 
   @override
@@ -1551,9 +1540,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get typeYourAnswerHere => 'Escriba su respuesta aquí...';
 
   @override
-  String get writeYourEssayAnswer => 'Escriba su respuesta de ensayo...';
-
-  @override
   String get questionTypeNotSupported =>
       'Este tipo de pregunta aún no es compatible en esta vista.';
 
@@ -1574,9 +1560,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get diagram => 'Diagrama';
-
-  @override
-  String get graphQuestion => 'Gráfico';
 
   @override
   String get stepByStep => 'Paso a paso';
@@ -2511,9 +2494,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String errorWithMessage(String error) {
     return 'Error: $error';
   }
-
-  @override
-  String get questionTypeDefault => 'Pregunta';
 
   @override
   String get durationSeparator => ' ';
@@ -3717,7 +3697,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count temas que necesitan mejorar. Concéntrese en fortalecer estas áreas.',
-      one: 'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
+      one:
+          'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
     );
     return '$_temp0';
   }
@@ -4399,7 +4380,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Noté que tuvo $count sesiones de estudio nocturnas. ¡Recuerde que descansar es importante para aprender efectivamente!',
-      one: 'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
+      one:
+          'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
     );
     return '$_temp0';
   }
@@ -4411,7 +4393,8 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count preguntas próximas a su fecha de revisión. ¡Es hora de una sesión de repaso!',
-      one: 'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
+      one:
+          'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
     );
     return '$_temp0';
   }
@@ -4600,9 +4583,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get toolWellbeingReminderFail =>
       'No se pudo establecer el recordatorio de bienestar. Por favor, inténtalo de nuevo.';
-
-  @override
-  String get toolGenerateBlocksFail => 'Error al generar bloques de lección';
 
   @override
   String toolCreatePlanResult(String course, int days) {

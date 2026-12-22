@@ -379,10 +379,6 @@
       }
     }
   },
-  "comingSoon": "Próximamente",
-  "@comingSoon": {
-    "description": "Label for unavailable features"
-  },
   "spacedRepetition": "Repetición espaciada",
   "@spacedRepetition": {
     "description": "Spaced repetition mode title"
@@ -1789,14 +1785,6 @@
   "@gotIt": {
     "description": "Button label to dismiss help dialog"
   },
-  "addAnswerBeforeSubmitting": "Agregue una respuesta antes de enviar.",
-  "@addAnswerBeforeSubmitting": {
-    "description": "Error message when answer is empty"
-  },
-  "nextQuestion": "Siguiente pregunta",
-  "@nextQuestion": {
-    "description": "Button label for next question"
-  },
   "type": "Tipo",
   "@type": {
     "description": "Label for type field"
@@ -1845,10 +1833,6 @@
   "@typeYourAnswerHere": {
     "description": "Hint text for text answer input"
   },
-  "writeYourEssayAnswer": "Escriba su respuesta de ensayo...",
-  "@writeYourEssayAnswer": {
-    "description": "Hint text for essay answer input"
-  },
   "questionTypeNotSupported": "Este tipo de pregunta aún no es compatible en esta vista.",
   "@questionTypeNotSupported": {
     "description": "Message for unsupported question types"
@@ -1876,10 +1860,6 @@
   "diagram": "Diagrama",
   "@diagram": {
     "description": "Label for diagram question type"
-  },
-  "graphQuestion": "Gráfico",
-  "@graphQuestion": {
-    "description": "Label for graph question type"
   },
   "stepByStep": "Paso a paso",
   "@stepByStep": {
@@ -3130,10 +3110,6 @@
         "type": "String"
       }
     }
-  },
-  "questionTypeDefault": "Pregunta",
-  "@questionTypeDefault": {
-    "description": "Default label for unknown question type"
   },
   "durationSeparator": " ",
   "@durationSeparator": {
@@ -5826,10 +5802,6 @@
   "toolWellbeingReminderFail": "No se pudo establecer el recordatorio de bienestar. Por favor, inténtalo de nuevo.",
   "@toolWellbeingReminderFail": {
     "description": "Failure message when setting a wellbeing reminder"
-  },
-  "toolGenerateBlocksFail": "Error al generar bloques de lección",
-  "@toolGenerateBlocksFail": {
-    "description": "Result message when lesson block generation fails via tool"
   },
   "toolCreatePlanResult": "Plan creado para {course} durante {days} días",
   "@toolCreatePlanResult": {

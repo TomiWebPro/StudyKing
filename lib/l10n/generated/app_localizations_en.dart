@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -389,9 +388,6 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
-
-  @override
-  String get comingSoon => 'Coming soon';
 
   @override
   String get spacedRepetition => 'Spaced Repetition';
@@ -1492,12 +1488,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gotIt => 'Got it';
 
   @override
-  String get addAnswerBeforeSubmitting => 'Add an answer before submitting.';
-
-  @override
-  String get nextQuestion => 'Next Question';
-
-  @override
   String get type => 'Type';
 
   @override
@@ -1534,9 +1524,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get typeYourAnswerHere => 'Type your answer here...';
 
   @override
-  String get writeYourEssayAnswer => 'Write your essay answer...';
-
-  @override
   String get questionTypeNotSupported =>
       'This question type is not yet supported in this view.';
 
@@ -1557,9 +1544,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get diagram => 'Diagram';
-
-  @override
-  String get graphQuestion => 'Graph';
 
   @override
   String get stepByStep => 'Step-by-Step';
@@ -2487,9 +2471,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String errorWithMessage(String error) {
     return 'Error: $error';
   }
-
-  @override
-  String get questionTypeDefault => 'Question';
 
   @override
   String get durationSeparator => ' ';
@@ -3674,7 +3655,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count topics that need improvement. Focus on strengthening these areas.',
-      one: 'You have 1 topic that needs improvement. Focus on strengthening this area.',
+      one:
+          'You have 1 topic that needs improvement. Focus on strengthening this area.',
     );
     return '$_temp0';
   }
@@ -4347,7 +4329,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'I noticed you had $count late-night study sessions. Remember that rest is important for effective learning!',
-      one: 'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
+      one:
+          'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
     );
     return '$_temp0';
   }
@@ -4359,7 +4342,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count questions approaching their review date. Time for a revision session!',
-      one: 'You have 1 question approaching its review date. Time for a revision session!',
+      one:
+          'You have 1 question approaching its review date. Time for a revision session!',
     );
     return '$_temp0';
   }
@@ -4547,9 +4531,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get toolWellbeingReminderFail =>
       'Failed to set wellbeing reminder. Please try again.';
-
-  @override
-  String get toolGenerateBlocksFail => 'Failed to generate lesson blocks';
 
   @override
   String toolCreatePlanResult(String course, int days) {
