@@ -88,6 +88,52 @@ String _streamBody(String dictEntries, List<int> streamBytes) {
       'stream\n$bytes\nendstream';
 }
 
+/// Minimal PDF with no classic trailer and no xref stream, so the catalog
+/// must be recovered by scanning objects for `/Type /Catalog` (#2583).
+/// When [decoyType] is given, an extra object declaring `/Type /<decoyType>`
+/// with a dangling `/Pages` reference is emitted first: only an exact type
+/// match skips it and finds the real catalog.
+Uint8List _buildPdfWithoutTrailer({String? decoyType}) {
+  final content = 'BT /F1 12 Tf (NoTrailerText) Tj ET';
+  final offset = decoyType != null ? 1 : 0;
+  final pagesNum = 2 + offset;
+  final pageNum = 3 + offset;
+  final contentNum = 4 + offset;
+  final fontNum = 5 + offset;
+  final bodies = <String>[
+    if (decoyType != null) '<< /Type /$decoyType /Pages 99 0 R >>',
+    '<< /Type /Catalog /Pages $pagesNum 0 R >>',
+    '<< /Type /Pages /Kids [$pageNum 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent $pagesNum 0 R /Contents $contentNum 0 R '
+        '/Resources << /Font << /F1 $fontNum 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  final buffer = StringBuffer('%PDF-1.4\n');
+  for (var i = 0; i < bodies.length; i++) {
+    buffer.writeln('${i + 1} 0 obj');
+    buffer.writeln(bodies[i]);
+    buffer.writeln('endobj');
+  }
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page PDF whose page tree nests a `/Type /Pages` node: the leaf page
+/// must be found by recursing instead of treating the intermediate node as a
+/// page (#2583).
+Uint8List _buildPdfWithNestedPageTree() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 3 0 R /Contents 5 0 R '
+        '/Resources << /Font << /F1 6 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (NestedPagesText) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
 String _ascii85Encode(List<int> bytes) {
   final buf = StringBuffer();
   for (var i = 0; i < bytes.length; i += 4) {
@@ -272,6 +318,19 @@ Uint8List _buildPdfWithFilteredContent({
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
     _streamBody(filterDict, streamBytes),
+  ]);
+}
+
+/// One-page PDF with a literal content stream and a `/F1` font resource.
+Uint8List _buildPdfWithContent(String content, {String? fontBody}) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    fontBody ??
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ]);
 }
 
@@ -1200,6 +1259,41 @@ void main() {
       });
     });
 
+    group('catalog recovery (#2583)', () {
+      test(
+        'extracts text from a no-trailer PDF with a plain catalog object',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithoutTrailer(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('NoTrailerText'));
+          expect(data.pageCount, 1);
+        },
+      );
+
+      test('does not mistake /Type /CatalogEntry for the catalog', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithoutTrailer(decoyType: 'CatalogEntry'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('NoTrailerText'));
+      });
+
+      test('recurses into nested /Type /Pages nodes instead of treating them '
+          'as pages', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithNestedPageTree(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('NestedPagesText'));
+        expect(data.pageCount, 1);
+      });
+    });
+
     group('pdf header search (#933)', () {
       test('accepts a PDF prefixed with a UTF-8 BOM', () async {
         final pdf = _buildPdf(['BomPrefixedText']);
@@ -1401,6 +1495,84 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.errorKind, ResultErrorKind.noTextFound);
+      });
+    });
+
+
+    group('content scanner scope (#2222)', () {
+      test('only the array preceding TJ is its operand, font applies to all',
+          () async {
+        final pdf = _buildPdfWithContent(
+          '[2 2] 0 d BT /F1 12 Tf (Hi) Tj [(A) (B)] TJ',
+          fontBody:
+              '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+              '/Encoding << /Differences [65 /X] >> >>',
+        );
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        final collapsed = data!.text.replaceAll(RegExp(r'\s+'), '');
+        expect(collapsed, contains('HiXB'));
+      });
+
+      test('inline image payload contributes no text', () async {
+        final pdf = _buildPdfWithContent(
+          'BI /W 4 /H 4 /CS /G /BPC 8 ID (fake) Tj [xx EI\n'
+          'BT /F1 12 Tf (Visible) Tj ET',
+        );
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Visible'));
+        expect(data.text, isNot(contains('fake')));
+      });
+    });
+
+    group('form values and annotation appearances (#2223)', () {
+      test('extracts a filled field value from /AcroForm', () async {
+        final pdf = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+          '<< /Fields [6 0 R] >>',
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+              '/V (TypedAnswer) /Rect [0 0 10 10] >>',
+        ]);
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Template'));
+        expect(data.text, contains('TypedAnswer'));
+      });
+
+      test('paints widget /AP /N without duplicating the field value',
+          () async {
+        final pdf = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+          '<< /Fields [6 0 R] >>',
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+              '/V (PaintedAnswer) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>',
+          _streamBody(
+            '/Type /XObject /Subtype /Form /BBox [0 0 100 20]',
+            'BT (PaintedAnswer) Tj ET'.codeUnits,
+          ),
+        ]);
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect('PaintedAnswer'.allMatches(data!.text).length, 1);
       });
     });
 
@@ -2089,17 +2261,6 @@ Uint8List _buildPdfWithIndirectDifferences() {
   ]);
 }
 
-/// One-page PDF whose content stream is [content] verbatim (#1106, #1107).
-Uint8List _buildPdfWithContent(String content) {
-  return _wrapPdf([
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
-        '/Resources << /Font << /F1 5 0 R >> >> >>',
-    _streamBody('', content.codeUnits),
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ]);
-}
 
 /// One-page PDF declaring encryption via `/Encrypt 6 0 R` in its trailer,
 /// with ciphertext-like content bytes (#1087).
