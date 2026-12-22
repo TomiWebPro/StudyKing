@@ -35,6 +35,7 @@ class _DelayedErrorLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     await Future<void>.delayed(errorDelay);
     throw Exception('Simulated stream error after delay');
@@ -64,6 +65,7 @@ class _DelayedChatLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     await Future<void>.delayed(chatDelay);
@@ -88,6 +90,7 @@ class _CountingChatLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     return Result.success('summary');
@@ -109,6 +112,7 @@ class _PartialThenErrorLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Hello';
     throw Exception('Simulated mid-stream error');
@@ -133,6 +137,7 @@ class _SummaryCapturingLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     chatModelIds.add(modelId);
     return Result.success('Compressed summary of earlier turns');
@@ -158,6 +163,7 @@ class _RequestCapturingLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     capturedMessage = message;
     capturedMemoryAtCall = memory;
@@ -186,6 +192,7 @@ class _SetupErrorLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     capturedMemory = memory;
     yield LlmStreamSetupError(issue);
@@ -212,6 +219,7 @@ class _ControllableStreamLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) {
     final controller = StreamController<String>(
       onCancel: () => cancelled = true,

@@ -275,6 +275,77 @@ void main() {
     });
 
     // -----------------------------------------------------------------------
+    // createIfTextUnique
+    // -----------------------------------------------------------------------
+    group('createIfTextUnique', () {
+      test('creates a question when the text is new', () async {
+        final result = await repository.createIfTextUnique(createTestQuestion());
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isTrue);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('skips a stored duplicate ignoring case and whitespace', () async {
+        await repository.create(
+          createTestQuestion(id: 'q1', text: 'What is 2+2?'),
+        );
+
+        final result = await repository.createIfTextUnique(
+          createTestQuestion(id: 'q2', text: '  what is 2+2?  '),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isFalse);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('two overlapping creates persist the text once', () async {
+        final results = await Future.wait([
+          repository.createIfTextUnique(
+            createTestQuestion(id: 'a', text: 'Same question?'),
+          ),
+          repository.createIfTextUnique(
+            createTestQuestion(id: 'b', text: 'same question?'),
+          ),
+        ]);
+
+        expect(results.where((result) => result.data == true).length, 1);
+        expect(results.where((result) => result.data == false).length, 1);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('returns failure when box is not open', () async {
+        final repo = QuestionRepository();
+        repo.attachBox(_UnopenableBox());
+
+        final result = await repo.createIfTextUnique(createTestQuestion());
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Question_box_not_open');
+      });
+
+      test('returns failure when box.put throws', () async {
+        final repo = QuestionRepository();
+        repo.attachBox(_ThrowingBox());
+
+        final result = await repo.createIfTextUnique(createTestQuestion());
+
+        expect(result.isFailure, isTrue);
+      });
+
+      test('releases the text reservation after a failed create', () async {
+        final throwing = QuestionRepository();
+        throwing.attachBox(_ThrowingBox());
+        await throwing.createIfTextUnique(createTestQuestion());
+
+        final result = await repository.createIfTextUnique(createTestQuestion());
+
+        expect(result.data, isTrue);
+      });
+    });
+
+    // -----------------------------------------------------------------------
     // get (inherited from Repository)
     // -----------------------------------------------------------------------
     group('get', () {

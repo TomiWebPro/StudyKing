@@ -8,10 +8,13 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
 import 'package:studyking/core/services/prep_budget.dart' show PrepBudgetService;
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class LlmAgent {
+  static final Logger _logger = const Logger('LlmAgent');
   final AgentLoop _loop;
   final ToolRegistry _toolRegistry;
   final AgentMemoryStore _memoryStore;
@@ -132,12 +135,47 @@ class LlmAgent {
   Future<Result<void>> rememberFact(String key, String value) =>
       _memoryStore.rememberFact(_studentId, key, value);
 
-  /// Opens the agent's memory store. Await this before [rememberFact]:
-  /// writes before initialization fail loudly via [Result.failure] instead
-  /// of silently vanishing (issue #384). Intentionally explicit rather than
-  /// fire-and-forget inside [AgentFactory.create], so owners (and tests)
-  /// control exactly when the Hive open happens.
-  Future<void> initMemory() => _memoryStore.init();
+  // In-flight (or completed) memory-init future: concurrent/retry calls
+  // share it, mirroring IdleExecutor.init(), so the factory's fire-and-
+  // forget open and an owner's awaited initMemory() join the same open
+  // instead of racing two Hive opens. Cleared on failure so a later call
+  // can retry once Hive is ready.
+  Future<void>? _memoryInitFuture;
+
+  /// Completes once the in-flight [initMemory] has finished. Lets tests and
+  /// owners deterministically await the fire-and-forget init that
+  /// [AgentFactory.create] starts, proving the store is opened by
+  /// production wiring rather than by an explicit test-side call. Resolves
+  /// immediately if init was never started.
+  @visibleForTesting
+  Future<void> get memoryInitComplete => _memoryInitFuture ?? Future.value();
+
+  /// Opens the agent's memory store. Never throws: failures are logged and
+  /// persistence stays unavailable for this instance (writes then fail
+  /// loudly via [Result.failure] instead of silently vanishing, issue
+  /// #384), so [AgentFactory.create] can safely fire this unawaited the
+  /// same way it fires `IdleExecutor.init()` — production callers
+  /// previously never invoked it at all, leaving every
+  /// [recallFact]/[rememberFact] dead (issue #1038). Owners that need the
+  /// store ready before tools run (e.g. `MentorService.initialize`) await
+  /// this to join the factory-started open.
+  Future<void> initMemory() {
+    _memoryInitFuture ??= _doInitMemory();
+    return _memoryInitFuture!;
+  }
+
+  Future<void> _doInitMemory() async {
+    try {
+      await _memoryStore.init();
+    } catch (e) {
+      _logger.w(
+        'Agent memory init failed; memory disabled for this agent instance',
+        e,
+      );
+      // Allow a later initMemory() call to retry once Hive is ready.
+      _memoryInitFuture = null;
+    }
+  }
 
   Future<void> dispose() async {
     // A shared queue belongs to whoever provided it (the app-wide provider);
@@ -151,6 +189,7 @@ class LlmAgent {
 class AgentFactory {
   static LlmAgent create({
     required LlmService llmService,
+    LlmService Function()? llmServiceResolver,
     required String modelId,
     required String studentId,
     LlmTaskManager? taskManager,
@@ -198,13 +237,14 @@ class AgentFactory {
 
     final loop = AgentLoop(
       llmService: llmService,
+      llmServiceResolver: llmServiceResolver,
       modelId: modelId,
       toolRegistry: toolRegistry,
       taskManager: taskManager,
       idleExecutor: executor,
     );
 
-    return LlmAgent(
+    final agent = LlmAgent(
       loop: loop,
       toolRegistry: toolRegistry,
       memoryStore: memoryStore,
@@ -212,5 +252,12 @@ class AgentFactory {
       studentId: studentId,
       ownsIdleExecutor: ownsExecutor,
     );
+    // Issue #1038: open agent memory here, in production wiring, mirroring
+    // executor.init() above. Nothing in lib/ called initMemory() before,
+    // so recallFact always returned null and rememberFact always failed.
+    // initMemory() is non-throwing and deduped, so firing it unawaited is
+    // safe; MentorService.initialize awaits it before mentor tools run.
+    unawaited(agent.initMemory());
+    return agent;
   }
 }
