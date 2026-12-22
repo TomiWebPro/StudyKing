@@ -71,15 +71,7 @@ class _FakePlannerService extends PlannerService {
     return Result.success([]);
   }
 
-  @override
-  Future<Result<PersonalLearningPlan?>> generatePlan({
-    required String course,
-    required int daysValue,
-    required int hoursValue,
-    String? name,
-  }) async {
-    return Result.success(null);
-  }
+
 }
 
 class _DismissFailingPlannerService extends _FakePlannerService {

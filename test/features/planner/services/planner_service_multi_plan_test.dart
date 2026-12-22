@@ -444,7 +444,16 @@ void main() {
         studentId: 'test-student',
         planId: 'plan-a',
         name: 'A',
-      );
+      ).copyWith(metadata: {
+        'syllabus_goals': [
+          SyllabusGoal(
+              subjectId: 'sub_math',
+              subjectTitle: 'Math',
+              targetDays: 30,
+              targetHoursPerDay: 2,
+            ).toJson(),
+        ],
+      });
       planRepo.failOnSave = true;
 
       final result = await service.addSubjectToPlan(
@@ -468,7 +477,16 @@ void main() {
         studentId: 'test-student',
         planId: 'plan-a',
         name: 'A',
-      );
+      ).copyWith(metadata: {
+        'syllabus_goals': [
+          SyllabusGoal(
+              subjectId: 'sub_math',
+              subjectTitle: 'Math',
+              targetDays: 30,
+              targetHoursPerDay: 2,
+            ).toJson(),
+        ],
+      });
       await contextRepo.setActivePlanId('test-student', 'plan-a');
       contextRepo.failOnSetActive = true;
 

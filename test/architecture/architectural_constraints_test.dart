@@ -254,6 +254,9 @@ void main() {
         'lib/core/services/handwriting_recognition_service.dart',
         'lib/core/services/conversation_memory.dart',
         'lib/core/services/plan_adherence_orchestrator.dart',
+        // Consumes the planner's Hive adherence rows for the shared
+        // missed-minutes walk (same reason as the orchestrator above).
+        'lib/core/services/missed_minutes_calculator.dart',
         'lib/core/services/answer_validation_service.dart',
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',

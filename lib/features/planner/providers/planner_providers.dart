@@ -11,6 +11,7 @@ import 'package:studyking/core/providers/app_providers.dart' show planOrchestrat
 import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
 import '../../../core/services/plan_adherence_orchestrator.dart';
+import '../../../core/services/missed_minutes_calculator.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
@@ -163,8 +164,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   static final Logger _logger = const Logger('PlannerNotifier');
   final PlannerService _service;
   final Ref? _ref;
+  final Clock _clock;
 
-  PlannerNotifier(this._service, [this._ref]) : super(const PlannerState());
+  PlannerNotifier(this._service, [this._ref, Clock? clock])
+      : _clock = clock ?? SystemClock(),
+        super(const PlannerState());
 
   PlannerState get currentState => state;
   set currentState(PlannerState newState) => state = newState;
@@ -824,8 +828,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<Result<int>> computeMissedMinutes() async {
     final plan = state.plan;
     if (plan == null) return Result.success(0);
-    final now = _ref?.read(clockProvider).now() ?? DateTime.now();
-    final today = now.dateOnly;
+    final today = _clock.now().dateOnly;
     final recordsResult = await _service.getAdherenceRecords();
     if (recordsResult.isFailure) {
       _logger.w(
@@ -836,19 +839,24 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     }
     final records = recordsResult.data;
     if (records == null) return Result.success(0);
-    final actualByDay = <DateTime, int>{};
-    for (final record in records) {
-      final day = record.date.dateOnly;
-      actualByDay[day] = (actualByDay[day] ?? 0) + record.actualMinutes;
-    }
-    var missed = 0;
-    for (final day in plan.dailyPlans) {
-      final date = day.date.dateOnly;
-      if (!date.isBefore(today) || day.isRestDay) continue;
-      final shortfall = day.targetMinutes - (actualByDay[date] ?? 0);
-      if (shortfall > 0) missed += shortfall;
-    }
-    return Result.success(missed);
+
+    // Window: every past plan day - today never counts as missed yet, future
+    // days never count, rest days are neutral. The shared calculator owns the
+    // per-day shortfall formula (same one the adherence orchestrator uses).
+    final inputs = MissedMinutesCalculator.collapse(records);
+    final pastDays = <DateTime>[
+      for (final day in plan.dailyPlans)
+        if (day.date.dateOnly.isBefore(today) && !day.isRestDay)
+          day.date.dateOnly,
+    ];
+    return MissedMinutesCalculator.sum(
+      pastDays,
+      inputs: inputs,
+      planTargetByDay: {
+        for (final day in plan.dailyPlans)
+          day.date.dateOnly: day.targetMinutes,
+      },
+    );
   }
 
   Future<void> redistributeWorkload(int missedMinutes, AppLocalizations l10n, {String strategy = 'days:3'}) async {
@@ -1000,5 +1008,5 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 final plannerProvider =
     StateNotifierProvider<PlannerNotifier, PlannerState>((ref) {
   final service = ref.watch(plannerServiceProvider);
-  return PlannerNotifier(service, ref);
+  return PlannerNotifier(service, ref, ref.read(clockProvider));
 });

@@ -4,6 +4,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
@@ -38,6 +39,7 @@ class StudyPlanTab extends ConsumerStatefulWidget {
 }
 
 class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
+  static final Logger _logger = const Logger('StudyPlanTab');
   String? _selectedSubjectId;
   final TextEditingController _daysController = TextEditingController();
   final TextEditingController _hoursController = TextEditingController();

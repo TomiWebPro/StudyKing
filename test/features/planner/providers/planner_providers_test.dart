@@ -16,6 +16,7 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -2304,10 +2305,14 @@ void main() {
       test('sums per-day shortfalls of past days, ignoring today and future',
           () async {
         final adherenceRepo = _FakeAdherenceRepo();
-        final now = DateTime.now();
+        // Pinned late evening: yesterday 23:00 still counts as a past day and
+        // today 00:30 must not, so the window is calendar-day based instead of
+        // a 24-hour duration that would flip at midnight.
+        final now = DateTime(2026, 5, 10, 23, 30);
         final today = DateTime(now.year, now.month, now.day);
-        DailyPlan day(int offset, int targetMinutes) => DailyPlan(
-              date: DateTime(today.year, today.month, today.day + offset),
+        DailyPlan day(int offset, int targetMinutes, {int hour = 8}) =>
+            DailyPlan(
+              date: DateTime(today.year, today.month, today.day + offset, hour),
               dayNumber: offset + 3,
               priorityTopics: const [],
               reviewQuestionIds: const [],
@@ -2320,8 +2325,8 @@ void main() {
           generatedAt: now,
           dailyPlans: [
             day(-2, 60),
-            day(-1, 90),
-            day(0, 60), // today never counts as missed yet
+            day(-1, 90, hour: 23),
+            day(0, 60, hour: 0), // today never counts as missed yet
             day(1, 60), // future never counts
           ],
           summary: PlanSummary(
@@ -2356,7 +2361,10 @@ void main() {
           planService: fakePlanService,
           adherenceRepo: adherenceRepo,
         );
-        final container = _createContainer(service: localService);
+        final container = _createContainer(
+          service: localService,
+          extraOverrides: [clockProvider.overrideWithValue(_FixedClock(now))],
+        );
         final containerNotifier = container.read(plannerProvider.notifier);
         containerNotifier.currentState =
             containerNotifier.currentState.copyWith(plan: plan);
@@ -2370,7 +2378,7 @@ void main() {
 
       test('returns 0 when every past day met its target', () async {
         final adherenceRepo = _FakeAdherenceRepo();
-        final now = DateTime.now();
+        final now = DateTime(2026, 5, 10, 22, 45);
         final today = DateTime(now.year, now.month, now.day);
         final plan = PersonalLearningPlan(
           studentId: 'test-student',
@@ -2417,7 +2425,10 @@ void main() {
           planService: fakePlanService,
           adherenceRepo: adherenceRepo,
         );
-        final container = _createContainer(service: localService);
+        final container = _createContainer(
+          service: localService,
+          extraOverrides: [clockProvider.overrideWithValue(_FixedClock(now))],
+        );
         final containerNotifier = container.read(plannerProvider.notifier);
         containerNotifier.currentState =
             containerNotifier.currentState.copyWith(plan: plan);
@@ -2934,4 +2945,13 @@ void main() {
       expect(progress.todayProgress, 1.5);
     });
   });
+}
+
+class _FixedClock implements Clock {
+  _FixedClock(this._now);
+
+  final DateTime _now;
+
+  @override
+  DateTime now() => _now;
 }
