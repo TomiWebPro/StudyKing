@@ -44,6 +44,39 @@ class PlanProposal {
   PlanProposal({this.days = 30, this.goal, this.subjectId});
 }
 
+/// Per-subsystem outcome of [MentorService.initialize].
+///
+/// Chat only needs conversation memory. Nudges and long-term memory are
+/// auxiliary: when either fails the mentor degrades instead of being
+/// disabled, and [isDegraded] lets the UI say so explicitly instead of
+/// silently pretending the subsystem works (#2560).
+class MentorInitStatus {
+  final bool memoryReady;
+  final bool nudgesAvailable;
+  final bool longTermMemoryAvailable;
+
+  const MentorInitStatus({
+    this.memoryReady = true,
+    this.nudgesAvailable = true,
+    this.longTermMemoryAvailable = true,
+  });
+
+  /// True when at least one auxiliary subsystem failed to initialize.
+  bool get isDegraded => !nudgesAvailable || !longTermMemoryAvailable;
+
+  /// Unavailable subsystem names, in a stable order, for logs.
+  List<String> get unavailableSubsystems => [
+        if (!memoryReady) 'memory',
+        if (!nudgesAvailable) 'nudges',
+        if (!longTermMemoryAvailable) 'long-term memory',
+      ];
+
+  @override
+  String toString() =>
+      'MentorInitStatus(memoryReady: $memoryReady, nudgesAvailable: '
+      '$nudgesAvailable, longTermMemoryAvailable: $longTermMemoryAvailable)';
+}
+
 class MentorService {
   static final _logger = const Logger('MentorService');
 
@@ -178,32 +211,68 @@ class MentorService {
   void clearPendingPlan() => _pendingPlan = null;
   void clearPendingReschedule() => _pendingRescheduleSessionId = null;
 
-  Future<Result<void>> initialize() async {
-    final result = await Result.capture(() async {
-      await _memory.loadFromRepository();
-      await _nudgeRepo.init();
-      final ltmInitResult = await _longTermMemory?.init();
-      if (ltmInitResult != null && ltmInitResult.isFailure) {
-        _logger.w(
-          'LongTermMemory.init failed during MentorService.initialize',
-          ltmInitResult.error,
-        );
-      }
-      // The agent's own memory store backs the wellbeing/profile reads in
-      // MentorContextBuilder, so it must be open before the first chat turn
-      // (issue #2436: initMemory had no production caller). This await also
-      // joins the open AgentFactory.create starts fire-and-forget, so mentor
-      // tools that recall/own facts see a ready store (issue #1038).
-      try {
-        await _agent?.initMemory();
-      } catch (e) {
-        _logger.w('LlmAgent.initMemory failed during MentorService.initialize', e);
-      }
-    }, context: 'MentorService.initialize');
-    if (result.isFailure) {
-      _logger.w('MentorService.initialize failed: ${result.error}');
+  /// Initializes the mentor's subsystems independently (#2560).
+  ///
+  /// Conversation memory is required for chat and still fails the whole
+  /// initialization. The nudge repository and long-term memory are auxiliary:
+  /// each failure is logged and reported in the returned [MentorInitStatus]
+  /// so the UI can degrade visibly instead of disabling the chat.
+  Future<Result<MentorInitStatus>> initialize() async {
+    final memoryResult = await Result.capture(
+      () => _memory.loadFromRepository(),
+      context: 'MentorService.initialize.memory',
+    );
+    if (memoryResult.isFailure) {
+      _logger.w(
+        'MentorService.initialize: conversation memory unavailable: '
+        '${memoryResult.error}',
+      );
+      return Result.failure(memoryResult.error);
     }
-    return result;
+
+    final nudgeResult = await Result.capture(
+      () => _nudgeRepo.init(),
+      context: 'MentorService.initialize.nudges',
+    );
+    if (nudgeResult.isFailure) {
+      _logger.w(
+        'MentorService.initialize: nudge repository unavailable, mentor '
+        'continues without nudges: ${nudgeResult.error}',
+      );
+    }
+
+    var longTermMemoryAvailable = true;
+    final ltmInitResult = await _longTermMemory?.init();
+    if (ltmInitResult != null && ltmInitResult.isFailure) {
+      longTermMemoryAvailable = false;
+      _logger.w(
+        'MentorService.initialize: long-term memory unavailable, mentor '
+        'continues without it: ${ltmInitResult.error}',
+      );
+    }
+
+    // The agent's own memory store backs the wellbeing/profile reads in
+    // MentorContextBuilder, so it must be open before the first chat turn
+    // (issue #2436: initMemory had no production caller). This await also
+    // joins the open AgentFactory.create starts fire-and-forget, so mentor
+    // tools that recall/own facts see a ready store (issue #1038).
+    try {
+      await _agent?.initMemory();
+    } catch (e) {
+      _logger.w('LlmAgent.initMemory failed during MentorService.initialize', e);
+    }
+
+    final status = MentorInitStatus(
+      nudgesAvailable: nudgeResult.isSuccess,
+      longTermMemoryAvailable: longTermMemoryAvailable,
+    );
+    if (status.isDegraded) {
+      _logger.w(
+        'MentorService.initialize: mentor degraded; unavailable subsystems: '
+        '${status.unavailableSubsystems.join(', ')}',
+      );
+    }
+    return Result.success(status);
   }
 
   Future<Result<bool>> hasMeaningfulData() async {
