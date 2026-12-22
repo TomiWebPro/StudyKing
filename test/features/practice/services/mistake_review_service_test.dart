@@ -503,7 +503,7 @@ void main() {
         expect(mistakes.isFailure, isTrue);
       });
 
-      test('getMistakesFromSession handles questionRepo failure', () async {
+      test('getMistakesFromSession propagates questionRepo failure', () async {
         attemptRepo.addAttempt(StudentAttempt(
           id: 'a1',
           studentId: 's1',
@@ -522,8 +522,29 @@ void main() {
           studentId: 's1',
           subjectId: 'sub1',
         );
-        expect(mistakes.isSuccess, isTrue);
-        expect(mistakes.data, isEmpty);
+        expect(mistakes.isFailure, isTrue);
+      });
+
+      test('getPendingMistakes propagates questionRepo failure', () async {
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'wrong',
+        ));
+        final failingRepo = _FailingQuestionRepository();
+        final localService = MistakeReviewService(
+          attemptRepo: attemptRepo,
+          questionRepo: failingRepo,
+        );
+        final pending = await localService.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+        expect(pending.isFailure, isTrue);
       });
 
       test('getPendingMistakes propagates attemptRepo failure', () async {

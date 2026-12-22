@@ -77,6 +77,8 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
+    // Without it reconcileLessonReminders does nothing (#3365).
+    notificationService: ref.watch(notificationServiceProvider),
   );
 });
 
