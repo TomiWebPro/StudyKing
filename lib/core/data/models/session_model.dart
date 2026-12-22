@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 enum SessionType { practice, focus, tutoring, manual }
 enum SessionStatus { planned, inProgress, completed, cancelled }
@@ -217,8 +218,14 @@ class Session {
     }
     return legacyStatus(
       completed: json['completed'] as bool? ?? false,
-      endTime:
-          json['endTime'] != null ? DateTime.parse(json['endTime']) : null,
+      // Same tolerant parse as the endTime field above: a malformed date must
+      // not abort a restore (#1845).
+      endTime: json['endTime'] != null
+          ? _parseJsonDate(
+              json['endTime'],
+              DateTime.fromMillisecondsSinceEpoch(0),
+            )
+          : null,
     );
   }
 
@@ -228,9 +235,10 @@ class Session {
     id: json['id'] is String ? json['id'] as String : '',
     studentId: json['studentId'] ?? '',
     subjectId: json['subjectId'],
-    subjectIds: json['subjectIds'] != null
-        ? List<String>.from(json['subjectIds'])
-        : const [],
+    subjectIds: AdapterDecodeUtils.filterTypedList<String>(
+      json['subjectIds'],
+      context: 'Session.subjectIds',
+    ),
     topicId: json['topicId'],
     type: json['type'] != null
         ? SessionType.values.firstWhere(

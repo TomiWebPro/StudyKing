@@ -783,6 +783,44 @@ void main() {
         expect(session.startTime.millisecondsSinceEpoch, 0);
       });
 
+      test('falls back when endTime is malformed instead of throwing', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'endTime': 'not-a-date',
+        };
+        final session = Session.fromJson(json);
+        // Same fallback as the endTime field itself; the legacy status
+        // inference must agree with the stored value and not throw (#1845).
+        expect(session.endTime, isNotNull);
+        expect(session.endTime!.millisecondsSinceEpoch, 0);
+        expect(session.status, SessionStatus.inProgress);
+      });
+
+      test('drops a non-list subjectIds instead of throwing', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'subjectIds': 'subject-1',
+        };
+        final session = Session.fromJson(json);
+        expect(session.subjectIds, isEmpty);
+        expect(session.allSubjectIds, isEmpty);
+      });
+
+      test('keeps only string elements of a mistyped subjectIds list', () {
+        final json = {
+          'id': 's1',
+          'studentId': 's1',
+          'startTime': now.toIso8601String(),
+          'subjectIds': ['subject-1', 42, null],
+        };
+        final session = Session.fromJson(json);
+        expect(session.subjectIds, ['subject-1']);
+      });
+
       test('falls back to an empty id when id is missing or mistyped', () {
         final missing = Session.fromJson({'startTime': now.toIso8601String()});
         expect(missing.id, '');
