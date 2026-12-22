@@ -9,6 +9,7 @@ import 'package:studyking/core/providers/app_providers.dart'
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../providers/onboarding_providers.dart';
 import '../services/onboarding_service.dart';
 
 class OnboardingDialog extends ConsumerStatefulWidget {
@@ -35,7 +36,10 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     super.dispose();
   }
 
-  OnboardingService get _service => widget.service ?? OnboardingService();
+  // Overrides of onboardingServiceProvider must reach the dialog; only an
+  // explicitly passed service (tests/tools) takes precedence (#1792).
+  OnboardingService get _service =>
+      widget.service ?? ref.read(onboardingServiceProvider);
 
   void _showCompletionError() {
     if (!mounted) return;
@@ -65,6 +69,10 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
         return false;
       }
       if (mounted) {
+        // Readers of the cached onboarding state must observe the flags just
+        // persisted (first-launch gate and settings tour both come here).
+        ref.invalidate(onboardingNeededProvider);
+        ref.invalidate(isFirstLaunchProvider);
         setState(() => _completed = true);
       }
       return true;

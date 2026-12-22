@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
+import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -41,12 +42,14 @@ Widget _buildTestApp(
   Widget widget, {
   bool reduceMotion = false,
   Locale locale = const Locale('en'),
+  List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
         (ref) => _FakeSettingsController(reduceMotion: reduceMotion),
       ),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1187,6 +1190,48 @@ void main() {
       final result = await service.isOnboardingNeeded();
       expect(result.data, isFalse);
     });
+
+    testWidgets(
+      'uses the service from onboardingServiceProvider when none is passed',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            const OnboardingDialog(),
+            overrides: [onboardingServiceProvider.overrideWithValue(service)],
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.text('Skip'));
+        await tester.pumpAndSettle();
+
+        final result = await service.isOnboardingNeeded();
+        expect(result.data, isFalse);
+      },
+    );
+
+    testWidgets(
+      'completion invalidates the cached onboarding providers',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            const OnboardingDialog(),
+            overrides: [onboardingServiceProvider.overrideWithValue(service)],
+          ),
+        );
+        await tester.pump();
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(OnboardingDialog)),
+        );
+        expect(await container.read(onboardingNeededProvider.future), isTrue);
+        expect(await container.read(isFirstLaunchProvider.future), isTrue);
+
+        await tester.tap(find.text('Skip'));
+        await tester.pumpAndSettle();
+
+        expect(await container.read(onboardingNeededProvider.future), isFalse);
+        expect(await container.read(isFirstLaunchProvider.future), isFalse);
+      },
+    );
 
     testWidgets(
       'failed write keeps dialog open with error and does not navigate',
