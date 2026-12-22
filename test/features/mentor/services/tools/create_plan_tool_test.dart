@@ -33,6 +33,7 @@ class _ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     if (_script.isEmpty) return Result.success('done');

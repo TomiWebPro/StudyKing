@@ -205,10 +205,7 @@ class ModelListingService {
     // URL every _fetch*Models path requests.
     final requestBaseUrl = _requestBaseUrl(activeProvider);
     try {
-      if (!isAllowedEndpoint(
-        requestBaseUrl,
-        ollama: activeProvider == LlmProvider.ollama,
-      )) {
+      if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama,localService:activeProvider==LlmProvider.custom)) {
         return Result.failure('Insecure or invalid provider endpoint');
       }
       switch (activeProvider) {
@@ -280,6 +277,7 @@ class ModelListingService {
       listKey: 'data',
       parse: AiModel.fromOpenRouter,
       headers: {
+        if (_apiKey.isNotEmpty)
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
         'HTTP-Referer': BuildConfig.appName,
       },
@@ -328,7 +326,12 @@ class ModelListingService {
       providerName: 'OpenAI',
       listKey: 'data',
       parse: AiModel.fromOpenAI,
-      headers: {'Authorization': '${ApiConfig.bearerAuth}$_apiKey'},
+      headers: {
+        // Keyless local custom endpoints need no Authorization (#1030).
+        if (_apiKey.isNotEmpty)
+          if (_apiKey.isNotEmpty)
+        'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
+      },
     );
   }
 

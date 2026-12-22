@@ -31,7 +31,10 @@ void main() {
         if (await blocker.exists()) await blocker.delete();
       });
       final originalPath = (Hive as dynamic).homePath as String?;
-      Hive.init('${blocker.path}/unopenable');
+      // The path is isolated under systemTemp (the blocker file lives there);
+      // only the last segment makes it unopenable.
+      final unopenablePath = '${blocker.path}/unopenable';
+      Hive.init(unopenablePath);
       addTearDown(() => Hive.init(originalPath));
 
       final manager = LlmTaskManager();
@@ -456,6 +459,49 @@ void main() {
         reloaded.tasks.where((t) => t.status == LlmTaskStatus.done).length,
         20,
       );
+    });
+
+    // Issue #1037: a save must write the snapshot taken before its first
+    // await. Creating a task while a put is gated mid-save used to throw
+    // ConcurrentModificationError and leave the box partially written; the
+    // snapshot save writes every entry, and the chained follow-up save then
+    // persists the new task.
+    test('mutation during an in-flight save cannot abort the save', () async {
+      final fakeBox = _GatedFakeBox();
+      final gated = LlmTaskManager();
+      gated.boxForTesting = fakeBox;
+
+      final idA = gated.createTask(feature: 'chat', modelId: 'gpt-4');
+      final idB = gated.createTask(feature: 'chat', modelId: 'gpt-4');
+      final idC = gated.createTask(feature: 'chat', modelId: 'gpt-4');
+      await gated.persistenceComplete;
+
+      fakeBox.ops.clear();
+      fakeBox.armGate();
+      // Trigger a save without adding a task, then wait until the save is
+      // suspended inside its first put.
+      gated.startTask(idA);
+      await fakeBox.putStarted.future.timeout(const Duration(seconds: 5));
+
+      // Mutate the live list mid-save: create task D. This also chains a
+      // follow-up save, which must run only after the in-flight save.
+      final idD = gated.createTask(feature: 'chat', modelId: 'gpt-4');
+      fakeBox.releaseGate();
+      await gated.persistenceComplete;
+
+      // First save segment (up to the follow-up save's clear) must contain
+      // a put for every snapshot entry — the mutation did not abort it.
+      final secondClear = fakeBox.ops.indexOf('clear', 1);
+      final firstSegment = secondClear == -1
+          ? fakeBox.ops
+          : fakeBox.ops.sublist(0, secondClear);
+      for (final id in [idA, idB, idC]) {
+        expect(firstSegment, contains('put:$id'),
+            reason: 'in-flight save must write snapshot entry $id');
+      }
+      // Final persisted state reflects the follow-up save: A, B, C and D.
+      expect(fakeBox.storage.keys,
+          containsAll(<String>[idA, idB, idC, idD]));
     });
 
     test('startTask updates status to running', () {
@@ -1398,12 +1444,52 @@ void main() {
   });
 }
 
-/// Hand-written fake Hive box for the task-manager save/reconcile tests.
-///
-/// [put] records every write and lets the test run code exactly between two
-/// of the save loop's awaits; [clear] captures the box contents when the
-/// second save starts, so a test can inspect what the first save wrote
-/// before the repair save overwrites it.
+class _GatedFakeBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> storage = {};
+  final List<String> ops = [];
+
+  bool _gateArmed = false;
+  Completer<void> _putGate = Completer<void>();
+  final Completer<void> putStarted = Completer<void>();
+
+  void armGate() {
+    _gateArmed = true;
+    _putGate = Completer<void>();
+  }
+
+  void releaseGate() {
+    if (!_putGate.isCompleted) _putGate.complete();
+  }
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<dynamic> get values => storage.values;
+
+  @override
+  Future<int> clear() async {
+    ops.add('clear');
+    final count = storage.length;
+    storage.clear();
+    return count;
+  }
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    ops.add('put:$key');
+    if (_gateArmed) {
+      _gateArmed = false;
+      if (!putStarted.isCompleted) putStarted.complete();
+      await _putGate.future;
+    }
+    storage[key] = value;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _RecordingBox implements Box<dynamic> {
   final Map<dynamic, dynamic> store = {};
   void Function(int putNumber)? onPut;

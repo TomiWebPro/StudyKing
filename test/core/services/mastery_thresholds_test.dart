@@ -45,5 +45,46 @@ void main() {
         isTrue,
       );
     });
+
+    group('isStateMastered', () {
+      MasteryState state({required double accuracy, required int attempts}) =>
+          MasteryState.initial(studentId: 's1', topicId: 't1').copyWith(
+            accuracy: accuracy,
+            totalAttempts: attempts,
+          );
+
+      test('one correct answer is not mastery', () {
+        expect(
+          MasteryThresholds.isStateMastered(state(accuracy: 1.0, attempts: 1)),
+          isFalse,
+        );
+      });
+
+      test('accuracy backed by enough attempts is mastery', () {
+        expect(
+          MasteryThresholds.isStateMastered(state(accuracy: 0.8, attempts: 5)),
+          isTrue,
+        );
+      });
+
+      test('restored accuracy without attempts is not mastery', () {
+        expect(
+          MasteryThresholds.isStateMastered(state(accuracy: 0.9, attempts: 0)),
+          isFalse,
+        );
+      });
+
+      test('honours a configured threshold', () {
+        final s = state(accuracy: 0.75, attempts: 5);
+        expect(MasteryThresholds.isStateMastered(s, threshold: 0.7), isTrue);
+        expect(MasteryThresholds.isStateMastered(s, threshold: 0.8), isFalse);
+      });
+
+      test('honours a configured attempt floor', () {
+        final s = state(accuracy: 0.9, attempts: 2);
+        expect(MasteryThresholds.isStateMastered(s), isFalse);
+        expect(MasteryThresholds.isStateMastered(s, minAttempts: 2), isTrue);
+      });
+    });
   });
 }
