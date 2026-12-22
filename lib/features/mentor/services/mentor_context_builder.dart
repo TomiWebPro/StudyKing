@@ -193,7 +193,10 @@ class MentorContextBuilder {
     // Null means the streak read failed: skip the streak lines rather
     // than telling the LLM the student has a 0-day streak
     // (architect-marker: failure-as-empty).
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data;
+    final consecutiveDays = (await _getConsecutiveStudyDays(
+      restDays: plan?.restDays ?? const {},
+    ))
+        .data;
     final daysSinceLastActivity = _studentIdService.getDaysSinceLastActivity();
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final bullet = l10n.mentorBulletPoint;
@@ -290,7 +293,13 @@ class MentorContextBuilder {
         buffer.writeln('$bullet${l10n.mentorContextPlanPhase(planDay, plan.dailyPlans.length)}');
       }
       if (adherenceDeviation != null) {
-        buffer.writeln('$bullet${l10n.mentorContextPlanAdherence(formatPercent(adherenceDeviation.averageAdherence * 100, _localeName, minFractionDigits: 1, maxFractionDigits: 1))}');
+        // Unknown adherence is omitted, not printed as a measured percentage:
+        // the absence branch returns before any adherence record is read
+        // (#3774), and a failed read is unknown too (#521).
+        final averageAdherence = adherenceDeviation.averageAdherence;
+        if (averageAdherence != null) {
+          buffer.writeln('$bullet${l10n.mentorContextPlanAdherence(formatPercent(averageAdherence * 100, _localeName, minFractionDigits: 1, maxFractionDigits: 1))}');
+        }
         if (adherenceDeviation.consecutiveLowDays > 0) {
           buffer.writeln('$bullet${l10n.mentorContextLowAdherence(adherenceDeviation.consecutiveLowDays)}');
         }
@@ -1038,8 +1047,10 @@ class MentorContextBuilder {
     return l10n.mentorContextWellbeing(fatigueLevel);
   }
 
-  Future<Result<int>> _getConsecutiveStudyDays() async {
-    return _sessionRepository.getConsecutiveStudyDays();
+  Future<Result<int>> _getConsecutiveStudyDays({
+    Set<DateTime> restDays = const {},
+  }) async {
+    return _sessionRepository.getConsecutiveStudyDays(restDays: restDays);
   }
 
   /// Queries the ingestion state (uploaded sources) for the current student.
