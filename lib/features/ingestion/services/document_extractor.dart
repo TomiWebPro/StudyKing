@@ -82,6 +82,11 @@ class DocumentExtractor {
   /// safe limits for downstream classification/summarization/generation.
   static const int maxCharsPerSource = 250000;
 
+  /// Ceiling on a single extracted figure's bytes (#1514). Larger figures
+  /// (decoded PDF samples or embedded office assets) are skipped with a
+  /// warning instead of being persisted.
+  static const int maxFigureBytes = PdfExtractor.maxDecodedImageBytes;
+
   /// Per-chunk ceiling mirroring [ChunkedContentProcessor.maxCharsPerChunk].
   /// Extraction chunks are pre-split to this size so the pipeline never
   /// builds a single giant prompt from one oversized chunk, and the capped
@@ -434,18 +439,40 @@ class DocumentExtractor {
 
   /// Converts PDF image XObjects into [SourceFigure]s so figures survive
   /// ingestion. `null`/empty image lists produce an empty list.
+  ///
+  /// The bytes handed to the renderer must match the declared MIME type
+  /// (#1635): `PdfPageImage.bytes` holds *decoded samples* (for
+  /// `FlateDecode` and friends, zlib-inflated pixel data), not a PNG file,
+  /// so sample data is re-wrapped into a real PNG container whenever its
+  /// dimensions allow it. Samples that cannot be wrapped (unknown color
+  /// space, missing dimensions, CMYK, CCITT fax data, ...) are labelled
+  /// `application/octet-stream` — explicitly non-renderable — instead of
+  /// lying about the format. Self-describing streams (`DCTDecode` JPEG,
+  /// `JPXDecode`, `JBIG2Decode`) pass through unchanged. Figures above
+  /// [maxFigureBytes] are skipped (#1514).
   static List<SourceFigure> figuresFromPdfImages(List<PdfPageImage>? images) {
     if (images == null || images.isEmpty) return const [];
     final result = <SourceFigure>[];
     for (final img in images) {
       if (img.bytes.isEmpty) continue;
+      // Per-figure decoded-image ceiling before any re-encoding (#1514).
+      if (img.bytes.length > maxFigureBytes) {
+        _logger.w(
+          'Skipping PDF figure on page ${img.pageNumber}: '
+          '${img.bytes.length} bytes exceeds figure limit $maxFigureBytes',
+        );
+        continue;
+      }
+      // Honest MIME type and renderer-ready bytes (#1635), then the
+      // per-source count/total/duplicate budget (#937).
+      final (mimeType, bytes) = _renderablePdfImage(img);
       _addFigureWithinBudget(
         result,
         SourceFigure(
           pageNumber: img.pageNumber,
-          bytes: img.bytes,
+          bytes: bytes,
           caption: img.name ?? '',
-          mimeType: _mimeTypeForPdfImage(img),
+          mimeType: mimeType,
           source: 'pdf',
         ),
       );
@@ -453,6 +480,115 @@ class DocumentExtractor {
     return result;
   }
 
+  /// Maps a [PdfPageImage] to (MIME type, renderer-ready bytes) whose
+  /// format honestly matches the bytes (#1635). See [figuresFromPdfImages].
+  static (String, Uint8List) _renderablePdfImage(PdfPageImage img) {
+    final filters = (img.filter ?? '')
+        .split(',')
+        .map((f) => f.trim().normalized)
+        .where((f) => f.isNotEmpty)
+        .toList();
+    final last = filters.isEmpty ? '' : filters.last;
+    // Self-describing compressed formats: the decoded bytes already are a
+    // complete file of the declared type, so they pass through untouched.
+    if (last.contains('dct') || last.contains('jpeg')) {
+      return ('image/jpeg', img.bytes);
+    }
+    if (last.contains('jpx')) return ('image/jp2', img.bytes);
+    if (last.contains('jbig')) return ('image/jbig2', img.bytes);
+    // CCITT fax data is G3/G4 bitonal fax code, not a TIFF (or PNG) file.
+    if (filters.any((f) => f.contains('ccitt'))) {
+      return ('application/octet-stream', img.bytes);
+    }
+    // Everything else (Flate/LZW/RunLength/ASCII85/ASCIIHex chains and
+    // unfiltered streams) leaves raw pixel samples: wrap them in a PNG.
+    final png = _encodePngFromSamples(img);
+    if (png != null) return ('image/png', png);
+    return ('application/octet-stream', img.bytes);
+  }
+
+  /// Wraps raw decoded samples in a PNG container (signature + IHDR +
+  /// zlib-compressed IDAT with filter-0 scanlines + IEND), or returns
+  /// `null` when the samples cannot be represented as PNG: unknown
+  /// geometry, a color space PNG cannot express (CMYK, Lab, Indexed), an
+  /// unsupported bit depth combination, or fewer bytes than the declared
+  /// dimensions require. Extra trailing bytes are ignored.
+  static Uint8List? _encodePngFromSamples(PdfPageImage img) {
+    final width = img.width;
+    final height = img.height;
+    if (width <= 0 || height <= 0) return null;
+    final bitsPerComponent = img.bitsPerComponent == 0 ? 8 : img.bitsPerComponent;
+    if (!{1, 2, 4, 8, 16}.contains(bitsPerComponent)) return null;
+
+    final colorSpace = img.colorSpace.normalized;
+    final (components, pngColorType) = switch (colorSpace) {
+      'devicegray' || 'gray' || 'g' => (1, 0),
+      'devicergb' || 'rgb' => (3, 2),
+      _ => (0, 0),
+    };
+    if (components == 0) return null;
+    // PNG allows only 8/16-bit samples for truecolor data.
+    if (pngColorType == 2 && bitsPerComponent != 8 && bitsPerComponent != 16) {
+      return null;
+    }
+
+    final rowBytes = (width * components * bitsPerComponent + 7) ~/ 8;
+    final expected = rowBytes * height;
+    if (img.bytes.length < expected) return null;
+
+    final scanlines = BytesBuilder(copy: false);
+    for (var row = 0; row < height; row++) {
+      scanlines.addByte(0); // PNG filter type None for every row.
+      final start = row * rowBytes;
+      scanlines.add(img.bytes.sublist(start, start + rowBytes));
+    }
+    final compressed = ZLibEncoder().encode(scanlines.takeBytes());
+
+    final out = BytesBuilder(copy: false);
+    out.add(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+    final ihdr = BytesBuilder(copy: false)
+      ..add(_uint32(width))
+      ..add(_uint32(height))
+      ..addByte(bitsPerComponent)
+      ..addByte(pngColorType)
+      ..add(const [0, 0, 0]); // compression, filter, interlace
+    out.add(_pngChunk('IHDR', ihdr.takeBytes()));
+    out.add(_pngChunk('IDAT', Uint8List.fromList(compressed)));
+    out.add(_pngChunk('IEND', Uint8List(0)));
+    return out.takeBytes();
+  }
+
+  static Uint8List _uint32(int value) => Uint8List.fromList([
+        (value >> 24) & 0xFF,
+        (value >> 16) & 0xFF,
+        (value >> 8) & 0xFF,
+        value & 0xFF,
+      ]);
+
+  static Uint8List _pngChunk(String type, Uint8List data) {
+    final typeBytes = Uint8List.fromList(type.codeUnits);
+    final crcInput = BytesBuilder(copy: false)
+      ..add(typeBytes)
+      ..add(data);
+    final chunk = BytesBuilder(copy: false)
+      ..add(_uint32(data.length))
+      ..add(typeBytes)
+      ..add(data)
+      ..add(_uint32(_crc32(crcInput.takeBytes())));
+    return chunk.takeBytes();
+  }
+
+  /// CRC-32 (IEEE, as used by PNG chunks) over [data].
+  static int _crc32(Uint8List data) {
+    var crc = 0xFFFFFFFF;
+    for (final byte in data) {
+      crc ^= byte;
+      for (var bit = 0; bit < 8; bit++) {
+        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+      }
+    }
+    return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+  }
   /// Adds [figure] to [figures] only if it fits the per-source figure
   /// budget (#937): non-empty, within the per-figure byte cap, within
   /// the count and total-bytes caps, and not a byte-for-byte duplicate
@@ -521,16 +657,6 @@ class DocumentExtractor {
     return true;
   }
 
-  /// Derives a MIME type from a [PdfPageImage]'s filter and color space.
-  static String _mimeTypeForPdfImage(PdfPageImage img) {
-    final filter = img.filter ?? '';
-    final f = filter.normalized;
-    if (f.contains('dct') || f.contains('jpeg')) return 'image/jpeg';
-    if (f.contains('jpx')) return 'image/jp2';
-    if (f.contains('jbig')) return 'image/jbig2';
-    if (f.contains('ccitt')) return 'image/tiff';
-    return 'image/png';
-  }
 
   /// Reads the bytes of an embedded office asset at [resolvedPath] inside the
   /// [archive] and wraps them as a [SourceFigure]. Returns `null` when the
