@@ -110,10 +110,10 @@ class UsageRecord {
   /// Cost per token, guarded against zero-token records (0/0 would be NaN).
   double get costPerToken => totalTokens == 0 ? 0.0 : totalCost / totalTokens;
 
-  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split(' ')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
+  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split('T')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
 
   String formattedTextWithL10n(AppLocalizations l10n) => l10n.usageRecordFormat(
-    timestamp.toIso8601String().split(' ')[0],
+    timestamp.toIso8601String().split('T')[0],
     priceDisplayWithLocale(l10n.localeName),
     formatDecimal(costPerToken, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
   );

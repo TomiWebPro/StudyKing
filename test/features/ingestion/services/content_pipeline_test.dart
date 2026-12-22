@@ -80,6 +80,28 @@ class FakeLlmService extends LlmService {
   }
 }
 
+class PromptCapturingLlmService extends FakeLlmService {
+  PromptCapturingLlmService(super.response);
+  final List<String> prompts = [];
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    prompts.add(message);
+    return Result.success(response);
+  }
+}
+
 /// A valid structured topic answer for the LLM classifier: a choice over the
 /// candidate keys `t0..tN` it was prompted with, never free text (#3304).
 String topicChoiceAnswer(
@@ -5443,8 +5465,9 @@ void main() {
     test('throwing chunk processor falls back and links fallback ids',
         () async {
       final questionRepo = CountingQuestionRepository();
+      final llm = PromptCapturingLlmService(_questionBankJson(2));
       final pipeline = buildPipeline(
-        llmService: FakeLlmService(_questionBankJson(2)),
+        llmService: llm,
         docExtractor: FakeDocumentExtractor(ExtractionResult(
           text: 'extracted text',
           extractionMethod: 'pdf_text_direct',
@@ -5473,6 +5496,15 @@ void main() {
       expect(
         result.data!.generatedQuestionIds,
         questionRepo.createdQuestions.map((q) => q.id).toList(),
+      );
+      // One bounded prompt per chunk, never the re-joined source (#3947).
+      for (final text in ['chunk one text', 'chunk two text']) {
+        expect(llm.prompts.where((p) => p.contains(text)), hasLength(1));
+      }
+      expect(
+        llm.prompts.where((p) =>
+            p.contains('chunk one text') && p.contains('chunk two text')),
+        isEmpty,
       );
     });
   });

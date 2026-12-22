@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -397,15 +398,14 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     final records = List<LlmUsageRecord>.of(_records);
     final aggregates = _aggregatesToJson();
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // records or leaves stale ones behind for the next init().
-      await box.clear();
-      await box.put(aggregatesBoxKey, aggregates);
-      for (final record in records) {
-        await box.put(record.id, record.toJson());
-      }
+      // rewriteBox writes the new values first and removes stale keys last,
+      // so the aggregates sentinel (#2422) and every live record survive a
+      // concurrent mutation, and a process killed mid-save keeps the old rows
+      // instead of finding an emptied box.
+      await rewriteBox(box, {
+        aggregatesBoxKey: aggregates,
+        for (final record in records) record.id: record.toJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
     }
@@ -455,13 +455,17 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
             fallback: TokenPricingConfig.pricingFor(modelId, recordedAt) ??
                 UsageRecord.pricingConfig,
           );
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+    // Last line of defence: a negative record would raise the remaining
+    // preparation budget above its cap (#3865).
+    final input = inputTokens < 0 ? 0 : inputTokens;
+    final output = outputTokens < 0 ? 0 : outputTokens;
+    final cost = pricing.calculateTotalCost(input, output, 0);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cost: cost,
       timestamp: recordedAt,
       success: success,

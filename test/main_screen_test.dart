@@ -641,8 +641,8 @@ void main() {
     setUpAll(() async {
       try {
         Hive.init(Directory.systemTemp.createTempSync('main_screen_').path);
-      } catch (_) {
-        // Hive may already be initialized by the global test bootstrap.
+      } catch (e) {
+        debugPrint('Ignored test fixture error: $e');
       }
       HiveInitializer.registerAdapters();
       await SubjectRepository().init();
