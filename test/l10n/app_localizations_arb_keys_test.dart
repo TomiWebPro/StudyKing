@@ -1088,6 +1088,7 @@ void main() {
     test('noDataUploaded', () => expect(l10n.noDataUploaded, 'No data uploaded'));
     test('noDescription', () => expect(l10n.noDescription, 'No description'));
     test('noDrawingDetected', () => expect(l10n.noDrawingDetected, 'No drawing detected. Please draw something.'));
+    test('noDueQuestionsForTopic', () => expect(l10n.noDueQuestionsForTopic('test_topic'), isNotEmpty));
     test('noExamHistory', () => expect(l10n.noExamHistory, 'No exam history available'));
     test('noExtractedText', () => expect(l10n.noExtractedText, 'No extracted text available'));
     test('noFailedUploads', () => expect(l10n.noFailedUploads, 'No failed uploads'));
@@ -1368,6 +1369,7 @@ void main() {
     test('practiceTheseTopics', () => expect(l10n.practiceTheseTopics, 'Practice These Topics'));
     test('practiceThisTopic', () => expect(l10n.practiceThisTopic, 'Practice this topic'));
     test('practiceWeakAreas', () => expect(l10n.practiceWeakAreas, 'Practice weak areas'));
+    test('practiceWholeSubject', () => expect(l10n.practiceWholeSubject, 'Practice whole subject'));
     test('preferredContentLabel', () => expect(l10n.preferredContentLabel, 'Preferred Content'));
     test('prepBudgetDisabled', () => expect(l10n.prepBudgetDisabled, 'Preparation budget is off — prep tasks are paused'));
     test('prepBudgetTotalShare', () => expect(l10n.prepBudgetTotalShare(3), isNotEmpty));
@@ -1415,6 +1417,7 @@ void main() {
     test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.'));
     test('providerChangedTitle', () => expect(l10n.providerChangedTitle, 'Provider Changed'));
     test('providerConnectionFailed', () => expect(l10n.providerConnectionFailed('test_providerName'), isNotEmpty));
+    test('providerFailoverNotice', () => expect(l10n.providerFailoverNotice, 'The primary AI provider failed, so this reply came from a backup provider.'));
     test('providerLabelCustom', () => expect(l10n.providerLabelCustom, 'Custom'));
     test('providerSetupGuide', () => expect(l10n.providerSetupGuide('test_providerName'), isNotEmpty));
     test('providerTimedOut', () => expect(l10n.providerTimedOut('test_providerName'), isNotEmpty));
@@ -3141,6 +3144,7 @@ void main() {
     test('noDataUploaded', () => expect(l10n.noDataUploaded, 'No hay datos subidos'));
     test('noDescription', () => expect(l10n.noDescription, 'Sin descripción'));
     test('noDrawingDetected', () => expect(l10n.noDrawingDetected, 'No se detectó dibujo. Por favor, dibuje algo.'));
+    test('noDueQuestionsForTopic', () => expect(l10n.noDueQuestionsForTopic('test_topic'), isNotEmpty));
     test('noExamHistory', () => expect(l10n.noExamHistory, 'No hay historial de exámenes disponible'));
     test('noExtractedText', () => expect(l10n.noExtractedText, 'No hay texto extraído disponible'));
     test('noFailedUploads', () => expect(l10n.noFailedUploads, 'Sin cargas fallidas'));
@@ -3421,6 +3425,7 @@ void main() {
     test('practiceTheseTopics', () => expect(l10n.practiceTheseTopics, 'Practicar estos temas'));
     test('practiceThisTopic', () => expect(l10n.practiceThisTopic, 'Practicar este tema'));
     test('practiceWeakAreas', () => expect(l10n.practiceWeakAreas, 'Practicar áreas débiles'));
+    test('practiceWholeSubject', () => expect(l10n.practiceWholeSubject, 'Practicar toda la asignatura'));
     test('preferredContentLabel', () => expect(l10n.preferredContentLabel, 'Contenido preferido'));
     test('prepBudgetDisabled', () => expect(l10n.prepBudgetDisabled, 'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas'));
     test('prepBudgetTotalShare', () => expect(l10n.prepBudgetTotalShare(3), isNotEmpty));
@@ -3468,6 +3473,7 @@ void main() {
     test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Cambiar de proveedor borra el modelo seleccionado y usa la clave API guardada para el nuevo proveedor.'));
     test('providerChangedTitle', () => expect(l10n.providerChangedTitle, 'Proveedor cambiado'));
     test('providerConnectionFailed', () => expect(l10n.providerConnectionFailed('test_providerName'), isNotEmpty));
+    test('providerFailoverNotice', () => expect(l10n.providerFailoverNotice, 'El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.'));
     test('providerLabelCustom', () => expect(l10n.providerLabelCustom, 'Personalizado'));
     test('providerSetupGuide', () => expect(l10n.providerSetupGuide('test_providerName'), isNotEmpty));
     test('providerTimedOut', () => expect(l10n.providerTimedOut('test_providerName'), isNotEmpty));
