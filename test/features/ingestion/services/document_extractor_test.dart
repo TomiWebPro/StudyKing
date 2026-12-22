@@ -426,6 +426,74 @@ void main() {
     );
   });
 
+  group('DocumentExtractor input byte ceiling (#1993)', () {
+    test('rejects an oversized file before its bytes are loaded', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_size_ceiling');
+      final filePath = '${dir.path}/big.pdf';
+      await File(filePath).writeAsBytes(
+        Uint8List.fromList('%PDF-1.4\n${'x' * 512}'.codeUnits),
+      );
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxInputBytes: 128,
+      );
+      try {
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.errorMessage, contains('limit'));
+        expect(result.text, isEmpty);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('extracts a file within the ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_size_ok');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(
+          const PdfExtractionResult(
+            text: 'UnderLimit',
+            extractionMethod: 'pdf_parsed',
+          ),
+        ),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxInputBytes: 128,
+      );
+      try {
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+        expect(result.isError, isFalse);
+        expect(result.text, contains('UnderLimit'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   group('DocumentExtractor size ceiling (chunks)', () {
     test(
       'caps chunks to maxCharsPerSource for oversized single-paragraph pdf text',
@@ -4709,6 +4777,136 @@ void main() {
       } finally {
         await dir.delete(recursive: true);
       }
+    });
+  });
+
+  group('DocumentExtractor iWork packages (#3357)', () {
+    /// Minimal uncompressed PDF with one text-bearing page, matching what the
+    /// real PdfExtractor can parse (same shape as the pdf_extractor tests).
+    Uint8List previewPdf(String text) {
+      const fontNum = 5;
+      final content = 'BT /F1 12 Tf 72 720 Td ($text) Tj ET';
+      final buffer = StringBuffer('%PDF-1.4\n');
+      buffer.writeln('1 0 obj');
+      buffer.writeln('<< /Type /Catalog /Pages 2 0 R >>');
+      buffer.writeln('endobj');
+      buffer.writeln('2 0 obj');
+      buffer.writeln('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+      buffer.writeln('endobj');
+      buffer.writeln('3 0 obj');
+      buffer.writeln('<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+          '/Resources << /Font << /F1 $fontNum 0 R >> >> >>');
+      buffer.writeln('endobj');
+      buffer.writeln('4 0 obj');
+      buffer.writeln('<< /Length ${content.length} >>');
+      buffer.writeln('stream');
+      buffer.write(content);
+      buffer.writeln();
+      buffer.writeln('endstream');
+      buffer.writeln('endobj');
+      buffer.writeln('$fontNum 0 obj');
+      buffer.writeln(
+          '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+      buffer.writeln('endobj');
+      buffer.writeln('trailer');
+      buffer.writeln('<< /Root 1 0 R >>');
+      buffer.writeln('startxref');
+      buffer.writeln('0');
+      buffer.writeln('%%EOF');
+      return Uint8List.fromList(buffer.toString().codeUnits);
+    }
+
+    Future<Result<ExtractionResult>> extractIwork(
+      Archive archive,
+      String fileName, {
+      bool realPdf = false,
+    }) async {
+      final dir = await Directory.systemTemp.createTemp('sk_iwork');
+      try {
+        final path = '${dir.path}/$fileName';
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = realPdf
+            ? buildExtractorWithRealPdf()
+            : buildExtractor(
+                const OcrExtractionResult(text: '', extractionMethod: 'x'),
+              );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts text from a legacy package (index.xml)', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'index.xml',
+          utf8.encode(
+            '<document><body><t>Legacy Pages Heading</t>'
+            '<t>Legacy body paragraph.</t></body></document>',
+          ).length,
+          utf8.encode(
+            '<document><body><t>Legacy Pages Heading</t>'
+            '<t>Legacy body paragraph.</t></body></document>',
+          ),
+        ));
+
+      final resultOutcome = await extractIwork(archive, 'legacy.pages');
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Legacy Pages Heading'));
+      expect(result.extractionMethod, 'pages_parsed');
+    });
+
+    test('extracts the QuickLook preview PDF of a modern package', () async {
+      final pdf = previewPdf('Modern Preview Text');
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'Index/Document.iwa',
+          4,
+          Uint8List.fromList([1, 2, 3, 4]),
+        ))
+        ..addFile(ArchiveFile('QuickLook/Preview.pdf', pdf.length, pdf));
+
+      final resultOutcome =
+          await extractIwork(archive, 'modern.pages', realPdf: true);
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Modern Preview Text'));
+      expect(result.extractionMethod, 'pages_parsed');
+    });
+
+    test('a modern package without a preview gets a precise error', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'Index/Document.iwa',
+          4,
+          Uint8List.fromList([1, 2, 3, 4]),
+        ));
+
+      final resultOutcome = await extractIwork(archive, 'modern.key');
+      // The extractor reports this as an extraction-level failure carried by
+      // a successful Result (nothing threw), so assert both layers.
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'key_no_text');
+      expect(result.errorMessage, contains('modern iWork package'));
+      expect(result.errorMessage, contains('export'));
+      expect(
+        result.errorMessage,
+        isNot(contains('empty, corrupt, or in an unsupported format')),
+      );
     });
   });
 

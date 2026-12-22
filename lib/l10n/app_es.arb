@@ -8531,6 +8531,10 @@
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
     },
+    "providerFailoverNotice": "El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
+    },
     "whatIsApiKey": "¿Qué es una clave API?",
     "@whatIsApiKey": {
       "description": "Expandable section title in onboarding asking what an API key is"

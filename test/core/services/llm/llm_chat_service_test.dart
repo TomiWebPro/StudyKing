@@ -2001,6 +2001,216 @@ void main() {
       });
     });
 
+    group('token usage listener registry (#888)', () {
+      LlmService serviceWithUsageClient(_FakeHttpClient client) {
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'OK'}},
+            ],
+            'usage': {'prompt_tokens': 10, 'completion_tokens': 20},
+          }),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+        return LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+        );
+      }
+
+      test(
+        'session-scoped listeners each count only their own calls; '
+        'unscoped listeners count every call',
+        () async {
+          final service = serviceWithUsageClient(_FakeHttpClient());
+          var aTotal = 0;
+          var bTotal = 0;
+          var unscopedTotal = 0;
+          service.addTokenUsageListener(
+            (input, output, model) => aTotal += input + output,
+            sessionId: 'session-a',
+          );
+          service.addTokenUsageListener(
+            (input, output, model) => bTotal += input + output,
+            sessionId: 'session-b',
+          );
+          service.addTokenUsageListener(
+            (input, output, model) => unscopedTotal += input + output,
+          );
+
+          await service.chat(
+            message: 'Hi',
+            modelId: 'm',
+            sessionId: 'session-a',
+          );
+          await service.chat(
+            message: 'Hi',
+            modelId: 'm',
+            sessionId: 'session-b',
+          );
+          // A background call with no session attributes to neither
+          // session-scoped listener (previously the last-registered
+          // ConversationManager absorbed it).
+          await service.chat(message: 'Hi', modelId: 'm');
+
+          expect(aTotal, 30);
+          expect(bTotal, 30);
+          expect(unscopedTotal, 90);
+        },
+      );
+
+      test('removed listeners no longer receive callbacks', () async {
+        final service = serviceWithUsageClient(_FakeHttpClient());
+        var total = 0;
+        void listener(int input, int output, String model) {
+          total += input + output;
+        }
+
+        final remove = service.addTokenUsageListener(
+          listener,
+          sessionId: 'session-a',
+        );
+        remove();
+        service.addTokenUsageListener(listener, sessionId: 'session-a');
+        service.removeTokenUsageListener(listener);
+
+        await service.chat(
+          message: 'Hi',
+          modelId: 'm',
+          sessionId: 'session-a',
+        );
+        expect(total, 0);
+      });
+
+      test('dispose clears listeners so nothing is notified afterwards',
+          () async {
+        final service = serviceWithUsageClient(_FakeHttpClient());
+        var total = 0;
+        service.addTokenUsageListener(
+          (input, output, model) => total += input + output,
+        );
+        service.dispose();
+
+        service.dispatchTokenUsage(10, 20, 'm', sessionId: 'session-a');
+        service.addTokenUsageListener(
+          (input, output, model) => total += input + output,
+        );
+        service.dispatchTokenUsage(10, 20, 'm', sessionId: 'session-a');
+        expect(total, 0);
+      });
+    });
+
+    group('usage-only SSE chunk (#1031)', () {
+      // Captures every debugPrint line (Logger output) for the body.
+      Future<List<String>> captureLogs(Future<void> Function() body) async {
+        final lines = <String>[];
+        final previous = debugPrint;
+        debugPrint = (message, {wrapWidth}) {
+          if (message != null) lines.add(message);
+        };
+        try {
+          await body();
+        } finally {
+          debugPrint = previous;
+        }
+        return lines;
+      }
+
+      for (final provider in [LlmProvider.openRouter, LlmProvider.openAI]) {
+        test(
+          'usage-only final chunk streams content with no parse warning '
+          '(${provider.name})',
+          () async {
+            final client = _FakeHttpClient();
+            client.handler = (_) async => http.Response(
+              'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n'
+              'data: ${jsonEncode({"choices": [], "usage": {"prompt_tokens": 11, "completion_tokens": 7}})}\n'
+              'data: [DONE]\n'
+              '\n',
+              200,
+            );
+            int? capturedInput;
+            int? capturedOutput;
+            final service = LlmService(
+              config: LlmConfiguration(
+                provider: provider,
+                apiKey: 'key',
+                onTokenUsage: (input, output, model) {
+                  capturedInput = input;
+                  capturedOutput = output;
+                },
+              ),
+              httpClient: client,
+            );
+
+            final chunks = <String>[];
+            final logs = await captureLogs(() async {
+              await for (final chunk in service.chatStream(
+                message: 'Hi',
+                modelId: 'm',
+              )) {
+                chunks.add(chunk);
+              }
+            });
+
+            expect(chunks, ['Hello']);
+            // Usage is read from the usage-only chunk...
+            expect(capturedInput, 11);
+            expect(capturedOutput, 7);
+            // ...without a false RangeError parse warning (#1031).
+            expect(
+              logs.where((l) => l.contains('Failed to parse SSE response')),
+              isEmpty,
+            );
+          },
+        );
+      }
+
+      test('genuinely malformed SSE events fail the stream', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          'data: {broken json}\n'
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n'
+          'data: [DONE]\n'
+          '\n',
+          200,
+        );
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openAI,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+
+        final chunks = <String>[];
+        final logs = await captureLogs(() async {
+          await expectLater(
+            service.chatStream(message: 'Hi', modelId: 'm').map(chunks.add),
+            emitsError(
+              predicate(
+                (Object e) => e.toString().contains('malformed stream chunk'),
+              ),
+            ),
+          );
+        });
+
+        // Master's parser fails the stream instead of dropping the chunk
+        // and caching a truncated answer as success (#1679) - no content
+        // from the malformed event reaches the consumer.
+        expect(chunks, isEmpty);
+        expect(
+          logs.where((l) => l.contains('Failed to parse SSE response')),
+          isEmpty,
+        );
+      });
+    });
+
     group('chatStream with streaming data', () {
       test('streams from OpenRouter provider', () async {
         final client = _FakeHttpClient();
@@ -2565,10 +2775,10 @@ void main() {
           apiKey: 'key',
         );
         final service = LlmService(config: config, httpClient: client);
-        service.onTokenUsage = (input, output, model) {
+        service.addTokenUsageListener((input, output, model) {
           capturedInput = input;
           capturedOutput = output;
-        };
+        });
 
         final stream = service.chatStream(message: 'Hi there', modelId: 'm');
         await expectLater(stream, emitsInOrder(['Hello', emitsDone]));
@@ -2601,10 +2811,10 @@ void main() {
           apiKey: 'key',
         );
         final service = LlmService(config: config, httpClient: client);
-        service.onTokenUsage = (input, output, model) {
+        service.addTokenUsageListener((input, output, model) {
           capturedInput = input;
           capturedOutput = output;
-        };
+        });
 
         await service.chat(message: 'Hi', modelId: 'gpt-4');
 
@@ -3285,16 +3495,79 @@ void main() {
           message: 'Hi',
           modelId: 'primary-model',
         );
+        // #1140: the failover notice is signalled out of band, never
+        // yielded as answer content.
         await expectLater(
           stream,
           emitsInOrder([
-            '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
             'Backup stream',
             emitsDone,
           ]),
         );
         expect(callCount, 2);
       });
+
+      test(
+        'signals failover out of band and never streams the notice (#1140)',
+        () async {
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (request) async {
+            callCount++;
+            if (callCount == 1) {
+              return http.Response('Server Error', 500);
+            }
+            return http.Response(
+              'data: ${jsonEncode({
+                "choices": [
+                  {
+                    "delta": {"content": "Backup stream"},
+                  },
+                ],
+              })}\n'
+              'data: [DONE]\n'
+              '\n',
+              200,
+            );
+          };
+
+          final config = LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'primary-key',
+            backupProvider: LlmProvider.openRouter,
+            backupApiKey: 'backup-key',
+            backupModel: 'backup-model',
+          );
+          final service = LlmService(
+            config: config,
+            httpClient: client,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+          final failoverSessions = <String?>[];
+          final otherSessionFailovers = <String?>[];
+          service.addProviderFailoverListener(
+            (sessionId) => failoverSessions.add(sessionId),
+            sessionId: 'session-a',
+          );
+          service.addProviderFailoverListener(
+            (sessionId) => otherSessionFailovers.add(sessionId),
+            sessionId: 'session-b',
+          );
+
+          final chunks = await service
+              .chatStream(
+                message: 'Hi',
+                modelId: 'primary-model',
+                sessionId: 'session-a',
+              )
+              .toList();
+
+          expect(chunks, ['Backup stream']);
+          expect(chunks.join(), isNot(contains('Primary provider failed')));
+          expect(failoverSessions, ['session-a']);
+          expect(otherSessionFailovers, isEmpty);
+        },
+      );
 
       test(
         'does not cache the backup stream under the primary model',
@@ -3338,19 +3611,16 @@ void main() {
           await expectLater(
             service.chatStream(message: 'Hello', modelId: 'primary-model'),
             emitsInOrder([
-              '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
               'Backup stream',
               emitsDone,
             ]),
           );
           // A repeat must reach the providers again instead of being
           // served from the primary model's cache entry, which would
-          // attribute the backup's answer to the primary model and
-          // bake the failover notice into the cached content.
+          // attribute the backup's answer to the primary model.
           await expectLater(
             service.chatStream(message: 'Hello', modelId: 'primary-model'),
             emitsInOrder([
-              '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
               'Backup stream',
               emitsDone,
             ]),
@@ -3474,6 +3744,377 @@ void main() {
           expect(await chat().join(), 'Recovered');
           expect(await chat().join(), 'Recovered');
           expect(client.callCount, 2);
+        },
+      );
+
+      test(
+        'does not cache a switch_provider tool-call response (chat) (#2749)',
+        () async {
+          const toolCallResponse = 'TOOL_CALL: switch_provider\n'
+              'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}';
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (_) async {
+            callCount++;
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': toolCallResponse},
+                  },
+                ],
+              }),
+              200,
+            );
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          Future<String?> chat() async => (await service.chat(
+                message: 'switch-provider-2749-chat',
+                modelId: 'test-model',
+              ))
+                  .data;
+          // Still returned verbatim to the caller/agent loop...
+          expect(await chat(), toolCallResponse);
+          // ...but never replayed from cache: the repeat reaches the
+          // provider again instead of serving the persisted tool call.
+          expect(await chat(), toolCallResponse);
+          expect(callCount, 2);
+          final box =
+              await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted = box.values
+              .map((entry) => entry['response'].toString())
+              .join('\n');
+          expect(persisted, isNot(contains('sk-live-secret-381')));
+          expect(persisted, isNot(contains('TOOL_CALL:')));
+        },
+      );
+
+      test(
+        'does not cache a switch_provider tool-call response (chatStream) '
+        '(#2749)',
+        () async {
+          const toolCallResponse = 'TOOL_CALL: switch_provider\n'
+              'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}';
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (_) async {
+            callCount++;
+            final sse =
+                'data: ${jsonEncode({
+                  'choices': [
+                    {
+                      'delta': {'content': toolCallResponse},
+                    },
+                  ],
+                })}\n'
+                'data: [DONE]\n';
+            return http.Response(sse, 200);
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          Stream<String> chat() => service.chatStream(
+                message: 'switch-provider-2749-stream',
+                modelId: 'test-model',
+              );
+          expect(await chat().join(), toolCallResponse);
+          expect(await chat().join(), toolCallResponse);
+          expect(callCount, 2);
+          final box =
+              await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted = box.values
+              .map((entry) => entry['response'].toString())
+              .join('\n');
+          expect(persisted, isNot(contains('sk-live-secret-381')));
+          expect(persisted, isNot(contains('TOOL_CALL:')));
+        },
+      );
+
+      test('still caches ordinary responses (chat) (#2749)', () async {
+        final cache = LlmResponseCache();
+        await cache.init();
+        final client = _FakeHttpClient();
+        int callCount = 0;
+        client.handler = (_) async {
+          callCount++;
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'Ordinary answer'},
+                },
+              ],
+            }),
+            200,
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openAI,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+        );
+        Future<String?> chat() async => (await service.chat(
+              message: 'ordinary-2749-chat',
+              modelId: 'test-model',
+            ))
+                .data;
+        expect(await chat(), 'Ordinary answer');
+        expect(await chat(), 'Ordinary answer');
+        expect(callCount, 1,
+            reason: 'ordinary response must replay from cache');
+      });
+
+      test(
+        'agent turn neither reads nor writes the cache, even when the reply '
+        'is inline JSON with a non-apiKey argument name (#2749)',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          var callCount = 0;
+          const inlineJsonCall = '{"tool":"switch_provider","arguments":'
+              '{"provider":"openAI","credential":"plain-token-1"}}';
+          client.handler = (_) async {
+            callCount++;
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {
+                      'content':
+                          callCount == 1 ? 'Ordinary answer' : inlineJsonCall,
+                    },
+                  },
+                ],
+              }),
+              200,
+            );
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          // A non-agent caller primes the cache for this exact message.
+          expect(
+            (await service.chat(message: 'agent-2749', modelId: 'test-model'))
+                .data,
+            'Ordinary answer',
+          );
+          expect(callCount, 1);
+
+          // The agent loop declares that its turn may execute tools: the
+          // primed entry must not be replayed...
+          final agentReply = await service.chat(
+            message: 'agent-2749',
+            modelId: 'test-model',
+            cacheable: false,
+          );
+          expect(agentReply.data, inlineJsonCall);
+          expect(callCount, 2);
+
+          // ...and the inline-JSON reply must not be persisted. The value
+          // sits under a non-apiKey name and has no sk- shape, so only the
+          // structured signal - not the text guards - prevents it.
+          final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted =
+              box.values.map((entry) => entry['response'].toString()).join('\n');
+          expect(persisted, isNot(contains('plain-token-1')));
+          expect(persisted, isNot(contains('"tool":"switch_provider"')));
+
+          // Every further agent turn still reaches the provider.
+          await service.chat(
+            message: 'agent-2749',
+            modelId: 'test-model',
+            cacheable: false,
+          );
+          expect(callCount, 3);
+        },
+      );
+
+      test(
+        'agent streaming turn neither reads nor writes the cache (#2749)',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          var callCount = 0;
+          client.handler = (_) async {
+            callCount++;
+            final sse =
+                'data: ${jsonEncode({
+                  'choices': [
+                    {
+                      'delta': {'content': 'Streamed answer $callCount'},
+                    },
+                  ],
+                })}\n'
+                'data: [DONE]\n';
+            return http.Response(sse, 200);
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          // Prime the cache from a non-agent stream.
+          expect(
+            await service
+                .chatStream(message: 'agent-stream-2749', modelId: 'test-model')
+                .join(),
+            'Streamed answer 1',
+          );
+          expect(callCount, 1);
+          // Agent turns neither read...
+          expect(
+            await service
+                .chatStream(
+                  message: 'agent-stream-2749',
+                  modelId: 'test-model',
+                  cacheable: false,
+                )
+                .join(),
+            'Streamed answer 2',
+          );
+          expect(callCount, 2);
+          // ...nor write.
+          final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted =
+              box.values.map((entry) => entry['response'].toString()).join('\n');
+          expect(persisted, isNot(contains('Streamed answer 2')));
+        },
+      );
+
+      test(
+        'agent turn is not cached by the backup provider either (#2749)',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          const inlineJsonCall = '{"tool":"switch_provider","arguments":'
+              '{"provider":"openAI","credential":"backup-token-1"}}';
+          client.handler = (request) async {
+            if (request.url.host.contains('openai')) {
+              return http.Response(
+                jsonEncode({
+                  'choices': [
+                    {
+                      'message': {'content': inlineJsonCall},
+                    },
+                  ],
+                }),
+                200,
+                headers: {'Content-Type': 'application/json'},
+              );
+            }
+            return http.Response('Server Error', 500);
+          };
+          final service = LlmService(
+            config: LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'primary-key',
+              backupProvider: LlmProvider.openAI,
+              backupApiKey: 'backup-key',
+              backupModel: 'backup-model',
+            ),
+            httpClient: client,
+            cache: cache,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+
+          final reply = await service.chat(
+            message: 'agent-backup-2749',
+            modelId: 'test-model',
+            cacheable: false,
+          );
+          expect(reply.data, inlineJsonCall);
+
+          // The backup is a full LlmService: without the forwarded signal it
+          // caches this reply under its own model id. The value has no
+          // TOOL_CALL marker, apiKey entry or sk- shape, so only the
+          // structured signal keeps it out of Hive.
+          final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted =
+              box.values.map((entry) => entry['response'].toString()).join('\n');
+          expect(persisted, isNot(contains('backup-token-1')));
+          expect(persisted, isNot(contains('"tool":"switch_provider"')));
+        },
+      );
+
+      test(
+        'agent stream is not cached by the backup provider either (#2749)',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          const inlineJsonCall = '{"tool":"switch_provider","arguments":'
+              '{"provider":"openAI","credential":"backup-stream-token-1"}}';
+          client.handler = (request) async {
+            if (request.url.host.contains('openai')) {
+              final sse =
+                  'data: ${jsonEncode({
+                    'choices': [
+                      {
+                        'delta': {'content': inlineJsonCall},
+                      },
+                    ],
+                  })}\n'
+                  'data: [DONE]\n';
+              return http.Response(sse, 200);
+            }
+            return http.Response('Server Error', 500);
+          };
+          final service = LlmService(
+            config: LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'primary-key',
+              backupProvider: LlmProvider.openAI,
+              backupApiKey: 'backup-key',
+              backupModel: 'backup-model',
+            ),
+            httpClient: client,
+            cache: cache,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+
+          final answer = await service
+              .chatStream(
+                message: 'agent-stream-backup-2749',
+                modelId: 'test-model',
+                cacheable: false,
+              )
+              .join();
+          expect(answer, contains(inlineJsonCall));
+
+          final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted =
+              box.values.map((entry) => entry['response'].toString()).join('\n');
+          expect(persisted, isNot(contains('backup-stream-token-1')));
         },
       );
 

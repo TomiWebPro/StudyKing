@@ -121,6 +121,9 @@ class AgentLoop {
           history: messages.sublist(1, messages.length - 1),
           feature: feature,
           sessionId: sessionId,
+          // This reply may be parsed into a tool call and executed (#2749):
+          // the transport cache must neither serve nor store it.
+          cacheable: false,
         );
 
         if (result.isFailure) {
@@ -417,6 +420,8 @@ class AgentLoop {
           history: messages.sublist(1, messages.length - 1),
           feature: feature,
           sessionId: sessionId,
+          // Same #2749 boundary as run(): the stream may produce a tool call.
+          cacheable: false,
         )) {
           buffer.write(chunk);
           final current = buffer.toString();

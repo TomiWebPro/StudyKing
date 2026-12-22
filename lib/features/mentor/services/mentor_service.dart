@@ -146,6 +146,15 @@ class MentorService {
       masteryService: _masteryService,
       localeName: _localeName,
       studentId: _studentId,
+      restDaysLoader: () async {
+        final planResult = await _plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(planResult.error);
+        }
+        return Result.success(
+          planResult.data?.restDays ?? const <DateTime>{},
+        );
+      },
     );
     _scheduleHandler = MentorScheduleHandler(
       database: _database,
@@ -425,7 +434,10 @@ class MentorService {
     final clarification = await _checkAndHandlePlanningIntent(safeMessage);
     if (clarification != null) {
       yield clarification;
-      await _memory.addAssistantMessage(clarification);
+      await _persistMemoryWrite(
+        _memory.addAssistantMessage(clarification),
+        'mentor clarification message',
+      );
     }
   }
 
