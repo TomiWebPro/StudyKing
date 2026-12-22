@@ -2597,6 +2597,27 @@ void main() {
         expect(result.data, isEmpty);
       });
 
+      test('the weak-topic switch stops that nudge (#3905)', () async {
+        masteryService.weakTopics.add(MasteryState(
+          studentId: 'test-student',
+          topicId: 't-weak',
+          lastAttempt: DateTime.now(),
+          lastUpdated: DateTime.now(),
+        ));
+        Future<Iterable<String>> nudgeTypes() async =>
+            (await nudgeRepo.getByStudent('test-student'))
+                .data!
+                .map((n) => n.nudgeType);
+
+        scheduler.updateSettings(SettingsBox(weakTopicsEnabled: false));
+        await scheduler.runDailyChecksNow();
+        expect(await nudgeTypes(), isNot(contains(NudgeType.weakTopics.name)));
+
+        scheduler.updateSettings(SettingsBox());
+        await scheduler.runDailyChecksNow();
+        expect(await nudgeTypes(), contains(NudgeType.weakTopics.name));
+      });
+
       test('individual toggle gating works via _sendNudgeNotifications', () async {
         final settings = SettingsBox(
           studyRemindersEnabled: true,
