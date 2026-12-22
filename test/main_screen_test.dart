@@ -1769,6 +1769,14 @@ class _RecordingEngagementScheduler implements EngagementScheduler {
     return Result.success(null);
   }
 
+  // main.dart arms the periodic proactive-trigger evaluation on every build;
+  // the real scheduler no-ops without a usable student id, so the double
+  // reports success without starting a timer (#3512).
+  @override
+  Future<Result<void>> startProactiveTriggerChecks({
+    Duration interval = const Duration(minutes: 15),
+  }) async => Result.success(null);
+
   @override
   void dispose() {}
 
