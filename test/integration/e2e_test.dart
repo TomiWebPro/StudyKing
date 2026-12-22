@@ -134,6 +134,7 @@ class _IntegrationFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'This is an integration test response about ${message.split(" ").last}.';
   }
@@ -150,6 +151,7 @@ class _IntegrationFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield LlmStreamContent(
       'This is an integration test response about ${message.split(" ").last}.',
@@ -431,7 +433,7 @@ class _FakeLessonRepository extends LessonRepository {
   Future<Result<Lesson?>> get(String id) async => Result.success(_lessons.where((l) => l.id == id).firstOrNull);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeTutorSessionRepo extends TutorSessionRepository {

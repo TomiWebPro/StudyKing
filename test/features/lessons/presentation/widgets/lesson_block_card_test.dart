@@ -1224,8 +1224,9 @@ void main() {
   // #2475: submitted answers must be reported to the parent so lesson study
   // can reach the shared session/mastery recorder.
   group('answer reporting', () {
-    testWidgets('quiz submit reports the graded correctness', (tester) async {
-      final reported = <bool?>[];
+    testWidgets('quiz submit reports the graded correctness and answer',
+        (tester) async {
+      final reported = <(bool?, String)>[];
       await tester.pumpWidget(buildApp(
         LessonBlockCard(
           block: block(
@@ -1233,7 +1234,8 @@ void main() {
             content: 'Capital of France?\n- Paris\n- Rome',
             answerKey: 'Paris',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, answer) =>
+              reported.add((isCorrect, answer)),
         ),
       ));
 
@@ -1242,7 +1244,9 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
       await tester.pump();
 
-      expect(reported, [true]);
+      // The answer text travels with the verdict so a recorder can persist
+      // the attempt itself (#3775).
+      expect(reported, [(true, 'Paris')]);
     });
 
     testWidgets('wrong quiz answer reports false', (tester) async {
@@ -1254,7 +1258,7 @@ void main() {
             content: 'Capital of France?\n- Paris\n- Rome',
             answerKey: 'Paris',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, __) => reported.add(isCorrect),
         ),
       ));
 
@@ -1276,7 +1280,7 @@ void main() {
             content: 'What is 6 x 7?',
             answerKey: '42',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, __) => reported.add(isCorrect),
         ),
       ));
 
@@ -1297,7 +1301,7 @@ void main() {
             content: 'What is 6 x 7?',
             answerKey: '42',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, __) => reported.add(isCorrect),
         ),
       ));
 
@@ -1317,7 +1321,7 @@ void main() {
             type: LessonBlockType.exercise,
             content: 'Explain your reasoning.',
           ),
-          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+          onAnswered: (_, isCorrect, __) => reported.add(isCorrect),
         ),
       ));
 

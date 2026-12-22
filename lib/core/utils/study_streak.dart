@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
 /// Canonical study-streak semantics (#351,
@@ -35,6 +36,19 @@ import 'package:studyking/core/utils/time_utils.dart';
 /// - **Calendar-day stepping** is by `DateTime(year, month, day - n)`
 ///   construction, never elapsed `Duration` arithmetic, so 23h/25h
 ///   DST-transition days step correctly.
+/// - **Failure propagation (#979, architect-marker: failure-as-empty
+///   @ 92addd5e):** a failed read is never a successful 0-day streak.
+///   Walks that fetch sessions delegate to
+///   [currentStreakLengthFromSessionsResult], which inherits the
+///   fetch `Result` via `map` — a failure stays a failure with the
+///   original error, and only a successful (possibly empty) read
+///   computes a length. Adherence walks likewise propagate their
+///   fetch failure at the fetch site (repository returns
+///   `Result.failure`, summary provider throws) and pass only
+///   successful qualifying-day sets to the pure functions here;
+///   [currentStreakLengthFromResult] is the same `map` inheritance
+///   for an already-fetched qualifying-day set. Never substitute
+///   `data ?? 0` for a failed streak read.
 bool sessionQualifiesForStudyStreak(Session session) {
   if (session.status == SessionStatus.cancelled) return false;
   if (session.actualDurationMs > 0) return true;
@@ -55,23 +69,44 @@ Set<DateTime> qualifyingStudyDays(Iterable<Session> sessions) => sessions
 /// neither today nor yesterday qualifies, or when today is in
 /// [evaluatedDays] but does not qualify (the day has already been
 /// evaluated as a non-qualifying day, so no grace fallback).
+///
+/// [restDays] are neutral exactly as in [adherenceStreaks]: they are
+/// skipped by the anchor and by the backward walk, so a rest day
+/// without a session never breaks the run and a session recorded on
+/// one never extends it. They are never part of the returned days.
 List<DateTime> currentStreakDays(
   Set<DateTime> qualifyingDays,
   DateTime now, {
   Set<DateTime> evaluatedDays = const {},
+  Set<DateTime> restDays = const {},
 }) {
   final days = qualifyingDays.map((d) => d.dateOnly).toSet();
+  final evaluated = evaluatedDays.map((d) => d.dateOnly).toSet();
+  final rest = restDays.map((d) => d.dateOnly).toSet();
   final today = now.dateOnly;
-  final yesterday = DateTime(today.year, today.month, today.day - 1);
-  if (!days.contains(today) &&
-      evaluatedDays.map((d) => d.dateOnly).contains(today)) {
-    return const [];
-  }
-  var cursor = days.contains(today) ? today : yesterday;
-  if (!days.contains(cursor)) return const [];
+
+  // Mirrors the adherence walk: a rest day is skipped before any
+  // score/evaluated rule, so a rest day today carrying a legacy record
+  // cannot trigger the evaluated-today break and a rest day at the
+  // anchor is walked over instead of returning empty.
   final streak = <DateTime>[];
-  while (days.contains(cursor)) {
+  var cursor = today;
+  var firstActiveDay = true;
+  while (true) {
+    if (rest.contains(cursor)) {
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+      continue;
+    }
+    if (!days.contains(cursor)) {
+      if (firstActiveDay && cursor == today && !evaluated.contains(today)) {
+        firstActiveDay = false;
+        cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+        continue;
+      }
+      break;
+    }
     streak.add(cursor);
+    firstActiveDay = false;
     cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
   }
   return streak;
@@ -83,9 +118,45 @@ int currentStreakLength(
   Set<DateTime> qualifyingDays,
   DateTime now, {
   Set<DateTime> evaluatedDays = const {},
+  Set<DateTime> restDays = const {},
 }) =>
-    currentStreakDays(qualifyingDays, now, evaluatedDays: evaluatedDays)
-        .length;
+    currentStreakDays(
+      qualifyingDays,
+      now,
+      evaluatedDays: evaluatedDays,
+      restDays: restDays,
+    ).length;
+
+/// Current-streak length for a session fetch [sessionsResult]:
+/// a failure propagates unchanged (`Result.failure` with the fetch
+/// error — never a successful 0), a successful read computes the
+/// canonical length over its qualifying days. See file doc
+/// (failure propagation, #979).
+Result<int> currentStreakLengthFromSessionsResult(
+  Result<List<Session>> sessionsResult,
+  DateTime now,
+) =>
+    sessionsResult.map(
+      (sessions) =>
+          currentStreakLength(qualifyingStudyDays(sessions), now),
+    );
+
+/// Current-streak length for an already-fetched qualifying-day set
+/// carried in a [Result]: failure propagates unchanged via `map`,
+/// success computes [currentStreakLength]. See file doc (failure
+/// propagation, #979).
+Result<int> currentStreakLengthFromResult(
+  Result<Set<DateTime>> qualifyingDaysResult,
+  DateTime now, {
+  Set<DateTime> evaluatedDays = const {},
+}) =>
+    qualifyingDaysResult.map(
+      (days) => currentStreakLength(
+        days,
+        now,
+        evaluatedDays: evaluatedDays,
+      ),
+    );
 
 /// Length of the longest run of consecutive calendar days in
 /// [qualifyingDays]; a missing day breaks the run.
