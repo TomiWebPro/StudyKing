@@ -178,6 +178,44 @@ void main() {
     });
   });
 
+  group('LlmJson.decodeList', () {
+    test('returns the array', () {
+      final result = LlmJson.decodeList('[1, 2]', context: 'test');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals([1, 2]));
+    });
+
+    test('returns failure for an object', () {
+      final result = LlmJson.decodeList('{"a": 1}', context: 'test');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('expected a JSON array'));
+    });
+
+    test('keeps scanning past an earlier decodable non-list', () {
+      const raw = 'Metadata {"count": 2} variants [{"text": "a"}]';
+
+      final decoded = LlmJson.decode(raw, context: 'test');
+      expect(decoded.data, isA<Map<String, dynamic>>());
+
+      final list = LlmJson.decodeList(raw, context: 'test');
+      expect(list.isSuccess, isTrue);
+      expect(
+        list.data,
+        equals([
+          {'text': 'a'},
+        ]),
+      );
+    });
+
+    test('returns failure for prose without JSON', () {
+      final result = LlmJson.decodeList('no json here', context: 'test');
+
+      expect(result.isFailure, isTrue);
+    });
+  });
+
   group('LlmJson.decodeItems', () {
     test('accepts a bare array', () {
       final result = LlmJson.decodeItems(

@@ -63,9 +63,10 @@ class QuestionVariantDecoder {
   Result<List<Map<String, dynamic>>> decodeContainer(String response) {
     try {
       // One shared decoder for untrusted LLM JSON: it tries the whole text,
-      // fences and balanced spans in priority order, so a trailing prose
-      // bracket (`option [B] is ...`) can never truncate the real payload.
-      final decoded = LlmJson.decode(
+      // fences and balanced spans in priority order and only accepts a list
+      // candidate, so a metadata object before the array (or a trailing prose
+      // bracket `option [B] is ...`) can never mask the real variant payload.
+      final decoded = LlmJson.decodeList(
         response,
         context: 'QuestionVariantDecoder',
       );
@@ -77,15 +78,8 @@ class QuestionVariantDecoder {
           ),
         );
       }
-      final value = decoded.data;
-      if (value is! List) {
-        return Result.failure(
-          _error(
-            QuestionVariantField.container,
-            'expected a JSON array, got ${value.runtimeType}',
-          ),
-        );
-      }
+      // decodeList guarantees a non-null list on success.
+      final value = decoded.data!;
       final entries = <Map<String, dynamic>>[];
       for (var i = 0; i < value.length; i++) {
         final entry = value[i];
