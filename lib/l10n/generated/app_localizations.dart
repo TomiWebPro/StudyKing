@@ -1028,6 +1028,18 @@ abstract class AppLocalizations {
   /// **'No reviews scheduled.'**
   String get noReviewsScheduled;
 
+  /// Empty state when topic-scoped spaced-repetition practice has no due questions in the topic; the pool is not widened unless the student chooses the whole-subject action
+  ///
+  /// In en, this message translates to:
+  /// **'No due questions for {topic}.'**
+  String noDueQuestionsForTopic(String topic);
+
+  /// Action offered when a topic-scoped practice session has no due questions, explicitly widening the session to the whole subject
+  ///
+  /// In en, this message translates to:
+  /// **'Practice whole subject'**
+  String get practiceWholeSubject;
+
   /// Badge showing number of due questions
   ///
   /// In en, this message translates to:
@@ -10756,6 +10768,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Response interrupted. Please try again.'**
   String get responseInterrupted;
+
+  /// Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)
+  ///
+  /// In en, this message translates to:
+  /// **'The primary AI provider failed, so this reply came from a backup provider.'**
+  String get providerFailoverNotice;
 
   /// Expandable section title in onboarding asking what an API key is
   ///
