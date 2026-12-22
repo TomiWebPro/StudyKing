@@ -33,6 +33,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     calls.add(modelId);
     return Result.success(response);
@@ -848,6 +849,7 @@ class _FailingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalled = true;
     return Result.failure('llm down');
@@ -879,6 +881,7 @@ class _RetryingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCallCount++;
     if (chatCallCount <= failuresBeforeSuccess) {
@@ -913,6 +916,7 @@ class _ContentBasedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     for (final entry in responsesByMarker.entries) {
       if (message.contains(entry.key)) {

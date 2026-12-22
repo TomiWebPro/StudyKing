@@ -12,8 +12,10 @@ class SourceRepository extends Repository<Source> {
 
   static final Logger _logger = const Logger('SourceRepository');
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.sources);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.sources);
+    }, context: 'SourceRepository.init');
   }
 
   Future<Result<void>> _ensureReady() => ensureOpen();
@@ -34,7 +36,10 @@ class SourceRepository extends Repository<Source> {
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
     try {
       final ready = await _ensureReady();
-      if (ready.isFailure) return Result.failure(ready.error);
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
+      }
       return Result.success(filterBy((s) => s.subjectId, subjectId));
     } catch (e) {
       _logger.w('Failed to get sources by subject: $e', e);
@@ -45,7 +50,10 @@ class SourceRepository extends Repository<Source> {
   Future<Result<List<Source>>> getByTopic(String topicId) async {
     try {
       final ready = await _ensureReady();
-      if (ready.isFailure) return Result.failure(ready.error);
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
+      }
       return Result.success(filterBy((s) => s.topicId, topicId));
     } catch (e) {
       _logger.w('Failed to get sources by topic: $e', e);
@@ -56,7 +64,10 @@ class SourceRepository extends Repository<Source> {
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     try {
       final ready = await _ensureReady();
-      if (ready.isFailure) return Result.failure(ready.error);
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
+      }
       return Result.success(filterBy((s) => s.studentId, studentId));
     } catch (e) {
       _logger.w('Failed to get sources by student: $e', e);
@@ -67,7 +78,10 @@ class SourceRepository extends Repository<Source> {
   Future<Result<List<Source>>> getByType(String sourceType) async {
     try {
       final ready = await _ensureReady();
-      if (ready.isFailure) return Result.failure(ready.error);
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
+      }
       return Result.success(box.values.where((s) => s.type.name == sourceType).toList());
     } catch (e) {
       _logger.w('Failed to get sources by type: $e', e);
@@ -78,7 +92,10 @@ class SourceRepository extends Repository<Source> {
   Future<Result<List<Source>>> getByStatus(ProcessingStatus status) async {
     try {
       final ready = await _ensureReady();
-      if (ready.isFailure) return Result.failure(ready.error);
+      if (ready.isFailure) {
+        _logger.w('Failed to initialize sources box', ready.error);
+        return Result.failure(ready.error);
+      }
       return Result.success(box.values.where((s) => s.statusEnum == status).toList());
     } catch (e) {
       _logger.w('Failed to get sources by status: $e', e);
@@ -184,7 +201,7 @@ class SourceChunkIndex {
     String? subjectId,
     int limit = 10,
   }) {
-    final normalizedQuery = query.normalized;
+    final normalizedQuery = query.searchFold;
     if (normalizedQuery.isEmpty) return const [];
     final matches = <SourceChunkSearchMatch>[];
     for (final source in _sources) {
@@ -199,7 +216,7 @@ class SourceChunkIndex {
       // so such sources stay findable instead of silently invisible (#2026).
       for (final chunk in _chunksFor(source)) {
         final text = chunk.text;
-        if (text.normalized.contains(normalizedQuery)) {
+        if (text.searchFold.contains(normalizedQuery)) {
           matches.add(SourceChunkSearchMatch(
             sourceId: source.id,
             sourceTitle: source.title,

@@ -13,7 +13,7 @@ class InMemorySourceRepository extends SourceRepository {
   final Map<String, Source> _store = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async {
@@ -88,7 +88,7 @@ class FailingSaveSourceRepository extends SourceRepository {
   FailingSaveSourceRepository();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> save(String key, Source item) async =>
@@ -144,6 +144,13 @@ Source createTestSource({
     generatedQuestionIds: generatedQuestionIds,
     createdAt: createdAt,
   );
+}
+
+class _FailingOpenBoxSourceRepository extends SourceRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
 }
 
 void main() {
@@ -487,14 +494,14 @@ void main() {
         expect(matches[0].excerpt, contains('Aldol condensation'));
       });
 
-      test('search is case-insensitive via normalized matching', () async {
+      test('search is case- and accent-insensitive', () async {
         await repo.create(Source(
           id: 's1',
           title: 'Org Chem',
           type: SourceType.pdf,
           studentId: 'stu1',
           chunks: chunksJson([
-            {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+            {'chunkIndex': 0, 'text': 'Áldol condensation mechanism'},
           ]),
         ));
 
@@ -791,6 +798,13 @@ void main() {
       await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
       final all = await repo.getAll();
       expect(all.data?.length, 1);
+    });
+
+    test('init returns Result.failure when box open fails', () async {
+      final repo = _FailingOpenBoxSourceRepository();
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to open box'));
     });
 
     group('CRUD operations after init', () {
