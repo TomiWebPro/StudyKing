@@ -2872,6 +2872,18 @@ abstract class AppLocalizations {
   /// **'API key cannot be empty'**
   String get apiKeyCannotBeEmpty;
 
+  /// Error when saving a custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL is required for a custom provider.'**
+  String get customProviderBaseUrlRequired;
+
+  /// Error when saving a custom backup provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL is required for a custom backup provider.'**
+  String get customBackupProviderBaseUrlRequired;
+
   /// Success message when API keys are saved
   ///
   /// In en, this message translates to:
@@ -3123,6 +3135,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This Week'**
   String get thisWeek;
+
+  /// Label for days with adherence below the low threshold on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'Low Days'**
+  String get lowAdherenceDays;
+
+  /// Heading for the last-7-days adherence trend on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'7-Day Trend'**
+  String get adherenceWeeklyTrend;
 
   /// Label for total topics stat
   ///
@@ -11789,6 +11813,12 @@ abstract class AppLocalizations {
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
 
+  /// Total share of the preparation budget allocated across all category caps, which partition one reference budget
+  ///
+  /// In en, this message translates to:
+  /// **'Total allocated: {percent}% of the preparation budget'**
+  String prepBudgetTotalShare(int percent);
+
   /// Section title listing off-period prep jobs that are waiting to run
   ///
   /// In en, this message translates to:
@@ -12280,6 +12310,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore backup'**
   String get restoreBackup;
+
+  /// Screen-reader label for the drag handle that reorders topics
+  ///
+  /// In en, this message translates to:
+  /// **'Reorder topic'**
+  String get reorderTopic;
+
+  /// Menu action that moves a topic one position up
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get moveTopicUp;
+
+  /// Menu action that moves a topic one position down
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get moveTopicDown;
 
   /// Accessible label for a math toolbar button; {name} is the spoken name of the symbol
   ///
