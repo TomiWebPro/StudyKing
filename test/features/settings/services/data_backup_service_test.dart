@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/prep_budget.dart';
 import 'dart:io';
 import 'dart:convert';
 
@@ -17,7 +18,6 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
-import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -616,6 +616,8 @@ void main() {
     });
 
     group('authenticated backup', () {
+      // Five key derivations of 600000 PBKDF2 rounds each can take more than
+      // the default 30 s in a debug VM.
       test('requires a password and rejects modified ciphertext', () async {
         const name = 'encrypted-roundtrip';
         const password = 'correct password';
@@ -655,7 +657,7 @@ void main() {
           encryptionPassword: password,
         );
         expect(corrupt.error, DataBackupService.decryptionFailed);
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
 
       test('does not silently write a plaintext password-protected backup', () async {
         final result = await service.exportAllData(
@@ -1590,21 +1592,21 @@ void main() {
       test('re-derives backup paths inside the documents directory (#1116)', () {
         expect(
           DataBackupService.resolveTrustedBackupPath('/etc/passwd', '/docs'),
-          '/docs/passwd',
+          path.join(path.normalize('/docs'), 'passwd'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath(
             '../../etc/passwd',
             '/docs',
           ),
-          '/docs/passwd',
+          path.join(path.normalize('/docs'), 'passwd'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath(
             '/docs/../secret/sk.sk...bak',
             '/docs',
           ),
-          '/docs/sk.sk...bak',
+          path.join(path.normalize('/docs'), 'sk.sk...bak'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath('', '/docs'),
@@ -1899,7 +1901,7 @@ void main() {
         expect(DataBackupService.resolveTrustedBackupPath('   ', '/docs'), isNull);
         expect(
           DataBackupService.resolveTrustedBackupPath(r'C:\Users\evil\backup.sk...', '/docs'),
-          '/docs/backup.sk...',
+          path.join(path.normalize('/docs'), 'backup.sk...'),
         );
       });
 
@@ -2133,6 +2135,24 @@ void main() {
           expect(plans.get('plan-1')?.planId, 'plan-1');
           expect(evaluations.get('q-1')?.correctAnswer, 'Paris');
           expect(dependencies.get('t-1')?.topicId, 't-1');
+        });
+
+        test('old settings records keep distinct keys (#563)', () async {
+          final settings = await Hive.openBox<dynamic>(HiveBoxNames.settings);
+          final budgetKey = PrepCategory.values.first.taskTypeKey;
+
+          final result = await service.applyRestore({
+            HiveBoxNames.settings: [
+              {'themeMode': 1},
+              {budgetKey: 100},
+              {'id': 'profile-1', 'name': 'Ann'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 3);
+          expect(settings.keys,
+              containsAll(['settings', 'prepBudgetCaps', 'profile-1']));
         });
 
         test('merge restores legacy records once, then skips them', () async {
@@ -3194,6 +3214,40 @@ void main() {
         expect(
           File(path.join(tempDir.path, 'custom.1.skbak')).existsSync(),
           isFalse,
+        );
+      });
+    });
+
+    group('owner reassignment (#4024)', () {
+      test('moves only the owner and unowned records', () {
+        final data = {
+          'mastery_states': <Map<String, dynamic>>[
+            {'studentId': 'a', 'topicId': 't1'},
+            {'studentId': 'a', 'topicId': 't2'},
+            {'studentId': 'b', 'topicId': 't1'},
+            {'studentId': '', 'topicId': 't3'},
+            {'topicId': 't4'},
+          ],
+        };
+
+        final owner = DataBackupService.backupOwnerId(data);
+        DataBackupService.reassignOwner(data, ownerId: owner!, currentId: 'c');
+
+        expect(owner, 'a');
+        expect(
+          data['mastery_states']!.map((r) => r['studentId']),
+          ['c', 'c', 'b', 'c', null],
+        );
+      });
+
+      test('a backup without any student id has no owner', () {
+        expect(
+          DataBackupService.backupOwnerId({
+            'subjects': [
+              {'id': 's1'},
+            ],
+          }),
+          isNull,
         );
       });
     });

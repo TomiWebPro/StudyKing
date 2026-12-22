@@ -28,6 +28,9 @@ const Map<String, Set<String>> settingsBoxReceivers = {
 /// does not declare it. Values written through these sites are scalars, which
 /// the contract's uncontracted-key fallback accepts.
 const Map<String, String> parameterKeyExemptions = {
+  'lib/core/services/prep_budget_repository.dart:key':
+      'a failed save writes back what it read from these same keys, each '
+      'declared (#4025)',
   'lib/features/onboarding/services/onboarding_storage.dart:key':
       'onboarding flags are booleans (HiveOnboardingStorage.setBool)',
   'lib/features/settings/presentation/settings_screen.dart:key':
