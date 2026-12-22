@@ -183,19 +183,27 @@ void main() {
     expect(tableNode.getSemanticsData().role, SemanticsRole.table);
 
     final rowRoles = <SemanticsRole>[];
-    final cellRoles = <SemanticsRole>[];
+    final headerCellRoles = <SemanticsRole>[];
+    final dataCellRoles = <SemanticsRole>[];
+    var rowIndex = 0;
     tableNode.visitChildren((row) {
       rowRoles.add(row.getSemanticsData().role);
+      final isHeaderRow = rowIndex == 0;
       row.visitChildren((cell) {
-        cellRoles.add(cell.getSemanticsData().role);
+        (isHeaderRow ? headerCellRoles : dataCellRoles).add(
+          cell.getSemanticsData().role,
+        );
         return true;
       });
+      rowIndex++;
       return true;
     });
     expect(rowRoles, isNotEmpty);
     expect(rowRoles, everyElement(SemanticsRole.row));
-    expect(cellRoles, contains(SemanticsRole.columnHeader));
-    expect(cellRoles, contains(SemanticsRole.cell));
+    expect(headerCellRoles, isNotEmpty);
+    expect(headerCellRoles, everyElement(SemanticsRole.columnHeader));
+    expect(dataCellRoles, isNotEmpty);
+    expect(dataCellRoles, everyElement(SemanticsRole.cell));
     handle.dispose();
   });
 }
