@@ -4,6 +4,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -177,9 +178,12 @@ class PracticeResultsScreen extends StatelessWidget {
               final item = answeredReviews[i];
               final isMultiChoice =
                   item.question.type == QuestionType.multiChoice;
+              final rawUserAnswer = item.userAnswer ?? '';
               final userAnswer = isMultiChoice
-                  ? MultiAnswerCodec.display(item.userAnswer ?? '')
-                  : item.userAnswer;
+                  ? MultiAnswerCodec.display(rawUserAnswer)
+                  : isBinaryAnswer(rawUserAnswer)
+                  ? l10n.binaryAnswerPlaceholder
+                  : rawUserAnswer;
               final correctAnswer = isMultiChoice
                   ? MultiAnswerCodec.display(item.correctAnswer ?? '')
                   : item.correctAnswer;
