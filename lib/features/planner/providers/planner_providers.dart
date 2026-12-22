@@ -685,6 +685,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         // instead of silently reporting nothing happened.
         _logger.w('Failed to schedule lesson', successResult.error);
         state = state.copyWith(error: l10n.failedToScheduleLesson);
+      } else {
+        _logger.w('Failed to schedule lesson: service returned false');
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
@@ -790,6 +793,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         state = state.copyWith(successMessage: l10n.lessonScheduled);
       } else if (successResult.isFailure) {
         _logger.w('Failed to reschedule lesson', successResult.error);
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+      } else {
+        _logger.w('Failed to reschedule lesson: service returned false');
         state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;

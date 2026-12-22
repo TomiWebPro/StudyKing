@@ -21,8 +21,12 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 
 class FakeMasteryGraphRepository extends MasteryGraphRepository {
   FakeMasteryGraphRepository();
+  int initCalls = 0;
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<MasteryState>> getMasteryState(String studentId, String topicId, {String? subjectId}) async {
@@ -142,7 +146,7 @@ class FakeFailingPlanAdherenceRepository extends PlanAdherenceRepository {
       Result.failure('adherence store unavailable');
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async =>
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5, Set<DateTime> restDays = const {}}) async =>
       Result.failure('adherence store unavailable');
 }
 
@@ -217,7 +221,9 @@ void main() {
 
     group('init', () {
       test('initializes successfully', () async {
+        final callsBefore = mockRepo.initCalls;
         await service.init();
+        expect(mockRepo.initCalls, callsBefore + 1);
       });
     });
 

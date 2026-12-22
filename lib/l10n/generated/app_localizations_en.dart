@@ -612,6 +612,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noReviewsScheduled => 'No reviews scheduled.';
 
   @override
+  String noDueQuestionsForTopic(String topic) {
+    return 'No due questions for $topic.';
+  }
+
+  @override
+  String get practiceWholeSubject => 'Practice whole subject';
+
+  @override
   String dueQuestionsCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -1677,6 +1685,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'API key cannot be empty';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Base URL is required for a custom provider.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Base URL is required for a custom backup provider.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'API keys saved successfully';
 
   @override
@@ -1819,6 +1835,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get thisWeek => 'This Week';
+
+  @override
+  String get lowAdherenceDays => 'Low Days';
+
+  @override
+  String get adherenceWeeklyTrend => '7-Day Trend';
 
   @override
   String get totalTopics => 'Total Topics';
@@ -6624,6 +6646,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get responseInterrupted => 'Response interrupted. Please try again.';
 
   @override
+  String get providerFailoverNotice =>
+      'The primary AI provider failed, so this reply came from a backup provider.';
+
+  @override
   String get whatIsApiKey => 'What is an API key?';
 
   @override
@@ -7150,6 +7176,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not read this file. Make sure it\'s a valid PDF or document.';
 
   @override
+  String get pipelineErrorEncryptedFile =>
+      'This document is password-protected or encrypted, so its content cannot be read.';
+
+  @override
+  String get pipelineErrorNoTextFound =>
+      'No readable text was found in this file. It may be a scanned or image-only document.';
+
+  @override
   String get pipelineErrorDuplicate =>
       'This content was already uploaded. It was not uploaded again.';
 
@@ -7249,6 +7283,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'Preparation budget is off — prep tasks are paused';
+
+  @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total allocated: $percent% of the preparation budget';
+  }
 
   @override
   String get prepQueuedSectionTitle => 'Queued preparation';
@@ -7580,6 +7619,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restore backup';
+
+  @override
+  String get reorderTopic => 'Reorder topic';
+
+  @override
+  String get moveTopicUp => 'Move up';
+
+  @override
+  String get moveTopicDown => 'Move down';
 
   @override
   String insertMathSymbol(String name) {
