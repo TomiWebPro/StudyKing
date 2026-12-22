@@ -276,7 +276,8 @@ class PlannerService {
     try {
       await planContextRepo.init();
       final result = await planContextRepo.getActivePlanId(studentId);
-      return Result.success(result.isSuccess ? result.data : null);
+      if (result.isFailure) return Result.failure(result.error);
+      return Result.success(result.data);
     } catch (e) {
       _logger.w('getActivePlanId failed', e);
       return Result.failure(e.toString());
@@ -357,8 +358,26 @@ class PlannerService {
     required String? name,
   }) async {
     try {
-      await planRepo.init();
-      await planContextRepo.init();
+      final planInitResult = await planRepo.init();
+      if (planInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize plan repository before saving generated plan',
+          planInitResult.error,
+        );
+        return Result.failure(
+          planInitResult.error ?? 'Failed to initialize plan repository',
+        );
+      }
+      final contextInitResult = await planContextRepo.init();
+      if (contextInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize plan context repository before saving generated plan',
+          contextInitResult.error,
+        );
+        return Result.failure(
+          contextInitResult.error ?? 'Failed to initialize plan context repository',
+        );
+      }
       final planId = const Uuid().v4();
       final namedPlan = plan.copyWith(
         planId: planId,
@@ -378,6 +397,21 @@ class PlannerService {
           'Failed to persist active plan id for plan $planId',
           activeResult.error,
         );
+        // The plan row already exists: delete it before reporting failure so
+        // the caller's retry (the pending-action claim is reverted) cannot
+        // mint a second plan and leave this one orphaned (#3928).
+        final cleanupResult = await planRepo.deletePlanById(planId);
+        if (cleanupResult.isFailure) {
+          _logger.w(
+            'Failed to delete orphaned plan $planId after active plan id failure',
+            cleanupResult.error,
+          );
+          return Result.failure(
+            '${activeResult.error ?? 'Failed to persist active plan id'} '
+            '(orphaned plan $planId could not be deleted: '
+            '${cleanupResult.error})',
+          );
+        }
         return Result.failure(
           activeResult.error ?? 'Failed to persist active plan id',
         );

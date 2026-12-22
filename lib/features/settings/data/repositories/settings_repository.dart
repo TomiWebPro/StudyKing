@@ -21,6 +21,12 @@ class SettingsRepository {
 
   Box<dynamic>? _settingsBox;
   Box<dynamic>? _profileBox;
+
+  // Serializes profile record + active-pointer saves so two concurrent
+  // saves cannot interleave their writes (record, record, pointer, pointer).
+  // Static so all repository instances in the isolate share one queue, like
+  // [_settingsWriteQueue] (#2611) - the guarantee must hold across instances.
+  static final SerializedWriteQueue _profileSaveQueue = SerializedWriteQueue();
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
@@ -160,22 +166,26 @@ class SettingsRepository {
       _logger.w('Settings box unavailable (null payload)');
       return Result.failure('Settings box unavailable');
     }
-    try {
-      // The settings record is the single source of truth: startup and
-      // getProvider() both read llmProviderName from it (#977).
-      final currentResult = await getSettings();
-      if (currentResult.isFailure) {
-        return Result.failure(currentResult.error);
+    // Read and write under the queue the other settings writes use, or a
+    // concurrent update is lost (#568).
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      try {
+        // The settings record is the single source of truth: startup and
+        // getProvider() both read llmProviderName from it (#977).
+        final currentResult = await getSettings();
+        if (currentResult.isFailure) {
+          return Result.failure(currentResult.error);
+        }
+        await box.put(
+          _settingsKey,
+          currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
+        );
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to save provider', e);
+        return Result.failure('Failed to save provider: $e');
       }
-      await box.put(
-        _settingsKey,
-        currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
-      );
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to save provider', e);
-      return Result.failure('Failed to save provider: $e');
-    }
+    });
   }
 
   Future<Result<LlmProvider>> getProvider() async {
@@ -208,18 +218,49 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<void>> saveProfileData(UserProfile profile) async {
+  Future<Result<void>> saveProfileData(UserProfile profile) {
     final boxResult = _requireProfileBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      await box.put(profile.id, profile);
-      await box.put(_currentProfileKey, profile.id);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to save profile', e);
-      return Result.failure('Failed to save profile: $e');
+    if (boxResult.isFailure) {
+      return Future.value(Result.failure(boxResult.error));
     }
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Future.value(Result.failure('Settings box unavailable'));
+    }
+    // Serialized: the record + pointer pair commits atomically relative to
+    // other saves, with a compensating rollback if the pointer write fails.
+    return _profileSaveQueue.run(_currentProfileKey, () async {
+      try {
+        final existed = box.containsKey(profile.id);
+        final previousProfile = existed ? box.get(profile.id) : null;
+        await box.put(profile.id, profile);
+        try {
+          await box.put(_currentProfileKey, profile.id);
+        } catch (e, stackTrace) {
+          // Roll back the record so no orphan remains behind a stale pointer.
+          try {
+            if (previousProfile != null) {
+              await box.put(profile.id, previousProfile);
+            } else {
+              await box.delete(profile.id);
+            }
+          } catch (compensationError, compensationStack) {
+            _logger.w(
+              'Failed to roll back profile record after pointer write failure',
+              compensationError,
+              compensationStack,
+            );
+          }
+          _logger.w('Failed to save profile', e, stackTrace);
+          return Result.failure('Failed to save profile: $e');
+        }
+        return Result.success(null);
+      } catch (e, stackTrace) {
+        _logger.w('Failed to save profile', e, stackTrace);
+        return Result.failure('Failed to save profile: $e');
+      }
+    });
   }
 
   Future<Result<UserProfile?>> getProfileData() async {
@@ -242,14 +283,25 @@ class SettingsRepository {
         ));
       }
 
+      // Read-only fallback: never persist the adopted pointer here. Reads
+      // must not change identity state; saveProfileData owns the pointer.
       for (final key in box.keys) {
         final value = box.get(key);
         if (value is UserProfile) {
-          await box.put(_currentProfileKey, value.id);
+          _logger.w(
+            'Current profile pointer is missing or dangling; returning '
+            'stored profile ${value.id} without persisting the pointer',
+          );
           return Result.success(value);
         }
       }
-      return Result.success(null);
+      if (box.keys.every((key) => key == _currentProfileKey)) {
+        return Result.success(null);
+      }
+      // Records exist but none is a profile: reporting "no profile" would
+      // start the app as a fresh install and orphan them (#653).
+      _logger.w('Profile box holds no readable profile');
+      return Result.failure('Profile data unreadable');
     } catch (e) {
       _logger.w('Failed to get profile', e);
       return Result.failure('Failed to get profile: $e');
@@ -288,6 +340,7 @@ class SettingsRepository {
         planAdjustmentNotificationsEnabled:
             box.get('planAdjustmentNotificationsEnabled', defaultValue: true),
         weeklyDigestEnabled: box.get('weeklyDigestEnabled', defaultValue: true),
+        weakTopicsEnabled: box.get('weakTopicsEnabled', defaultValue: true),
         breakDurationSeconds: box.get('breakDurationSeconds', defaultValue: SettingsBox.defaultBreakDurationSeconds),
         dailyReminderHour: box.get('dailyReminderHour', defaultValue: SettingsBox.defaultDailyReminderHour),
         dailyReminderMinute: box.get('dailyReminderMinute', defaultValue: 0),
@@ -348,6 +401,7 @@ class SettingsRepository {
           firstFocusVisit: update.firstFocusVisit,
           dailyReminderEnabled: update.dailyReminderEnabled,
           ocrMode: update.ocrMode,
+          weakTopicsEnabled: update.weakTopicsEnabled,
         );
 
         // Write the settings record first and the API keys afterwards (#1489):
