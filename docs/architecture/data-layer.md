@@ -83,7 +83,7 @@ Repositories provide a clean API over Hive box operations. They follow the Resul
 | `questions/` | `QuestionRepository` |
 | `lessons/` | `LessonRepository` |
 | `practice/` | `MasteryGraphRepository`, `QuestionEvaluationRepository`, `TopicDependencyRepository` |
-| `planner/` | `PlanRepository`, `RoadmapRepository`, `PendingActionRepository`, `AdvisorSuggestionsRepository`, `StudentAvailabilityRepository` |
+| `planner/` | `PlanRepository`, `RoadmapRepository`, `PendingActionRepository`, `StudentAvailabilityRepository` |
 | `teaching/` | `ConversationRepository`, `TutorSessionRepository` |
 | `settings/` | `SettingsRepository` |
 | `ingestion/` | `SourceRepository` |
@@ -125,7 +125,6 @@ Models are plain Dart classes stored in Hive. They typically include:
 | `FocusSession` | `features/focus_mode/data/models/` | Focus timer session |
 | `UserProfile` | `features/settings/data/models/` | User profile and preferences |
 | `AccessibilityPreferences` | `features/settings/data/models/` | Accessibility settings |
-| `OnboardingState` | `features/onboarding/data/models/` | Onboarding completion state |
 
 ## DatabaseService
 

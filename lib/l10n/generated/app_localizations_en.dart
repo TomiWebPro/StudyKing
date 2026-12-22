@@ -6666,6 +6666,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get responseInterrupted => 'Response interrupted. Please try again.';
 
   @override
+  String get providerFailoverNotice =>
+      'The primary AI provider failed, so this reply came from a backup provider.';
+
+  @override
   String get whatIsApiKey => 'What is an API key?';
 
   @override

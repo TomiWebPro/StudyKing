@@ -10802,6 +10802,12 @@ abstract class AppLocalizations {
   /// **'Response interrupted. Please try again.'**
   String get responseInterrupted;
 
+  /// Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)
+  ///
+  /// In en, this message translates to:
+  /// **'The primary AI provider failed, so this reply came from a backup provider.'**
+  String get providerFailoverNotice;
+
   /// Expandable section title in onboarding asking what an API key is
   ///
   /// In en, this message translates to:

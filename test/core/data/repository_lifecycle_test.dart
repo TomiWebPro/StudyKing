@@ -18,7 +18,6 @@ import 'package:studyking/features/flashcards/data/repositories/study_guide_repo
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
-import 'package:studyking/features/planner/data/repositories/advisor_suggestions_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -61,7 +60,6 @@ void main() {
       FocusSessionRepository().init,
       SourceRepository().init,
       LessonRepository().init,
-      AdvisorSuggestionsRepository().init,
       PendingActionRepository().init,
       PlanContextRepository().init,
       PlanRepository().init,
