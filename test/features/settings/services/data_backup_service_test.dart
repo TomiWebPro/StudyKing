@@ -153,7 +153,7 @@ class _ThrowingReadTarget implements RestoreTarget {
   final RestoreTarget inner;
 
   @override
-  bool accepts(Object? value) => inner.accepts(value);
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => inner.containsKey(key);
