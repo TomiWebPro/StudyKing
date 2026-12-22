@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -9,6 +10,7 @@ import 'settings_screen_test_helpers.dart';
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -161,6 +163,22 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Cancel'), findsNothing);
+    });
+
+    testWidgets('sign out settings-write failure shows error, no success', (tester) async {
+      fakeRepo.setFailUpdateSettings(true);
+      addTearDown(() => fakeRepo.setFailUpdateSettings(false));
+      await pumpWithSettings(tester, apiKey: 'test-key');
+
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Sign out – Done'), findsNothing);
     });
 
     testWidgets('tapping timeout shows timeout dialog with slider', (tester) async {
@@ -408,6 +426,135 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('API Key Required'), findsNothing);
+    });
+
+    // Real Hive/file IO inside testWidgets must go through
+    // tester.runAsync: the fake-async zone never completes real IO
+    // futures. Points the documents directory at a temp dir so the
+    // auto-backup sheet can resolve trusted paths.
+    Future<(Directory, Future<void> Function())> setUpDocsDir(WidgetTester tester) async {
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('sk1523_settings_'),
+      ))!;
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+        if (call.method == 'getApplicationDocumentsDirectory') {
+          return dir.path;
+        }
+        return null;
+      });
+      // Make SharePlus fail so the share error paths are exercised.
+      const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(shareChannel, (MethodCall call) async {
+        throw PlatformException(code: 'unavailable', message: 'no share sheet');
+      });
+      Future<void> cleanup() async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(shareChannel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+        await tester.runAsync(() async {
+          await Hive.close();
+          if (await dir.exists()) await dir.delete(recursive: true);
+        });
+      }
+      return (dir, cleanup);
+    }
+
+    Future<Box<dynamic>> openSettingsBox(WidgetTester tester, Directory dir) async {
+      return (await tester.runAsync(() async {
+        Hive.init(dir.path);
+        return Hive.openBox<dynamic>(HiveBoxNames.settings);
+      }))!;
+    }
+
+    testWidgets('auto-backup dialog tolerates wrong-typed restored values (#1116, #1118)', (tester) async {
+      final (dir, cleanup) = await setUpDocsDir(tester);
+      final box = await openSettingsBox(tester, dir);
+      await tester.runAsync(() => box.putAll({
+            'autoBackupIntervalDays': 'weekly',
+            'lastAutoBackupDate': 42,
+            'lastAutoBackupPath': '/etc/passwd',
+          }));
+
+      await pumpWithSettings(tester);
+      await scrollToWidget(tester, find.widgetWithText(ListTile, 'Automatic Backup'));
+      await tester.tap(find.widgetWithText(ListTile, 'Automatic Backup'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ListTile, 'Daily'), findsOneWidget);
+      expect(find.text('Share last backup'), findsNothing);
+      expect(find.textContaining('Last backup'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await cleanup();
+    });
+
+    testWidgets('auto-backup dialog shares only a documents-dir file and survives share failure (#1116)', (tester) async {
+      final (dir, cleanup) = await setUpDocsDir(tester);
+      await tester.runAsync(
+        () => File('${dir.path}/passwd').writeAsString('fake-backup'),
+      );
+      final box = await openSettingsBox(tester, dir);
+      await tester.runAsync(() => box.putAll({
+            'autoBackupIntervalDays': 7,
+            'lastAutoBackupDate': '2026-01-15T10:00:00.000',
+            'lastAutoBackupPath': '/foreign-device/passwd',
+          }));
+
+      await pumpWithSettings(tester);
+      await scrollToWidget(tester, find.widgetWithText(ListTile, 'Automatic Backup'));
+      await tester.tap(find.widgetWithText(ListTile, 'Automatic Backup'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Last backup:'), findsOneWidget);
+      expect(find.text('Share last backup'), findsOneWidget);
+
+      // The handler does real file IO (XFile.length) before sharing, which
+      // never completes in the fake-async zone: drive it in the real zone.
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Share last backup'));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await cleanup();
+    });
+
+    testWidgets('backup-completed share action failure is caught (#1116)', (tester) async {
+      final (dir, _) = await setUpDocsDir(tester);
+      await openSettingsBox(tester, dir);
+
+      await pumpWithSettings(tester, backupService: FakeDataBackupService());
+      await scrollToWidget(tester, find.widgetWithText(ListTile, 'Automatic Backup'));
+      await tester.tap(find.widgetWithText(ListTile, 'Automatic Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Back Up Now'));
+      // The handler writes to a real Hive box: wait in the real zone for
+      // the IO to finish and the snackbar to appear.
+      await tester.runAsync(() async {
+        for (var i = 0; i < 50; i++) {
+          if (find.text('Backup completed automatically').evaluate().isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text('Backup completed automatically'), findsOneWidget);
+      await tester.tap(find.text('Share'));
+      // Bounded pumps instead of pumpAndSettle: mixing runAsync above
+      // with the snackbar ticker can keep pumpAndSettle busy forever.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(tester.takeException(), isNull);
+      // No cleanup(): Hive.close() via runAsync after the snackbar
+      // interaction deadlocks against fake-async timers. This is the
+      // last test in the file; the temp dir/Hive state die with it.
     });
   });
 
