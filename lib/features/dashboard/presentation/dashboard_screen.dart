@@ -41,6 +41,8 @@ import 'package:studyking/features/flashcards/providers/flashcard_providers.dart
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
+import 'package:studyking/features/planner/providers/adherence_providers.dart'
+    show adherenceSummaryProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -107,6 +109,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       ref.invalidate(dashboardWeeklyFocusMsProvider(studentId));
     }
     final adherenceAsync = ref.watch(dashboardAdherenceDataProvider(studentId));
+    // Streak / low-day / 7-day-trend extras for the adherence card
+    // (#1801). Failures degrade to "section hidden" instead of
+    // blanking the headline adherence card.
+    final adherenceSummaryAsync =
+        ref.watch(adherenceSummaryProvider(studentId));
     final topicNamesAsync = ref.watch(dashboardTopicNamesProvider(studentId));
     final badgesAsync = ref.watch(dashboardBadgesProvider(studentId));
     final workloadAsync = ref.watch(dashboardWorkloadProvider(studentId));
@@ -143,6 +150,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final dailyTrendData = dailyTrendAsync.valueOrNull ?? [];
     final focusStatsData = focusStatsAsync.valueOrNull;
     final adherenceData = adherenceAsync.valueOrNull ?? const AdherenceData();
+    final adherenceSummary = adherenceSummaryAsync.valueOrNull;
     final topicNamesData = topicNamesAsync.valueOrNull ?? {};
     final badgesData = badgesAsync.valueOrNull ?? [];
     final workloadData = workloadAsync.valueOrNull;
@@ -371,6 +379,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   body: PlanAdherenceCard(
                     averageAdherence: adherenceData.averageAdherence,
                     weeklyAdherence: adherenceData.weeklyAdherence,
+                    currentStreak: adherenceSummary?.currentStreak ?? 0,
+                    bestStreak: adherenceSummary?.bestStreak ?? 0,
+                    lowAdherenceDays: adherenceSummary?.lowAdherenceDays ?? 0,
+                    weeklyTrend: adherenceSummary?.weeklyTrend ?? const [],
                   ),
                 ),
                 SizedBox(height: vs),
