@@ -1,9 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/mastery_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+
+MasteryState _masteryState(
+  String topicId, {
+  MasteryLevel level = MasteryLevel.novice,
+  double accuracy = 0.0,
+  int attempts = 1,
+}) {
+  final when = DateTime(2026, 12, 18);
+  return MasteryState(
+    studentId: 'student-1',
+    topicId: topicId,
+    masteryLevel: level,
+    accuracy: accuracy,
+    readinessScore: accuracy,
+    totalAttempts: attempts,
+    lastAttempt: when,
+    lastUpdated: when,
+  );
+}
+
+/// Value of the stat tile labelled [label] (the three KPI tiles render a
+/// Column with the value Text above the label Text).
+String _statValue(WidgetTester tester, String label) {
+  final column = tester.widget<Column>(
+    find.ancestor(of: find.text(label), matching: find.byType(Column)).first,
+  );
+  return (column.children.first as Text).data!;
+}
 
 Widget _buildTestApp(Widget child, {TestNavigatorObserver? navigatorObserver}) {
   return MaterialApp(
@@ -377,6 +406,95 @@ void main() {
 
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.text('5'), findsOneWidget);
+    });
+  });
+
+  group('MasteryProgressCard in-progress arithmetic (#3991)', () {
+    testWidgets(
+        '10-topic syllabus with 1 mastered topic does not claim 9 are in '
+        'progress', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            _masteryState('t1', level: MasteryLevel.proficient, accuracy: 0.9),
+          ],
+          syllabusTotalTopics: 10,
+          subjectTitle: 'Biology',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(_statValue(tester, 'In Progress'), '0');
+      expect(find.text('9'), findsNothing);
+    });
+
+    testWidgets('proficient state with accuracy < 0.6 never renders negative',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            _masteryState(
+              't1',
+              level: MasteryLevel.proficient,
+              accuracy: 0.5,
+            ),
+          ],
+          syllabusTotalTopics: 10,
+          subjectTitle: 'Biology',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Mastery wins over weak: one mastered, no double subtraction.
+      expect(_statValue(tester, 'Mastered'), '1');
+      expect(_statValue(tester, 'In Progress'), '0');
+      expect(find.textContaining('-'), findsNothing);
+    });
+
+    testWidgets('weak attempted topic counts as in progress', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            _masteryState('t2', accuracy: 0.5, attempts: 2),
+          ],
+          syllabusTotalTopics: 50,
+          subjectTitle: 'Biology',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(_statValue(tester, 'In Progress'), '1');
+      expect(_statValue(tester, 'Mastered'), '0');
+    });
+
+    testWidgets('counts clamp to the syllabus total', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            for (var i = 0; i < 5; i++) _masteryState('t$i', accuracy: 0.2),
+          ],
+          syllabusTotalTopics: 2,
+          subjectTitle: 'Biology',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(_statValue(tester, 'In Progress'), '2');
+      expect(_statValue(tester, 'Total Topics'), '2');
+    });
+
+    testWidgets('snapshot path clamps a negative in-progress estimate',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(snapshot: MasterySnapshot(
+          totalTopics: 5,
+          masteredTopics: 4,
+          weakTopics: 3,
+        )),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(_statValue(tester, 'In Progress'), '0');
     });
   });
 }
