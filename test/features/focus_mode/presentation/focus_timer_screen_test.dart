@@ -848,8 +848,8 @@ Widget _buildTestApp(
   );
 }
 
-Future<void> _pumpAndSwitchToTimer(WidgetTester tester, Widget widget, {TestNavigatorObserver? navigatorObserver, SettingsRepository? settingsRepo}) async {
-  await tester.pumpWidget(_buildTestApp(widget, navigatorObserver: navigatorObserver, settingsRepo: settingsRepo));
+Future<void> _pumpAndSwitchToTimer(WidgetTester tester, Widget widget, {TestNavigatorObserver? navigatorObserver, SettingsRepository? settingsRepo, MediaQueryData? mediaQueryData}) async {
+  await tester.pumpWidget(_buildTestApp(widget, navigatorObserver: navigatorObserver, settingsRepo: settingsRepo, mediaQueryData: mediaQueryData));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
   // The screen defaults to study hub mode; switch to timer mode
@@ -964,6 +964,7 @@ void main() {
       await _pumpAndSwitchToTimer(
         tester,
         const FocusTimerScreen(defaultDurationMinutes: 240),
+        mediaQueryData: const MediaQueryData(size: Size(900, 800)),
       );
 
       expect(tester.takeException(), isNull);
@@ -978,6 +979,7 @@ void main() {
       await _pumpAndSwitchToTimer(
         tester,
         const FocusTimerScreen(),
+        mediaQueryData: const MediaQueryData(size: Size(900, 800)),
         settingsRepo: _FakeSettingsRepository(
           box: SettingsBox(sessionDurationMinutes: 240, firstFocusVisit: false),
         ),
@@ -1055,6 +1057,44 @@ void main() {
 
       expect(find.text('New Focus Session'), findsOneWidget);
     });
+
+    testWidgets(
+      'duplicate subject ids do not trip the dropdown assertion after selection (#209)',
+      (tester) async {
+        final subjectRepo = _FakeSubjectRepo(
+          subjects: [
+            Subject(id: 'dup', name: 'Math'),
+            Subject(id: 'dup', name: 'Math duplicate'),
+          ],
+        );
+        await tester.pumpWidget(
+          _buildTestApp(const FocusTimerScreen(), subjectRepo: subjectRepo),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await _scrollTap(tester, find.byType(Switch));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Selecting the duplicated subject used to leave two items matching
+        // the selected value, tripping DropdownButton's "exactly one item
+        // with this value" assertion; safeDropdown de-duplicates them.
+        await _scrollTap(tester, find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Math').last);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'dup');
+        expect(
+          dropdown.items!.where((item) => item.value == 'dup'),
+          hasLength(1),
+        );
+      },
+    );
 
     testWidgets('accepts preselectedTopicId parameter', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(preselectedTopicId: 'topic-1'));
@@ -2064,9 +2104,9 @@ void main() {
 
     testWidgets('shows slider on tablet width', (tester) async {
       await tester.pumpWidget(
-        MediaQuery(
-          data: const MediaQueryData(size: Size(900, 800)),
-          child: _buildTestApp(const FocusTimerScreen()),
+        _buildTestApp(
+          const FocusTimerScreen(),
+          mediaQueryData: const MediaQueryData(size: Size(900, 800)),
         ),
       );
       await tester.pump();
@@ -2079,10 +2119,18 @@ void main() {
       expect(find.byType(Slider), findsOneWidget);
     });
 
-    testWidgets('hides slider on mobile width', (tester) async {
+    testWidgets('shows slider on mobile width and dragging changes duration',
+        (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
 
-      expect(find.byType(Slider), findsOneWidget);
+      final sliderFinder = find.byType(Slider);
+      expect(sliderFinder, findsOneWidget);
+
+      final before = tester.widget<Slider>(sliderFinder).value;
+      await tester.drag(sliderFinder, const Offset(80, 0));
+      await tester.pump();
+      final after = tester.widget<Slider>(sliderFinder).value;
+      expect(after, isNot(before));
     });
 
     testWidgets('displays stats from service with data', (tester) async {

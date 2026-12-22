@@ -1695,6 +1695,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'La clave API no puede estar vacía';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor personalizado.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor de respaldo personalizado.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'Claves API guardadas exitosamente';
 
   @override
@@ -1838,6 +1846,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get thisWeek => 'Esta semana';
+
+  @override
+  String get lowAdherenceDays => 'Días bajos';
+
+  @override
+  String get adherenceWeeklyTrend => 'Tendencia de 7 días';
 
   @override
   String get totalTopics => 'Temas totales';
@@ -7239,6 +7253,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.';
 
   @override
+  String get pipelineErrorEncryptedFile =>
+      'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.';
+
+  @override
+  String get pipelineErrorNoTextFound =>
+      'No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.';
+
+  @override
   String get pipelineErrorDuplicate =>
       'Este contenido ya se había subido. No se volvió a subir.';
 
@@ -7339,6 +7361,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas';
+
+  @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total asignado: $percent% del presupuesto de preparación';
+  }
 
   @override
   String get prepQueuedSectionTitle => 'Preparación en cola';
@@ -7674,6 +7701,15 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restaurar copia';
+
+  @override
+  String get reorderTopic => 'Reordenar tema';
+
+  @override
+  String get moveTopicUp => 'Mover hacia arriba';
+
+  @override
+  String get moveTopicDown => 'Mover hacia abajo';
 
   @override
   String insertMathSymbol(String name) {

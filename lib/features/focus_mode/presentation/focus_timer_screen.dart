@@ -16,6 +16,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsProvid
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
@@ -249,8 +250,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _loadSubjects() async {
     try {
-      final subjectRepo = ref.read(subjectsRepositoryProvider).valueOrNull;
-      if (subjectRepo == null) return;
+      // Await the resolved repository instead of a one-shot
+      // `valueOrNull` read: on the first Focus visit the provider is
+      // still `AsyncLoading` while `SubjectRepository.init()` runs, and
+      // giving up then left the (keep-alive) hub stuck on the empty
+      // state for the whole session (#853). An initialization failure
+      // throws here and is surfaced via `_subjectsError` below so the
+      // retry card shows instead of "No subjects yet".
+      if (ref.read(subjectsRepositoryProvider).hasError) {
+        // Retrying an errored provider rethrows its cached error;
+        // invalidate so build (and repository init) runs again.
+        ref.invalidate(subjectsRepositoryProvider);
+      }
+      final subjectRepo = await ref.read(subjectsRepositoryProvider.future);
       final result = await subjectRepo.getAll();
       if (result.isFailure) {
         _logger.w('Failed to load subjects', result.error);
@@ -2074,13 +2086,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         ),
       );
     }
-    return DropdownButtonFormField<String>(
-      initialValue: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
-      decoration: InputDecoration(
-        labelText: l10n.selectSubjectLabel,
-        border: const OutlineInputBorder(),
-        isDense: true,
-      ),
+    final dropdown = safeDropdown<String>(
       items: [
         DropdownMenuItem(
           value: '',
@@ -2091,6 +2097,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           child: Text(s.name),
         )),
       ],
+      current: _selectedSubjectId,
+      fallback: '',
+    );
+    return DropdownButtonFormField<String>(
+      initialValue: dropdown.value,
+      decoration: InputDecoration(
+        labelText: l10n.selectSubjectLabel,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+      items: dropdown.items,
       onChanged: (v) => setState(() => _selectedSubjectId = v ?? ''),
     );
   }
