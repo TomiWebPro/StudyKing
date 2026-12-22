@@ -33,6 +33,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalled = true;
     return Result.success('text-only chat');
@@ -69,6 +70,8 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'stream';
   }

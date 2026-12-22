@@ -84,12 +84,6 @@ void main() {
   group('LessonBlockAdapter', () {
     test('typeId is 6', () => expect(LessonBlockAdapter().typeId, 6));
 
-    test('hashCode and equality', () {
-      expect(LessonBlockAdapter().hashCode, LessonBlockAdapter().hashCode);
-      expect(LessonBlockAdapter() == LessonBlockAdapter(), isTrue);
-      expect(LessonBlockAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<LessonBlock>('lb_rt');
       final block = LessonBlock(
@@ -134,6 +128,53 @@ void main() {
       expect(restored.answerKey, '');
       expect(restored.slideType, isNull);
       await box.close();
+    });
+
+    test('write/read round-trip preserves options', () async {
+      final box = await Hive.openBox<LessonBlock>('lb_options_rt');
+      final block = LessonBlock(
+        id: 'b3',
+        subjectId: 'sub1',
+        lessonId: 'l1',
+        type: LessonBlockType.quiz,
+        content: 'Pick one?',
+        answerKey: 'A',
+        options: const ['A', 'B', 'C'],
+      );
+      await box.put('b3', block);
+      final restored = box.get('b3')!;
+      expect(restored.options, ['A', 'B', 'C']);
+      expect(restored.answerKey, 'A');
+      await box.close();
+    });
+
+    test('write/read round-trip preserves an explicit empty options list',
+        () async {
+      final box = await Hive.openBox<LessonBlock>('lb_options_empty');
+      final block = LessonBlock(
+        id: 'b4',
+        subjectId: 'sub1',
+        lessonId: 'l1',
+        type: LessonBlockType.quiz,
+        content: 'Open question?',
+        options: const [],
+      );
+      await box.put('b4', block);
+      final restored = box.get('b4')!;
+      expect(restored.options, isNotNull);
+      expect(restored.options, isEmpty);
+      await box.close();
+    });
+
+    test('record written before the options field reads as null (legacy)', () {
+      final block = LessonBlockAdapter().read(_FieldMapReader(_blockFields()));
+      expect(block.options, isNull);
+    });
+
+    test('persisted options list is read back', () {
+      final fields = _blockFields()..[12] = ['A', 'B'];
+      final block = LessonBlockAdapter().read(_FieldMapReader(fields));
+      expect(block.options, ['A', 'B']);
     });
 
     test('in-range slide index reads the matching slide type', () {

@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -74,7 +77,7 @@ class SpacedRepetitionSheet extends StatelessWidget {
 
   static void showAllCaughtUp(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
+    unawaited(showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: AppTheme.bottomSheetShape,
@@ -114,7 +117,7 @@ class SpacedRepetitionSheet extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 
   /// Shown when the spaced-repetition questions could not be read. Unlike

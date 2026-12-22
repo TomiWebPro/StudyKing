@@ -1,9 +1,11 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
@@ -404,6 +406,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget build(BuildContext context) {
     ref.watch(localeProvider);
     final l10n = AppLocalizations.of(context)!;
+    final languageDropdown = safeDropdown<String>(
+      items: AppLocale.values.map(
+        (appLocale) => DropdownMenuItem(
+          value: appLocale.locale.languageCode,
+          child: Text(appLocale.localizedLabel(l10n)),
+        ),
+      ),
+      current: _language,
+      fallback: AppLocale.values.first.locale.languageCode,
+    );
 
     if (_isLoading) {
       return const Scaffold(body: LoadingScreen());
@@ -562,13 +574,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               .firstOrNull
                               ?.displayName ?? _language),
                         trailing: DropdownButton<String>(
-                          value: _language,
-                          items: AppLocale.values.map((appLocale) {
-                            return DropdownMenuItem(
-                              value: appLocale.locale.languageCode,
-                              child: Text(appLocale.localizedLabel(l10n)),
-                            );
-                          }).toList(),
+                          value: languageDropdown.value,
+                          items: languageDropdown.items,
                           onChanged: (value) {
                             if (value != null) {
                               setState(() => _language = value);

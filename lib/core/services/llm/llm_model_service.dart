@@ -5,10 +5,49 @@ import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
 import 'llm_chat_service.dart';
 
+/// Canonical identity of a model id in `<vendor>/<model>` form.
+///
+/// This is the single source of truth for splitting model ids: the [AiModel]
+/// factories and the settings label read these fields instead of re-splitting
+/// the raw id, so one model is identified the same way on every path.
+class ModelIdentity {
+  /// The vendor segment before the first `/`, or `''` when the id is not
+  /// namespaced.
+  final String vendor;
+
+  /// The model part after the first `/` (the whole id when not namespaced).
+  final String model;
+
+  const ModelIdentity({required this.vendor, required this.model});
+
+  factory ModelIdentity.parse(String id) {
+    final separator = id.indexOf('/');
+    if (separator < 0) return ModelIdentity(vendor: '', model: id);
+    return ModelIdentity(
+      vendor: id.substring(0, separator).trim(),
+      model: id.substring(separator + 1).trim(),
+    );
+  }
+
+  /// Whether the id carried a non-empty `<vendor>/` prefix.
+  bool get hasVendor => vendor.isNotEmpty;
+
+  /// Human-readable model name: `:` removed, `-` and `_` rendered as spaces.
+  String get displayName => model
+      .replaceAll(':', '')
+      .replaceAll('-', ' ')
+      .replaceAll('_', ' ')
+      .trim();
+}
+
 class AiModel {
   final String id;
   final String name;
   final String provider;
+
+  /// Vendor parsed from the namespaced [id] (`<vendor>/<model>`), or `''`
+  /// when the id carries no vendor prefix.
+  final String vendor;
   final String? contextLength;
   final String? pricing;
 
@@ -16,6 +55,7 @@ class AiModel {
     required this.id,
     required this.name,
     required this.provider,
+    this.vendor = '',
     this.contextLength,
     this.pricing,
   });
@@ -31,20 +71,23 @@ class AiModel {
     String? pricing = (data['pricing'] as Map?)?['prompt'] as String?;
 
     id ??= 'unknown';
+    final identity = ModelIdentity.parse(id);
 
-    if (name == null) {
-      final parts = id.split('/');
-      name = parts.last.replaceAll(':', '').replaceAll('-', ' ');
-    }
+    name ??= identity.displayName;
 
     if (provider == null || provider.isEmpty) {
-      provider = 'Unknown';
+      // OpenRouter's /models response has no `providers` map: each id is
+      // namespaced as `<vendor>/<model>` (e.g. `anthropic/claude-3.5-sonnet`),
+      // so the vendor prefix is the model's real provider. Keep `Unknown`
+      // only when nothing is derivable.
+      provider = identity.hasVendor ? identity.vendor : 'Unknown';
     }
 
     return AiModel(
       id: id,
       name: name,
       provider: provider,
+      vendor: identity.vendor,
       contextLength: contextLength,
       pricing: pricing,
     );
@@ -65,11 +108,16 @@ class AiModel {
   @override
   String toString() => 'AiModel(id: $id, name: $name, provider: $provider)';
 
+  /// Builds a model from a bare id using the same canonical [ModelIdentity]
+  /// parse as [AiModel.fromOpenRouter], so both paths agree on vendor and name.
   factory AiModel.fromId(String id) {
-    String name = id.split('/').last.replaceAll(':', '').replaceAll('-', ' ');
-    String provider = 'Unknown';
-
-    return AiModel(id: id, name: name, provider: provider);
+    final identity = ModelIdentity.parse(id);
+    return AiModel(
+      id: id,
+      name: identity.displayName,
+      provider: identity.hasVendor ? identity.vendor : 'Unknown',
+      vendor: identity.vendor,
+    );
   }
 
   factory AiModel.fromOllama(dynamic data) {
@@ -146,7 +194,7 @@ class ModelListingService {
     // URL every _fetch*Models path requests.
     final requestBaseUrl = _requestBaseUrl(activeProvider);
     try {
-      if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
+      if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama,localService:activeProvider==LlmProvider.custom)) {
         return Result.failure('Insecure or invalid provider endpoint');
       }
       switch (activeProvider) {
@@ -211,6 +259,7 @@ class ModelListingService {
       listKey: 'data',
       parse: AiModel.fromOpenRouter,
       headers: {
+        if (_apiKey.isNotEmpty)
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
         'HTTP-Referer': BuildConfig.appName,
       },
@@ -233,6 +282,9 @@ class ModelListingService {
       listKey: 'data',
       parse: AiModel.fromOpenAI,
       headers: {
+        // Keyless local custom endpoints need no Authorization (#1030).
+        if (_apiKey.isNotEmpty)
+          if (_apiKey.isNotEmpty)
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
       },
     );

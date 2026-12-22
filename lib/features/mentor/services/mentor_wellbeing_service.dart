@@ -174,6 +174,9 @@ class MentorWellbeingService {
         .toList();
     if (lateNight.isEmpty) return null;
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeLateNight(lateNight.length);
+    // Late-night study stays typed overwork (#1799): it is an
+    // excess-hours signal like the daily-cap check above, unlike
+    // inactivity, which is planAdjustment at every severity.
     return (
       nudge: EngagementNudgeModel(
         id: 'wellbeing_${_dayKey(DateTime.now())}_$_studentId',
@@ -205,7 +208,18 @@ class MentorWellbeingService {
   }
 
   Future<({EngagementNudgeModel nudge, String message})?> _streakOrInactivityCandidate() async {
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
+    final streakResult = await _getConsecutiveStudyDays();
+    final consecutiveDays = streakResult.data;
+    if (consecutiveDays == null) {
+      // Unknown streak: skip both the milestone nudge and the
+      // inactivity fallback rather than treating the failure as a
+      // 0-day streak (architect-marker: failure-as-empty).
+      _logger.w(
+        'Streak unavailable; skipping streak/inactivity nudge',
+        streakResult.error,
+      );
+      return null;
+    }
     if (_streakMilestones.contains(consecutiveDays)) {
       final msg = lookupAppLocalizations(Locale(_localeName)).nudgeStreakDays(consecutiveDays);
       return (
@@ -235,13 +249,17 @@ class MentorWellbeingService {
     String msg;
     String nudgeType;
     String severity;
+    // The whole inactivity family is planAdjustment (#1799): severity
+    // escalates with days inactive, but the type must not flip to
+    // overwork — that would let the overwork toggle silence
+    // re-engagement nudges and pollute overwork analytics.
     if (daysSince >= 30) {
       msg = l10nCtx.nudgeInactive30d(daysSince);
-      nudgeType = NudgeType.overwork.name;
+      nudgeType = NudgeType.planAdjustment.name;
       severity = NudgeSeverity.high.name;
     } else if (daysSince >= 14) {
       msg = l10nCtx.nudgeInactive14d(daysSince);
-      nudgeType = NudgeType.overwork.name;
+      nudgeType = NudgeType.planAdjustment.name;
       severity = NudgeSeverity.high.name;
     } else if (daysSince >= 7) {
       msg = l10nCtx.nudgeInactive7d(daysSince);

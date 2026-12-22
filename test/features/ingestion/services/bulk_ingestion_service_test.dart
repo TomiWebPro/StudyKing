@@ -92,6 +92,7 @@ class FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const [
       'singleChoice', 'multiChoice', 'typedAnswer',
@@ -100,6 +101,7 @@ class FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
     callCount++;
@@ -178,6 +180,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('llm-response');
   }
@@ -185,7 +188,7 @@ class _FakeLlmService extends LlmService {
 
 class _FakeSourceRepo extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async => Result.success(null);
@@ -203,7 +206,7 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeQuestionRepo extends QuestionRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 /// A controllable fake [IdleExecutor] that records enqueued tasks and
@@ -1237,6 +1240,52 @@ void main() {
       expect(restored.startedAt, equals(DateTime(2024, 1, 1, 10, 5, 0)));
       expect(restored.completedAt, equals(DateTime(2024, 1, 1, 11, 0, 0)));
       expect(restored.sourceId, equals('src_1'));
+    });
+
+    test('portal cancel of a queued ingestion task cancels its job (#577)',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+      await executor.init();
+      await service.init();
+
+      await service.enqueueBulk(
+        files: const [
+          BulkUploadFile(
+            filePath: '/test/portal_cancel.pdf',
+            fileName: 'portal_cancel.pdf',
+            title: 'Portal Cancel',
+            sourceType: SourceType.pdf,
+          ),
+        ],
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+
+      final job = service.jobs.single;
+      expect(job.isPending, isTrue,
+          reason: 'quiet hours keep the ingestion task queued');
+      final task = executor.queuedTasks.single;
+      expect(task.jobId, job.id);
+
+      // The student presses cancel in the task portal.
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+
+      expect(job.isCancelled, isTrue,
+          reason: 'the durable job must not be orphaned by the portal cancel');
+      expect(executor.queuedTasks, isEmpty);
+
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+      final persisted =
+          Hive.box(HiveBoxNames.bulkIngestionJobs).get(job.id) as Map?;
+      expect(persisted?['status'], 'cancelled',
+          reason: 'the cancelled status must survive a restart');
     });
 
     test('generateSlideDecks forwards from BulkUploadFile to the '
