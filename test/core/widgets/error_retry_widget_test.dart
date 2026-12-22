@@ -161,4 +161,115 @@ void main() {
       expect(retried, isTrue);
     });
   });
+
+  group('retry feedback', () {
+    Future<void> pumpErrorRetry(
+      WidgetTester tester, {
+      Locale locale = const Locale('en'),
+      double width = 375,
+      double textScale = 1,
+      bool retrying = false,
+      String? retryLabel,
+      Widget? secondaryAction,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: locale,
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: Size(width, 800),
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: Scaffold(
+              body: ErrorRetryWidget(
+                onRetry: () {},
+                retrying: retrying,
+                retryLabel: retryLabel,
+                secondaryAction: secondaryAction,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets(
+      'retrying derives the in-flight label and ignores a custom retry label',
+      (tester) async {
+        for (final locale in [const Locale('en'), const Locale('es')]) {
+          await pumpErrorRetry(
+            tester,
+            locale: locale,
+            retrying: true,
+            retryLabel: 'Try Again',
+          );
+          final l10n = lookupAppLocalizations(locale);
+          expect(find.text(l10n.retrying), findsOneWidget);
+          expect(find.text('Try Again'), findsNothing);
+          expect(find.text(l10n.retry), findsNothing);
+        }
+      },
+    );
+
+    testWidgets('idle label still honors the custom retry label', (
+      tester,
+    ) async {
+      await pumpErrorRetry(tester, retryLabel: 'Try Again');
+      expect(find.text('Try Again'), findsOneWidget);
+      expect(find.text('Retrying...'), findsNothing);
+    });
+
+    testWidgets(
+      'spinner fills the icon slot and grows with text scale up to the cap',
+      (tester) async {
+        for (final textScale in [1.0, 2.0]) {
+          await pumpErrorRetry(tester, retrying: true, textScale: textScale);
+          final spinner = tester.getSize(
+            find.descendant(
+              of: find.byType(FittedBox),
+              matching: find.byType(SizedBox),
+            ),
+          );
+          expect(spinner.width, greaterThanOrEqualTo(18));
+          expect(spinner.width, lessThanOrEqualTo(27));
+          expect(spinner.width, textScale == 1 ? 18 : 27);
+        }
+      },
+    );
+
+    testWidgets('retry row height does not jump while retrying at 1200px', (
+      tester,
+    ) async {
+      for (final locale in [const Locale('en'), const Locale('es')]) {
+        for (final withSecondary in [false, true]) {
+          final secondary = withSecondary
+              ? OutlinedButton(onPressed: () {}, child: const Text('Settings'))
+              : null;
+          final reason = 'locale=$locale secondary=$withSecondary';
+          await pumpErrorRetry(
+            tester,
+            locale: locale,
+            width: 1200,
+            secondaryAction: secondary,
+          );
+          final idle = tester.getSize(find.byType(FilledButton)).height;
+          await pumpErrorRetry(
+            tester,
+            locale: locale,
+            width: 1200,
+            retrying: true,
+            secondaryAction: secondary,
+          );
+          final retrying = tester.getSize(find.byType(FilledButton)).height;
+          expect(retrying, idle, reason: reason);
+        }
+      }
+    });
+  });
 }

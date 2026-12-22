@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/material.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -34,15 +36,25 @@ class FakeContentPipeline extends ContentPipeline {
   /// Number of times to fail before succeeding. 0 = never fail.
   int failCount = 0;
   String failureError = '';
+
+  /// Structured kind stamped on the failure, mirroring how the real
+  /// pipeline classifies before localization (#1099).
+  ResultErrorKind? failureKind;
   int callCount = 0;
   List<String> capturedTitles = [];
 
   /// Last `generateSlideDecks` flag forwarded by the bulk service (#2741).
   bool? lastGenerateSlideDecks;
 
-  /// Number of times [cancel] was invoked on the shared pipeline
-  /// (issue #1900: a pending-job cancel must not signal it).
+  /// Number of times a run-scoped cancel was signalled on the shared
+  /// pipeline (issues #1900/#484: a pending-job cancel must not signal it).
   int cancelCallCount = 0;
+
+  /// Tokens cancelled through [cancelRun], in order (#484).
+  final List<PipelineCancelToken> cancelledRunTokens = [];
+
+  /// Token passed to each [processFullPipeline] call, in order (#484).
+  final List<PipelineCancelToken?> capturedRunTokens = [];
 
   /// When set, [processFullPipeline] blocks until the completer fires,
   /// modelling a job cancelled while its pipeline run is in flight.
@@ -52,6 +64,13 @@ class FakeContentPipeline extends ContentPipeline {
   void cancel() {
     cancelCallCount++;
     super.cancel();
+  }
+
+  @override
+  void cancelRun(PipelineCancelToken token) {
+    cancelCallCount++;
+    cancelledRunTokens.add(token);
+    super.cancelRun(token);
   }
 
   @override
@@ -73,6 +92,7 @@ class FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const [
       'singleChoice', 'multiChoice', 'typedAnswer',
@@ -81,9 +101,12 @@ class FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
+    PipelineCancelToken? cancelToken,
   }) async {
     callCount++;
     capturedTitles.add(title);
+    capturedRunTokens.add(cancelToken);
     lastGenerateSlideDecks = generateSlideDecks;
 
     onProgress?.call(ProcessingStatus.extracting, 'Extracting content');
@@ -93,9 +116,10 @@ class FakeContentPipeline extends ContentPipeline {
     if (gate != null) await gate.future;
 
     if (callCount <= failCount) {
-      return Result.failure(failureError.isNotEmpty
-          ? failureError
-          : 'Processing failed');
+      return Result.failure(
+        failureError.isNotEmpty ? failureError : 'Processing failed',
+        errorKind: failureKind,
+      );
     }
     return Result.success(Source(
       id: 'src_$callCount',
@@ -121,9 +145,10 @@ class FakeContentPipeline extends ContentPipeline {
     callCount++;
     capturedTitles.add(title);
     if (callCount <= failCount) {
-      return Result.failure(failureError.isNotEmpty
-          ? failureError
-          : 'Processing failed');
+      return Result.failure(
+        failureError.isNotEmpty ? failureError : 'Processing failed',
+        errorKind: failureKind,
+      );
     }
     return Result.success(Source(
       id: 'src_$callCount',
@@ -155,6 +180,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('llm-response');
   }
@@ -162,7 +188,7 @@ class _FakeLlmService extends LlmService {
 
 class _FakeSourceRepo extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async => Result.success(null);
@@ -180,7 +206,7 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeQuestionRepo extends QuestionRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 /// A controllable fake [IdleExecutor] that records enqueued tasks and
@@ -442,6 +468,105 @@ void main() {
 
         expect(service.jobs.first.isCompleted, isTrue);
       });
+
+      test('retries on localized en rate-limited failure via errorKind (#1099)',
+          () async {
+        // The en display string contains none of the raw markers
+        // ('rate limit' has a hyphen); retry must key on errorKind.
+        pipeline.failCount = 1;
+        pipeline.failureError =
+            lookupAppLocalizations(const Locale('en')).pipelineErrorRateLimited;
+        pipeline.failureKind = ResultErrorKind.rateLimited;
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/localized_en.pdf',
+              fileName: 'localized_en.pdf',
+              title: 'Localized EN',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.retryCount, 1);
+        expect(service.jobs.first.isPending, isTrue);
+
+        await Future.delayed(
+          Duration(
+            seconds: BulkIngestionService.retryBaseDelaySeconds + 1,
+          ),
+        );
+
+        expect(service.jobs.first.isCompleted, isTrue);
+      });
+
+      test('retries on localized es timeout failure via errorKind (#1099)',
+          () async {
+        // The es timeout display string matches no raw English marker;
+        // retry must key on errorKind stamped before localization.
+        pipeline.failCount = 1;
+        pipeline.failureError =
+            lookupAppLocalizations(const Locale('es')).pipelineErrorTimeout;
+        pipeline.failureKind = ResultErrorKind.timeout;
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/localized_es.pdf',
+              fileName: 'localized_es.pdf',
+              title: 'Localized ES',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.retryCount, 1);
+        expect(service.jobs.first.isPending, isTrue);
+
+        await Future.delayed(
+          Duration(
+            seconds: BulkIngestionService.retryBaseDelaySeconds + 1,
+          ),
+        );
+
+        expect(service.jobs.first.isCompleted, isTrue);
+      });
+
+      test('does not retry a localized failure with a permanent kind (#1099)',
+          () async {
+        pipeline.failCount = 100;
+        pipeline.failureError =
+            lookupAppLocalizations(const Locale('es')).pipelineErrorTimeout;
+        // A permanent kind wins over any string content.
+        pipeline.failureKind = ResultErrorKind.auth;
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/localized_perm.pdf',
+              fileName: 'localized_perm.pdf',
+              title: 'Localized Perm',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.isFailed, isTrue);
+        expect(service.jobs.first.retryCount, 0);
+      });
     });
 
     group('non-retryable failures', () {
@@ -663,6 +788,57 @@ void main() {
         expect(job.isCompleted, isFalse);
         expect(job.isFailed, isFalse);
         expect(job.isPending, isFalse);
+      });
+
+      test('a running job cancel hits only that run, and the next job starts '
+          'with a fresh token (#484)', () async {
+        pipeline.processGate = Completer<void>();
+
+        final enqueueFuture = service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/run1.pdf',
+              fileName: 'run1.pdf',
+              title: 'Run 1',
+              sourceType: SourceType.pdf,
+            ),
+            BulkUploadFile(
+              filePath: '/test/run2.pdf',
+              fileName: 'run2.pdf',
+              title: 'Run 2',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        // Let the sync executor enter the first pipeline run only.
+        await Future.delayed(Duration.zero);
+        expect(pipeline.callCount, 1);
+        final firstToken = pipeline.capturedRunTokens.single;
+        expect(firstToken, isNotNull);
+        expect(firstToken!.isCancelled, isFalse);
+
+        service.cancelJob(service.jobs.first.id);
+        expect(firstToken.isCancelled, isTrue);
+        expect(pipeline.cancelledRunTokens, contains(same(firstToken)));
+        expect(pipeline.cancelCallCount, 1);
+
+        pipeline.processGate!.complete();
+        await enqueueFuture;
+
+        expect(pipeline.callCount, 2);
+        final secondToken = pipeline.capturedRunTokens.last;
+        expect(secondToken, isNotNull);
+        expect(secondToken, isNot(same(firstToken)));
+        expect(
+          secondToken!.isCancelled,
+          isFalse,
+          reason: 'a new run must never inherit a cancelled run\'s token',
+        );
       });
 
       test('completed job stays completed when cancel is called', () async {
@@ -998,8 +1174,9 @@ void main() {
       if (hivePath.isNotEmpty) {
         try {
           await Directory(hivePath).delete(recursive: true);
-        } catch (_) {
+        } catch (e, stack) {
           // Best-effort cleanup.
+          printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
         }
       }
     });
@@ -1063,6 +1240,52 @@ void main() {
       expect(restored.startedAt, equals(DateTime(2024, 1, 1, 10, 5, 0)));
       expect(restored.completedAt, equals(DateTime(2024, 1, 1, 11, 0, 0)));
       expect(restored.sourceId, equals('src_1'));
+    });
+
+    test('portal cancel of a queued ingestion task cancels its job (#577)',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+      await executor.init();
+      await service.init();
+
+      await service.enqueueBulk(
+        files: const [
+          BulkUploadFile(
+            filePath: '/test/portal_cancel.pdf',
+            fileName: 'portal_cancel.pdf',
+            title: 'Portal Cancel',
+            sourceType: SourceType.pdf,
+          ),
+        ],
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+
+      final job = service.jobs.single;
+      expect(job.isPending, isTrue,
+          reason: 'quiet hours keep the ingestion task queued');
+      final task = executor.queuedTasks.single;
+      expect(task.jobId, job.id);
+
+      // The student presses cancel in the task portal.
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+
+      expect(job.isCancelled, isTrue,
+          reason: 'the durable job must not be orphaned by the portal cancel');
+      expect(executor.queuedTasks, isEmpty);
+
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+      final persisted =
+          Hive.box(HiveBoxNames.bulkIngestionJobs).get(job.id) as Map?;
+      expect(persisted?['status'], 'cancelled',
+          reason: 'the cancelled status must survive a restart');
     });
 
     test('generateSlideDecks forwards from BulkUploadFile to the '
@@ -1424,6 +1647,61 @@ void main() {
       expect(after['error'], equals('mutated-before-dispose'));
       expect(after['status'], equals(BulkJobStatus.pending.name));
 
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'enqueuing while a save is in flight persists every job '
+        'without ConcurrentModificationError (#1771)', () async {
+      final pipeline = FakeContentPipeline();
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+      );
+      await service.init();
+
+      BulkUploadFile file(int i) => BulkUploadFile(
+            filePath: '/test/race_$i.pdf',
+            fileName: 'race_$i.pdf',
+            title: 'Race $i',
+            sourceType: SourceType.pdf,
+            subjectId: 'math',
+          );
+
+      // First batch schedules a box save; enqueue a second batch while
+      // that save may still be in flight (do not await persistence
+      // between the two).
+      final first = await service.enqueueBulk(
+        files: List.generate(30, file),
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      final second = await service.enqueueBulk(
+        files: List.generate(30, (i) => file(100 + i)),
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+
+      final box = Hive.box(HiveBoxNames.bulkIngestionJobs);
+      expect(box.length, equals(first.length + second.length));
+      for (final job in [...first, ...second]) {
+        expect(box.containsKey(job.id), isTrue,
+            reason: 'job ${job.id} missing from box');
+      }
+
+      service.dispose();
+      await service.persistenceComplete;
       await executor.persistenceComplete;
     });
   });

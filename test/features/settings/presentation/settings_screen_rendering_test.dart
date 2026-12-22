@@ -6,6 +6,7 @@ import '../../../helpers/navigator_observer_helper.dart';
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -118,6 +119,19 @@ void main() {
       expect(find.widgetWithText(SwitchListTile, 'Plan Adjustment Alerts'), findsOneWidget);
     });
 
+    testWidgets('discloses the foreground-only nudge delivery (#1723)',
+        (tester) async {
+      await pumpWithSettings(
+        tester,
+        initialSettings: SettingsBox(studyRemindersEnabled: true),
+      );
+
+      expect(
+        find.textContaining('Nudges and digests run while StudyKing is open'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('hides notification sub-toggles when master is off', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(studyRemindersEnabled: false));
 
@@ -188,6 +202,15 @@ void main() {
 
       expect(find.text('AI Model'), findsOneWidget);
       expect(find.text('provider/'), findsOneWidget);
+    });
+
+    testWidgets('AI model label uses the canonical identity parse for variants', (tester) async {
+      await pumpWithSettings(tester, initialSettings: SettingsBox(selectedModel: 'anthropic/claude-3:opus'));
+
+      expect(find.text('AI Model'), findsOneWidget);
+      // Same ModelIdentity parse as AiModel.fromId: the colon is dropped and
+      // dashes become spaces, instead of the old settings-only re-split.
+      expect(find.text('Claude 3opus'), findsOneWidget);
     });
   });
 

@@ -17,12 +17,16 @@ class SessionSummaryCard extends StatelessWidget {
   final List<Session> recentSessions;
   final FocusSession? lastPracticeSession;
 
+  /// Topic id -> display title for the mastery-delta list.
+  final Map<String, String> topicTitles;
+
   const SessionSummaryCard({
     super.key,
     this.todayStats,
     this.weeklyMs = 0,
     this.recentSessions = const [],
     this.lastPracticeSession,
+    this.topicTitles = const {},
   });
 
   @override
@@ -117,29 +121,33 @@ class SessionSummaryCard extends StatelessWidget {
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: MergeSemantics(
-                    child: Row(
-                      children: [
-                        ExcludeSemantics(
-                          child: Icon(
-                            _statusIcon(status),
-                            size: 16,
-                            color: _statusColor(status, cs),
+                    // The status is otherwise conveyed by icon and colour only.
+                    child: Semantics(
+                      label: _statusLabel(status, l10n),
+                      child: Row(
+                        children: [
+                          ExcludeSemantics(
+                            child: Icon(
+                              _statusIcon(status),
+                              size: 16,
+                              color: _statusColor(status, cs),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '$durStr / $plannedStr',
-                            style: theme.textTheme.bodyMedium,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '$durStr / $plannedStr',
+                              style: theme.textTheme.bodyMedium,
+                            ),
                           ),
-                        ),
-                        Text(
-                          DateFormat.jm(l10n.localeName).format(s.startTime),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: cs.onSurfaceVariant,
+                          Text(
+                            DateFormat.jm(l10n.localeName).format(s.startTime),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -152,8 +160,19 @@ class SessionSummaryCard extends StatelessWidget {
   }
 
   Widget _buildPracticePerformance(BuildContext context, ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
-    return PracticePerformanceCard(session: lastPracticeSession!);
+    return PracticePerformanceCard(
+      session: lastPracticeSession!,
+      topicTitles: topicTitles,
+    );
   }
+
+  static String _statusLabel(SessionStatus status, AppLocalizations l10n) =>
+      switch (status) {
+        SessionStatus.completed => l10n.completed,
+        SessionStatus.inProgress => l10n.inProgress,
+        SessionStatus.planned => l10n.planned,
+        SessionStatus.cancelled => l10n.llmStatusCancelled,
+      };
 
   static IconData _statusIcon(SessionStatus status) => switch (status) {
         SessionStatus.completed => Icons.check_circle,
