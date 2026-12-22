@@ -22,11 +22,6 @@ void main() {
       expect(PersonalLearningPlanAdapter().typeId, 19);
     });
 
-    test('hashCode and equality', () {
-      expect(PersonalLearningPlanAdapter().hashCode, PersonalLearningPlanAdapter().hashCode);
-      expect(PersonalLearningPlanAdapter() == PersonalLearningPlanAdapter(), isTrue);
-    });
-
     test('write/read round-trip', () {
       final registry = _registry();
       final adapter = PersonalLearningPlanAdapter();

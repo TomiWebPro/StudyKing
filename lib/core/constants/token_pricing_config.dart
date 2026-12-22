@@ -1,4 +1,66 @@
+import 'package:meta/meta.dart' show visibleForTesting;
+
 class TokenPricingConfig {
+  static const jevModel = 'jev-1.16.0';
+
+  // Standard endpoint rates from https://docs.typesafe.ai/models.
+  static TokenPricingConfig jevPricing(DateTime timestamp) {
+    final introductory = timestamp.isBefore(DateTime.utc(2027));
+    return TokenPricingConfig(
+      inputCostPerToken: (introductory ? 0.021 : 0.042) / 1000000,
+      outputCostPerToken: 0,
+      cachedInputCostPerToken: 0,
+    );
+  }
+
+  /// Model→pricing lookup. The usage meter prices a record by its model id
+  /// through this table instead of branching on any classifier's model id,
+  /// so a new model is one entry here and no change in `LlmUsageMeter`.
+  static final Map<String, TokenPricingConfig Function(DateTime)>
+      _modelPricing = {jevModel: jevPricing};
+
+  /// Pricing for [modelId] at [timestamp], or null when the model has no
+  /// entry here (callers fall back to their own default pricing).
+  static TokenPricingConfig? pricingFor(String modelId, DateTime timestamp) =>
+      _modelPricing[modelId]?.call(timestamp);
+
+  /// Cost of one call on [modelId] at [timestamp].
+  ///
+  /// [cachedInputTokens] is the subset of [inputTokens] the provider served
+  /// from its prompt cache (OpenAI-style usage reporting): it is billed at the
+  /// cached-input rate and the rest at the input rate, never twice. Falls back
+  /// to [fallback] when [modelId] has no registered price. Every cost path
+  /// goes through this one resolver so the pricing owner stays singular.
+  static double costForModel(
+    String modelId,
+    DateTime timestamp, {
+    required int inputTokens,
+    required int outputTokens,
+    int cachedInputTokens = 0,
+    TokenPricingConfig fallback = const TokenPricingConfig(),
+  }) {
+    final pricing = pricingFor(modelId, timestamp) ?? fallback;
+    final cached = cachedInputTokens.clamp(0, inputTokens);
+    return pricing.calculateTotalCost(inputTokens - cached, outputTokens, cached);
+  }
+
+  /// Registers [pricing] for [modelId] in this process (tests only).
+  @visibleForTesting
+  static void registerPricing(
+    String modelId,
+    TokenPricingConfig Function(DateTime) pricing,
+  ) {
+    _modelPricing[modelId] = pricing;
+  }
+
+  /// Restores the production pricing table (tests only).
+  @visibleForTesting
+  static void resetPricing() {
+    _modelPricing
+      ..clear()
+      ..[jevModel] = jevPricing;
+  }
+
   final double cachedInputCostPerToken;
   final double inputCostPerToken;
   final double outputCostPerToken;

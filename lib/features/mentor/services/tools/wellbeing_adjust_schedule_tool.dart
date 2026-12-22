@@ -51,7 +51,7 @@ class WellbeingAdjustScheduleTool extends AgentTool {
   @override
   String get description =>
       'Set or toggle a wellbeing reminder (bedtime, break, pacing) for the '
-      "student. Only call this tool AFTER the student explicitly confirms "
+      "student. Call this only when the student explicitly asks to set or change a wellbeing reminder; do NOT call it for mere mentions, questions, negations, or hypotheticals. Only call this tool AFTER the student explicitly confirms "
       "they want the adjustment — this modifies the student's wellbeing "
       "schedule and must never be applied silently.";
 
@@ -91,7 +91,7 @@ class WellbeingAdjustScheduleTool extends AgentTool {
 
     final reminderTypeRaw = args['reminderType']?.toString() ?? '';
     final timeRaw = args['time']?.toString() ?? '';
-    final enabled = args['enabled'] as bool? ?? true;
+    final enabled = AgentTool.boolArg(args, 'enabled') ?? true;
     final note = args['note']?.toString();
 
     // Validate reminderType — tolerate case/whitespace differences from the LLM.

@@ -1,50 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-@immutable
-class SettingsAPIKey {
-  final String provider;
-  final String key;
-  final String? password;
-
-  const SettingsAPIKey({
-    required this.provider,
-    required this.key,
-    this.password,
-  });
-
-  factory SettingsAPIKey.fromJson(Map<String, dynamic> json) {
-    return SettingsAPIKey(
-      provider: json['provider'] ?? 'openrouter',
-      key: json['key'] ?? '',
-      password: json['password'],
-    );
-  }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'provider': provider,
-      'key': key,
-    };
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is SettingsAPIKey &&
-          runtimeType == other.runtimeType &&
-          provider == other.provider &&
-          key == other.key &&
-          password == other.password;
-
-  @override
-  int get hashCode => Object.hash(provider, key);
-}
-
+/// A usage record for a single LLM response.
 class UsageRecord {
   final String id;
   final DateTime timestamp;
@@ -89,8 +49,14 @@ class UsageRecord {
     final outputTokens = usage?['completion_tokens']?.toInt() ?? 0;
     final cachedTokens = usage?['cached_tokens']?.toInt() ?? 0;
 
-    final totalCost =
-        UsageRecord.calculateTotalCostForModel(modelId, inputTokens, outputTokens, cachedTokens);
+    final totalCost = TokenPricingConfig.costForModel(
+      modelId,
+      timestamp,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      cachedInputTokens: cachedTokens,
+      fallback: UsageRecord.pricingConfig,
+    );
 
     return UsageRecord(
       id: id,
@@ -107,97 +73,43 @@ class UsageRecord {
     );
   }
 
-  /// Fallback per-token pricing for models without a registered
-  /// [ModelPrice] (see [pricingForModel]).
   static TokenPricingConfig pricingConfig = TokenPricingConfig();
-
-  /// Per-model prices registered through
-  /// [LLMSettingsModel.setModelPricing]. Model ids map to per-million-token
-  /// [ModelPrice] values; unknown models fall back to [pricingConfig].
-  static final Map<String, ModelPrice> _modelPricing = <String, ModelPrice>{};
-
-  /// Registers the per-million-token prices for [modelId], overriding
-  /// [pricingConfig] for that model's future usage.
-  static void registerModelPricing(String modelId, ModelPrice pricing) {
-    _modelPricing[modelId] = pricing;
-  }
-
-  /// Drops every registered per-model price (tests only).
-  @visibleForTesting
-  static void clearModelPricing() => _modelPricing.clear();
-
-  /// Pricing for [modelId]: its registered [ModelPrice] converted to
-  /// per-token rates, or the documented default [pricingConfig] when the
-  /// model has no registered price.
-  static TokenPricingConfig pricingForModel(String modelId) {
-    final modelPrice = _modelPricing[modelId];
-    if (modelPrice == null) return pricingConfig;
-    return TokenPricingConfig.fromPerMillionTokens(
-      inputPrice: modelPrice.inputPrice,
-      outputPrice: modelPrice.outputPrice,
-      cachedInputPrice: modelPrice.cacheReadPrice,
-    );
-  }
 
   static double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokensCost) {
     return pricingConfig.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
-  }
-
-  /// Cost of a call on [modelId] using its per-model price when known.
-  /// [cachedInputTokens] is a subset of [inputTokens] (OpenAI-style usage
-  /// reporting) and is billed at the cached-input rate, never twice.
-  static double calculateTotalCostForModel(
-    String modelId,
-    int inputTokens,
-    int outputTokens,
-    int cachedInputTokens,
-  ) {
-    final pricing = pricingForModel(modelId);
-    final cached = cachedInputTokens.clamp(0, inputTokens);
-    return pricing.calculateTotalCost(inputTokens - cached, outputTokens, cached);
   }
 
   String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);
 
   String get tokenDisplay => '($inputTokens in / $outputTokens out)';
 
-  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split(' ')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(totalCost / totalTokens, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
+  /// Cost per token, guarded against zero-token records (0/0 would be NaN).
+  double get costPerToken => totalTokens == 0 ? 0.0 : totalCost / totalTokens;
+
+  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split(' ')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
 
   String formattedTextWithL10n(AppLocalizations l10n) => l10n.usageRecordFormat(
     timestamp.toIso8601String().split(' ')[0],
     priceDisplayWithLocale(l10n.localeName),
-    formatDecimal(totalCost / totalTokens, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
+    formatDecimal(costPerToken, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
   );
 
   @override
   String toString() => 'UsageRecord(\$: ${formattedTextWithLocale('en')})';
 }
 
+/// In-memory LLM usage and pricing settings.
+///
+/// API keys are deliberately not stored here: secrets live in
+/// `SecureApiKeyService` and are never serialized by settings models.
 class LLMSettingsModel extends ChangeNotifier {
-  SettingsAPIKey? _apiKey;
   final Map<String, ModelPrice> _modelPricing = {};
   final List<UsageRecord> _usageHistory = [];
   String? _lastCost;
 
-  SettingsAPIKey? get apiKey => _apiKey;
   Map<String, ModelPrice> get modelPricing => Map.unmodifiable(_modelPricing);
   List<UsageRecord> get usageHistory => List.unmodifiable(_usageHistory);
   String? get lastCost => _lastCost;
-  bool get hasApiKey => _apiKey?.key.isNotEmpty ?? false;
-
-  void addApiKey(String provider, String key, {String? password}) {
-    _apiKey = SettingsAPIKey(
-      provider: provider,
-      key: key,
-      password: password,
-    );
-    notifyListeners();
-  }
-
-  void removeApiKey() {
-    _apiKey = null;
-    notifyListeners();
-  }
 
   void addUsageRecord(UsageRecord record) {
     _usageHistory.insert(0, record);
@@ -206,10 +118,7 @@ class LLMSettingsModel extends ChangeNotifier {
 
   void setModelPricing(String modelId, ModelPrice pricing) {
     _modelPricing[modelId] = pricing;
-    // Wire the price into the usage-cost path: LlmUsageMeter prices each
-    // call through UsageRecord.pricingForModel(modelId).
-    UsageRecord.registerModelPricing(modelId, pricing);
-    _lastCost = pricing.toString();
+    _lastCost = '${pricing.inputPrice}/${pricing.outputPrice}';
     notifyListeners();
   }
 

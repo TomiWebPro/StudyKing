@@ -9,7 +9,6 @@ The Onboarding feature introduces new users to the app through a multi-page dial
 | Layer | Files |
 |---|---|
 | Services | `OnboardingService`, `OnboardingStorage` (abstract), `HiveOnboardingStorage`, `InMemoryOnboardingStorage` |
-| Models | `OnboardingState` |
 | Providers | `onboardingServiceProvider`, `onboardingNeededProvider`, `isFirstLaunchProvider` |
 | Screens/Dialogs | `OnboardingDialog`, `ApiKeyBanner`, `LocalDataNotice` |
 
@@ -31,7 +30,6 @@ Abstract interface with `HiveOnboardingStorage` (production, uses `HiveBoxNames.
 
 | Model | Purpose |
 |---|---|
-| `OnboardingState` | Tracks `completed` and `dontShowAgain` boolean flags with `isNeeded` and `isFirstLaunch` computed getters |
 
 ## Workflow
 
