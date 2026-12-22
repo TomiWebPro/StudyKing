@@ -1556,6 +1556,12 @@ abstract class AppLocalizations {
   /// **'Connectivity issue — configure AI provider in Settings'**
   String get mentorInitFailedHint;
 
+  /// Banner shown when the nudge subsystem failed to initialize; the mentor chat stays usable
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges unavailable'**
+  String get mentorNudgesUnavailable;
+
   /// Error message when tutor initialisation fails
   ///
   /// In en, this message translates to:

@@ -29,14 +29,23 @@ class MentorWellbeingService {
     required MasteryGraphService masteryService,
     required String localeName,
     required String studentId,
-  })  : _sessionRepository = sessionRepository,
-        _nudgeRepo = nudgeRepo,
-        _masteryService = masteryService,
-        _localeName = localeName,
-        _studentId = studentId;
+  }) : _sessionRepository = sessionRepository,
+       _nudgeRepo = nudgeRepo,
+       _masteryService = masteryService,
+       _localeName = localeName,
+       _studentId = studentId;
 
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
-    return Result.capture(() => _checkWellbeingInner(), context: 'checkWellbeingAndGenerateNudges');
+    final captured = await Result.capture(
+      _checkWellbeingInner,
+      context: 'checkWellbeingAndGenerateNudges',
+    );
+    // Flatten the captured Result so a repository failure inside the check is
+    // returned as a failure instead of a nested empty success.
+    return captured.when(
+      success: (inner) => inner,
+      failure: (error) => Result.failure(error, errorKind: captured.errorKind),
+    );
   }
 
   /// `yyyyMMdd` for deterministic per-day nudge ids.
@@ -57,7 +66,7 @@ class MentorWellbeingService {
     }
   }
 
-  Future<List<String>> _checkWellbeingInner() async {
+  Future<Result<List<String>>> _checkWellbeingInner() async {
     final messages = <String>[];
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
@@ -79,35 +88,40 @@ class MentorWellbeingService {
     if (revision != null) candidates.add(revision);
     final streakOrInactivity = await _streakOrInactivityCandidate();
     if (streakOrInactivity != null) candidates.add(streakOrInactivity);
-    if (candidates.isEmpty) return messages;
+    if (candidates.isEmpty) return Result.success(messages);
 
     // Stable severity-descending sort (Dart's sort is not stable, so
     // break ties by collection order).
     final order = List<int>.generate(candidates.length, (i) => i)
       ..sort((a, b) {
-        final bySeverity = _severityRank(candidates[b].nudge.severity)
-            .compareTo(_severityRank(candidates[a].nudge.severity));
+        final bySeverity = _severityRank(
+          candidates[b].nudge.severity,
+        ).compareTo(_severityRank(candidates[a].nudge.severity));
         return bySeverity != 0 ? bySeverity : a.compareTo(b);
       });
 
     final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
     if (todayNudgesResult.isFailure) {
-      // Fail closed (#1347): a failed count read is not an empty day.
-      // Treating it as zero would lift the daily cap and let a storage
-      // error create up to maxPerStudentPerDay nudges.
+      // Never pretend the budget is zero: a failed read means the nudge
+      // subsystem is broken and the caller must see the failure, not an
+      // empty success indistinguishable from "nothing to nudge" (#2560).
       _logger.w(
-        'Failed to read today\'s nudge count; skipping nudge generation',
+        'Failed to read today\'s nudge count; cannot respect the daily '
+        'budget',
         todayNudgesResult.error,
       );
-      return messages;
+      return Result.failure(todayNudgesResult.error);
     }
-    final todayNudges = todayNudgesResult.data ?? 0;
+    final todayNudges = todayNudgesResult.data!;
     final remaining =
         EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
-    if (remaining <= 0) return messages;
+    if (remaining <= 0) return Result.success(messages);
 
     for (final index in order.take(remaining)) {
       final candidate = candidates[index];
+      // A per-nudge write failure (duplicate id, daily cap) is an expected
+      // outcome of this idempotent writer: log it and keep the other
+      // candidates, only the unpersisted message is dropped.
       final createResult = await _nudgeRepo.create(candidate.nudge);
       if (createResult.isFailure) {
         _logger.w(
@@ -118,7 +132,7 @@ class MentorWellbeingService {
       }
       messages.add(candidate.message);
     }
-    return messages;
+    return Result.success(messages);
   }
 
   ({EngagementNudgeModel nudge, String message})? _overworkCandidate(
@@ -126,7 +140,9 @@ class MentorWellbeingService {
     int dailyCap,
   ) {
     if (dailyCap <= 0 || todayMinutes <= dailyCap) return null;
-    final msg = lookupAppLocalizations(Locale(_localeName)).nudgeOverworkMinutes(todayMinutes, dailyCap);
+    final msg = lookupAppLocalizations(
+      Locale(_localeName),
+    ).nudgeOverworkMinutes(todayMinutes, dailyCap);
     return (
       nudge: EngagementNudgeModel(
         // Deterministic per-day id (#1865): re-running the check later
@@ -142,7 +158,8 @@ class MentorWellbeingService {
     );
   }
 
-  Future<({EngagementNudgeModel nudge, String message})?> _lateNightCandidate() async {
+  Future<({EngagementNudgeModel nudge, String message})?>
+  _lateNightCandidate() async {
     final now = DateTime.now();
     final todayResult = await _sessionRepository.getByDate(_studentId, now);
     if (!todayResult.isSuccess) return null;
@@ -167,13 +184,17 @@ class MentorWellbeingService {
     // it happening. Uses the canonical predicate from SessionRepository
     // (shared with the mentor context builder and the study-time folds).
     final lateNight = sessions
-        .where((s) =>
-            s.startTime.hour >= lateNightHour &&
-            SessionRepository.sessionActuallyHappened(s) &&
-            seenIds.add(s.id))
+        .where(
+          (s) =>
+              s.startTime.hour >= lateNightHour &&
+              SessionRepository.sessionActuallyHappened(s) &&
+              seenIds.add(s.id),
+        )
         .toList();
     if (lateNight.isEmpty) return null;
-    final msg = lookupAppLocalizations(Locale(_localeName)).nudgeLateNight(lateNight.length);
+    final msg = lookupAppLocalizations(
+      Locale(_localeName),
+    ).nudgeLateNight(lateNight.length);
     // Late-night study stays typed overwork (#1799): it is an
     // excess-hours signal like the daily-cap check above, unlike
     // inactivity, which is planAdjustment at every severity.
@@ -189,12 +210,15 @@ class MentorWellbeingService {
     );
   }
 
-  Future<({EngagementNudgeModel nudge, String message})?> _revisionCandidate() async {
+  Future<({EngagementNudgeModel nudge, String message})?>
+  _revisionCandidate() async {
     final weakResult = await _masteryService.getAtRiskQuestions(_studentId);
     if (!weakResult.isSuccess || weakResult.data!.isEmpty) return null;
     final atRiskCount = weakResult.data!.length;
     if (atRiskCount < 3) return null;
-    final msg = lookupAppLocalizations(Locale(_localeName)).nudgeRevisionNeeded(atRiskCount);
+    final msg = lookupAppLocalizations(
+      Locale(_localeName),
+    ).nudgeRevisionNeeded(atRiskCount);
     return (
       nudge: EngagementNudgeModel(
         id: 'revision_${_dayKey(DateTime.now())}_$_studentId',
@@ -207,7 +231,8 @@ class MentorWellbeingService {
     );
   }
 
-  Future<({EngagementNudgeModel nudge, String message})?> _streakOrInactivityCandidate() async {
+  Future<({EngagementNudgeModel nudge, String message})?>
+  _streakOrInactivityCandidate() async {
     final streakResult = await _getConsecutiveStudyDays();
     final consecutiveDays = streakResult.data;
     if (consecutiveDays == null) {
@@ -221,7 +246,9 @@ class MentorWellbeingService {
       return null;
     }
     if (_streakMilestones.contains(consecutiveDays)) {
-      final msg = lookupAppLocalizations(Locale(_localeName)).nudgeStreakDays(consecutiveDays);
+      final msg = lookupAppLocalizations(
+        Locale(_localeName),
+      ).nudgeStreakDays(consecutiveDays);
       return (
         nudge: EngagementNudgeModel(
           id: 'streak_${_dayKey(DateTime.now())}_$_studentId',
@@ -238,11 +265,14 @@ class MentorWellbeingService {
     final allResult = await _sessionRepository.getAll();
     if (!allResult.isSuccess) return null;
     final lastStudy = allResult.data!.where((s) => s.completed).fold<DateTime?>(
-      null, (prev, s) {
+      null,
+      (prev, s) {
         if (prev == null || s.startTime.isAfter(prev)) return s.startTime;
         return prev;
-      });
-    if (lastStudy == null || DateTime.now().difference(lastStudy).inHours < 48) return null;
+      },
+    );
+    if (lastStudy == null || DateTime.now().difference(lastStudy).inHours < 48)
+      return null;
     final l10nCtx = lookupAppLocalizations(Locale(_localeName));
     final hoursSince = DateTime.now().difference(lastStudy).inHours;
     final daysSince = hoursSince ~/ 24;
@@ -282,8 +312,6 @@ class MentorWellbeingService {
       message: msg,
     );
   }
-
-
 
   Future<int> _getTodayStudyMinutes() async {
     final result = await _sessionRepository.getTodayDurationMs(_studentId);

@@ -67,6 +67,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   bool _voiceOutputEnabled = false;
   bool _isInitialized = false;
   bool _initError = false;
+  bool _nudgesUnavailable = false;
   bool _isRetrying = false;
   bool _throttleWasActive = false;
   String? _pendingRetryText;
@@ -185,6 +186,16 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         }
         return;
       }
+      // Auxiliary subsystems (nudges, long-term memory) degrade the mentor
+      // instead of disabling it: chat stays usable and only the affected
+      // feature is reported as unavailable (#2560).
+      final initStatus = initResult.data;
+      if (initStatus != null && initStatus.isDegraded) {
+        _logger.w(
+          'Mentor initialized in degraded mode; unavailable subsystems: '
+          '${initStatus.unavailableSubsystems.join(', ')}',
+        );
+      }
 
       final history = _mentorService.memory.getHistory();
       final loadedMessages = history
@@ -203,6 +214,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           _isInitialized = true;
           _initError = false;
           _isRetrying = false;
+          _nudgesUnavailable = initStatus?.nudgesAvailable == false;
           _messages.addAll(loadedMessages);
         });
         await _loadUnreadNudges();
@@ -256,7 +268,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       previous.memory.getHistory().where((m) => !existingIds.contains(m.id)),
     );
     if (mounted) {
-      setState(() => _initError = false);
+      setState(() {
+        _initError = false;
+        _nudgesUnavailable = initResult.data?.nudgesAvailable == false;
+      });
     }
   }
 
@@ -570,6 +585,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
       final nudgeResult = await _mentorService
           .checkWellbeingAndGenerateNudges();
+      if (nudgeResult.isFailure) {
+        _logger.w(
+          'Failed to check wellbeing/generate nudges',
+          nudgeResult.error,
+        );
+      }
       final nudges = nudgeResult.data ?? [];
       if (nudges.isNotEmpty && mounted) {
         setState(() {
@@ -1078,6 +1099,42 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ),
                   ),
               ],
+              if (_nudgesUnavailable)
+                Semantics(
+                  liveRegion: true,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest
+                        .withValues(alpha: 0.7),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.notifications_off_outlined,
+                          size: 14,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.mentorNudgesUnavailable,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               FocusTraversalOrder(
                 order: const NumericFocusOrder(1),
                 child: StreamBuilder<bool>(
