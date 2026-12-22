@@ -58,6 +58,7 @@ class _ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     if (_script.isEmpty) return Result.success('done');
     return Result.success(_script.removeAt(0));

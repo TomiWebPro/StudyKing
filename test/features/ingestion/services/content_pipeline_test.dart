@@ -1,5 +1,5 @@
 import 'dart:async' show Completer, TimeoutException;
-import 'dart:convert' show utf8, jsonDecode, jsonEncode;
+import 'dart:convert' show utf8, jsonDecode, jsonEncode, base64Encode;
 import 'dart:io' show Directory, File;
 import 'dart:typed_data' show Uint8List;
 import 'package:archive/archive.dart';
@@ -74,6 +74,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(response);
   }
@@ -117,6 +118,7 @@ class ModelCapturingLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     prompts.add(message);
@@ -668,6 +670,7 @@ class FlakyCreateQuestionRepository extends FakeQuestionRepository {
 class FakeLessonAgentService extends LessonAgentService {
   final Lesson? lessonToReturn;
   int generateFromSourceCalls = 0;
+  String? lastSourceContent;
 
   FakeLessonAgentService(this.lessonToReturn)
       : super(
@@ -697,6 +700,7 @@ class FakeLessonAgentService extends LessonAgentService {
     String? taskType,
   }) async {
     generateFromSourceCalls++;
+    lastSourceContent = sourceContent;
     final lesson = lessonToReturn;
     return lesson == null
         ? Result.failure('simulated lesson generation failure')
@@ -710,6 +714,7 @@ class FakeSlideDeckGenerator extends SlideDeckGenerator {
   final Result<List<Lesson>> resultToReturn;
   int calls = 0;
   String? lastTopicId;
+  String? lastSourceContent;
 
   FakeSlideDeckGenerator(this.resultToReturn)
       : super(
@@ -729,6 +734,7 @@ class FakeSlideDeckGenerator extends SlideDeckGenerator {
   }) async {
     calls++;
     lastTopicId = topicId;
+    lastSourceContent = sourceContent;
     return resultToReturn;
   }
 }
@@ -1423,6 +1429,198 @@ void main() {
       expect(parsed[0].pageNumber, 1);
       expect(parsed[0].caption, 'Revenue chart');
       expect(parsed[0].mimeType, 'image/jpeg');
+    });
+
+    group('figure index reaches generation prompts (#3987)', () {
+      SourceFigure figure({
+        int page = 1,
+        String caption = '',
+        String mimeType = '',
+        List<int> bytes = const [0xFF, 0xD8],
+      }) =>
+          SourceFigure(
+            pageNumber: page,
+            bytes: Uint8List.fromList(bytes),
+            caption: caption,
+            mimeType: mimeType,
+            source: 'pdf',
+          );
+
+      Future<void> runPipeline({
+        required List<SourceFigure> figures,
+        required FakeLessonAgentService lessonService,
+        required FakeSlideDeckGenerator slideGenerator,
+        required FakeFlashcardGenerator flashcardGenerator,
+        String text = 'extracted text about cells',
+      }) async {
+        final sourceRepo = FakeSourceRepository();
+        final pipeline = buildPipeline(
+          docExtractor: FakeDocumentExtractor(ExtractionResult(
+            text: text,
+            extractionMethod: 'pdf_text_direct',
+            figures: figures,
+            chunks: [
+              SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+              SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+            ],
+          )),
+          chunked: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: 'Biology', confidence: 1.0),
+          ),
+          sourceRepo: sourceRepo,
+          topicRepo: FakeTopicRepository([
+            Topic(
+              id: 'topic-1',
+              subjectId: '',
+              title: 'Biology',
+              description: '',
+              syllabusText: '',
+            ),
+          ]),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+          lessonAgentService: lessonService,
+          slideDeckGenerator: slideGenerator,
+          flashcardGenerator: flashcardGenerator,
+        );
+
+        final result = await pipeline.processFullPipeline(
+          title: 'T',
+          content: 'some content',
+          type: SourceType.pdf,
+          studentId: 's1',
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+          possibleTopics: ['Biology'],
+          generateLessons: true,
+          generateSlideDecks: true,
+          generateFlashcards: true,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(sourceRepo.getStored(result.data!.id), isNotNull);
+      }
+
+      test(
+          'a captioned figure is referenced in lesson, slide and flashcard '
+          'prompts, never as bytes', () async {
+        final lessonService = FakeLessonAgentService(null);
+        final slideGenerator = FakeSlideDeckGenerator(Result.success([]));
+        final flashcardGenerator = FakeFlashcardGenerator(Result.success([]));
+        final figureBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+
+        await runPipeline(
+          figures: [
+            figure(
+              page: 3,
+              caption: 'Revenue chart',
+              mimeType: 'image/jpeg',
+              bytes: figureBytes,
+            ),
+          ],
+          lessonService: lessonService,
+          slideGenerator: slideGenerator,
+          flashcardGenerator: flashcardGenerator,
+        );
+
+        final prompts = <String?>[
+          lessonService.lastSourceContent,
+          slideGenerator.lastSourceContent,
+          flashcardGenerator.input,
+        ];
+        for (final prompt in prompts) {
+          expect(prompt, isNotNull);
+          expect(prompt, contains('[Figure p.3] Revenue chart'));
+          expect(prompt, isNot(contains(base64Encode(figureBytes))));
+        }
+      });
+
+      test('a source without figures leaves every generator prompt unchanged',
+          () async {
+        final lessonService = FakeLessonAgentService(null);
+        final slideGenerator = FakeSlideDeckGenerator(Result.success([]));
+        final flashcardGenerator = FakeFlashcardGenerator(Result.success([]));
+
+        await runPipeline(
+          figures: const [],
+          lessonService: lessonService,
+          slideGenerator: slideGenerator,
+          flashcardGenerator: flashcardGenerator,
+        );
+
+        expect(lessonService.lastSourceContent, 'extracted text about cells');
+        expect(slideGenerator.lastSourceContent, 'extracted text about cells');
+        expect(flashcardGenerator.input, 'extracted text about cells');
+      });
+
+      test('the index is capped at 20 figures with a truncation note',
+          () async {
+        final lessonService = FakeLessonAgentService(null);
+        final slideGenerator = FakeSlideDeckGenerator(Result.success([]));
+        final flashcardGenerator = FakeFlashcardGenerator(Result.success([]));
+
+        await runPipeline(
+          figures: [
+            for (var i = 0; i < 25; i++)
+              figure(page: i + 1, caption: 'chart $i'),
+          ],
+          lessonService: lessonService,
+          slideGenerator: slideGenerator,
+          flashcardGenerator: flashcardGenerator,
+        );
+
+        final prompt = lessonService.lastSourceContent!;
+        expect(RegExp(r'\[Figure ').allMatches(prompt).length, 20);
+        expect(prompt, contains('chart 19'));
+        expect(prompt, isNot(contains('chart 20')));
+        expect(prompt, contains('[5 more figure(s) omitted]'));
+      });
+
+      test('untitled figures fall back to page and MIME placeholders',
+          () async {
+        final lessonService = FakeLessonAgentService(null);
+        final slideGenerator = FakeSlideDeckGenerator(Result.success([]));
+        final flashcardGenerator = FakeFlashcardGenerator(Result.success([]));
+
+        await runPipeline(
+          figures: [
+            figure(page: 0),
+            figure(page: 2, mimeType: 'image/png'),
+          ],
+          lessonService: lessonService,
+          slideGenerator: slideGenerator,
+          flashcardGenerator: flashcardGenerator,
+        );
+
+        final prompt = flashcardGenerator.input!;
+        expect(prompt, contains('[Figure page unknown] untitled image'));
+        expect(prompt, contains('[Figure p.2] untitled image/png image'));
+      });
+
+      test('the figure index survives the lesson prompt bound', () async {
+        final lessonService = FakeLessonAgentService(null);
+        final slideGenerator = FakeSlideDeckGenerator(Result.success([]));
+        final flashcardGenerator = FakeFlashcardGenerator(Result.success([]));
+        final longText = 'w' * 9000;
+
+        await runPipeline(
+          text: longText,
+          figures: [figure(page: 1, caption: 'Long-source chart')],
+          lessonService: lessonService,
+          slideGenerator: slideGenerator,
+          flashcardGenerator: flashcardGenerator,
+        );
+
+        final prompt = lessonService.lastSourceContent!;
+        expect(prompt.length, greaterThan(8000));
+        expect(prompt, startsWith('w' * 8000));
+        expect(prompt, contains('[Figure p.1] Long-source chart'));
+      });
     });
 
     test('image-only DOCX fails the pipeline and never stores the file URI',
