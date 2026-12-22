@@ -418,6 +418,7 @@ void main() {
     test('keeps every variant when trailing prose contains another [...]',
         () async {
       final repo = FakeQuestionRepository();
+      final source = seededSource(repo);
       final llm = FakeLlmService(
         queuedResponses: [
           Result.success(
@@ -431,8 +432,7 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+      final result = await service.generateVariants(source, count: 2);
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.length, 2);
@@ -456,6 +456,7 @@ void main() {
 ]
 ''';
       final repo = FakeQuestionRepository();
+      final source = seededSource(repo);
       final llm = FakeLlmService(
         queuedResponses: [Result.success(mixedJson)],
       );
@@ -465,8 +466,7 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+      final result = await service.generateVariants(source, count: 2);
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.length, 2);
@@ -487,7 +487,7 @@ void main() {
       final result = await service.generateVariants(buildSourceQuestion());
 
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('no usable variants'));
+      expect(result.error, contains('no object entries'));
     });
 
     test('persists variants and links them via variantIds', () async {
