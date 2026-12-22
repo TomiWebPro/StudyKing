@@ -100,11 +100,17 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     if (shouldThrowOnChat) return Result.failure('Simulated LLM chat error');
     // Simulate the real LlmService._recordCompletion path that invokes the
     // onTokenUsage callback with actual API-returned token counts.
-    onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+    dispatchTokenUsage(
+      mockInputTokens,
+      mockOutputTokens,
+      modelId,
+      sessionId: sessionId,
+    );
     if (message.contains('Summarize what was covered')) {
       return Result.success(summaryResponse);
     }
@@ -123,6 +129,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     lastSystemPrompt = systemPrompt;
     lastFeature = feature;
@@ -142,13 +149,23 @@ class FakeLlmService extends LlmService {
       if (shouldThrowAfterChunks) throw Exception('Simulated mid-stream error');
       // Simulate onTokenUsage invoked from _recordCompletion after the
       // streaming response completes.
-      onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+      dispatchTokenUsage(
+        mockInputTokens,
+        mockOutputTokens,
+        modelId,
+        sessionId: sessionId,
+      );
       return;
     }
     yield streamResponse;
     // Simulate onTokenUsage invoked from _recordCompletion after the
     // streaming response completes.
-    onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+    dispatchTokenUsage(
+      mockInputTokens,
+      mockOutputTokens,
+      modelId,
+      sessionId: sessionId,
+    );
   }
 }
 
@@ -181,6 +198,7 @@ class ControllableStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
 
@@ -196,6 +214,7 @@ class ControllableStreamLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) =>
       controller.stream;
 }
@@ -324,6 +343,7 @@ class _ToolCallFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -335,7 +355,12 @@ class _ToolCallFakeLlmService extends LlmService {
       yield chunk;
     }
     // Simulate onTokenUsage invoked from _recordCompletion after streaming.
-    onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+    dispatchTokenUsage(
+      mockInputTokens,
+      mockOutputTokens,
+      modelId,
+      sessionId: sessionId,
+    );
   }
 }
 
@@ -1468,6 +1493,89 @@ void main() {
         // Each turn triggers one onTokenUsage call: 2 × (150 + 250) = 800
         expect(manager.totalTokensUsed, equals(800));
       });
+
+      test(
+        'two live managers on one service each count only their own calls (#888)',
+        () async {
+          llmService.mockInputTokens = 100;
+          llmService.mockOutputTokens = 200;
+          final other = ConversationManager(
+            llmService: llmService,
+            modelId: 'test-model',
+            sessionId: 'other-session',
+            studentId: 'student-456',
+            topicTitle: 'Geometry',
+            subjectId: 'math',
+            topicId: 'topic-2',
+            exerciseEvaluator: exerciseEvaluator,
+            localeName: 'en',
+          );
+          addTearDown(other.dispose);
+
+          await manager.initialize();
+          await other.initialize();
+          await manager.sendMessage('Hello').toList();
+          expect(manager.totalTokensUsed, equals(300));
+          expect(other.totalTokensUsed, equals(0));
+
+          await other.sendMessage('Hello').toList();
+          expect(other.totalTokensUsed, equals(300));
+          expect(manager.totalTokensUsed, equals(300));
+        },
+      );
+
+      test('disposed manager no longer receives token callbacks (#888)',
+          () async {
+        llmService.mockInputTokens = 100;
+        llmService.mockOutputTokens = 200;
+
+        await manager.initialize();
+        await manager.sendMessage('Hello').toList();
+        expect(manager.totalTokensUsed, equals(300));
+
+        manager.dispose();
+        // Direct dispatch on the shared service (as _recordCompletion
+        // would for a later call in this session) must not reach the
+        // disposed manager.
+        llmService.dispatchTokenUsage(
+          100,
+          200,
+          'test-model',
+          sessionId: 'test-session',
+        );
+        expect(manager.totalTokensUsed, equals(300));
+
+        // Idempotent.
+        manager.dispose();
+      });
+
+      test(
+        'legacy failover marker is neither streamed nor persisted, and '
+        'failover is signalled out of band (#1140)',
+        () async {
+          // Even if a stream still yields the old English control text,
+          // it must not become answer content or a persisted message.
+          llmService.streamChunks = [
+            llmProviderFailoverMarker,
+            'Backup answer',
+          ];
+          var failoverCallbacks = 0;
+          manager.onProviderFailover = () => failoverCallbacks++;
+
+          await manager.initialize();
+          final streamed = await manager.sendMessage('Hello').toList();
+
+          expect(streamed.join(), equals('Backup answer'));
+          final persisted = manager.messages
+              .where((m) => m.role == MessageRole.tutor)
+              .map((m) => m.content)
+              .join();
+          expect(persisted, equals('Backup answer'));
+          expect(persisted, isNot(contains('Primary provider failed')));
+          expect(manager.providerFailoverOccurred, isTrue);
+          expect(failoverCallbacks, equals(1));
+        },
+      );
 
       test('totalTokensUsed reflects actual counts from generateLessonPlan', () async {
         // generateLessonPlan uses the non-streaming chat() path.
