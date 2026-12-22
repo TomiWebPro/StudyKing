@@ -1002,7 +1002,15 @@ class DataBackupService {
       _logger.w('Could not open study data boxes for clearing', e, stackTrace);
       return Result.failure('Could not clear study data: $e');
     }
-    final failure = await runAtomicBoxBatch(steps);
+    AtomicBoxBatchFailure? failure;
+    try {
+      failure = await runAtomicBoxBatch(steps);
+    } catch (e, stackTrace) {
+      // Snapshotting happens before the first clear; a failing snapshot must
+      // still surface as a Result, never as an uncaught exception (#920).
+      _logger.w('Could not snapshot study data boxes for clearing', e, stackTrace);
+      return Result.failure('Could not clear study data: $e');
+    }
     if (failure == null) return Result.success(null);
     _logger.w('Could not clear study data', failure.error);
     return Result.failure('Could not clear study data: ${failure.message}');
