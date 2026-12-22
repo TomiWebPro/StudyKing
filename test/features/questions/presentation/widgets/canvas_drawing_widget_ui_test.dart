@@ -1036,7 +1036,7 @@ void main() {
 
         expect(recognized, isEmpty);
 
-        await tester.enterText(find.byType(TextField), '4');
+        await tester.enterText(find.byKey(const Key('canvas-draft-text')), '4');
         await tester.pump();
         await tester.tap(find.widgetWithText(TextButton, _l10n.useRecognizedText));
         await tester.pump();
@@ -1080,7 +1080,7 @@ void main() {
         await gesture.up();
         await tester.pump();
 
-        expect(find.byType(TextField), findsOneWidget);
+        expect(find.byKey(const Key('canvas-draft-text')), findsOneWidget);
         expect(find.text(_l10n.recognizedTextDraftHint), findsOneWidget);
       });
 
@@ -1098,7 +1098,7 @@ void main() {
         await gesture.up();
         await tester.pump();
 
-        final field = tester.widget<TextField>(find.byType(TextField));
+        final field = tester.widget<TextField>(find.byKey(const Key('canvas-draft-text')));
         expect(field.style?.fontFamily, 'monospace');
       });
     });
@@ -1327,7 +1327,7 @@ void main() {
         await tester.pump();
 
         expect(recognized, isEmpty);
-        expect(find.byType(TextField), findsOneWidget);
+        expect(find.byKey(const Key('canvas-draft-text')), findsOneWidget);
 
         await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
         await tester.pumpAndSettle();

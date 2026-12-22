@@ -488,6 +488,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
+            key: const Key('canvas-draft-text'),
             controller: _draftController,
             style: TextStyle(
               fontSize: 14,
