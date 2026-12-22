@@ -211,9 +211,11 @@ class Question extends HiveObject {
     DateTime? nextReview,
     String? srDataJson,
     String? variantGroupId,
+    bool clearNextReview = false,
     bool clearSrData = false,
     bool clearExplanation = false,
     bool clearMarkscheme = false,
+    bool clearDifficultyText = false,
     ValidationStatus? validationStatus,
   }) {
     return Question(
@@ -232,8 +234,8 @@ class Question extends HiveObject {
       topic: topic ?? this.topic,
       tags: tags ?? this.tags,
       explanation: clearExplanation ? null : (explanation ?? this.explanation),
-      difficultyText: difficultyText ?? this.difficultyText,
-      nextReview: nextReview ?? this.nextReview,
+      difficultyText: clearDifficultyText ? null : (difficultyText ?? this.difficultyText),
+      nextReview: clearNextReview ? null : (nextReview ?? this.nextReview),
       variantGroupId: variantGroupId ?? this.variantGroupId,
       srDataJson: clearSrData ? null : (srDataJson ?? this.srDataJson),
       createdAt: createdAt ?? this.createdAt,

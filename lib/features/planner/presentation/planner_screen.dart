@@ -1,12 +1,15 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -28,6 +31,38 @@ int _calendarDayDiff(DateTime a, DateTime b) {
   return utcA.difference(utcB).inDays;
 }
 
+/// Whether every one of [labels] fits inside its share of [availableWidth]
+/// when a [TabBar] spreads its tabs evenly, measured with the same
+/// [labelStyle], [textScaler] and horizontal [labelPadding] the bar uses.
+///
+/// This is a width question, not a text-scale question: a 1200px desktop
+/// column fits three tabs at 2.0x, while a 375px phone does not. Driving
+/// `isScrollable` from the measurement keeps the desktop row evenly spread
+/// at every scale and still scrolls on phones at large scales.
+bool _tabLabelsFit({
+  required List<String> labels,
+  required TextStyle? labelStyle,
+  required TextScaler textScaler,
+  required TextDirection textDirection,
+  required double availableWidth,
+  required double labelPadding,
+}) {
+  if (labels.isEmpty || availableWidth <= 0) return false;
+  final slotWidth = availableWidth / labels.length;
+  for (final label in labels) {
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: labelStyle),
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final needed = painter.width + labelPadding * 2;
+    painter.dispose();
+    if (needed > slotWidth) return false;
+  }
+  return true;
+}
+
 class PlannerScreen extends ConsumerStatefulWidget {
   final String? fixedStudentId;
   final int initialTab;
@@ -43,6 +78,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
   static final Logger _logger = const Logger('PlannerScreen');
   late TabController _tabController;
   List<Subject> _allSubjects = [];
+  bool _subjectsLoadFailed = false;
 
   @override
   void initState() {
@@ -52,11 +88,14 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       vsync: this,
       initialIndex: widget.initialTab,
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(plannerProvider.notifier).loadInitialData();
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(plannerProvider.notifier).loadAdditionalData();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // Serialized on purpose: running both loads concurrently interleaved
+      // their state updates, so one load's error could be overwritten by the
+      // next load's assignment before it ever rendered (#2052).
+      final notifier = ref.read(plannerProvider.notifier);
+      await notifier.loadInitialData();
+      if (!mounted) return;
+      await notifier.loadAdditionalData();
     });
     _loadSubjects();
   }
@@ -66,11 +105,21 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       final repo = ref.read(subjectRepositoryProvider);
       await repo.init();
       final result = await repo.getAll();
-      if (mounted) {
-        setState(() => _allSubjects = result.data ?? []);
+      if (!mounted) return;
+      if (result.isFailure) {
+        // A failed read is not "no subjects": the dialog must say so
+        // instead of showing an empty picker (#1344).
+        _logger.w('Failed to load subjects', result.error);
+        setState(() => _subjectsLoadFailed = true);
+        return;
       }
+      setState(() {
+        _allSubjects = result.data ?? [];
+        _subjectsLoadFailed = false;
+      });
     } catch (e) {
       _logger.w('Failed to load subjects', e);
+      if (mounted) setState(() => _subjectsLoadFailed = true);
     }
   }
 
@@ -138,32 +187,66 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                   ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedSubjectId.isNotEmpty
-                      ? selectedSubjectId
-                      : null,
-                  decoration: InputDecoration(
-                    labelText: l10n.subjectOptional,
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  hint: Text(l10n.subjectOptional),
-                  isExpanded: true,
-                  items: [
-                    DropdownMenuItem(value: '', child: Text(l10n.none)),
-                    ..._allSubjects.map(
-                      (s) => DropdownMenuItem(
-                        value: s.id,
-                        child: Text(s.name, overflow: TextOverflow.ellipsis),
+                if (_subjectsLoadFailed)
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.error_outline,
+                        color: Theme.of(ctx).colorScheme.error,
+                        size: AppIconSize.inline,
                       ),
-                    ),
-                  ],
-                  onChanged: (v) {
-                    setDialogState(() {
-                      selectedSubjectId = v ?? '';
-                    });
-                  },
-                ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.failedToLoadSubjects,
+                          style: Theme.of(ctx).textTheme.bodyMedium,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          await _loadSubjects();
+                          // The dialog is its own route: only setDialogState
+                          // rebuilds it with the retried values.
+                          if (ctx.mounted) setDialogState(() {});
+                        },
+                        child: Text(l10n.retry),
+                      ),
+                    ],
+                  )
+                else
+                  Builder(builder: (context) {
+                    final dropdown = safeDropdown<String>(
+                      items: [
+                        DropdownMenuItem(value: '', child: Text(l10n.none)),
+                        ..._allSubjects.map(
+                          (s) => DropdownMenuItem(
+                            value: s.id,
+                            child:
+                                Text(s.name, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                      ],
+                      current: selectedSubjectId.isEmpty
+                          ? null
+                          : selectedSubjectId,
+                    );
+                    return DropdownButtonFormField<String>(
+                      initialValue: dropdown.value,
+                      decoration: InputDecoration(
+                        labelText: l10n.subjectOptional,
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      hint: Text(l10n.subjectOptional),
+                      isExpanded: true,
+                      items: dropdown.items,
+                      onChanged: (v) {
+                        setDialogState(() {
+                          selectedSubjectId = v ?? '';
+                        });
+                      },
+                    );
+                  }),
               ],
             ),
           ),
@@ -289,6 +372,13 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
+    final isXs = ResponsiveUtils.breakpointOf(context).isXs;
+    // The plan switcher and the overflow menu squeeze the title width; only
+    // reserve a single line when nothing narrows the title.
+    final hasPlanSwitcher =
+        (ref.watch(plansProvider).valueOrNull ?? const <PersonalLearningPlan>[])
+            .isNotEmpty;
+    final titleLines = isXs && !hasPlanSwitcher ? 1 : 2;
 
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {
@@ -313,12 +403,44 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       }
     });
 
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: 2);
+    final tabBarPadding = ResponsiveUtils.centeredPadding(
+      context,
+      ResponsiveUtils.screenPadding(context),
+      ResponsiveUtils.formMaxWidth,
+    ).copyWith(top: 0, bottom: 0);
+    final tabLabels = <String>[
+      l10n.planTab,
+      l10n.calendar,
+      ResponsiveUtils.breakpointOf(context).isXs
+          ? l10n.roadmapsTab
+          : l10n.roadmaps,
+    ];
+    const filledLabelPadding = 4.0;
+    const scrollableLabelPadding = 12.0;
+    final tabLabelsFit = _tabLabelsFit(
+      labels: tabLabels,
+      labelStyle: Theme.of(context).textTheme.labelLarge,
+      textScaler: textScaler,
+      textDirection: Directionality.of(context),
+      availableWidth:
+          MediaQuery.sizeOf(context).width - tabBarPadding.horizontal,
+      // Measured with the padding used when the tabs are filled evenly: a
+      // label may be too wide for the scrollable padding yet still fit the
+      // filled slot, and only the filled case must avoid ellipsis.
+      labelPadding: filledLabelPadding,
+    );
+
     return Scaffold(
       appBar: ScreenAppBar(
-        toolbarHeight: ScreenAppBar.heightFor(context),
+        // At XS the title is the short form, so one line is enough at large
+        // text scales - unless the plan switcher narrows the title.
+        toolbarHeight: ScreenAppBar.heightFor(context, titleLines: titleLines),
+        titleLines: titleLines,
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(
-          ResponsiveUtils.breakpointOf(context).isXs &&
+          isXs &&
                   (state.plan != null || MediaQuery.textScalerOf(context).scale(16) > 20)
               ? l10n.studyPlannerShort
               : l10n.studyPlanner,
@@ -348,32 +470,18 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
           ],
         ],
         bottom: TabBar(
-          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2),
+          textScaler: textScaler,
           labelStyle: Theme.of(context).textTheme.labelLarge,
-          padding: ResponsiveUtils.centeredPadding(
-            context,
-            ResponsiveUtils.screenPadding(context),
-            ResponsiveUtils.formMaxWidth,
-          ).copyWith(top: 0, bottom: 0),
-          isScrollable: MediaQuery.textScalerOf(context).scale(16) > 18,
-          tabAlignment: MediaQuery.textScalerOf(context).scale(16) > 18
-              ? TabAlignment.start
-              : TabAlignment.fill,
+          padding: tabBarPadding,
+          isScrollable: !tabLabelsFit,
+          tabAlignment: tabLabelsFit ? TabAlignment.fill : TabAlignment.start,
           labelPadding: EdgeInsets.symmetric(
-            horizontal: MediaQuery.textScalerOf(context).scale(16) > 18
-                ? 12
-                : 4,
+            horizontal: tabLabelsFit
+                ? filledLabelPadding
+                : scrollableLabelPadding,
           ),
           controller: _tabController,
-          tabs: [
-            Tab(text: l10n.planTab),
-            Tab(text: l10n.calendar),
-            Tab(
-              text: ResponsiveUtils.breakpointOf(context).isXs
-                  ? l10n.roadmapsTab
-                  : l10n.roadmaps,
-            ),
-          ],
+          tabs: [for (final label in tabLabels) Tab(text: label)],
         ),
       ),
       body: TabBarView(
@@ -426,14 +534,26 @@ class _PlanSwitcher extends ConsumerWidget {
     return plansAsync.when(
       data: (plans) {
         if (plans.isEmpty) return const SizedBox.shrink();
-        final currentId = activeId ?? plans.first.planId;
+        final dropdown = safeDropdown<String>(
+          items: plans.map((p) {
+            return DropdownMenuItem<String>(
+              value: p.planId,
+              child: Text(
+                _planLabel(p, l10n),
+                overflow: TextOverflow.ellipsis,
+              ),
+            );
+          }),
+          current: activeId,
+          fallback: plans.first.planId,
+        );
         return ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 140),
           child: Tooltip(
             message: l10n.switchStudyPlan,
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
-                value: currentId,
+                value: dropdown.value,
                 isExpanded: true,
                 icon: const Icon(Icons.swap_horiz),
                 onChanged: (planId) async {
@@ -442,15 +562,7 @@ class _PlanSwitcher extends ConsumerWidget {
                       .read(plannerProvider.notifier)
                       .switchActivePlan(planId);
                 },
-                items: plans.map((p) {
-                  return DropdownMenuItem<String>(
-                    value: p.planId,
-                    child: Text(
-                      _planLabel(p, l10n),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  );
-                }).toList(),
+                items: dropdown.items,
               ),
             ),
           ),
