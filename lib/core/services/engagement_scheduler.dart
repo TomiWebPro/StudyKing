@@ -19,6 +19,7 @@ import '../services/notification_service.dart';
 import '../services/plan_adherence_orchestrator.dart';
 import '../services/settings_service.dart';
 import '../utils/number_format_utils.dart';
+import '../utils/string_extensions.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
@@ -30,15 +31,29 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/proactive_engagement_triggers.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 
-class EngagementSchedulerConfig {
-  /// Id used when the persisted student id is unavailable (tests, or a very
-  /// early startup read). Production wiring must pass the real id.
-  static const String fallbackStudentId = 'default';
+/// Whether [studentId] identifies a real persisted student.
+///
+/// Empty ids (the persisted id has not loaded yet, or the read failed) and
+/// the legacy fabricated `'default'` id are not usable: nudges created
+/// under them would be silently attributed to a student that does not
+/// exist, so the scheduler must refuse to run instead of minting an id.
+bool isUsableSchedulerStudentId(String? studentId) {
+  final normalized = studentId?.normalized ?? '';
+  return normalized.isNotEmpty && normalized != 'default';
+}
 
+class EngagementSchedulerConfig {
   final int checkHour;
   final int checkMinute;
   final int eveningCheckHour;
   final int eveningCheckMinute;
+
+  /// The persisted student id the scheduler attributes nudges to.
+  ///
+  /// Empty means no usable id was available when this config was built;
+  /// the scheduler refuses to create nudges in that state (see
+  /// [isUsableSchedulerStudentId]) rather than falling back to a
+  /// fabricated id.
   final String studentId;
 
   const EngagementSchedulerConfig({
@@ -46,8 +61,11 @@ class EngagementSchedulerConfig {
     this.checkMinute = 0,
     this.eveningCheckHour = 21,
     this.eveningCheckMinute = 0,
-    this.studentId = fallbackStudentId,
+    this.studentId = '',
   });
+
+  /// Whether [studentId] identifies a real persisted student.
+  bool get hasUsableStudentId => isUsableSchedulerStudentId(studentId);
 
   /// Delay until the next morning check, measured from [now].
   ///
@@ -144,6 +162,7 @@ class EngagementScheduler {
   final Clock _clock;
 
   Timer? _proactiveTimer;
+  Duration? _proactiveInterval;
   final Set<String> _sentProactiveKeys = {};
 
   /// Reads the student's configured daily study cap in minutes
@@ -218,6 +237,12 @@ class EngagementScheduler {
   /// its key and stack duplicate persisted nudges + notifications (same
   /// race class as [_lessonCheckInFlight]).
   Future<Result<void>>? _proactiveSendInFlight;
+
+  /// Single-flight for [runDailyCheckCatchUpIfDue]: the daily timer, init
+  /// and the app-resume hook can reach the catch-up concurrently before the
+  /// per-day marker is persisted, and the morning batch would run twice
+  /// (#3885). Overlapping callers share the in-flight run.
+  Future<Result<void>>? _dailyCheckInFlight;
 
   /// Drops every tracked key for [lessonId] (any previous start time).
   void _forgetNotifiedLesson(String lessonId) {
@@ -473,6 +498,18 @@ class EngagementScheduler {
         Result.failure('EngagementScheduler has been disposed'),
       );
     }
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'EngagementScheduler.init skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Future.value(
+        Result.failure(
+          'EngagementScheduler requires a usable persisted student id',
+        ),
+      );
+    }
     final completed = _initResult;
     if (completed != null && completed.isSuccess) {
       return Future.value(completed);
@@ -486,12 +523,39 @@ class EngagementScheduler {
     return attempt;
   }
 
+  static const String _markerStudentKey = 'engagement_marker_student';
+
+  /// The cadence markers describe one student; when another becomes active on
+  /// this device they start over (#3934).
+  Future<void> _resetMarkersOnStudentChange() async {
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      final owner = box.get(_markerStudentKey);
+      if (owner == _config.studentId) return;
+      if (owner != null) {
+        await box.deleteAll([
+          _weeklyDigestLastSentKey,
+          _dailyCheckLastRunKey,
+          _eveningCheckLastRunKey,
+          _schedulerLastRunKey,
+          SettingsService.mentorLastCheckinKey,
+        ]);
+      }
+      await box.put(_markerStudentKey, _config.studentId);
+    } catch (e, st) {
+      _logger.w('Failed to check the owner of the engagement markers', e, st);
+    }
+  }
+
   /// Runs one full init attempt. The attempt is recorded in [_initFuture]
   /// while it runs and its outcome in [_initResult]: timers are armed only
   /// inside the success body, and a failed attempt is never cached as
   /// initialized, so callers can simply retry [init] (#315).
   Future<Result<void>> _runInit() async {
     try {
+      await _resetMarkersOnStudentChange();
       final notifResult = await _notificationService.init();
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
@@ -724,6 +788,20 @@ class EngagementScheduler {
   /// batch itself cannot run (e.g. the clock or persistence throws); the
   /// [init] caller ignores the result and keeps starting.
   Future<Result<void>> runDailyCheckCatchUpIfDue() async {
+    final inFlight = _dailyCheckInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _runDailyCheckCatchUpIfDueInner();
+    _dailyCheckInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_dailyCheckInFlight, future)) {
+        _dailyCheckInFlight = null;
+      }
+    }
+  }
+
+  Future<Result<void>> _runDailyCheckCatchUpIfDueInner() async {
     try {
       final now = _clock.now();
       if (!_isDailyCheckDue(now)) return Result.success(null);
@@ -827,6 +905,16 @@ class EngagementScheduler {
       _morningCheck.run(_runMorningChecksInner);
 
   Future<Result<void>> _runMorningChecksInner() async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'runMorningChecksNow skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       await _persistSchedulerLastRun();
       await _sendRevisionNudges(_config.studentId);
@@ -854,6 +942,16 @@ class EngagementScheduler {
       _eveningCheck.run(_runEveningChecksInner);
 
   Future<Result<void>> _runEveningChecksInner() async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'runEveningChecksNow skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       await _persistSchedulerLastRun();
       await _sendOverworkNudges(_config.studentId);
@@ -886,6 +984,7 @@ class EngagementScheduler {
       'planAdjustment' => s.planAdjustmentNotificationsEnabled,
       'lessonReminder' => s.lessonNotificationsEnabled,
       'weeklyDigest' => s.weeklyDigestEnabled,
+      'weakTopics' => s.weakTopicsEnabled,
       _ => true,
     };
   }
@@ -897,8 +996,10 @@ class EngagementScheduler {
   /// Calendar-day comparison keeps the boundary DST-safe. Fail-open: when the
   /// repository is unavailable the check is skipped rather than suppressing
   /// a nudge the student has not seen.
+  /// [cause] is the prefix of the nudge id: a late-night wellbeing note and
+  /// a long study day are both "overwork" but separate conditions (#3968).
   Future<bool> _hasTodayNudge(String studentId, String nudgeType,
-      {String? topicId}) async {
+      {String? topicId, String? cause}) async {
     try {
       final existingResult =
           await _nudgeRepository.getByType(studentId, nudgeType);
@@ -910,6 +1011,7 @@ class EngagementScheduler {
       for (final nudge in existingResult.data ?? <EngagementNudgeModel>[]) {
         if (calendarDaysBetween(now, nudge.sentAt) != 0) continue;
         if (topicId != null && nudge.topicId != topicId) continue;
+        if (cause != null && nudge.id.split('_').first != cause) continue;
         return true;
       }
       return false;
@@ -1030,7 +1132,8 @@ class EngagementScheduler {
       _logger.d('Overwork nudges disabled by user preferences');
       return;
     }
-    if (await _hasTodayNudge(studentId, NudgeType.overwork.name)) {
+    if (await _hasTodayNudge(studentId, NudgeType.overwork.name,
+        cause: 'overwork')) {
       _logger.d('Overwork nudge already sent today, skipping duplicate');
       return;
     }
@@ -1117,7 +1220,8 @@ class EngagementScheduler {
       _logger.d('Plan adjustment nudges disabled by user preferences');
       return;
     }
-    if (await _hasTodayNudge(studentId, NudgeType.planAdjustment.name)) {
+    if (await _hasTodayNudge(studentId, NudgeType.planAdjustment.name,
+        cause: 'plan')) {
       _logger.d('Plan adjustment nudge already sent today, skipping duplicate');
       return;
     }
@@ -1650,6 +1754,7 @@ class EngagementScheduler {
     _morningCheck.reset();
     _eveningCheck.reset();
     _proactiveSendInFlight = null;
+    _dailyCheckInFlight = null;
     _notifiedLessonKeys.clear();
     _proactiveTimer?.cancel();
   }
@@ -1674,6 +1779,18 @@ class EngagementScheduler {
         return Result.success((dueResult.data ?? []).length);
       },
       scheduledLessonsLoader: () => planner.getScheduledLessons(),
+      // Planned rest days keep the streak walk and the at-risk nudge in
+      // agreement with the plan (#3958). The triggers log and fall back
+      // to no rest days if this read fails.
+      restDaysLoader: () async {
+        final planResult = await planner.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(planResult.error);
+        }
+        return Result.success(
+          planResult.data?.restDays ?? const <DateTime>{},
+        );
+      },
       l10n: _l10n,
       clock: _clock,
     );
@@ -1700,6 +1817,16 @@ class EngagementScheduler {
   Future<Result<List<EngagementNudgeModel>>> evaluateProactiveTriggers({
     int preLessonWindowDays = 1,
   }) async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'evaluateProactiveTriggers skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       final triggers = _resolveProactiveTriggers();
       if (triggers == null) return Result.success(const []);
@@ -1757,6 +1884,16 @@ class EngagementScheduler {
   }
 
   Future<Result<void>> _sendProactiveTriggerNudgesInner() async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'sendProactiveTriggerNudges skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       if (_disposed) return Result.success(null);
       final triggers = _resolveProactiveTriggers();
@@ -1922,9 +2059,25 @@ class EngagementScheduler {
   Future<Result<void>> startProactiveTriggerChecks({
     Duration interval = const Duration(minutes: 15),
   }) async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'startProactiveTriggerChecks skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       if (_disposed) return Result.success(null);
+      // The app root calls this on every rebuild; restarting the timer each
+      // time would keep pushing the next check away (#3758).
+      if (_proactiveTimer?.isActive == true && _proactiveInterval == interval) {
+        return Result.success(null);
+      }
       _proactiveTimer?.cancel();
+      _proactiveInterval = interval;
       _proactiveTimer = Timer.periodic(interval, (_) async {
         await sendProactiveTriggerNudges();
         await armProactiveLessonReminders();
