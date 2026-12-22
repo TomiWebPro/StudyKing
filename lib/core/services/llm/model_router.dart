@@ -234,13 +234,18 @@ class ModelRouter {
     'gemini',
     'gpt-4o',
     'gpt-4-vision',
+    'gpt-5',
     'claude',
     'llava',
-    'qwen-vl',
     'pixtral',
     'molmo',
     'internvl',
   };
+
+  /// Families whose ids carry the generation: qwen-vl, qwen2.5-vl, qwen3-vl,
+  /// llama-4, llama4.
+  static final RegExp _multimodalFamilies =
+      RegExp(r'qwen[\d.]*-?vl|llama-?4');
 
   const ModelRouter({
     required this.config,
@@ -301,15 +306,12 @@ class ModelRouter {
         'Configured transcription model "$candidate" is not known to be '
         'multimodal; falling back to a multimodal-capable model',
       );
-      // Capability-based fallback (#1894): only reuse the global fallback
-      // when it is itself multimodal, mirroring resolveMultimodal. For a
-      // custom provider _multimodalDefault still returns the selected model
-      // (a hardcoded id would 404 there, #892).
-      return Result.success(
-        fallbackModelId.isNotEmpty && _isMultimodal(fallbackModelId)
-            ? fallbackModelId
-            : _multimodalDefault(),
-      );
+      // Capability-based fallback (#1894): resolveMultimodal only reuses the
+      // configured or selected model when it is multimodal; for a custom
+      // provider it still returns the selected model (a hardcoded id would
+      // 404 there, #892). The selected model only qualifies when it is
+      // multimodal too (#390).
+      return Result.success(resolveMultimodal(preferredModelId: candidate));
     }
 
     return Result.success(candidate);
@@ -415,6 +417,7 @@ class ModelRouter {
 
   static bool _isMultimodal(String modelId) {
     final m = modelId.toLowerCase();
-    return _multimodalKeywords.any((keyword) => m.contains(keyword));
+    return _multimodalKeywords.any((keyword) => m.contains(keyword)) ||
+        _multimodalFamilies.hasMatch(m);
   }
 }

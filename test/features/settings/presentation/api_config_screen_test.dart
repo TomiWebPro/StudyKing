@@ -219,6 +219,7 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  bool pushApiConfig = false,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
   Locale locale = const Locale('en'),
@@ -247,9 +248,32 @@ Widget buildApiConfigScreen({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      home: const ApiConfigScreen(),
+      home: pushApiConfig
+          ? const _ApiConfigLauncher()
+          : const ApiConfigScreen(),
     ),
   );
+}
+
+/// Hosts [ApiConfigScreen] behind a launcher route so it is pushed instead
+/// of being the root route: only a pushed screen gets an AppBar Back button,
+/// which the PopScope tests need to actually run.
+class _ApiConfigLauncher extends StatelessWidget {
+  const _ApiConfigLauncher();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const ApiConfigScreen()),
+          ),
+          child: const Text('Open API configuration'),
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> pumpApiConfigScreen(WidgetTester tester, {
@@ -262,6 +286,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  bool pushApiConfig = false,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
   Locale locale = const Locale('en'),
@@ -279,10 +304,26 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    pushApiConfig: pushApiConfig,
     settingsRepository: settingsRepository,
     secureApiKeyService: secureApiKeyService,
     locale: locale,
   ));
+  await tester.pumpAndSettle();
+}
+
+/// Pumps [ApiConfigScreen] as a pushed route (so the AppBar shows a real
+/// Back button) and waits for the push to settle.
+Future<void> _pushApiConfigScreen(
+  WidgetTester tester, {
+  TestNavigatorObserver? navigatorObserver,
+}) async {
+  await pumpApiConfigScreen(
+    tester,
+    navigatorObserver: navigatorObserver,
+    pushApiConfig: true,
+  );
+  await tester.tap(find.text('Open API configuration'));
   await tester.pumpAndSettle();
 }
 
@@ -2300,16 +2341,18 @@ void main() {
     group('ApiConfigScreen - PopScope No Changes', () {
       testWidgets('PopScope allows back navigation without changes', (tester) async {
         final navigatorObserver = TestNavigatorObserver();
-        await pumpApiConfigScreen(tester, navigatorObserver: navigatorObserver);
+        await _pushApiConfigScreen(tester, navigatorObserver: navigatorObserver);
+        final popsBefore = navigatorObserver.poppedRoutes.length;
 
         final backButton = find.byTooltip('Back');
-        if (backButton.evaluate().isNotEmpty) {
-          await tester.tap(backButton);
-          await tester.pumpAndSettle();
+        expect(backButton, findsOneWidget);
 
-          expect(find.text('Unsaved Changes'), findsNothing);
-          expect(navigatorObserver.poppedRoutes, isNotEmpty);
-        }
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Unsaved Changes'), findsNothing);
+        expect(navigatorObserver.poppedRoutes.length, popsBefore + 1);
+        expect(find.byType(ApiConfigScreen), findsNothing);
       });
     });
 
@@ -2495,60 +2538,64 @@ void main() {
 
     group('ApiConfigScreen - Unsaved Changes', () {
       testWidgets('shows unsaved changes dialog when back is pressed with changes', (tester) async {
-        await pumpApiConfigScreen(tester);
+        await _pushApiConfigScreen(tester);
 
         final apiKeyField = find.byType(TextField).first;
         await tester.enterText(apiKeyField, 'new-api-key');
         await tester.pumpAndSettle();
 
         final backButton = find.byTooltip('Back');
-        if (backButton.evaluate().isNotEmpty) {
-          await tester.tap(backButton);
-          await tester.pumpAndSettle();
+        expect(backButton, findsOneWidget);
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
 
-          expect(find.text('Unsaved Changes'), findsOneWidget);
-          expect(find.text('Discard'), findsOneWidget);
-          expect(find.text('Cancel'), findsOneWidget);
-        }
+        expect(find.text('Unsaved Changes'), findsOneWidget);
+        expect(find.text('Discard'), findsOneWidget);
+        expect(find.text('Cancel'), findsOneWidget);
       });
 
       testWidgets('cancel on unsaved changes keeps user on screen', (tester) async {
-        await pumpApiConfigScreen(tester);
+        await _pushApiConfigScreen(tester);
 
         final apiKeyField = find.byType(TextField).first;
         await tester.enterText(apiKeyField, 'new-api-key');
         await tester.pumpAndSettle();
 
         final backButton = find.byTooltip('Back');
-        if (backButton.evaluate().isNotEmpty) {
-          await tester.tap(backButton);
-          await tester.pumpAndSettle();
+        expect(backButton, findsOneWidget);
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
 
-          await tester.tap(find.text('Cancel'));
-          await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
 
-          expect(find.byType(ApiConfigScreen), findsOneWidget);
-        }
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(find.text('Unsaved Changes'), findsNothing);
+        // The launcher route must still be covered: nothing was popped
+        // beyond the dialog itself.
+        expect(find.text('Open API configuration'), findsNothing);
       });
 
       testWidgets('discard on unsaved changes navigates back', (tester) async {
         final navigatorObserver = TestNavigatorObserver();
-        await pumpApiConfigScreen(tester, navigatorObserver: navigatorObserver);
+        await _pushApiConfigScreen(tester, navigatorObserver: navigatorObserver);
 
         final apiKeyField = find.byType(TextField).first;
         await tester.enterText(apiKeyField, 'new-api-key');
         await tester.pumpAndSettle();
 
         final backButton = find.byTooltip('Back');
-        if (backButton.evaluate().isNotEmpty) {
-          await tester.tap(backButton);
-          await tester.pumpAndSettle();
+        expect(backButton, findsOneWidget);
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
 
-          await tester.tap(find.text('Discard'));
-          await tester.pumpAndSettle();
+        await tester.tap(find.text('Discard'));
+        await tester.pumpAndSettle();
 
-          expect(navigatorObserver.poppedRoutes, isNotEmpty);
-        }
+        expect(find.byType(ApiConfigScreen), findsNothing);
+        expect(find.text('Open API configuration'), findsOneWidget);
+        // Dialog pop then screen pop: the screen route is the last one out.
+        expect(navigatorObserver.poppedRoutes.last, isA<PageRoute<dynamic>>());
       });
     });
 
@@ -2743,13 +2790,13 @@ void main() {
       await tester.tap(find.text('Ollama').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // #417: switching with an entered key shows the provider-changed
-      // dialog, which would otherwise block the next tap.
-      if (find.text('OK').evaluate().isNotEmpty) {
-        await tester.tap(find.text('OK'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-      }
+      // #417: switching with an entered model/key shows the
+      // provider-changed dialog, which would otherwise block the next tap.
+      expect(find.text('OK'), findsOneWidget,
+          reason: 'a switch with an entered model/key must warn');
+      await tester.tap(find.text('OK'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
     }
 
     testWidgets('discards a model list that completes after a provider switch',
@@ -2870,7 +2917,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }
@@ -2911,7 +2958,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }
@@ -2924,7 +2971,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenRouter').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }
@@ -2952,10 +2999,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
-        await tester.tap(find.text('OK'));
-        await tester.pumpAndSettle();
-      }
+      expect(find.text('OK'), findsOneWidget,
+          reason: 'a backup switch with an entered key must warn');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
 
       expect(
         tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,

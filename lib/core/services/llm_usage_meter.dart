@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -198,18 +199,13 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       return;
     }
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // records or leaves stale ones behind for the next init().
-      await box.clear();
-      // Snapshot before writing (#1831): each awaited put suspends, and a
-      // concurrent recordUsage mutating _records mid-iteration would throw
-      // ConcurrentModificationError and truncate the box after the clear.
-      // The mutation's own chained save rewrites the full latest state.
-      for (final record in List.of(_records)) {
-        await box.put(record.id, record.toJson());
-      }
+      // Snapshot: a record added while a write is pending must not change the
+      // list being iterated. rewriteBox writes new values first and removes
+      // stale keys last, so saves never interleave a clear with their puts
+      // and a killed process keeps the old rows (#1831).
+      await rewriteBox(box, {
+        for (final record in List.of(_records)) record.id: record.toJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
     }
@@ -249,13 +245,17 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     final pricing =
         TokenPricingConfig.pricingFor(modelId, recordedAt) ??
         UsageRecord.pricingConfig;
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+    // Last line of defence: a negative record would raise the remaining
+    // preparation budget above its cap (#3865).
+    final input = inputTokens < 0 ? 0 : inputTokens;
+    final output = outputTokens < 0 ? 0 : outputTokens;
+    final cost = pricing.calculateTotalCost(input, output, 0);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cost: cost,
       timestamp: recordedAt,
       success: success,

@@ -3726,6 +3726,15 @@ class _GatedFakeBox implements Box<dynamic> {
   final Map<dynamic, dynamic> storage = {};
   final List<String> ops = [];
 
+  @override
+  Iterable<dynamic> get keys => storage.keys;
+
+  @override
+  Future<void> delete(dynamic key) async {
+    storage.remove(key);
+  }
+
+
   bool _gateArmed = false;
   Completer<void> _putGate = Completer<void>();
   final Completer<void> putStarted = Completer<void>();

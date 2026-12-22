@@ -80,6 +80,26 @@ class RememberStudentFactTool extends AgentTool {
         'required': ['key', 'value'],
       };
 
+  static const int _maxKeyLength = 64;
+  static const int _maxValueLength = 200;
+
+  /// Facts are replayed into later system prompts, and the model picks them
+  /// from untrusted input, so their shape is restricted (#3899).
+  static String? _rejectionReason(String key, String value) {
+    if (key.length > _maxKeyLength || value.length > _maxValueLength) {
+      return 'key is limited to $_maxKeyLength characters and value to '
+          '$_maxValueLength';
+    }
+    if ('$key$value'.contains(RegExp(r'[\r\n]'))) {
+      return 'key and value must be a single line';
+    }
+    if (key == 'wellbeing_fatigue_level' &&
+        !const ['low', 'medium', 'high'].contains(value.toLowerCase())) {
+      return 'wellbeing_fatigue_level must be low, medium or high';
+    }
+    return null;
+  }
+
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
     final key = (args['key']?.toString() ?? '').normalized;
@@ -90,6 +110,16 @@ class RememberStudentFactTool extends AgentTool {
         tool: name,
         context: 'validating fact',
         error: 'key and value must be non-empty',
+      );
+    }
+
+    final invalid = _rejectionReason(key, value);
+    if (invalid != null) {
+      _logger.w('remember_student_fact rejected a fact: $invalid');
+      return AgentTool.errorPayload(
+        tool: name,
+        context: 'validating fact',
+        error: invalid,
       );
     }
 
