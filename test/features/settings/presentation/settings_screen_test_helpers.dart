@@ -256,7 +256,7 @@ class FakeSourceRepository extends SourceRepository {
   List<Source> failed = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getFailed() async =>
