@@ -53,6 +53,7 @@ class FakeAgentLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatMessages.add(message);
     chatModels.add(modelId);
@@ -113,6 +114,7 @@ class FakeStreamingLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     chatMessages.add(message);
     chatModels.add(modelId);
@@ -253,6 +255,7 @@ class FailingAgentLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatMessages.add(message);
     return Result.failure(errorMessage);
