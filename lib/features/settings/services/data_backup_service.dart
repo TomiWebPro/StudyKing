@@ -25,6 +25,8 @@ import 'package:studyking/core/data/models/student_attempt_model.dart'
     show StudentAttempt;
 import 'package:studyking/core/data/models/subject_model.dart' show Subject;
 import 'package:studyking/core/data/models/topic_model.dart' show Topic;
+import 'package:studyking/core/services/llm/model_pricing_store.dart'
+    show ModelPricingStore;
 import 'package:studyking/core/services/settings_service.dart'
     show SettingsService;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart'
@@ -788,6 +790,9 @@ class DataBackupService {
     // Written by PrepBudgetRepository.save as List<String> and read back as
     // a List filtered to Strings (prep_budget_repository.dart).
     'prepBudgetDisabledSubjects': _isStringList,
+    // JSON-encoded {modelId: {input, output, cache}} map persisted by
+    // ModelPricingStore (#393) and decoded back into a Map on restore.
+    ModelPricingStore.storageKey: _isString,
   };
 
   static bool _isInt(Object? _, Object? value) => value is int;

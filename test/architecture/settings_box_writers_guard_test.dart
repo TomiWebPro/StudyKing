@@ -21,6 +21,7 @@ const Map<String, Set<String>> settingsBoxReceivers = {
     'box',
   },
   'lib/features/settings/presentation/settings_screen.dart': {'box'},
+  'lib/core/services/llm/model_pricing_store.dart': {'box'},
   'lib/main.dart': {'box'},
 };
 
