@@ -322,6 +322,13 @@ void main() {
     });
 
     test('aggregates multiple sessions correctly', () async {
+      // Anchor to local midday, not DateTime.now(): with now-relative
+      // offsets a run in the first 30 minutes after midnight puts the
+      // "30 minutes ago" session on yesterday, so todayStats counts 1
+      // session instead of 2 (the failure seen in PR #1506's CI at
+      // 00:17 UTC and on master just after midnight). Midday today
+      // and midday yesterday fall on the intended calendar days at
+      // any wall-clock time the suite runs.
       final now = DateTime.now();
       final middayToday = DateTime(now.year, now.month, now.day, 12);
       final session1 = Session(

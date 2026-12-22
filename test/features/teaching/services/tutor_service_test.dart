@@ -30,6 +30,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
@@ -143,6 +144,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     if (_shouldThrowOnChat) throw Exception('LLM failure');
@@ -161,6 +163,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Tutor response';
   }
@@ -274,6 +277,33 @@ class FakeMasteryGraphService extends MasteryGraphService {
       return Result.failure('Simulated mastery write failure');
     }
     return Result.success(null);
+  }
+}
+
+/// Fake [LongTermMemory] whose summary generation always fails, to prove
+/// lesson end logs the failure without failing the end itself.
+class FakeFailingLongTermMemory extends LongTermMemory {
+  int summaryCalls = 0;
+
+  FakeFailingLongTermMemory() : super();
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<String>> generateAndStoreSummary({
+    required LlmService llmService,
+    required String modelId,
+    required String studentId,
+    required String sessionId,
+    required List<Map<String, String>> conversationMessages,
+    String? topicTitle,
+    int exerciseCount = 0,
+    int correctCount = 0,
+    double confidenceRating = 0.0,
+  }) async {
+    summaryCalls++;
+    return Result.failure('summary unavailable');
   }
 }
 
@@ -763,8 +793,13 @@ class FakeLessonRepository extends LessonRepository {
 
   List<Lesson> get createdLessons => List.unmodifiable(_created);
 
+  /// When true, [init] reports a storage failure - the box could not open.
+  bool failInit = false;
+
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async => failInit
+      ? Result.failure('lesson box unavailable')
+      : Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async {
@@ -1906,6 +1941,46 @@ void main() {
         expect(manager.lessonPlan, isNotNull);
         expect(service.currentLessonBlocks, isNotNull);
         expect(service.currentLessonBlocks, isNotEmpty);
+      });
+
+      test('fails the prep instead of regenerating when the lesson box cannot open',
+          () async {
+        final fakeLessonRepo = FakeLessonRepository()..failInit = true;
+
+        // A ready scheduled session whose lesson repository cannot even be
+        // opened: silently falling back to live generation would pay for a
+        // lesson the persisted prep was supposed to avoid.
+        await fakeSessionRepo.save(
+          'scheduled-session-broken-box',
+          Session(
+            id: 'scheduled-session-broken-box',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().subtract(const Duration(hours: 1)),
+            completed: false,
+            lessonReady: true,
+            lessonIds: ['pregen-lesson-1'],
+            tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+          ),
+        );
+
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+        final result = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          scheduledSessionId: 'scheduled-session-broken-box',
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('lesson box unavailable'));
+        // No live lesson was generated or persisted behind the failure.
+        expect(fakeLessonRepo.createdLessons, isEmpty);
       });
     });
 
@@ -3820,6 +3895,40 @@ void main() {
         final result = await service.endLesson();
 
         expect(result.isFailure, isTrue);
+      });
+
+      test(
+          'endLesson succeeds when session summary generation fails '
+          '(failure is logged, not propagated)', () async {
+        final fakeLtm = FakeFailingLongTermMemory();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          longTermMemory: fakeLtm,
+        );
+        final managerResult = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        expect(managerResult.isSuccess, isTrue);
+        final manager = managerResult.data!;
+        await manager.sendMessage('Hello').toList();
+
+        final result = await service.endLesson();
+
+        expect(result.isSuccess, isTrue);
+        expect(fakeLtm.summaryCalls, 1);
       });
 
       test(

@@ -64,6 +64,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatFeatures.add(feature);
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
@@ -81,6 +82,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Mock tutor response for: $message';
   }
@@ -106,6 +108,7 @@ class _SlowStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -122,6 +125,7 @@ class _SlowStreamLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'partial tutor reply';
     await Future.delayed(const Duration(seconds: 2));
@@ -160,6 +164,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -176,6 +181,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -216,6 +222,7 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -232,6 +239,7 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 2) {
@@ -239,6 +247,62 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
       throw Exception('Connection refused');
     }
     yield _streamCalls == 1 ? 'Welcome to the lesson!' : 'Recovered reply';
+  }
+}
+
+/// LLM whose first chat stream (the initial greeting) succeeds and
+/// whose subsequent streams fail immediately with a provider
+/// connection error (nothing streamed). ConversationManager surfaces
+/// empty-buffer failures to TutorScreen's catch, whose error-message
+/// persist the gated-persist test parks mid-flight.
+class _FailSubsequentStreamLlmService extends LlmService {
+  _FailSubsequentStreamLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 1) {
+      // Initial greeting stream.
+      yield 'Welcome to the lesson!';
+      return;
+    }
+    throw Exception('Connection refused');
   }
 }
 
@@ -510,6 +574,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -526,6 +591,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -2073,12 +2139,54 @@ void main() {
     });
 
     testWidgets(
+      'stream failure completes gracefully without setState after dispose',
+      (tester) async {
+        // After Result migration, ConversationManager no longer rethrows
+        // stream failures: it logs and ends the turn gracefully, so
+        // TutorScreen never enters its error-persist path. Disposing
+        // mid-stream must still produce no exceptions.
+        final tutorService = _FakeTutorService(
+          llmService: _MidStreamFailureLlmService(),
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        // Lesson start + greeting stream (first stream call succeeds).
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Send a message; the reply streams one chunk, then the
+        // provider stream fails (connection refused). With no rethrow,
+        // the turn ends gracefully with the partial content preserved.
+        await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('partial tutor reply'), findsOneWidget);
+
+        // Dispose mid-stream; the failing stream completes in the
+        // background without touching the disposed State.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'error path does not setState after dispose when the error persist completes after the route is popped',
       (tester) async {
         final persistGate = Completer<void>();
         final persistStarted = Completer<void>();
         final tutorService = _GatedPersistTutorService(
-          llmService: _MidStreamFailureLlmService(),
+          llmService: _FailSubsequentStreamLlmService(),
           persistGate: persistGate,
           persistStarted: persistStarted,
         );
@@ -2095,14 +2203,15 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
         await tester.pump(const Duration(seconds: 2));
 
-        // Send a message; the reply streams one chunk, then the
-        // provider stream fails (connection refused).
+        // Send a message; the provider stream fails immediately
+        // (connection refused, nothing streamed), so
+        // ConversationManager surfaces the failure to _sendText's
+        // catch block.
         await tester.enterText(find.byType(TextField), 'Hello tutor');
         await tester.pump();
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('partial tutor reply'), findsOneWidget);
 
         // The catch block is now parked inside the error-message
         // persist (addAssistantMessage).

@@ -416,6 +416,60 @@ void main() {
       expect(cache.get('model-a', 'sp', 'msg2'), equals('resp2'));
       expect(cache.size, equals(2));
     });
+
+    test(
+        'does not persist a switch_provider response carrying an API key '
+        '(#2749)', () async {
+      const secretResponse = 'TOOL_CALL: switch_provider\n'
+          'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}';
+      cache.set('model-a', 'sp', 'switch please', secretResponse);
+
+      expect(cache.get('model-a', 'sp', 'switch please'), isNull);
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final persisted = box.values
+          .map((entry) => entry['response'].toString())
+          .join('\n');
+      expect(persisted, isNot(contains('sk-live-secret-381')));
+      expect(persisted, isNot(contains('TOOL_CALL:')));
+    });
+
+    test('does not persist a bare secret-shaped response (#2749)', () async {
+      cache.set('model-a', 'sp', 'leak', '{"apiKey":"sk-live-secret-381"}');
+      cache.set('model-a', 'sp', 'leak2', 'here is sk-live-secret-381 ok');
+
+      expect(cache.get('model-a', 'sp', 'leak'), isNull);
+      expect(cache.get('model-a', 'sp', 'leak2'), isNull);
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final persisted = box.values
+          .map((entry) => entry['response'].toString())
+          .join('\n');
+      expect(persisted, isNot(contains('sk-live-secret-381')));
+    });
+
+    test('still caches ordinary non-tool responses (#2749)', () {
+      cache.set('model-a', 'sp', 'ordinary', 'plain lesson summary');
+      expect(cache.get('model-a', 'sp', 'ordinary'), 'plain lesson summary');
+    });
+
+    test(
+        'discards a legacy secret-bearing entry instead of replaying it '
+        '(#2749)', () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final key = cache.buildKey('model-a', 'sp', 'legacy switch');
+      await box.put(key, {
+        'response': 'TOOL_CALL: switch_provider\n'
+            'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}',
+        'expiresAt': DateTime.now()
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+        'modelId': 'model-a',
+      });
+
+      expect(cache.get('model-a', 'sp', 'legacy switch'), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(box.get(key), isNull);
+    });
   });
 }
 
