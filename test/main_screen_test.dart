@@ -23,7 +23,7 @@ import 'package:studyking/features/planner/providers/planner_providers.dart'
     show plannerServiceProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdServiceProvider, studentIdValueProvider;
+    show studentIdProvider, studentIdServiceProvider, studentIdValueProvider;
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -71,7 +71,6 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
-import 'package:studyking/features/planner/data/repositories/advisor_suggestions_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -179,6 +178,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Mock response';
   }
@@ -251,12 +251,16 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
 /// (#2647), and a controllable absence length for the catch-up check
 /// (#2649).
 class _StubStudentIdService extends StudentIdService {
-  _StubStudentIdService({this.daysSinceLastActivity = -1});
+  _StubStudentIdService({
+    this.studentId = 'service-student',
+    this.daysSinceLastActivity = -1,
+  });
 
+  final String studentId;
   final int daysSinceLastActivity;
 
   @override
-  Result<String> getStudentId() => Result.success('service-student');
+  Result<String> getStudentId() => Result.success(studentId);
 
   @override
   int getDaysSinceLastActivity() => daysSinceLastActivity;
@@ -279,10 +283,12 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
     startTime: DateTime(2026, 12, 15, 10),
   );
   int saveSessionCalls = 0;
+  String? lastRequestedStudentId;
 
   @override
   Future<Result<List<TutorSession>>> getActiveSessions(
       String studentId) async {
+    lastRequestedStudentId = studentId;
     return Result.success([session]);
   }
 
@@ -290,6 +296,16 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
   Future<Result<void>> saveSession(TutorSession session) async {
     saveSessionCalls++;
     return saveResult;
+  }
+}
+
+/// Tutor-session stub with no in-progress sessions, for flows that must not
+/// open the orphaned-session dialog (#3403).
+class _NoTutorSessionsRepository extends TutorSessionRepository {
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
+    return Result.success(const <TutorSession>[]);
   }
 }
 
@@ -354,13 +370,20 @@ Widget _buildTestApp({
   SettingsRepository? settingsRepository,
   StudentIdService? studentIdService,
   PlannerService? plannerService,
+  String? fixedStudentId = 'test-student',
 }) {
   return ProviderScope(
     overrides: [
       if (databaseService != null)
         databaseProvider.overrideWithValue(databaseService),
-      if (studentIdService != null)
+      if (studentIdService != null) ...[
         studentIdServiceProvider.overrideWithValue(studentIdService),
+        // Resolve the id without the Hive-backed init: real box IO does not
+        // complete under the widget-test fake async zone.
+        studentIdProvider.overrideWith(
+          (ref) async => studentIdService.getStudentId().data ?? '',
+        ),
+      ],
       if (plannerService != null)
         plannerServiceProvider.overrideWithValue(plannerService),
       if (onboardingService != null)
@@ -388,7 +411,7 @@ Widget _buildTestApp({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       routes: {AppRoutes.settings: (_) => const SettingsScreen()},
-      home: const MainScreen(fixedStudentId: 'test-student'),
+      home: MainScreen(fixedStudentId: fixedStudentId),
     ),
   );
 }
@@ -448,6 +471,94 @@ void main() {
     }
     expect(tester.getSize(content).width, closeTo(maxWidth, 1));
   });
+
+  testWidgets('banner visible: banner starts below the top inset and the tab '
+      'AppBar adds no extra top gap (#2667)', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 800);
+    addTearDown(tester.view.reset);
+    const topInset = 24.0;
+    const bannerHeight = 48.0;
+    const bannerKey = ValueKey('shell-banner');
+    const contentKey = ValueKey('shell-content');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(375, 800),
+            padding: EdgeInsets.only(top: topInset),
+            viewPadding: EdgeInsets.only(top: topInset),
+          ),
+          child: StudyKingShell(
+            selectedIndex: 0,
+            onSelected: (_) {},
+            banner: const SizedBox(key: bannerKey, height: bannerHeight),
+            bodyContent: Scaffold(
+              appBar: AppBar(title: const Text('Heading')),
+              body: const SizedBox(key: contentKey),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The banner consumes the status-bar inset exactly once...
+    expect(tester.getTopLeft(find.byKey(bannerKey)).dy, topInset);
+    // ...and the tab AppBar starts right below it with no second inset.
+    expect(tester.getTopLeft(find.byType(AppBar)).dy, topInset + bannerHeight);
+    expect(find.byKey(contentKey), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'banner hidden: tab AppBar still accounts for the top inset (#2667)',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      addTearDown(tester.view.reset);
+      const topInset = 24.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(375, 800),
+              padding: EdgeInsets.only(top: topInset),
+              viewPadding: EdgeInsets.only(top: topInset),
+            ),
+            child: StudyKingShell(
+              selectedIndex: 0,
+              onSelected: (_) {},
+              bodyContent: Scaffold(
+                appBar: AppBar(title: const Text('Heading')),
+                body: const SizedBox(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // No banner: the inset is left in the subtree for the tab AppBar,
+      // which folds it into its own height exactly once (the AppBar widget
+      // itself sits at the top and pads its toolbar internally).
+      expect(
+        tester.getSize(find.byType(AppBar)).height,
+        kToolbarHeight + topInset,
+      );
+      expect(
+        tester.getTopLeft(find.text('Heading')).dy,
+        greaterThanOrEqualTo(topInset),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('large rail labels stay visible with full tap targets', (
     tester,
@@ -539,7 +650,6 @@ void main() {
       await SessionRepository().init();
       await PlanAdherenceRepository().init();
       await RoadmapRepository().init();
-      await AdvisorSuggestionsRepository().init();
       await PendingActionRepository().init();
       await StudentAvailabilityRepository().init();
       await ConversationRepository().init();
@@ -1081,6 +1191,26 @@ void main() {
           ProviderScope(
             overrides: [
               studentIdValueProvider.overrideWithValue('test-student'),
+              // Resolve the id without the Hive-backed init: real box IO
+              // does not complete under the widget-test fake async zone
+              // (#3403).
+              studentIdProvider.overrideWith((ref) async => 'test-student'),
+              // The fixed-id startup seam reads the tutor-session
+              // repository; real Hive IO never completes in a widget test's
+              // fake-async zone (#3403), so keep the read on an in-memory
+              // stub.
+              databaseProvider.overrideWithValue(
+                DatabaseService(
+                  topicRepository: TopicRepository(),
+                  questionRepository: QuestionRepository(),
+                  attemptRepository: AttemptRepository(),
+                  lessonRepository: LessonRepository(),
+                  sessionRepository: SessionRepository(),
+                  subjectRepository: SubjectRepository(),
+                  conversationRepository: ConversationRepository(),
+                  tutorSessionRepository: _NoTutorSessionsRepository(),
+                ),
+              ),
               mentorServiceProvider('test-student').overrideWithValue(mentor),
               subjectsRepositoryProvider.overrideWith(
                 () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
@@ -1417,11 +1547,15 @@ void main() {
           planResult: Result.success(_testPlan()),
         );
         final studentIdService = _StubStudentIdService(
+          studentId: 'test-student',
           daysSinceLastActivity: 10,
         );
 
         await tester.pumpWidget(
           _buildTestApp(
+            // The absence gate needs the real service path; the fixed-id
+            // seam deliberately skips it (#1566).
+            fixedStudentId: null,
             studentIdService: studentIdService,
             plannerService: plannerService,
             onboardingService: OnboardingService(
@@ -1450,6 +1584,38 @@ void main() {
         expect(planService.lastStudentId, 'test-student');
         expect(planService.lastExtraDays, 10);
         expect(find.text(l10n.failedToExtendPlan), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'fixedStudentId skips the Hive-backed absence check (#1566)',
+      (tester) async {
+        final planService = _FakePersonalLearningPlanService(
+          Result<void>.success(null),
+        );
+        final plannerService = _FakePlannerService(
+          planService: planService,
+          planResult: Result.success(_testPlan()),
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            studentIdService: _StubStudentIdService(daysSinceLastActivity: 10),
+            plannerService: plannerService,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.absenceDetectedTitle), findsNothing);
+        expect(planService.extendPlanCalls, 0);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1486,6 +1652,9 @@ void main() {
 
         final l10n = lookupAppLocalizations(const Locale('en'));
         expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
+        // The fixed-id seam reaches the repository instead of a UUID minted
+        // by the shared service (#1566).
+        expect(tutorRepo.lastRequestedStudentId, 'test-student');
 
         await tester.tap(
           find.widgetWithText(FilledButton, l10n.discardAndExit),
