@@ -73,6 +73,46 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('retry after a failure re-runs startup', (tester) async {
+      var calls = 0;
+      final never = Completer<Result<void>>();
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          startupTimeout: const Duration(milliseconds: 50),
+          initializer: () {
+            calls++;
+            if (calls == 1) {
+              return Future.value(Result<void>.failure('first failure'));
+            }
+            return never.future;
+          },
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(app.startupState, app.AppStartupState.failed);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+
+      // Retry returns to the splash and launches a second run instead of
+      // staying on the error screen.
+      expect(find.byType(app.StartupErrorScreen), findsNothing);
+      expect(find.byType(SplashScreen), findsOneWidget);
+      expect(calls, 2);
+
+      // Let the second run time out so its timer is not left pending.
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(app.startupState, app.AppStartupState.failed);
+
+      never.complete(Result<void>.success(null));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('throwing startup reaches the error state', (tester) async {      await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
@@ -240,6 +280,24 @@ void main() {
         tester,
         initializer: () async =>
             throw const HiveKeyUnavailableException.missingKey(),
+      );
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Reset local data'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a corrupt stored key (keyMismatch) offers the reset action',
+        (tester) async {
+      // #3981: a mangled or wrong-length stored key is classified as
+      // keyMismatch, so the startup screen must offer the confirmed reset
+      // instead of a retry that can never succeed.
+      await pumpStartup(
+        tester,
+        initializer: () async => throw HiveKeyUnavailableException.keyMismatch(
+          ArgumentError('invalid data key length'),
+        ),
       );
 
       expect(find.byType(app.StartupErrorScreen), findsOneWidget);

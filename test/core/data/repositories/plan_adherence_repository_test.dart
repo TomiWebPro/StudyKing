@@ -590,7 +590,12 @@ void main() {
       });
 
       test('does nothing for non-existent id', () async {
-        await repository.delete('none');
+        await repository.create(createTestAdherence(id: 'a1'));
+        final result = await repository.delete('none');
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('none')).data, isNull);
+        // The unrelated record must survive the no-op delete.
+        expect((await repository.get('a1')).data, isNotNull);
       });
     });
 
@@ -606,7 +611,11 @@ void main() {
       });
 
       test('does nothing when student has no records', () async {
-        await repository.deleteByStudent('none');
+        await repository.create(createTestAdherence(id: 'a1', studentId: 's1'));
+        final result = await repository.deleteByStudent('none');
+        expect(result.isSuccess, isTrue);
+        // Other students' records must survive the no-op delete.
+        expect((await repository.get('a1')).data, isNotNull);
       });
     });
   });
