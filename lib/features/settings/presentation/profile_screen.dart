@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
@@ -448,6 +449,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget build(BuildContext context) {
     ref.watch(localeProvider);
     final l10n = AppLocalizations.of(context)!;
+    final languageDropdown = safeDropdown<String>(
+      items: AppLocale.values.map(
+        (appLocale) => DropdownMenuItem(
+          value: appLocale.locale.languageCode,
+          child: Text(appLocale.localizedLabel(l10n)),
+        ),
+      ),
+      current: _language,
+      fallback: AppLocale.values.first.locale.languageCode,
+    );
 
     if (_isLoading) {
       return const Scaffold(body: LoadingScreen());
@@ -598,13 +609,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               .firstOrNull
                               ?.displayName ?? _language),
                         trailing: DropdownButton<String>(
-                          value: _language,
-                          items: AppLocale.values.map((appLocale) {
-                            return DropdownMenuItem(
-                              value: appLocale.locale.languageCode,
-                              child: Text(appLocale.localizedLabel(l10n)),
-                            );
-                          }).toList(),
+                          // Keep master's #209 sanitized value/items; keep the
+                          // PR's #418 persist-immediately handler (the locale
+                          // preview is updated inside _setLanguage only after
+                          // the persisted value is accepted).
+                          value: languageDropdown.value,
+                          items: languageDropdown.items,
                           onChanged: _isSavingLanguage
                               ? null
                               : (value) {

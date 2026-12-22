@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
@@ -123,16 +124,6 @@ void main() {
         final result = await repository.clearProfile();
         expect(result.isFailure, isTrue);
       });
-
-      test('saveProvider before init', () async {
-        final result = await repository.saveProvider(LlmProvider.openRouter);
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getProvider before init', () async {
-        final result = await repository.getProvider();
-        expect(result.isFailure, isTrue);
-      });
     });
 
     group('API keys do not require the settings box (#2082)', () {
@@ -223,15 +214,36 @@ void main() {
       });
     });
 
-    group('saveProvider and getProvider', () {
+    group('llm provider persistence (settings map, #2634)', () {
       setUp(() async {
         await repository.init();
       });
 
-      test('defaults to openRouter when no provider saved', () async {
-        final result = await repository.getProvider();
-        expect(result.isSuccess, isTrue);
-        expect(result.data, LlmProvider.openRouter);
+      test('saved provider survives a simulated restart', () async {
+        final saved = await repository.updateSettings(
+          SettingsUpdate(llmProviderName: LlmProvider.ollama.name),
+        );
+        expect(saved.isSuccess, isTrue);
+
+        // Simulated restart: a fresh repository instance reads the same box.
+        final restarted = SettingsRepository();
+        await restarted.init();
+        final settings = (await restarted.getSettings()).data!;
+        expect(settings.llmProviderName, equals(LlmProvider.ollama.name));
+
+        // Exactly one source of truth: no top-level Hive key is written.
+        final box = Hive.box(HiveBoxNames.settings);
+        expect(box.get('llmProvider'), isNull);
+      });
+
+      test('saving a provider keeps the rest of the settings map', () async {
+        await repository.updateSettings(SettingsUpdate(fontSize: 22.0));
+        await repository.updateSettings(
+          SettingsUpdate(llmProviderName: LlmProvider.openAI.name),
+        );
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals(LlmProvider.openAI.name));
+        expect(settings.fontSize, equals(22.0));
       });
 
       test('saves and retrieves openRouter provider', () async {
@@ -255,11 +267,90 @@ void main() {
         expect((await repository.getProvider()).data, LlmProvider.openAI);
       });
 
-      test('falls back to openRouter for unknown stored provider name', () async {
+      test('fails closed for an unknown stored provider name (#977)', () async {
         final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('llmProvider', 'non_existent_provider');
+        final settings = (await repository.getSettings()).data!;
+        await box.put(
+          'settings',
+          settings.copyWith(llmProviderName: 'non_existent_provider').toJson(),
+        );
         final result = await repository.getProvider();
-        expect(result.data, LlmProvider.openRouter);
+        expect(result.isFailure, isTrue,
+            reason: 'an unknown stored name must not select the paid default');
+      });
+
+      test('saveProvider persists into the settings record startup reads (#977)', () async {
+        await repository.saveProvider(LlmProvider.ollama);
+
+        // Startup initializes llmProviderProvider from
+        // settings.llmProviderName, so that record must carry the choice.
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals('ollama'));
+        expect((await repository.getProvider()).data, LlmProvider.ollama);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        expect(box.containsKey('llmProvider'), isFalse,
+            reason: 'the record is the single source of truth (#977)');
+      });
+
+      test('updateSettings llmProviderName is the single source for getProvider (#977)', () async {
+        await repository.updateSettings(
+          const SettingsUpdate(llmProviderName: 'openAI'),
+        );
+        expect((await repository.getProvider()).data, LlmProvider.openAI);
+        expect(
+          (await repository.getSettings()).data!.llmProviderName,
+          equals('openAI'),
+        );
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        expect(box.containsKey('llmProvider'), isFalse);
+      });
+
+      test('legacy llmProvider key migrates into the settings record and is removed (#977)', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('settings');
+        await box.put('llmProvider', 'ollama');
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals('ollama'));
+        expect(box.containsKey('llmProvider'), isFalse,
+            reason: 'migrate once: the legacy key must not survive the record');
+        expect((await repository.getProvider()).data, LlmProvider.ollama);
+      });
+
+      test('record and legacy key disagree: the record wins and init removes the legacy key (#977)', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        final settings = (await repository.getSettings()).data!;
+        await box.put(
+          'settings',
+          settings.copyWith(llmProviderName: 'ollama').toJson(),
+        );
+        await box.put('llmProvider', 'openRouter');
+
+        // A second init runs the stale-legacy-key cleanup.
+        await repository.init();
+        expect(box.containsKey('llmProvider'), isFalse);
+        expect((await repository.getProvider()).data, LlmProvider.ollama);
+      });
+
+      test('a failed API-key write rolls back with no legacy/record mismatch (#977)', () async {
+        final repo = SettingsRepository(keys: _FailingSecureApiKeyService());
+        await repo.init();
+        await repo.saveProvider(LlmProvider.ollama);
+
+        final result = await repo.updateSettings(
+          const SettingsUpdate(llmProviderName: 'openAI', apiKey: 'sk-new'),
+        );
+        expect(result.isFailure, isTrue);
+
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        expect(box.containsKey('llmProvider'), isFalse);
+        // The rollback restored the record, so the reader still sees the
+        // pre-update provider and there is no second copy to disagree with.
+        expect((await repo.getProvider()).data, LlmProvider.ollama);
+        expect(
+          (await repo.getSettings()).data!.llmProviderName,
+          equals('ollama'),
+        );
       });
     });
 
@@ -414,6 +505,50 @@ void main() {
     group('updateSettings', () {
       setUp(() async {
         await repository.init();
+      });
+
+      test('concurrent updateSettings calls do not lose each other (#2611)', () async {
+        await Future.wait([
+          repository.updateSettings(const SettingsUpdate(boldText: true)),
+          repository.updateSettings(const SettingsUpdate(fontSize: 24.0)),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.boldText, isTrue);
+        expect(settings.fontSize, equals(24.0));
+      });
+
+      test('concurrent updateStats and updateSettings do not clobber each other (#2611)', () async {
+        await Future.wait([
+          repository.updateSettings(const SettingsUpdate(themeMode: ThemeMode.dark)),
+          repository.updateStats(sessionCount: 7, questions: 12),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.themeModeEnum, equals(ThemeMode.dark));
+        expect(settings.totalSessionCount, equals(7));
+        expect(settings.totalQuestions, equals(12));
+      });
+
+      test('auxiliary values round-trip through the repository', () async {
+        final saveResult = await repository.saveAuxiliaryValue('dailyCapMinutes', 30);
+        expect(saveResult.isSuccess, isTrue);
+
+        final readResult =
+            repository.readAuxiliaryValue<int>('dailyCapMinutes', defaultValue: 0);
+        expect(readResult.data, equals(30));
+        expect(Hive.box(HiveBoxNames.settings).get('dailyCapMinutes'), equals(30));
+      });
+
+      test('auxiliary write and settings update both survive (#2611)', () async {
+        await Future.wait([
+          repository.saveAuxiliaryValue('dailyCapMinutes', 60),
+          repository.updateSettings(const SettingsUpdate(fontSize: 26.0)),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(26.0));
+        expect(
+          repository.readAuxiliaryValue<int>('dailyCapMinutes', defaultValue: 0).data,
+          equals(60),
+        );
       });
 
       test('persists OCR mode across reads', () async {
@@ -936,18 +1071,6 @@ void main() {
         expect(read.data, equals('key'));
       });
 
-      test('saveProvider handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.saveProvider(LlmProvider.openRouter);
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getProvider handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.getProvider();
-        expect(result.isFailure, isTrue);
-      });
-
       test('getSettings handles Hive error gracefully', () async {
         await Hive.close();
         final result = await repository.getSettings();
@@ -1072,4 +1195,18 @@ void main() {
       });
     });
   });
+}
+
+/// Secure storage whose key writes always fail, to drive the
+/// [SettingsRepository.updateSettings] rollback (#1489, #977).
+class _FailingSecureApiKeyService extends SecureApiKeyService {
+  _FailingSecureApiKeyService() : super();
+
+  @override
+  Future<Result<void>> saveApiKey(String key) async =>
+      Result.failure('Simulated secure save failure');
+
+  @override
+  Future<Result<void>> saveBackupApiKey(String key) async =>
+      Result.failure('Simulated secure backup save failure');
 }
