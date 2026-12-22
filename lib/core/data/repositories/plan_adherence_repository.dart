@@ -291,13 +291,6 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     }
   }
 
-  /// Returns the latest adherence row for today, or null when the
-  /// student has no row today. Several rows are written per day (one
-  /// per finished session, #2823), so "today" is defined as the row
-  /// with the greatest [PlanAdherenceModel.date] - never the first row
-  /// in box (insertion) order, which would resurface the morning row
-  /// after later sessions. [newestBy] is the one shared rule for that.
-  ///
   /// Plan-scoped variant of [getConsecutiveLowAdherenceDays]: only
   /// [planId]'s records (plus legacy rows with no plan id) feed the
   /// streak, so an abandoned plan's low days cannot shrink the active
@@ -344,6 +337,12 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     }
   }
 
+  /// Returns the latest adherence row for today, or null when the
+  /// student has no row today. Several rows are written per day (one
+  /// per finished session, #2823), so "today" is defined as the row
+  /// with the greatest [PlanAdherenceModel.date] - never the first row
+  /// in box (insertion) order, which would resurface the morning row
+  /// after later sessions. [newestBy] is the one shared rule for that.
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
     return Result.capture(() async {
       final today = _clock.now();
