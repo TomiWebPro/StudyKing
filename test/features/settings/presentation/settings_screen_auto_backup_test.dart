@@ -76,4 +76,54 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
     },
   );
+
+  testWidgets('a successful backup persists its date and path', (tester) async {
+    fakeRepo.auxiliaryValues.clear();
+    final backupService = FakeDataBackupService();
+    await pumpWithSettings(tester, backupService: backupService);
+    await scrollToWidget(tester, find.text('Automatic Backup'));
+    await tester.tap(find.text('Automatic Backup'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Back Up Now'));
+    await tester.pumpAndSettle();
+
+    expect(backupService.exportAllDataCalled, isTrue);
+    expect(fakeRepo.auxiliaryValues['lastAutoBackupPath'], '/tmp/test_backup.skbak');
+    expect(fakeRepo.auxiliaryValues['lastAutoBackupDate'], isNotNull);
+  });
+
+  testWidgets('a failing metadata write does not fail the backup itself',
+      (tester) async {
+    fakeRepo.auxiliaryValues.clear();
+    fakeRepo.failAuxiliaryWrite = true;
+    addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
+    final backupService = FakeDataBackupService();
+    await pumpWithSettings(tester, backupService: backupService);
+    await scrollToWidget(tester, find.text('Automatic Backup'));
+    await tester.tap(find.text('Automatic Backup'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Back Up Now'));
+    await tester.pumpAndSettle();
+
+    expect(backupService.exportAllDataCalled, isTrue);
+    expect(fakeRepo.auxiliaryValues['lastAutoBackupPath'], isNull);
+  });
+
+  testWidgets('a failing interval write keeps the sheet open and reports it',
+      (tester) async {
+    fakeRepo.failAuxiliaryWrite = true;
+    addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
+
+    await openAutoBackupSheet(tester);
+
+    await tester.tap(find.text('Weekly'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Something went wrong'), findsOneWidget);
+    // Sheet stayed open instead of pretending the interval was saved.
+    expect(find.text('Weekly'), findsOneWidget);
+  });
 }

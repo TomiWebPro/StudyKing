@@ -182,7 +182,7 @@ class _FakeAdherenceRepo extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold, Set<DateTime> restDays = const {}}) async {
     if (failConsecutiveLow) return Result.failure('simulated adherence failure');
     final metrics = _records.where((r) => r.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0);
@@ -1035,6 +1035,94 @@ void main() {
         expect(adherence.initCalls, 2);
         expect(s.isInitialized, isTrue);
         s.dispose();
+      });
+    });
+
+    group('unusable student id (#2669)', () {
+      EngagementScheduler buildWithStudentId(String studentId) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _FakeSessionRepo(),
+          config: EngagementSchedulerConfig(studentId: studentId),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('isUsableSchedulerStudentId rejects empty and fabricated ids', () {
+        expect(isUsableSchedulerStudentId(null), isFalse);
+        expect(isUsableSchedulerStudentId(''), isFalse);
+        expect(isUsableSchedulerStudentId('  '), isFalse);
+        expect(isUsableSchedulerStudentId('default'), isFalse);
+        expect(isUsableSchedulerStudentId(' Default '), isFalse);
+        expect(isUsableSchedulerStudentId('student-42'), isTrue);
+        expect(
+          const EngagementSchedulerConfig().hasUsableStudentId,
+          isFalse,
+        );
+        expect(
+          const EngagementSchedulerConfig(studentId: 'student-42')
+              .hasUsableStudentId,
+          isTrue,
+        );
+      });
+
+      test('init refuses to run under an empty id and creates no nudges',
+          () async {
+        final unusable = buildWithStudentId('');
+
+        final result = await unusable.init();
+
+        expect(result.isFailure, isTrue);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+
+      test('init refuses to run under the fabricated default id', () async {
+        final unusable = buildWithStudentId('default');
+
+        final result = await unusable.init();
+
+        expect(result.isFailure, isTrue);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+
+      test('morning checks refuse to run under an empty id', () async {
+        final unusable = buildWithStudentId('');
+
+        final result = await unusable.runMorningChecksNow();
+
+        expect(result.isFailure, isTrue);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+
+      test('evening checks refuse to run under the fabricated default id',
+          () async {
+        final unusable = buildWithStudentId('default');
+
+        final result = await unusable.runEveningChecksNow();
+
+        expect(result.isFailure, isTrue);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+
+      test('proactive trigger paths refuse under an empty id', () async {
+        final unusable = buildWithStudentId('');
+
+        final start = await unusable.startProactiveTriggerChecks();
+        expect(start.isFailure, isTrue);
+        expect(unusable.hasActiveTimers, isFalse);
+
+        final send = await unusable.sendProactiveTriggerNudges();
+        expect(send.isFailure, isTrue);
+
+        final evaluate = await unusable.evaluateProactiveTriggers();
+        expect(evaluate.isFailure, isTrue);
+
+        expect(nudgeRepo.storedNudges, isEmpty);
       });
     });
 
