@@ -353,6 +353,17 @@ class SessionRepository extends Repository<Session> {
     }, context: 'clearAll');
   }
 
+  /// [getConsecutiveStudyDays] for one student's sessions only.
+  Future<Result<int>> getStudentStudyStreak(
+    String studentId, {
+    Set<DateTime> restDays = const {},
+  }) async =>
+      currentStreakLengthFromSessionsResult(
+        await getByStudent(studentId),
+        _clock.now(),
+        restDays: restDays,
+      );
+
   /// The student's current study streak in days.
   ///
   /// A failed session read is propagated as [Result.failure], never

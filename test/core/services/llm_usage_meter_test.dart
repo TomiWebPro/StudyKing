@@ -594,8 +594,12 @@ void main() {
       meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
       meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 50, outputTokens: 25);
 
-      final total = meter.getTotalCost();
-      expect(total, greaterThan(meter.getTotalCostPerFeature()['chat']! - total));
+      final expected =
+          meter.getRecords().fold<double>(0, (sum, record) => sum + record.cost);
+      expect(meter.getRecords(), hasLength(2));
+      expect(expected, greaterThan(0));
+      expect(meter.getTotalCost(), closeTo(expected, 1e-12));
+      expect(meter.getTotalCostPerFeature()['chat'], closeTo(expected, 1e-12));
     });
 
     test('getTotalTokens sums all records', () {
