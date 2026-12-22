@@ -1,8 +1,21 @@
 import 'package:flutter/foundation.dart';
 import 'package:studyking/core/constants/llm_defaults.dart'
     show defaultModelForProvider, openRouterCheapModel, openRouterMultimodalModel;
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/utils/logger.dart';
+
+/// Raised by [ModelRouter.resolve] when no model can be resolved for a task
+/// without inventing one. Prefer [ModelRouter.tryResolve] to handle the
+/// failure as a [Result] instead of catching this exception.
+class ModelResolutionException implements Exception {
+  final String message;
+
+  const ModelResolutionException(this.message);
+
+  @override
+  String toString() => 'ModelResolutionException: $message';
+}
 
 /// The distinct kinds of AI work StudyKing performs. Each maps to a model
 /// selection strategy via [ModelRouter].
@@ -111,6 +124,7 @@ class TaskModelConfig {
   final String summarizationModelId;
   final String evaluationModelId;
   final String transcriptionModelId;
+  final String backgroundModelId;
   final bool useLocalForBackground;
 
   const TaskModelConfig({
@@ -121,6 +135,7 @@ class TaskModelConfig {
     this.summarizationModelId = '',
     this.evaluationModelId = '',
     this.transcriptionModelId = '',
+    this.backgroundModelId = '',
     this.useLocalForBackground = false,
   });
 
@@ -134,6 +149,7 @@ class TaskModelConfig {
       summarizationModelId: asString(json['summarizationModelId']),
       evaluationModelId: asString(json['evaluationModelId']),
       transcriptionModelId: asString(json['transcriptionModelId']),
+      backgroundModelId: asString(json['backgroundModelId']),
       useLocalForBackground: json['useLocalForBackground'] as bool? ?? false,
     );
   }
@@ -146,6 +162,7 @@ class TaskModelConfig {
         'summarizationModelId': summarizationModelId,
         'evaluationModelId': evaluationModelId,
         'transcriptionModelId': transcriptionModelId,
+        'backgroundModelId': backgroundModelId,
         'useLocalForBackground': useLocalForBackground,
       };
 
@@ -157,6 +174,7 @@ class TaskModelConfig {
     String? summarizationModelId,
     String? evaluationModelId,
     String? transcriptionModelId,
+    String? backgroundModelId,
     bool? useLocalForBackground,
   }) {
     return TaskModelConfig(
@@ -167,6 +185,7 @@ class TaskModelConfig {
       summarizationModelId: summarizationModelId ?? this.summarizationModelId,
       evaluationModelId: evaluationModelId ?? this.evaluationModelId,
       transcriptionModelId: transcriptionModelId ?? this.transcriptionModelId,
+      backgroundModelId: backgroundModelId ?? this.backgroundModelId,
       useLocalForBackground: useLocalForBackground ?? this.useLocalForBackground,
     );
   }
@@ -183,6 +202,7 @@ class TaskModelConfig {
           summarizationModelId == other.summarizationModelId &&
           evaluationModelId == other.evaluationModelId &&
           transcriptionModelId == other.transcriptionModelId &&
+          backgroundModelId == other.backgroundModelId &&
           useLocalForBackground == other.useLocalForBackground;
 
   @override
@@ -194,6 +214,7 @@ class TaskModelConfig {
         summarizationModelId,
         evaluationModelId,
         transcriptionModelId,
+        backgroundModelId,
         useLocalForBackground,
       );
 }
@@ -214,13 +235,18 @@ class ModelRouter {
     'gemini',
     'gpt-4o',
     'gpt-4-vision',
+    'gpt-5',
     'claude',
     'llava',
-    'qwen-vl',
     'pixtral',
     'molmo',
     'internvl',
   };
+
+  /// Families whose ids carry the generation: qwen-vl, qwen2.5-vl, qwen3-vl,
+  /// llama-4, llama4.
+  static final RegExp _multimodalFamilies =
+      RegExp(r'qwen[\d.]*-?vl|llama-?4');
 
   const ModelRouter({
     required this.config,
@@ -229,21 +255,51 @@ class ModelRouter {
   });
 
   /// Returns the model ID to use for [taskType].
+  ///
+  /// Throws [ModelResolutionException] when no model can be resolved without
+  /// guessing one (see [tryResolve]); callers that can handle that as data
+  /// should use [tryResolve] instead.
   String resolve(LlmTaskType taskType) {
+    return tryResolve(taskType).when(
+      success: (modelId) => modelId,
+      failure: (error) => throw ModelResolutionException(error),
+    );
+  }
+
+  /// Resolves the model for [taskType], surfacing a [Result] failure when no
+  /// model is configured.
+  ///
+  /// Unlike the old background branch, which always returned the literal
+  /// `'llama3'` and ignored the student's selected model (#2123), a local
+  /// background model is now the configured [TaskModelConfig.backgroundModelId]
+  /// or the student's selected model, and an empty configuration is a failure
+  /// instead of an invented model id.
+  Result<String> tryResolve(LlmTaskType taskType) {
     final configured = _configuredFor(taskType);
     final candidate = configured.isNotEmpty ? configured : _defaultFor(taskType);
 
     if (taskType == LlmTaskType.background && config.useLocalForBackground) {
       if (provider == LlmProvider.ollama) {
-        return configured.isNotEmpty ? configured : 'llama3';
+        if (configured.isNotEmpty) return Result.success(configured);
+        if (fallbackModelId.isNotEmpty) return Result.success(fallbackModelId);
+        _logger.w(
+          'useLocalForBackground enabled but no background or selected '
+          'local model is configured',
+        );
+        return Result.failure(
+          'No local background model configured: set a background model '
+          'or select a model in Settings',
+        );
       }
       _logger.w(
         'useLocalForBackground enabled but provider is not ollama; '
         'cannot run a local model, falling back to main model',
       );
-      return fallbackModelId.isNotEmpty
-          ? fallbackModelId
-          : defaultModelForProvider(provider);
+      return Result.success(
+        fallbackModelId.isNotEmpty
+            ? fallbackModelId
+            : defaultModelForProvider(provider),
+      );
     }
 
     if (taskType == LlmTaskType.transcription && !_isMultimodal(candidate)) {
@@ -251,12 +307,11 @@ class ModelRouter {
         'Configured transcription model "$candidate" is not known to be '
         'multimodal; falling back to a multimodal-capable model',
       );
-      return fallbackModelId.isNotEmpty
-          ? fallbackModelId
-          : _multimodalDefault();
+      // The selected model only qualifies when it is multimodal too (#390).
+      return Result.success(resolveMultimodal(preferredModelId: candidate));
     }
 
-    return candidate;
+    return Result.success(candidate);
   }
 
   /// Resolves a model that is known to accept image content.
@@ -302,7 +357,7 @@ class ModelRouter {
       case LlmTaskType.transcription:
         return config.transcriptionModelId;
       case LlmTaskType.background:
-        return '';
+        return config.backgroundModelId;
     }
   }
 
@@ -359,6 +414,7 @@ class ModelRouter {
 
   static bool _isMultimodal(String modelId) {
     final m = modelId.toLowerCase();
-    return _multimodalKeywords.any((keyword) => m.contains(keyword));
+    return _multimodalKeywords.any((keyword) => m.contains(keyword)) ||
+        _multimodalFamilies.hasMatch(m);
   }
 }
