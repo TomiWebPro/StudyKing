@@ -159,8 +159,8 @@ class PersonalLearningPlanService {
     final dependencyMap = {for (var d in dependencies) d.topicId: d};
 
     var completedTopicIds = topicMastery
-        .where((s) => MasteryThresholds.isMastered(
-              s.accuracy,
+        .where((s) => MasteryThresholds.isStateMastered(
+              s,
               threshold: config.masteryThreshold,
             ))
         .map((s) => s.topicId)
@@ -211,8 +211,8 @@ class PersonalLearningPlanService {
               } else {
                 topicMastery = filteredMastery;
                 completedTopicIds = topicMastery
-                    .where((s) => MasteryThresholds.isMastered(
-                          s.accuracy,
+                    .where((s) => MasteryThresholds.isStateMastered(
+                          s,
                           threshold: config.masteryThreshold,
                         ))
                     .map((s) => s.topicId)
@@ -261,8 +261,10 @@ class PersonalLearningPlanService {
             .where((s) => selectedTopicIds.contains(s.topicId))
             .toList();
         completedTopicIds = topicMastery
-            .where(
-                (s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+            .where((s) => MasteryThresholds.isStateMastered(
+                  s,
+                  threshold: config.masteryThreshold,
+                ))
             .map((s) => s.topicId)
             .toSet();
       }
