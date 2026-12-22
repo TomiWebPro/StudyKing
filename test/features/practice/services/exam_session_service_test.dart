@@ -587,6 +587,41 @@ void main() {
       service.dispose();
     });
 
+    test('finishExam returns failure and persists nothing when student id read fails', () async {
+      final repo = _FakeSessionRepo();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: _FailingStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+
+      const config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 1,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+        ],
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'student id unavailable');
+      // The failed read must not persist a Session under an empty student id.
+      expect(repo.sessions, isEmpty);
+      // The save never happened, so the exam stays active like any failed
+      // finish (#1352) and can be retried.
+      expect(service.isActive, isTrue);
+      service.dispose();
+    });
+
     test('successful finish deactivates the exam', () async {
       final service = ExamSessionService(
         sessionRepo: _FakeSessionRepo(),
@@ -1318,6 +1353,11 @@ class _FixedClock implements Clock {
   _FixedClock(this.fixed);
   @override
   DateTime now() => fixed;
+}
+
+class _FailingStudentIdService extends FakeStudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('student id unavailable');
 }
 
 class _FakeSessionRepo extends SessionRepository {

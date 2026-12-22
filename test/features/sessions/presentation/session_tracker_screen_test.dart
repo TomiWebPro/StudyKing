@@ -430,19 +430,48 @@ void main() {
       expect(find.text('Math'), findsOneWidget);
     });
 
+    testWidgets(
+      'duplicate subject ids do not trip the dropdown value assertion (#209)',
+      (tester) async {
+        final repo = _FakeSessionRepository();
+        final subjectRepo = _FakeSubjectRepository(
+          subjects: [
+            Subject(id: 'dup', name: 'Math'),
+            Subject(id: 'dup', name: 'Math duplicate'),
+          ],
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(repo, subjectRepository: subjectRepo),
+        );
+        await tester.pumpAndSettle();
+
+        // The screen auto-selects the first subject id. With two subjects
+        // sharing that id the raw items list had two entries matching the
+        // selected value, which trips DropdownButton's "exactly one item
+        // with this value" assertion; safeDropdown de-duplicates them.
+        expect(tester.takeException(), isNull);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'dup');
+        expect(dropdown.items, hasLength(1));
+      },
+    );
+
     testWidgets('loads sessions and shows recent entries', (tester) async {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
           id: 'a',
-          studentId: 'u1',
+          studentId: 'test-student',
           subjectId: 'math',
           startTime: now.subtract(const Duration(hours: 2)),
           actualDurationMs: 1800000,
         ),
         Session(
           id: 'b',
-          studentId: 'u1',
+          studentId: 'test-student',
           subjectId: 'science',
           startTime: now.subtract(const Duration(hours: 1)),
           actualDurationMs: 3600000,
@@ -706,12 +735,12 @@ void main() {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'a', studentId: 'u1', subjectId: 'math',
+          id: 'a', studentId: 'test-student', subjectId: 'math',
           startTime: now.subtract(const Duration(hours: 2)),
           actualDurationMs: 600000,
         ),
         Session(
-          id: 'b', studentId: 'u1', subjectId: 'science',
+          id: 'b', studentId: 'test-student', subjectId: 'science',
           startTime: now.subtract(const Duration(hours: 1)),
           actualDurationMs: 600000,
         ),
@@ -754,15 +783,15 @@ void main() {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'a', studentId: 'u1', subjectId: 'math',
+          id: 'a', studentId: 'test-student', subjectId: 'math',
           startTime: now, actualDurationMs: 600000,
         ),
         Session(
-          id: 'b', studentId: 'u1', subjectId: 'science',
+          id: 'b', studentId: 'test-student', subjectId: 'science',
           startTime: now.subtract(const Duration(days: 1)), actualDurationMs: 600000,
         ),
         Session(
-          id: 'c', studentId: 'u1', subjectId: 'math',
+          id: 'c', studentId: 'test-student', subjectId: 'math',
           startTime: now.subtract(const Duration(days: 2)), actualDurationMs: 600000,
         ),
       ]);
@@ -777,7 +806,7 @@ void main() {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'a', studentId: 'u1', subjectId: 'math',
+          id: 'a', studentId: 'test-student', subjectId: 'math',
           startTime: now, actualDurationMs: 600000,
         ),
       ]);
@@ -801,11 +830,11 @@ void main() {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'a', studentId: 'u1', subjectId: 'math',
+          id: 'a', studentId: 'test-student', subjectId: 'math',
           startTime: now, actualDurationMs: 600000,
         ),
         Session(
-          id: 'b', studentId: 'u1', subjectId: 'science',
+          id: 'b', studentId: 'test-student', subjectId: 'science',
           startTime: now.subtract(const Duration(days: 2)), actualDurationMs: 600000,
         ),
       ]);
@@ -822,19 +851,19 @@ void main() {
       final today = DateTime(now.year, now.month, now.day, 10);
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'today', studentId: 'u1', subjectId: 'math',
+          id: 'today', studentId: 'test-student', subjectId: 'math',
           startTime: today, actualDurationMs: 600000, completed: true,
           status: SessionStatus.completed,
         ),
         // Planned/booked lesson: not completed, zero duration.
         Session(
-          id: 'yesterday-planned', studentId: 'u1', subjectId: 'math',
+          id: 'yesterday-planned', studentId: 'test-student', subjectId: 'math',
           startTime: DateTime(today.year, today.month, today.day - 1, 10),
           actualDurationMs: 0, completed: false,
           status: SessionStatus.planned,
         ),
         Session(
-          id: 'two-days-ago', studentId: 'u1', subjectId: 'science',
+          id: 'two-days-ago', studentId: 'test-student', subjectId: 'science',
           startTime: DateTime(today.year, today.month, today.day - 2, 10),
           actualDurationMs: 600000, completed: true,
           status: SessionStatus.completed,
@@ -854,12 +883,12 @@ void main() {
       final today = DateTime(now.year, now.month, now.day, 10);
       final repo = _FakeSessionRepository(seed: [
         Session(
-          id: 'today-planned', studentId: 'u1', subjectId: 'math',
+          id: 'today-planned', studentId: 'test-student', subjectId: 'math',
           startTime: today, actualDurationMs: 0, completed: false,
           status: SessionStatus.planned,
         ),
         Session(
-          id: 'yesterday', studentId: 'u1', subjectId: 'science',
+          id: 'yesterday', studentId: 'test-student', subjectId: 'science',
           startTime: DateTime(today.year, today.month, today.day - 1, 10),
           actualDurationMs: 600000, completed: true,
           status: SessionStatus.completed,
@@ -886,17 +915,17 @@ void main() {
         clock: _FixedClock(DateTime(2026, 3, 30, 0, 30)),
         seed: [
           Session(
-            id: 'd-2', studentId: 'u1', subjectId: 'math',
+            id: 'd-2', studentId: 'test-student', subjectId: 'math',
             startTime: DateTime(2026, 3, 28, 10), actualDurationMs: 600000,
             completed: true, status: SessionStatus.completed,
           ),
           Session(
-            id: 'transition', studentId: 'u1', subjectId: 'math',
+            id: 'transition', studentId: 'test-student', subjectId: 'math',
             startTime: DateTime(2026, 3, 29, 10), actualDurationMs: 600000,
             completed: true, status: SessionStatus.completed,
           ),
           Session(
-            id: 'today', studentId: 'u1', subjectId: 'science',
+            id: 'today', studentId: 'test-student', subjectId: 'science',
             startTime: DateTime(2026, 3, 30, 0, 15), actualDurationMs: 600000,
             completed: true, status: SessionStatus.completed,
           ),
