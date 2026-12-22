@@ -29,6 +29,8 @@ import 'package:studyking/features/teaching/providers/teaching_providers.dart'
     show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
 import '../services/conversation_manager.dart';
 import '../services/conversation_phase.dart';
 import '../services/tutor_service.dart';
@@ -218,6 +220,24 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
     }
 
+    if (!mounted) return;
+    // The Daily Study Cap also covers tutor lessons (#3945): a lesson is
+    // real study time, so it must not bypass the overwork guard. Declining
+    // leaves the lesson, mirroring the prerequisite decline above.
+    // A booked lesson already counts its planned minutes in the cap read,
+    // so only an ad-hoc lesson adds its duration on top.
+    final booked = widget.scheduledSessionId != null;
+    final capAllowsStart = await enforceStudyCapBeforeStart(
+      context,
+      guard: ref.read(studyCapGuardProvider),
+      additionalMinutes: booked ? 0 : _plannedDurationMinutes,
+      plannedMinutes: _plannedDurationMinutes,
+    );
+    if (!capAllowsStart) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      return;
+    }
     if (mounted) await _startLesson();
   }
 
@@ -979,6 +999,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Future<Result<void>> _endLessonInternal() async {
     if (_manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
+    // A reply still streaming must not grade or speak after the save (#3474).
+    if (_isSending) _manager!.requestStop();
     // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
     // duplicate LLM call whose text no caller displays. Its Result is
