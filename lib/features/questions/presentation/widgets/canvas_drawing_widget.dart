@@ -59,6 +59,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   static final Logger _logger = const Logger('CanvasDrawingWidget');
   final GlobalKey _paintKey = GlobalKey();
   final DrawingHistoryController _history = DrawingHistoryController();
+  final TextEditingController _textController = TextEditingController();
+  final FocusNode _textFocusNode = FocusNode();
   List<Stroke> get _strokes => _history.strokes;
   bool _isDrawing = false;
   bool _isSaving = false;
@@ -131,6 +133,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   @override
   void dispose() {
     _recognitionService?.dispose();
+    _textController.dispose();
+    _textFocusNode.dispose();
     super.dispose();
   }
 
@@ -138,6 +142,10 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final isEmpty = _strokes.isEmpty;
+    final typedAnswer = _effectiveInputMode == CanvasInputMode.draw ? '' : _textController.text.trim();
+    final canSubmit = !widget.isSubmitted &&
+        !_isSaving &&
+        (!isEmpty || (typedAnswer.isNotEmpty && widget.onTextRecognized != null));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -301,6 +309,26 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
             ),
           ),
         ),
+        if (_effectiveInputMode != CanvasInputMode.draw)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: TextField(
+              key: const Key('canvas-typed-answer'),
+              controller: _textController,
+              focusNode: _textFocusNode,
+              enabled: !_isSaving && !widget.isSubmitted,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) async {
+                if (canSubmit) await _handleSave();
+              },
+              decoration: InputDecoration(
+                hintText: l10n.typeYourAnswerHere,
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ),
         Semantics(
           liveRegion: true,
           child: Padding(
@@ -316,7 +344,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
           children: [
             Expanded(
               child: ElevatedButton(
-                onPressed: (isEmpty || _isSaving || widget.isSubmitted) ? null : _handleSave,
+                onPressed: canSubmit ? _handleSave : null,
                 child: _isSaving
                     ? ResponsiveUtils.loaderInTouchTarget(size: 16)
                     : Text(_effectiveInputMode == CanvasInputMode.draw
@@ -615,17 +643,23 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   void _handleClear() {
     setState(() {
       _history.clear();
+      _textController.clear();
     });
   }
 
   Future<void> _handleSave() async {
-    if (widget.isSubmitted) return;
+    if (widget.isSubmitted || _isSaving) return;
+    final typedAnswer = _effectiveInputMode == CanvasInputMode.draw ? '' : _textController.text.trim();
     setState(() {
       _isSaving = true;
       _saveSucceeded = null;
     });
     try {
-      if (_effectiveInputMode == CanvasInputMode.draw) {
+      if (typedAnswer.isNotEmpty && widget.onTextRecognized != null) {
+        // Keyboard-only path: the answer was typed instead of drawn, so no
+        // strokes or repaint capture are involved.
+        widget.onTextRecognized!(typedAnswer);
+      } else if (_effectiveInputMode == CanvasInputMode.draw) {
         if (!await _emitDrawingData()) return;
       } else {
         // #646: use the fresh recognition result exactly once instead of the
