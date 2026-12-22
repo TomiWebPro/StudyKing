@@ -264,7 +264,13 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(l10n.overallScore),
+                          Flexible(
+                            child: Text(
+                              l10n.overallScore,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                           Text(
                             formatPercent(avgScore, l10n.localeName),
                             style: TextStyle(
@@ -306,11 +312,13 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
   Widget _buildSectionHeader(BuildContext context, String title) {
     return Row(
       children: [
-        Text(
-          title,
-          style: Theme.of(
-            context,
-          ).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis),
+          ),
         ),
       ],
     );
@@ -374,18 +382,22 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          l10n.masteredOfTotal(
-                            formatDecimal(
-                              data.masteredCount.toDouble(),
-                              l10n.localeName,
-                              maxFractionDigits: 0,
+                        Flexible(
+                          child: Text(
+                            l10n.masteredOfTotal(
+                              formatDecimal(
+                                data.masteredCount.toDouble(),
+                                l10n.localeName,
+                                maxFractionDigits: 0,
+                              ),
+                              formatDecimal(
+                                data.totalTopics.toDouble(),
+                                l10n.localeName,
+                                maxFractionDigits: 0,
+                              ),
                             ),
-                            formatDecimal(
-                              data.totalTopics.toDouble(),
-                              l10n.localeName,
-                              maxFractionDigits: 0,
-                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         Text(

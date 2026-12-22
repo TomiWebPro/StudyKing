@@ -21,6 +21,7 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
@@ -132,6 +133,7 @@ import 'package:studyking/features/settings/data/models/user_profile_model.dart'
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/presentation/subject_detail_screen.dart';
+import 'package:studyking/features/subjects/presentation/widgets/subject_stats_tab.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
@@ -179,6 +181,22 @@ class _FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<Topic?>> get(String id) async =>
       Result.success(_topics.where((t) => t.id == id).firstOrNull);
+}
+
+class _FakeMasteryStateRepository extends MasteryStateRepository {
+  _FakeMasteryStateRepository(this._states);
+
+  final List<MasteryState> _states;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllMasteryStates(
+    String studentId,
+  ) async => Result.success(
+    _states.where((s) => s.studentId == studentId).toList(),
+  );
 }
 
 class _FakeSubjectRepository extends SubjectRepository {
@@ -808,6 +826,51 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           subject: _subject('s1', 'Mathematics'),
           sessionRepository: _FakeSessionRepository(),
           sourceRepository: _FakeSourceRepository(),
+        ),
+      ),
+    ),
+  ),
+  // #3931: the Stats tab is only reachable by tapping a tab, so the
+  // subject_detail_screen entry above never renders it. Stats-tab rows are
+  // spaceBetween Text pairs that overflowed at 2.0x text scale.
+  ScreenGoldenEntry(
+    name: 'subject_stats_tab',
+    build: (locale, theme, scale) => _themed(
+      theme,
+      ProviderScope(
+        child: Scaffold(
+          body: SubjectStatsTab(
+            subjectId: 'subject-1',
+            fixedStudentId: 'test-student',
+            sessionRepository: _FakeSessionRepository(
+              sessions: [
+                Session(
+                  id: 'sess-1',
+                  studentId: 'test-student',
+                  subjectId: 'subject-1',
+                  type: SessionType.practice,
+                  startTime: _fixedDate,
+                  actualDurationMs: 3600000,
+                  questionsAnswered: 10,
+                  correctAnswers: 8,
+                ),
+              ],
+            ),
+            topicRepository: _FakeTopicRepository([
+              _topic('t1', 'Algebra'),
+              _topic('t2', 'Geometry'),
+              _topic('t3', 'Calculus'),
+            ]),
+            masteryStateRepository: _FakeMasteryStateRepository([
+              MasteryState(
+                studentId: 'test-student',
+                topicId: 't1',
+                masteryLevel: MasteryLevel.proficient,
+                lastAttempt: _fixedDate,
+                lastUpdated: _fixedDate,
+              ),
+            ]),
+          ),
         ),
       ),
     ),
