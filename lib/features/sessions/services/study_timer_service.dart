@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -551,7 +552,7 @@ class StudyTimerService {
     // render as "0 minutes".
     if (elapsedMs >= msPerMinute) {
       final notifResult = await _notificationService?.showSessionComplete(
-        id: _clock.now().millisecondsSinceEpoch.remainder(100000),
+        id: NotificationIds.sessionCompleteId(_clock.now()),
         minutes: elapsedMs ~/ msPerMinute,
       );
       if (notifResult?.isFailure ?? true) {

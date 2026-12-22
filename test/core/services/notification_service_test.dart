@@ -1059,13 +1059,19 @@ void main() {
         expect(id1, equals(id2));
         final id3 = NotificationService.lessonNotificationId('session-xyz');
         expect(id3, isNot(equals(id1)));
-        expect(id1, greaterThanOrEqualTo(NotificationIds.lessonReminderBase));
-        expect(id1, lessThan(NotificationIds.lessonReminderBase + (1 << 31)));
+        expect(
+          NotificationIdCategory.lessonReminder.contains(id1),
+          isTrue,
+        );
+        expect(
+          NotificationIdCategory.lessonReminder.contains(id3),
+          isTrue,
+        );
       });
 
       test('lessonNotificationId is stable across Dart process restarts', () {
         final id = NotificationService.lessonNotificationId('test-session-id');
-        expect(id, equals(906197488));
+        expect(id, equals(1324976));
       });
 
       test('schedules a one-shot zonedSchedule alarm on the lessons channel with a future TZDateTime',
