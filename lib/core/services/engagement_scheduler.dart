@@ -1459,9 +1459,15 @@ class EngagementScheduler {
     }
   }
 
-  Future<Result<String>> getWeeklyDigest(String studentId) async {
+  /// Composes the weekly accountability digest.
+  ///
+  /// [weekStart] is the Monday midnight of the week the digest reports on.
+  /// Omitted, it is the current (still running) week; the delivery path
+  /// passes the last *completed* week so every digest covers a full
+  /// Monday-Sunday period exactly once (#4087).
+  Future<Result<String>> getWeeklyDigest(String studentId, {DateTime? weekStart}) async {
     try {
-      final statsResult = await _tracker.getOverallStats(studentId);
+      final statsResult = await _tracker.getOverallStats(studentId, weekStart: weekStart);
       if (statsResult.isFailure || statsResult.data == null) {
         _logger.w(
           'Failed to load overall stats for weekly digest: ${statsResult.error ?? 'missing stats'}',
@@ -1515,14 +1521,18 @@ class EngagementScheduler {
     return _nudgeRepository.getByStudent(studentId);
   }
 
-  /// Delivers the weekly accountability digest at most once per seven calendar
-  /// days (vision: "accountability messaging").
+  /// Delivers the weekly accountability digest for the last completed
+  /// Monday-Sunday week at most once per week (vision: "accountability
+  /// messaging").
   ///
   /// The first run establishes a baseline instead of notifying: a brand-new
   /// student should not receive a "weekly" digest on day one. Afterwards the
-  /// digest is composed from real progress data and posted through
-  /// [NotificationService.showWeeklyDigest]. Calendar-day arithmetic (rather
-  /// than elapsed 168h) keeps the weekly cadence stable across DST changes.
+  /// digest is due on the first check after a week boundary and summarizes
+  /// the week that just ended. The earlier cadence fired seven days after the
+  /// arbitrary weekday the baseline was written and summarized the current
+  /// Monday-anchored week: a Wednesday baseline always reported only
+  /// Mon-Wed and Thu-Sun activity never appeared in any digest (#4087).
+  /// Calendar arithmetic keeps the cadence stable across DST changes.
   Future<void> _sendWeeklyDigestIfDue() async {
     if (!_isNotificationEnabled('weeklyDigest')) {
       _logger.d('Weekly digest disabled by user preferences');
@@ -1542,9 +1552,14 @@ class EngagementScheduler {
         await _persistWeeklyDigestLastSent(now);
         return;
       }
-      if (calendarDaysBetween(now, lastSent) < 7) return;
+      // Due once the baseline's week is over: the digest reports a completed
+      // week, so the first check in a later week delivers it - regardless of
+      // which weekday the baseline was written on.
+      if (!startOfWeek(now).isAfter(startOfWeek(lastSent))) return;
 
-      final digestResult = await getWeeklyDigest(_config.studentId);
+      final completedWeekStart = addCalendarDays(startOfWeek(now), -7);
+      final digestResult =
+          await getWeeklyDigest(_config.studentId, weekStart: completedWeekStart);
       if (digestResult.isFailure) {
         _logger.w('Failed to compose weekly digest: ${digestResult.error}');
         return;

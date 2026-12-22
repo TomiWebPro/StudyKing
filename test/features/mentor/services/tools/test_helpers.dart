@@ -266,8 +266,9 @@ class FakeStudyProgressTracker extends StudyProgressTracker {
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(
-    String studentId,
-  ) async {
+    String studentId, {
+    DateTime? weekStart,
+  }) async {
     final failure = this.failure;
     if (failure != null) return Result.failure(failure);
     return Result.success(overallStats);

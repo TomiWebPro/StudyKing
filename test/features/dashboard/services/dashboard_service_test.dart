@@ -91,7 +91,7 @@ class _FakeProgressTracker extends StudyProgressTracker {
         super(attemptRepo: _FakeAttemptRepo(), l10n: lookupAppLocalizations(const Locale('en')));
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async => Result.success(_stats);
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async => Result.success(_stats);
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getWeeklyTrend(int weeks,

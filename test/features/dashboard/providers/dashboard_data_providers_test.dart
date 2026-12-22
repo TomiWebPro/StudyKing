@@ -136,7 +136,7 @@ class _FakeProgressTracker extends StudyProgressTracker {
         super(attemptRepo: _FakeAttemptRepo(), l10n: lookupAppLocalizations(const Locale('en')));
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     if (failStats) return Result.failure('stats unavailable');
     return Result.success(_overallStats ?? {
       'totalAttempts': 0,

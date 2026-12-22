@@ -409,7 +409,7 @@ class FakeProgressTracker extends StudyProgressTracker {
       _badgesResult = result;
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     if (_statsResult != null) return _statsResult!;
     if (_stats.containsKey('throw')) throw Exception('Simulated error');
     return Result.success(_stats);

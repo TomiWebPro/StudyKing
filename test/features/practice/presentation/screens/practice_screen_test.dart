@@ -339,7 +339,7 @@ class _ThrowingMasteryGraphService extends MasteryGraphService {
 class _FakeStudyProgressTracker extends StudyProgressTracker {
   _FakeStudyProgressTracker() : super(attemptRepo: _FakeAttemptRepository(), l10n: AppLocalizationsEn());
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     return Result.success({'accuracy': 0, 'weeklyActivity': 0});
   }
 }
@@ -351,7 +351,7 @@ class _ActivityTracker extends _FakeStudyProgressTracker {
   final int weeklyActivity;
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     return Result.success({'accuracy': accuracy, 'weeklyActivity': weeklyActivity});
   }
 }
@@ -363,7 +363,7 @@ class _RetryTracker extends _FakeStudyProgressTracker {
   int calls = 0;
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     if (++calls == 1) {
       if (throwsOnLoad) throw StateError('offline');
       return Result.failure('offline');

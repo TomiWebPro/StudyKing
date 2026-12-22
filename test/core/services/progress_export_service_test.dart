@@ -190,7 +190,7 @@ class _FakeStudyProgressTracker implements StudyProgressTracker {
   List<Map<String, dynamic>> trend = [];
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async => Result.success(overallStats);
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async => Result.success(overallStats);
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async => Result.success(badges);
@@ -230,7 +230,7 @@ class _FakeStudyProgressTracker implements StudyProgressTracker {
 
 class _FailingStudyProgressTracker implements StudyProgressTracker {
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async =>
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async =>
       Result.failure('stats unavailable');
 
   @override

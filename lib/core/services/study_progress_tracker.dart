@@ -53,7 +53,17 @@ class StudyProgressTracker {
     _l10n = l10n;
   }
 
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  /// Overall statistics for [studentId].
+  ///
+  /// The week-scoped twins (`weeklyAccuracy`, `weeklyStudyTimeHours`,
+  /// `weeklyActivity`) cover the Monday-Sunday calendar week containing the
+  /// current time. Callers that report on a *completed* week (the weekly
+  /// digest, #4087) pass that week's Monday midnight as [weekStart] instead
+  /// of taking the current, still-running week.
+  Future<Result<Map<String, dynamic>>> getOverallStats(
+    String studentId, {
+    DateTime? weekStart,
+  }) async {
     try {
       final attemptsResult = await _attemptRepo.getByStudent(studentId);
       if (attemptsResult.isFailure) {
@@ -78,10 +88,10 @@ class StudyProgressTracker {
       // count with lifetime accuracy/hours under a "weekly" label was
       // misleading in the digest (#1148).
       final now = _clock.now();
-      final weekStart = startOfWeek(now);
-      final weekEnd = startOfNextWeek(now);
+      final weekWindowStart = weekStart ?? startOfWeek(now);
+      final weekWindowEnd = addCalendarDays(weekWindowStart, 7);
       bool inWeek(DateTime moment) =>
-          !moment.isBefore(weekStart) && moment.isBefore(weekEnd);
+          !moment.isBefore(weekWindowStart) && moment.isBefore(weekWindowEnd);
       final weeklyAttemptModels =
           attempts.where((a) => inWeek(a.timestamp)).toList();
       final weeklyAttempts = weeklyAttemptModels.length;
@@ -143,8 +153,8 @@ class StudyProgressTracker {
       final weeklyStudyTimeMs = combinedStudyMs(
         sessions: sessions,
         attempts: attempts,
-        windowStart: weekStart,
-        windowEnd: weekEnd,
+        windowStart: weekWindowStart,
+        windowEnd: weekWindowEnd,
         now: now,
       );
 

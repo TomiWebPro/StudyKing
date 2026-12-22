@@ -457,6 +457,70 @@ void main() {
         );
       });
 
+      test('weekStart scopes the weekly figures to an explicit completed week (#4087)',
+          () async {
+        // Monday 2026-06-08: the completed week is Mon 2026-06-01 to
+        // Mon 2026-06-08, the running week starts today.
+        tracker = StudyProgressTracker(
+          attemptRepo: mockRepo,
+          sessionRepo: mockSessionRepo,
+          masteryService: mockMasteryService,
+          clock: _FixedClock(DateTime(2026, 6, 8, 9)),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        mockRepo.setAttempts([
+          StudentAttempt(
+            id: 'completed-wed',
+            studentId: 'student1',
+            questionId: 'q1',
+            isCorrect: true,
+            timeSpentMs: 1000,
+            timestamp: DateTime(2026, 6, 3, 9),
+            subjectId: 'math',
+          ),
+          StudentAttempt(
+            id: 'completed-sun',
+            studentId: 'student1',
+            questionId: 'q2',
+            isCorrect: false,
+            timeSpentMs: 1000,
+            timestamp: DateTime(2026, 6, 7, 20),
+            subjectId: 'math',
+          ),
+          // Running week: outside the requested completed week.
+          StudentAttempt(
+            id: 'running-mon',
+            studentId: 'student1',
+            questionId: 'q3',
+            isCorrect: true,
+            timeSpentMs: 1000,
+            timestamp: DateTime(2026, 6, 8, 8),
+            subjectId: 'math',
+          ),
+          // Week before: also outside.
+          StudentAttempt(
+            id: 'before',
+            studentId: 'student1',
+            questionId: 'q4',
+            isCorrect: true,
+            timeSpentMs: 1000,
+            timestamp: DateTime(2026, 5, 31, 23),
+            subjectId: 'math',
+          ),
+        ]);
+
+        final stats = await tracker.getOverallStats(
+          'student1',
+          weekStart: DateTime(2026, 6, 1),
+        );
+
+        expect(stats.data!['weeklyActivity'], 2);
+        expect(stats.data!['weeklyAccuracy'], 50);
+        // Without the override the running week would report one attempt.
+        final running = await tracker.getOverallStats('student1');
+        expect(running.data!['weeklyActivity'], 1);
+      });
+
       test('includes session study time in total study time', () async {
         mockRepo.setAttempts([]);
         final now = DateTime.now();

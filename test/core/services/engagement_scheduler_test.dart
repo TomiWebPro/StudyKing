@@ -45,11 +45,16 @@ import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 class _FakeAttemptRepo extends AttemptRepository {
+  _FakeAttemptRepo([this.attempts = const []]);
+
+  final List<StudentAttempt> attempts;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async => Result.success([]);
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.success(attempts);
 }
 
 class _FakeTracker extends StudyProgressTracker {
@@ -62,7 +67,10 @@ class _FakeTracker extends StudyProgressTracker {
   );
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(
+    String studentId, {
+    DateTime? weekStart,
+  }) async {
     if (failStats) return Result.failure('simulated stats failure');
     return Result.success({
       // Lifetime values differ from the week-scoped ones on purpose: the
@@ -88,6 +96,21 @@ class _FakeTracker extends StudyProgressTracker {
     if (failBadges) return Result.failure('simulated badges failure');
     return Result.success([]);
   }
+}
+
+/// Real week-window statistics with the badge read stubbed out, so the
+/// digest test exercises the actual Monday-Sunday filtering without Hive.
+class _SeededTracker extends StudyProgressTracker {
+  _SeededTracker({required AttemptRepository attemptRepo, required Clock clock})
+      : super(
+          attemptRepo: attemptRepo,
+          clock: clock,
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+  @override
+  Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async =>
+      Result.success([]);
 }
 
 class _FakeMasteryForScheduler extends MasteryGraphService {
@@ -763,7 +786,7 @@ class _OverworkTracker extends StudyProgressTracker {
         );
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async {
     return Result.success({
       'accuracy': 80,
       'totalStudyTimeHours': hours,
@@ -2478,6 +2501,89 @@ void main() {
         expect(notif.weeklyDigests, isEmpty);
         expect(box.get('weekly_digest_last_sent'), 'not-a-timestamp',
             reason: 'an unparsable baseline is corrupt, not "no baseline"');
+      });
+
+      test('anchors delivery to the week boundary and digests the completed week (#4087)',
+          () async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        // Baseline written on a Wednesday: the old seven-days-from-baseline
+        // cadence would next fire on Wednesday and summarize only Mon-Wed of
+        // the running week, silently dropping Thu-Sun (the Sunday attempt).
+        await box.put(
+          'weekly_digest_last_sent',
+          DateTime(2026, 6, 3, 9).toIso8601String(),
+        );
+        addTearDown(() => box.delete('weekly_digest_last_sent'));
+
+        final clock = _MutableClock(DateTime(2026, 6, 8, 9));
+        final attemptRepo = _FakeAttemptRepo([
+          // Previous week: outside the completed week.
+          StudentAttempt(
+            id: 'a-before',
+            studentId: 'test-student',
+            questionId: 'q_before',
+            subjectId: 'math',
+            isCorrect: false,
+            timeSpentMs: 1000,
+            timestamp: DateTime(2026, 5, 31, 10),
+          ),
+          // Sunday of the completed week: the attempt the old window dropped.
+          StudentAttempt(
+            id: 'a-sunday',
+            studentId: 'test-student',
+            questionId: 'q_sunday',
+            subjectId: 'math',
+            isCorrect: true,
+            timeSpentMs: 2000,
+            timestamp: DateTime(2026, 6, 7, 20),
+          ),
+          // Friday of the completed week, so the count differs from the
+          // running week's single attempt below.
+          StudentAttempt(
+            id: 'a-friday',
+            studentId: 'test-student',
+            questionId: 'q_friday',
+            subjectId: 'math',
+            isCorrect: false,
+            timeSpentMs: 1500,
+            timestamp: DateTime(2026, 6, 5, 9),
+          ),
+          // Already next week: must not leak into the Monday digest.
+          StudentAttempt(
+            id: 'a-after',
+            studentId: 'test-student',
+            questionId: 'q_after',
+            subjectId: 'math',
+            isCorrect: true,
+            timeSpentMs: 3000,
+            timestamp: DateTime(2026, 6, 8, 8),
+          ),
+        ]);
+        final notif = _FakeNotificationService();
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+          tracker: _SeededTracker(attemptRepo: attemptRepo, clock: clock),
+        );
+
+        // Monday 2026-06-08: the first check after the baseline's week ended.
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, hasLength(1));
+        expect(notif.weeklyDigests.single.body, contains('2 questions answered'));
+
+        // Later checks in the same week stay silent...
+        clock.advance(const Duration(days: 1));
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(1));
+
+        // ...and the following Monday reports the next completed week.
+        clock.advance(const Duration(days: 6));
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(2));
+        expect(notif.weeklyDigests.last.body, contains('1 questions answered'));
       });
     });
 
