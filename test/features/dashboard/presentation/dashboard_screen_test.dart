@@ -15,7 +15,9 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal, PersonalLearningPlan;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
@@ -353,6 +355,29 @@ class _FakeDashboardSubjectRepo extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
 }
 
+/// PlannerService stub so dashboard providers that resolve the active
+/// plan / adherence summary never open real Hive boxes under fake-async
+/// widget tests (pumpAndSettle would never complete).
+class _FakePlannerService extends PlannerService {
+  _FakePlannerService() : super(fixedStudentId: 'student-1');
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
+      Result.success(null);
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async =>
+      Result.success(const []);
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async =>
+      Result.success(const []);
+
+  @override
+  Future<Result<List<Session>>> getMissedLessons() async =>
+      Result.success(const []);
+}
+
 /// In-memory settings store so [SettingsController] never opens the real
 /// Hive-backed repository in a widget test.
 class _FakeDashboardSettingsRepo extends SettingsRepository {
@@ -433,6 +458,7 @@ Widget _buildTestApp(
   Future<void>? dashboardReady,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
+  List<Override> extraOverrides = const [],
 }) {
   return ProviderScope(
     overrides: [
@@ -442,10 +468,12 @@ Widget _buildTestApp(
       dashboardInitProvider.overrideWith(
         (ref) => dashboardReady ?? Future.value(),
       ),
+      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
       if (checklist != null)
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
         ),
+      ...extraOverrides,
       ..._optionalCardOverrides(
         ready: dashboardReady,
         populated: populatedOptionalCards,
@@ -506,6 +534,7 @@ Widget _buildTestAppWithRoutes(
         (ref) => SettingsController(_FakeDashboardSettingsRepo()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
+      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
       ..._optionalCardOverrides(),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       if (masteryService != null)
@@ -2200,6 +2229,79 @@ void main() {
 
         // Checklist still shows when not complete, even with partial data (current lib behavior)
         expect(find.text('Getting Started'), findsWidgets);
+      });
+    });
+
+    group('checklist celebration (#538)', () {
+      testWidgets(
+          'celebrates once on incomplete -> complete, dismiss stays dismissed',
+          (tester) async {
+        final checklistValue = StateProvider<ChecklistProgress>(
+          (ref) => const ChecklistProgress(),
+        );
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          extraOverrides: [
+            dashboardChecklistProgressProvider('student-1')
+                .overrideWith((ref) => ref.watch(checklistValue)),
+          ],
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Getting Started'), findsOneWidget);
+        expect(find.byIcon(Icons.celebration), findsNothing);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DashboardScreen)),
+        );
+        container.read(checklistValue.notifier).state = ChecklistProgress(
+          hasSubjects: true,
+          hasSources: true,
+          hasPracticeSessions: true,
+          hasScheduledLessons: true,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsOneWidget);
+        expect(find.text('Great job setting up!'), findsOneWidget);
+
+        await tester.tap(find.text('Get Started'));
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+        expect(find.text('Getting Started'), findsNothing);
+
+        // Recomputing the provider with the checklist still complete must
+        // not replay the celebration.
+        container.invalidate(
+          dashboardChecklistProgressProvider('student-1'),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+      });
+
+      testWidgets('does not celebrate when complete at first build',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          checklist: Future.value(const ChecklistProgress(
+            hasSubjects: true,
+            hasSources: true,
+            hasPracticeSessions: true,
+            hasScheduledLessons: true,
+          )),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+        expect(find.text('Getting Started'), findsNothing);
       });
     });
 

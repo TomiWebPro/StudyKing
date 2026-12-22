@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class LessonFeedbackAdapter extends TypeAdapter<LessonFeedbackModel> {
   @override
@@ -24,9 +25,10 @@ class LessonFeedbackAdapter extends TypeAdapter<LessonFeedbackModel> {
       starRating: fields[6] as int? ?? 0,
       comment: fields[7] as String?,
       reportedIncorrect: fields[8] as bool? ?? false,
-      createdAt: fields[9] as DateTime? ?? DateTime.now(),
+      createdAt: DateTimeCodec.orUnknown(fields[9] as DateTime?, context: 'LessonFeedbackModel ${fields[0]} createdAt'),
     );
   }
+
 
   @override
   void write(BinaryWriter writer, LessonFeedbackModel obj) {
