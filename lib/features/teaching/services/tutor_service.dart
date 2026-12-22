@@ -1544,12 +1544,13 @@ class TutorService {
   int _elapsedMinutes(TutorSession session) {
     // The running lesson measures canonical active elapsed time (suspended
     // time folded out). Historical/restored sessions have no live measurement
-    // and fall back to their stored wall-clock span (#2451).
+    // and fall back to the canonical study-time rule (#448, #2451): endTime
+    // wins, a running row uses the injected clock, and a negative span never
+    // leaks out.
     if (session.id == _elapsedSessionId && _lessonElapsed.hasStarted) {
       return _lessonElapsed.elapsed.inMinutes;
     }
-    final end = session.endTime ?? _clock.now();
-    return end.difference(session.startTime).inMinutes;
+    return session.durationAt(_clock.now()).inMinutes;
   }
 
   /// Persists every exercise answered this lesson as a question and records a
