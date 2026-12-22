@@ -376,7 +376,10 @@ void main() {
         expect(callCount, 1);
       });
 
-      test('429 Too Many Requests — single HTTP call, no retry', () async {
+      // 429 moved out of this group with #1412: rate limits are transient and
+      // retried, unlike the permanent auth/model errors above.
+      test('429 Too Many Requests is retried, not treated as permanent',
+          () async {
         int callCount = 0;
         final client = MockClient((request) async {
           callCount++;
@@ -400,7 +403,9 @@ void main() {
         final result = await service.chat(message: 'Hi', modelId: 'm');
 
         expect(result.isFailure, isTrue);
-        expect(callCount, 1);
+        // Initial call + 3 retries (#1412), not the single call of a
+        // permanent error.
+        expect(callCount, 4);
       });
     });
 
