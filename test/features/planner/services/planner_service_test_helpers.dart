@@ -82,11 +82,13 @@ class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _plans = {};
   bool throwOnLoad = false;
   bool throwOnSave = false;
+  bool failOnInit = false;
   bool failOnSave = false;
   bool failOnDelete = false;
 
   @override
   Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan init failed');
     return Result.success(null);
   }
 
@@ -378,7 +380,7 @@ class ThrowingInitPlanRepository extends PlanRepository {
 }
 
 class StubLessonAgentService implements LessonAgentService {
-  final Future<Lesson?> Function(String subjectId, String topicId, String topicTitle, String localeName, String feature) _generate;
+  final Future<Result<Lesson>> Function(String subjectId, String topicId, String topicTitle, String localeName, String feature) _generate;
 
   StubLessonAgentService(this._generate);
 
@@ -391,11 +393,7 @@ class StubLessonAgentService implements LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    final lesson =
-        await _generate(subjectId, topicId, topicTitle, localeName, feature);
-    return lesson == null
-        ? Result.failure('Lesson generation failed')
-        : Result.success(lesson);
+    return _generate(subjectId, topicId, topicTitle, localeName, feature);
   }
 
   @override
@@ -413,12 +411,16 @@ class StubLessonAgentService implements LessonAgentService {
 
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
+  bool failOnInit = false;
   bool failOnGetActive = false;
   bool failOnSetActive = false;
   bool failOnClear = false;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan context init failed');
+    return Result.success(null);
+  }
 
   @override
   Future<Result<String?>> getActivePlanId(String studentId) async {
