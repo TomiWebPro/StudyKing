@@ -1253,6 +1253,54 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to delete your account? This action cannot be undone and will permanently delete all your study data.'**
   String get deleteAccountConfirmation;
 
+  /// Report after a partially failed account deletion; lists what was deleted and what remains retryable
+  ///
+  /// In en, this message translates to:
+  /// **'Partially deleted. Already deleted: {deleted}. Still present: {remaining}. Retry to delete the rest.'**
+  String deleteAccountPurgeIncomplete(String deleted, String remaining);
+
+  /// Report after account deletion failed before any step succeeded
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was deleted. Still present: {remaining}.'**
+  String deleteAccountPurgeFailed(String remaining);
+
+  /// Account deletion purge step label: scheduled notifications
+  ///
+  /// In en, this message translates to:
+  /// **'notifications'**
+  String get purgeStepNotifications;
+
+  /// Account deletion purge step label: study data
+  ///
+  /// In en, this message translates to:
+  /// **'study data'**
+  String get purgeStepStudyData;
+
+  /// Account deletion purge step label: API keys
+  ///
+  /// In en, this message translates to:
+  /// **'API keys'**
+  String get purgeStepApiKeys;
+
+  /// Account deletion purge step label: settings
+  ///
+  /// In en, this message translates to:
+  /// **'settings'**
+  String get purgeStepSettings;
+
+  /// Account deletion purge step label: profile
+  ///
+  /// In en, this message translates to:
+  /// **'profile'**
+  String get purgeStepProfile;
+
+  /// Account deletion purge step label: Hive storage key
+  ///
+  /// In en, this message translates to:
+  /// **'storage key'**
+  String get purgeStepStorageKey;
+
   /// Save button label
   ///
   /// In en, this message translates to:

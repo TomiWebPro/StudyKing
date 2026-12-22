@@ -2368,6 +2368,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
+      // Scheduled reminders live in the OS, not in Hive: clearing the boxes
+      // alone leaves them armed with titles of deleted lessons (#1837).
+      final notificationsCancelled =
+          await ref.read(notificationServiceProvider).cancelAll();
+      if (!mounted) return;
+      if (notificationsCancelled.isFailure) {
+        _logger.w(
+          'Failed to cancel scheduled notifications on sign out',
+          notificationsCancelled.error,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+        return;
+      }
       final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
       if (!mounted) return;
       if (cleared.isFailure) {

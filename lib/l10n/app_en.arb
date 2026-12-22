@@ -831,6 +831,45 @@
   "@deleteAccountConfirmation": {
     "description": "Confirmation text for account deletion"
   },
+  "deleteAccountPurgeIncomplete": "Partially deleted. Already deleted: {deleted}. Still present: {remaining}. Retry to delete the rest.",
+  "@deleteAccountPurgeIncomplete": {
+    "description": "Report after a partially failed account deletion; lists what was deleted and what remains retryable",
+    "placeholders": {
+      "deleted": { "type": "String" },
+      "remaining": { "type": "String" }
+    }
+  },
+  "deleteAccountPurgeFailed": "Nothing was deleted. Still present: {remaining}.",
+  "@deleteAccountPurgeFailed": {
+    "description": "Report after account deletion failed before any step succeeded",
+    "placeholders": {
+      "remaining": { "type": "String" }
+    }
+  },
+  "purgeStepNotifications": "notifications",
+  "@purgeStepNotifications": {
+    "description": "Account deletion purge step label: scheduled notifications"
+  },
+  "purgeStepStudyData": "study data",
+  "@purgeStepStudyData": {
+    "description": "Account deletion purge step label: study data"
+  },
+  "purgeStepApiKeys": "API keys",
+  "@purgeStepApiKeys": {
+    "description": "Account deletion purge step label: API keys"
+  },
+  "purgeStepSettings": "settings",
+  "@purgeStepSettings": {
+    "description": "Account deletion purge step label: settings"
+  },
+  "purgeStepProfile": "profile",
+  "@purgeStepProfile": {
+    "description": "Account deletion purge step label: profile"
+  },
+  "purgeStepStorageKey": "storage key",
+  "@purgeStepStorageKey": {
+    "description": "Account deletion purge step label: Hive storage key"
+  },
   "save": "Save",
   "@save": {
     "description": "Save button label"

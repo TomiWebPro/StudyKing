@@ -39,7 +39,7 @@ Each logical entity has its own Hive box. Box names are defined in `lib/core/dat
 | `roadmaps` | Learning roadmaps |
 | `sessions` | Study session records (legacy) |
 | `sessions_typed` | Study session records (typed) |
-| `settings` | App settings, API keys |
+| `settings` | App settings (API keys are not stored here; see `SecureApiKeyService`) |
 | `sources` | Uploaded/ingested content |
 | `student_availability` | Student scheduling availability |
 | `student_id` | Local student identifier |

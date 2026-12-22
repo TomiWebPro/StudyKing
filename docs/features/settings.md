@@ -80,7 +80,7 @@ Provides typed access to Hive-stored settings:
 
 | Model | Purpose |
 |---|---|
-| `SettingsBox` | Hive type adapter with fields for API key, base URL, model, theme, font size, study stats, reminders, accessibility flags |
+| `SettingsBox` | Hive type adapter with fields for base URL, model, theme, font size, study stats, reminders, accessibility flags |
 | `SettingsUpdate` | Partial update model with all mutable settings fields as nullable properties |
 | `UserProfile` | Hive-stored profile with name, student ID, avatar, learning goal, language, accessibility prefs |
 | `AccessibilityPreferences` | Bold text, high contrast, reduce motion, large touch targets |
@@ -94,4 +94,4 @@ Provides typed access to Hive-stored settings:
 2. **Reading:** Screens use `ref.watch(settingsProvider)` or `ref.read(settingsRepositoryProvider)` for reactive access
 3. **Writing:** Changes flow through `SettingsUpdate` objects to `SettingsRepository.saveSettings()` which writes to the Hive box
 4. **Reactivity:** The `settingsProvider` notifier invalidates on writes, causing dependent widgets to rebuild
-5. **Encryption:** API keys can be stored encrypted via `SecureApiKeyProvider` (from core)
+5. **Encryption:** API keys are stored in platform secure storage via `SecureApiKeyService`/`secureApiKeyServiceProvider`; Hive stores no key material (see `docs/storage.md`)

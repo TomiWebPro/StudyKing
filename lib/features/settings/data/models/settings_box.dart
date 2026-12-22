@@ -2,16 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import '../../../../core/constants/app_api_config.dart';
+import '../../../../core/utils/logger.dart';
 
 part 'settings_box.g.dart';
 
 @HiveType(typeId: 4)
 class SettingsBox {
+  static final Logger _logger = const Logger('SettingsBox');
+
   static const double defaultFontSize = 16.0;
   static const int defaultRequestTimeoutSeconds = 120;
   static const int defaultSessionDurationMinutes = 30;
   static const int defaultBreakDurationSeconds = 300;
   static const int defaultDailyReminderHour = 9;
+  static const int defaultDailyReminderMinute = 0;
   static const String defaultOcrMode = 'hybrid';
 
   late String apiKey;
@@ -137,7 +141,7 @@ class SettingsBox {
     this.planAdjustmentNotificationsEnabled = true,
     this.breakDurationSeconds = defaultBreakDurationSeconds,
     this.dailyReminderHour = defaultDailyReminderHour,
-    this.dailyReminderMinute = 0,
+    this.dailyReminderMinute = defaultDailyReminderMinute,
     this.firstFocusVisit = true,
     this.dailyReminderEnabled = false,
     this.llmProviderName = 'openRouter',
@@ -245,8 +249,8 @@ class SettingsBox {
               ? json['planAdjustmentNotificationsEnabled'] as bool
               : true,
       breakDurationSeconds: (json['breakDurationSeconds'] as num?)?.toInt() ?? defaultBreakDurationSeconds,
-      dailyReminderHour: (json['dailyReminderHour'] as num?)?.toInt() ?? defaultDailyReminderHour,
-      dailyReminderMinute: (json['dailyReminderMinute'] as num?)?.toInt() ?? 0,
+      dailyReminderHour: _sanitizedReminderHour((json['dailyReminderHour'] as num?)?.toInt()),
+      dailyReminderMinute: _sanitizedReminderMinute((json['dailyReminderMinute'] as num?)?.toInt()),
       firstFocusVisit: json['firstFocusVisit'] is bool
           ? json['firstFocusVisit'] as bool
           : true,
@@ -279,6 +283,33 @@ class SettingsBox {
           ? json['weakTopicsEnabled'] as bool
           : true,
     );
+  }
+
+  /// Accepts only a real clock hour; a restored/edited value outside 0-23
+  /// would crash the time picker (debug) or silently normalize to a
+  /// different time (release), so it falls back to the default with a
+  /// warning instead (#2364).
+  static int _sanitizedReminderHour(int? hour) {
+    if (hour == null) return defaultDailyReminderHour;
+    if (hour < 0 || hour > 23) {
+      _logger.w(
+        'Invalid daily reminder hour $hour; falling back to $defaultDailyReminderHour',
+      );
+      return defaultDailyReminderHour;
+    }
+    return hour;
+  }
+
+  /// Minute counterpart of [_sanitizedReminderHour] (#2364).
+  static int _sanitizedReminderMinute(int? minute) {
+    if (minute == null) return defaultDailyReminderMinute;
+    if (minute < 0 || minute > 59) {
+      _logger.w(
+        'Invalid daily reminder minute $minute; falling back to $defaultDailyReminderMinute',
+      );
+      return defaultDailyReminderMinute;
+    }
+    return minute;
   }
 
   SettingsBox copyWith({

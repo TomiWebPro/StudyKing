@@ -742,6 +742,34 @@ class AppLocalizationsEn extends AppLocalizations {
       'Are you sure you want to delete your account? This action cannot be undone and will permanently delete all your study data.';
 
   @override
+  String deleteAccountPurgeIncomplete(String deleted, String remaining) {
+    return 'Partially deleted. Already deleted: $deleted. Still present: $remaining. Retry to delete the rest.';
+  }
+
+  @override
+  String deleteAccountPurgeFailed(String remaining) {
+    return 'Nothing was deleted. Still present: $remaining.';
+  }
+
+  @override
+  String get purgeStepNotifications => 'notifications';
+
+  @override
+  String get purgeStepStudyData => 'study data';
+
+  @override
+  String get purgeStepApiKeys => 'API keys';
+
+  @override
+  String get purgeStepSettings => 'settings';
+
+  @override
+  String get purgeStepProfile => 'profile';
+
+  @override
+  String get purgeStepStorageKey => 'storage key';
+
+  @override
   String get save => 'Save';
 
   @override

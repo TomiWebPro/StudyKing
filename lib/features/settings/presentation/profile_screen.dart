@@ -6,11 +6,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        settingsRepositoryProvider,
+        localeProvider,
+        settingsProvider,
+        notificationServiceProvider;
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
-import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
-import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
+import 'package:studyking/core/providers/secure_api_key_provider.dart'
+    show secureApiKeyServiceProvider;
+import 'package:studyking/features/settings/providers/settings_providers.dart'
+    show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
 import 'llm_config_reset.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -111,7 +118,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (settingsResult.isSuccess && settingsResult.data != null) {
         effectiveNotifications = settingsResult.data!.studyRemindersEnabled;
       } else {
-        _logger.w('Error loading settings for notifications switch: ${settingsResult.error}');
+        _logger.w(
+          'Error loading settings for notifications switch: ${settingsResult.error}',
+        );
         effectiveNotifications = profile?.notificationsEnabled ?? true;
       }
       if (profile != null && mounted) {
@@ -120,9 +129,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         final requestedLanguage = profile.language.normalized.isNotEmpty
             ? profile.language.normalized
             : ref.read(localeProvider).languageCode;
-        final effectiveLanguage = AppLocale.values.any(
-          (l) => l.locale.languageCode == requestedLanguage,
-        )
+        final effectiveLanguage =
+            AppLocale.values.any(
+              (l) => l.locale.languageCode == requestedLanguage,
+            )
             ? requestedLanguage
             : 'en';
         setState(() {
@@ -174,7 +184,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       _logger.w('Error updating notifications setting: ${result.error}');
       setState(() => _notificationsEnabled = _persistedNotificationsEnabled);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+        ),
       );
       return;
     }
@@ -185,9 +197,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final l10n = AppLocalizations.of(context)!;
     final trimmedName = _nameController.text.trim();
     if (trimmedName.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.nameIsRequired)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.nameIsRequired)));
       return;
     }
 
@@ -201,12 +213,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (_notificationsEnabled != _persistedNotificationsEnabled) {
         final updateResult = await ref
             .read(settingsProvider.notifier)
-            .updateSettings(SettingsUpdate(studyRemindersEnabled: _notificationsEnabled));
+            .updateSettings(
+              SettingsUpdate(studyRemindersEnabled: _notificationsEnabled),
+            );
         if (updateResult.isFailure) {
-          _logger.w('Error saving notifications setting: ${updateResult.error}');
+          _logger.w(
+            'Error saving notifications setting: ${updateResult.error}',
+          );
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.errorSavingProfile(updateResult.error!))),
+              SnackBar(
+                content: Text(l10n.errorSavingProfile(updateResult.error!)),
+              ),
             );
           }
           return;
@@ -219,7 +237,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       // instead of being dropped by a freshly built record. Built
       // explicitly rather than via copyWith because copyWith cannot
       // clear the nullable edited fields (learningGoal/avatarIcon).
-      final base = _loadedProfile ?? UserProfile(id: _profileId, name: trimmedName);
+      final base =
+          _loadedProfile ?? UserProfile(id: _profileId, name: trimmedName);
       final trimmedGoal = _learningGoalController.text.trim();
       final profile = UserProfile(
         id: base.id,
@@ -259,9 +278,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     } catch (e) {
       if (mounted) {
         _logger.w('Error saving profile', e);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.somethingWentWrong)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.somethingWentWrong)));
       }
     } finally {
       if (mounted) {
@@ -292,7 +311,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     'Icons.work': Icons.work,
   };
 
-  static IconData _iconForKey(String iconKey) => _avatarOptions[iconKey] ?? Icons.person;
+  static IconData _iconForKey(String iconKey) =>
+      _avatarOptions[iconKey] ?? Icons.person;
 
   void _pickAvatar() {
     final l10n = AppLocalizations.of(context)!;
@@ -301,7 +321,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       isScrollControlled: true,
       builder: (context) => SafeArea(
         child: SingleChildScrollView(
-          padding: ResponsiveUtils.screenPadding(context).copyWith(top: 24, bottom: 24),
+          padding: ResponsiveUtils.screenPadding(
+            context,
+          ).copyWith(top: 24, bottom: 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -317,7 +339,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 spacing: _avatarOptionSpacing,
                 runSpacing: _avatarOptionSpacing,
                 children: [
-                  for (final iconKey in _avatarOptions.keys) _buildAvatarChoice(iconKey),
+                  for (final iconKey in _avatarOptions.keys)
+                    _buildAvatarChoice(iconKey),
                 ],
               ),
               const SizedBox(height: 16),
@@ -367,7 +390,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               Icon(
                 icon,
                 size: 32,
-                color: isSelected ? colorScheme.onPrimary : colorScheme.onSurfaceVariant,
+                color: isSelected
+                    ? colorScheme.onPrimary
+                    : colorScheme.onSurfaceVariant,
               ),
               if (isSelected)
                 Positioned(
@@ -379,11 +404,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       color: colorScheme.onPrimary,
                       border: Border.all(color: primary, width: 2),
                     ),
-                    child: Icon(
-                      Icons.check,
-                      size: 16,
-                      color: primary,
-                    ),
+                    child: Icon(Icons.check, size: 16, color: primary),
                   ),
                 ),
             ],
@@ -400,7 +421,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     super.dispose();
   }
 
-  IconData _getIconFromAvatar() => _iconForKey(_avatarIconKey ?? 'Icons.person');
+  IconData _getIconFromAvatar() =>
+      _iconForKey(_avatarIconKey ?? 'Icons.person');
 
   @override
   Widget build(BuildContext context) {
@@ -428,7 +450,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
+              Icon(
+                Icons.error_outline,
+                size: 64,
+                color: Theme.of(context).colorScheme.error,
+              ),
               const SizedBox(height: 16),
               Text(
                 l10n.somethingWentWrong,
@@ -439,7 +465,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 32),
                 child: Text(
                   _errorIsLocalized ? l10n.somethingWentWrong : _error!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -464,239 +492,327 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         }
       },
       child: Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.profile),
-        actions: [
-          if (_isSaving)
-            ResponsiveUtils.loaderInTouchTarget()
-          else
-            IconButton(
-              icon: const Icon(Icons.save),
-              onPressed: _saveProfile,
-              tooltip: l10n.save,
-            ),
-        ],
-      ),
-      body: SingleChildScrollView(
-        padding: ResponsiveUtils.screenPadding(context),
-        physics: const AlwaysScrollableScrollPhysics(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Avatar
-            Center(
-              child: Semantics(
-                label: l10n.chooseAvatar,
-                button: true,
-                child: InkWell(
-                  key: const Key('avatarPickerTrigger'),
-                  onTap: _pickAvatar,
-                  borderRadius: BorderRadius.circular(50),
-                  child: Container(
-                    width: 100,
-                    height: 100,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+        appBar: AppBar(
+          title: Text(l10n.profile),
+          actions: [
+            if (_isSaving)
+              ResponsiveUtils.loaderInTouchTarget()
+            else
+              IconButton(
+                icon: const Icon(Icons.save),
+                onPressed: _saveProfile,
+                tooltip: l10n.save,
+              ),
+          ],
+        ),
+        body: SingleChildScrollView(
+          padding: ResponsiveUtils.screenPadding(context),
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Avatar
+              Center(
+                child: Semantics(
+                  label: l10n.chooseAvatar,
+                  button: true,
+                  child: InkWell(
+                    key: const Key('avatarPickerTrigger'),
+                    onTap: _pickAvatar,
+                    borderRadius: BorderRadius.circular(50),
+                    child: Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.primary.withValues(alpha: 0.1),
+                      ),
+                      child: _avatarIconKey != null
+                          ? Icon(
+                              _getIconFromAvatar(),
+                              size: 50,
+                              color: Theme.of(context).colorScheme.primary,
+                            )
+                          : Icon(
+                              Icons.person,
+                              size: 50,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                            ),
                     ),
-                    child: _avatarIconKey != null
-                        ? Icon(
-                            _getIconFromAvatar(),
-                            size: 50,
-                            color: Theme.of(context).colorScheme.primary,
-                          )
-                        : Icon(
-                            Icons.person,
-                            size: 50,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 32),
+              const SizedBox(height: 32),
 
-            // Form fields
-            FocusTraversalGroup(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(1),
-                    child: _buildTextField(
-                      controller: _nameController,
-                      label: l10n.fullName,
-                      hintText: l10n.enterYourName,
-                      prefixIcon: Icons.person,
-                      required: true,
-                      inputFormatters: [LengthLimitingTextInputFormatter(60)],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(2),
-                    child: _buildTextField(
-                      controller: _learningGoalController,
-                      label: l10n.learningGoal,
-                      hintText: l10n.learningGoalHint,
-                      prefixIcon: Icons.school,
-                      inputType: TextInputType.text,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 32),
-
-            // Account Information
-            Card(
-              child: Padding(
-                padding: ResponsiveUtils.cardPadding(context),
+              // Form fields
+              FocusTraversalGroup(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      l10n.accountInformation,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: AppWeight.emphasis,
+                    FocusTraversalOrder(
+                      order: const NumericFocusOrder(1),
+                      child: _buildTextField(
+                        controller: _nameController,
+                        label: l10n.fullName,
+                        hintText: l10n.enterYourName,
+                        prefixIcon: Icons.person,
+                        required: true,
+                        inputFormatters: [LengthLimitingTextInputFormatter(60)],
                       ),
                     ),
                     const SizedBox(height: 16),
-                    Semantics(
-                      label: l10n.language,
-                      child: ListTile(
-                        leading: const Icon(Icons.language),
-                        title: Text(l10n.language),
-                        subtitle: Text(
-                          AppLocale.values
-                              .where((l) => l.locale.languageCode == _language)
-                              .firstOrNull
-                              ?.displayName ?? _language),
-                        trailing: DropdownButton<String>(
-                          value: languageDropdown.value,
-                          items: languageDropdown.items,
-                          onChanged: (value) {
-                            if (value != null) {
-                              setState(() => _language = value);
-                              ref.read(localeProvider.notifier).state = Locale(value);
-                            }
-                          },
+
+                    FocusTraversalOrder(
+                      order: const NumericFocusOrder(2),
+                      child: _buildTextField(
+                        controller: _learningGoalController,
+                        label: l10n.learningGoal,
+                        hintText: l10n.learningGoalHint,
+                        prefixIcon: Icons.school,
+                        inputType: TextInputType.text,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 32),
+
+              // Account Information
+              Card(
+                child: Padding(
+                  padding: ResponsiveUtils.cardPadding(context),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.accountInformation,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: AppWeight.emphasis),
+                      ),
+                      const SizedBox(height: 16),
+                      Semantics(
+                        label: l10n.language,
+                        child: ListTile(
+                          leading: const Icon(Icons.language),
+                          title: Text(l10n.language),
+                          subtitle: Text(
+                            AppLocale.values
+                                    .where(
+                                      (l) => l.locale.languageCode == _language,
+                                    )
+                                    .firstOrNull
+                                    ?.displayName ??
+                                _language,
+                          ),
+                          trailing: DropdownButton<String>(
+                            value: languageDropdown.value,
+                            items: languageDropdown.items,
+                            onChanged: (value) {
+                              if (value != null) {
+                                setState(() => _language = value);
+                                ref.read(localeProvider.notifier).state =
+                                    Locale(value);
+                              }
+                            },
+                          ),
                         ),
                       ),
-                    ),
-                    Semantics(
-                      label: l10n.notifications,
-                      child: SwitchListTile(
-                        value: _notificationsEnabled,
-                        onChanged: _setNotificationsEnabled,
-                        secondary: const Icon(Icons.notifications_active),
-                        title: Text(l10n.notifications),
+                      Semantics(
+                        label: l10n.notifications,
+                        child: SwitchListTile(
+                          value: _notificationsEnabled,
+                          onChanged: _setNotificationsEnabled,
+                          secondary: const Icon(Icons.notifications_active),
+                          title: Text(l10n.notifications),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 32),
+              const SizedBox(height: 32),
 
-            // Delete Account Warning
-            Card(
-              color: Theme.of(context).colorScheme.errorContainer,
-              child: Padding(
-                padding: ResponsiveUtils.cardPadding(context),
-                child: Row(
-                  children: [
-                    Icon(Icons.warning, color: Theme.of(context).colorScheme.onErrorContainer),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        l10n.deleteAccountWarning,
-                         style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+              // Delete Account Warning
+              Card(
+                color: Theme.of(context).colorScheme.errorContainer,
+                child: Padding(
+                  padding: ResponsiveUtils.cardPadding(context),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.warning,
+                        color: Theme.of(context).colorScheme.onErrorContainer,
                       ),
-                    ),
-                    TextButton(
-                      onPressed: () => _showDeleteConfirmation(context),
-                      style: TextButton.styleFrom(
-                         foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Text(
+                          l10n.deleteAccountWarning,
+                          style: TextStyle(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onErrorContainer,
+                          ),
+                        ),
                       ),
-                      child: Text(l10n.delete),
-                    ),
-                  ],
+                      TextButton(
+                        onPressed: () => _showDeleteConfirmation(context),
+                        style: TextButton.styleFrom(
+                          foregroundColor: Theme.of(
+                            context,
+                          ).colorScheme.onErrorContainer,
+                        ),
+                        child: Text(l10n.delete),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 24),
-          ],
+              const SizedBox(height: 24),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
 
   void _showDeleteConfirmation(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final settingsRepository = ref.read(settingsRepositoryProvider);
+    // Least to most critical: cancel the OS notifications first (they point
+    // at the study data about to be deleted), then the data itself, then the
+    // identity. Every step is attempted and reported, so a mid-sequence
+    // failure can never leave the account silently half-deleted (#1816) and
+    // scheduled reminders can never survive the purge (#1837). The storage
+    // key is last because it closes Hive, so every box-backed step above
+    // must finish first (#1184).
+    final allSteps = <String, Future<Result<void>> Function()>{
+      'notifications': () => ref.read(notificationServiceProvider).cancelAll(),
+      'studyData': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+      'apiKeys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
+      'settings': settingsRepository.clearSettings,
+      'profile': settingsRepository.clearProfile,
+      'storageKey': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
+    };
+    String stepLabel(String step) => switch (step) {
+      'notifications' => l10n.purgeStepNotifications,
+      'studyData' => l10n.purgeStepStudyData,
+      'apiKeys' => l10n.purgeStepApiKeys,
+      'settings' => l10n.purgeStepSettings,
+      'profile' => l10n.purgeStepProfile,
+      'storageKey' => l10n.purgeStepStorageKey,
+      _ => step,
+    };
+    // Retry only what failed: re-running a destructive step that already
+    // succeeded would be pointless at best.
+    var pendingSteps = allSteps.keys.toList();
+    final deletedSteps = <String>[];
+    String? purgeReport;
+
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deleteAccount),
-        content: Text(l10n.deleteAccountConfirmation),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.cancel),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          scrollable: true,
+          title: Text(l10n.deleteAccount),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.deleteAccountConfirmation),
+              if (purgeReport != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  purgeReport!,
+                  style: TextStyle(
+                    color: Theme.of(dialogContext).colorScheme.error,
+                  ),
+                ),
+              ],
+            ],
           ),
-          FilledButton(
-            onPressed: () async {
-              // Match the confirmation copy: purge the same data the
-              // sign-out flow purges (study data, secure API keys, the
-              // settings box) plus the profile, before reporting success.
-              final settingsRepository = ref.read(settingsRepositoryProvider);
-              final purgeSteps = <String, Future<Result<void>> Function()>{
-                'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
-                'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
-                'settings': settingsRepository.clearSettings,
-                'profile': settingsRepository.clearProfile,
-                // Last: this closes Hive and deletes its key, so every
-                // box-backed step above must finish first (#1184).
-                'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
-              };
-              for (final step in purgeSteps.entries) {
-                final result = await step.value();
-                if (result.isFailure) {
-                  _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final remaining = <String>[];
+                for (final step in pendingSteps) {
+                  // Keep the identity and the Hive storage key until every
+                  // data step is gone: deleting the profile while study data
+                  // could not be purged would orphan the data behind a
+                  // deleted account (#1816), and the storage key closes Hive
+                  // so it must run last (#1184).
+                  final blocked = step == 'storageKey'
+                      ? remaining.isNotEmpty
+                      : step == 'profile' &&
+                            remaining.any(
+                              (failed) =>
+                                  failed != 'profile' && failed != 'storageKey',
+                            );
+                  if (blocked) {
+                    remaining.add(step);
+                    continue;
+                  }
+                  final result = await allSteps[step]!();
+                  if (!mounted) return;
+                  if (result.isFailure) {
+                    _logger.w(
+                      'Delete account purge failed at $step: ${result.error}',
+                    );
+                    remaining.add(step);
+                  } else {
+                    deletedSteps.add(step);
+                  }
+                }
+                pendingSteps = remaining;
+                if (remaining.isEmpty) {
+                  // The settings box is gone: rebuild the settings state so
+                  // the daily reminder is re-synced (and cancelled) instead
+                  // of staying armed from stale in-memory state (#1837).
+                  ref.invalidate(settingsProvider);
+                  // Drop the in-memory LLM configuration too: the purge above
+                  // deleted the keys from storage, and llmServiceProvider
+                  // would otherwise keep serving them until restart (#1375).
+                  resetLlmConfig(ref);
+                  if (!dialogContext.mounted) return;
+                  Navigator.of(dialogContext).pop();
                   if (!context.mounted) return;
-                  // Keep the dialog open so the user can retry or cancel.
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
-                  );
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(l10n.profileDeleted)));
+                  if (!context.mounted) return;
+                  if (Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  } else {
+                    Navigator.of(
+                      context,
+                    ).pushNamedAndRemoveUntil('/dashboard', (route) => false);
+                  }
                   return;
                 }
-              }
-              if (!context.mounted) return;
-              // Drop the in-memory LLM configuration too: the purge above
-              // deleted the keys from storage, and llmServiceProvider would
-              // otherwise keep serving them until restart (#1375).
-              resetLlmConfig(ref);
-              Navigator.of(context).pop();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.profileDeleted)),
-              );
-              if (!context.mounted) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              } else {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/dashboard',
-                  (route) => false,
-                );
-              }
-            },
-            style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-            child: Text(l10n.delete),
-          ),
-        ],
+                setDialogState(() {
+                  final remainingLabels = remaining.map(stepLabel).join(', ');
+                  purgeReport = deletedSteps.isEmpty
+                      ? l10n.deleteAccountPurgeFailed(remainingLabels)
+                      : l10n.deleteAccountPurgeIncomplete(
+                          deletedSteps.map(stepLabel).join(', '),
+                          remainingLabels,
+                        );
+                });
+              },
+              style: FilledButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              child: Text(l10n.delete),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -712,7 +828,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }) {
     final theme = Theme.of(context);
     final hintStyle = theme.textTheme.bodyLarge?.copyWith(
-      color: theme.inputDecorationTheme.hintStyle?.color ??
+      color:
+          theme.inputDecorationTheme.hintStyle?.color ??
           theme.colorScheme.onSurfaceVariant,
     );
     return Column(
@@ -722,16 +839,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           children: [
             Text(
               label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                fontWeight: AppWeight.emphasis,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.emphasis),
             ),
             if (required) ...[
               const SizedBox(width: 4),
-               Semantics(
-                 label: AppLocalizations.of(context)!.requiredField,
-                  child: Text(AppLocalizations.of(context)!.requiredFieldIndicator, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-               ),
+              Semantics(
+                label: AppLocalizations.of(context)!.requiredField,
+                child: Text(
+                  AppLocalizations.of(context)!.requiredFieldIndicator,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
             ],
           ],
         ),
@@ -747,9 +867,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             inputFormatters: inputFormatters,
             textInputAction: TextInputAction.next,
             decoration: InputDecoration(
-              hint: ExcludeSemantics(
-                child: Text(hintText, style: hintStyle),
-              ),
+              hint: ExcludeSemantics(child: Text(hintText, style: hintStyle)),
               border: const OutlineInputBorder(),
               prefixIcon: Icon(prefixIcon),
             ),
