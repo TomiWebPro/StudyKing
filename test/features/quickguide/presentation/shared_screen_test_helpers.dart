@@ -49,6 +49,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     chatStreamCalls++;
     if (shouldThrow) throw Exception('Simulated LLM error');
@@ -78,6 +79,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) {
     return chatStream(
       message: message,

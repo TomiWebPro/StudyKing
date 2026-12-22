@@ -1,8 +1,8 @@
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
-import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
@@ -32,6 +32,7 @@ import 'package:studyking/features/mentor/services/tools/refresh_mastery_tool.da
 import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_rest_day_tool.dart';
 import 'package:studyking/features/mentor/services/tools/wellbeing_adjust_schedule_tool.dart';
+import 'package:studyking/features/mentor/services/tools/remember_student_fact_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_syllabus_focus_tool.dart';
 import 'package:studyking/features/mentor/services/tools/search_questions_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_student_stats_tool.dart';
@@ -399,12 +400,31 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             : Result.failure('Failed to persist wellbeing reminder');
       },
     ),
+    // Issue #2436: the write side of long-term memory. The mentor agent
+    // records durable student facts (preferences, habits, self-reported
+    // fatigue) here; MentorContextBuilder reads them back on the next turn
+    // (the wellbeing line) and LongTermMemory.buildMemoryContext renders the
+    // merged profile.
+    RememberStudentFactTool(
+      memory: ref.watch(longTermMemoryProvider),
+      studentIdService: studentIdService,
+    ),
     SearchQuestionsTool(questionRepo: questionRepo),
     GetStudentStatsTool(
       progressTracker: progressTracker,
       studentIdService: studentIdService,
     ),
-    GenerateLessonBlocksTool(lessonAgentService: lessonAgentService, localeName: localeName),
+    // #3750: same prep-gated implementation as pre_generate_lesson below,
+    // under the mentor-facing name, so budget, per-subject opt-in and
+    // deferral apply to it too.
+    GenerateLessonBlocksTool(
+      lessonAgentService: lessonAgentService,
+      localeName: localeName,
+      taskManager: taskManager,
+      usageMeter: usageMeter,
+      budgetService: budgetService,
+      notificationService: notificationService,
+    ),
     // The proposal is persisted as a PendingAction the student confirms in the
     // Planner UI; sharing the planner's repository keeps it in the same box.
     CreatePlanTool(
@@ -492,6 +512,39 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // updates the Riverpod StateProviders so the switch takes effect for
     // subsequent LlmService reads AND survives the next launch.
     SwitchProviderTool(
+      // Keys come only from secure stored settings (#2500): never from chat
+      // tool arguments, which would expose them to the previous provider
+      // and persist them in conversation memory. The provider-scoped slot
+      // owned by ProviderSwitchController is authoritative: the API
+      // configuration screen and this tool write it together with the
+      // endpoint and model (#417), so a switch can never inherit another
+      // provider's credential.
+      resolveStoredApiKey: (provider) async {
+        final keys = ref.read(secureApiKeyServiceProvider);
+        final scoped = await keys.getForService(
+          ProviderSwitchController.serviceFor(provider, backup: false),
+        );
+        if (scoped.isFailure) {
+          // A storage failure is not an empty key: surface it instead of
+          // silently discarding the Result and treating it as "no key".
+          throw StateError(
+            scoped.error ?? 'Failed to read the stored API key',
+          );
+        }
+        final scopedKey = scoped.data ?? '';
+        if (scopedKey.isNotEmpty) return scopedKey;
+        // Migration only: the legacy single slot mirrors the ACTIVE
+        // provider's key (startup seeding reads it). Serving it to any other
+        // provider would send one provider's credential to another host.
+        if (provider != ref.read(llmProviderProvider)) return null;
+        final primary = await keys.getApiKey();
+        if (primary.isFailure) {
+          throw StateError(
+            primary.error ?? 'Failed to read the stored API key',
+          );
+        }
+        return primary.data;
+      },
       onSwitch: ({
         required LlmProvider provider,
         required String? apiKey,
@@ -505,9 +558,16 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         final effectiveBaseUrl = (baseUrl != null && baseUrl.isNotEmpty)
             ? baseUrl
             : defaultBaseUrlForProvider(provider);
+        // Custom has no safe default host: switching to it without an
+        // explicit base URL is rejected before any state changes, so the
+        // new key is never paired with another provider's endpoint (#985).
+        if (provider == LlmProvider.custom && effectiveBaseUrl.isEmpty) {
+          return Result.failure('Base URL required for custom provider');
+        }
         if (effectiveBaseUrl.isNotEmpty &&
             !isAllowedEndpoint(effectiveBaseUrl,
-                ollama: provider == LlmProvider.ollama)) {
+                ollama: provider == LlmProvider.ollama,
+                localService: provider == LlmProvider.custom)) {
           return Result.failure('Insecure provider endpoint');
         }
         // Always apply the resolved model: keeping the previous provider's
@@ -551,7 +611,6 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
                     selectedModel: resolved.model,
                     llmProviderName: provider.name,
                   ),
-                  llmProvider: provider,
                 );
         if (settingsResult.isFailure) {
           return Result.failure(
@@ -712,6 +771,13 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   // (init/monitor/dispose); the agent must not dispose it.
   final agent = AgentFactory.create(
     llmService: llmService,
+    // #2168: a switch_provider tool call rebuilds llmServiceProvider and
+    // disposes the previous LlmService (closing its HTTP client) while this
+    // agent turn is still running. Resolve the live service from the container
+    // before every LLM call so the next loop iteration never uses the closed
+    // instance. The container is used instead of this ref because applying the
+    // switch invalidates this very provider mid-turn.
+    llmServiceResolver: () => ref.container.read(llmServiceProvider),
     modelId: modelId,
     studentId: studentId,
     taskManager: taskManager,

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -125,12 +126,22 @@ class _AppErrorWidget extends StatelessWidget {
 
   const _AppErrorWidget({required this.details, this.onRetry});
 
+  /// Names the failure: the concrete exception in debug builds, where it
+  /// is actionable; a generic localized message in release builds, where
+  /// raw exception text could leak internals. Without localizations the
+  /// English fallback is used (#1625).
+  String _errorDescription(AppLocalizations? l10n) {
+    final summary = AppErrorWidgetBuilder.sanitizedSummary(details.exception);
+    if (l10n == null) return 'An unexpected error occurred: $summary';
+    if (kDebugMode) return l10n.errorWithMessage(summary);
+    return l10n.errorUnexpected;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     // #2284: never render `errorWithMessage('')` ("Error: " with no
-    // detail) — show a sanitized, non-empty summary instead.
-    final summary = AppErrorWidgetBuilder.sanitizedSummary(details.exception);
+    // detail) — the description is a sanitized, non-empty summary.
     final theme = Theme.of(context);
     // This widget can be inflated above MaterialApp (#2702), where no
     // Directionality ancestor exists; Icon/Text assert in that case.
@@ -164,8 +175,7 @@ class _AppErrorWidget extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  l10n?.errorWithMessage(summary) ??
-                      'An unexpected error occurred: $summary',
+                  _errorDescription(l10n),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
