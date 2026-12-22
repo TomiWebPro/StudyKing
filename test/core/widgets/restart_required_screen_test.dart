@@ -3,11 +3,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/restart_required_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _wrap(Widget child, {Locale locale = const Locale('en')}) {
+Widget _wrap(
+  Widget child, {
+  Locale locale = const Locale('en'),
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
   return MaterialApp(
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+      child: child!,
+    ),
     home: child,
   );
 }
@@ -60,6 +68,40 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(RestartRequiredScreen), findsOneWidget);
+  });
+
+  // The screen is forced and non-dismissible, so an overflowing layout could
+  // push the only exit action out of reach. Small phones + large text scales
+  // are the worst case (#3340 gate-1 review).
+  testWidgets('lays out without overflow on small phones at large text scale', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1.0;
+
+    const sizes = [Size(375, 667), Size(320, 568)];
+    const scales = [2.0, 3.0];
+    const locales = [Locale('en'), Locale('es')];
+
+    for (final size in sizes) {
+      tester.view.physicalSize = size;
+      for (final scale in scales) {
+        for (final locale in locales) {
+          await tester.pumpWidget(
+            _wrap(
+              const RestartRequiredScreen(),
+              locale: locale,
+              textScaler: TextScaler.linear(scale),
+            ),
+          );
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'overflowed at $size with text scale $scale ($locale)',
+          );
+        }
+      }
+    }
   });
 
   testWidgets('exit action is invoked once', (tester) async {

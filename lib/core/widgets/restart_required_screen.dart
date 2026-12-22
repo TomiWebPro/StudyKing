@@ -28,35 +28,40 @@ class RestartRequiredScreen extends StatelessWidget {
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.restart_alt,
-                  size: 64,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  l10n.restartRequiredTitle,
-                  style: theme.textTheme.titleLarge,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  l10n.restartRequiredBody,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+            // Scrolls instead of overflowing on small phones at large text
+            // scales: the screen is forced and non-dismissible, so the exit
+            // action must always stay reachable.
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.restart_alt,
+                    size: 64,
+                    color: theme.colorScheme.primary,
                   ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-                FilledButton.icon(
-                  onPressed: onExit ?? SystemNavigator.pop,
-                  icon: const Icon(Icons.power_settings_new),
-                  label: Text(l10n.closeApp),
-                ),
-              ],
+                  const SizedBox(height: 16),
+                  Text(
+                    l10n.restartRequiredTitle,
+                    style: theme.textTheme.titleLarge,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    l10n.restartRequiredBody,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: onExit ?? SystemNavigator.pop,
+                    icon: const Icon(Icons.power_settings_new),
+                    label: Text(l10n.closeApp),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
