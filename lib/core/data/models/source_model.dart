@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/page_metadata.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 @HiveType(typeId: 26)
@@ -94,6 +95,20 @@ class Source extends HiveObject {
   @HiveField(24, defaultValue: '')
   final String topicConfidence;
 
+  /// Which classifier(s) produced [topicId]'s winning votes: `jev`, `llm`,
+  /// `jev+llm`, or empty when no classification produced the topic. Recorded
+  /// next to [topicConfidence] so a stored confidence is never anonymous about
+  /// the classifier that earned it (#3304).
+  @HiveField(25, defaultValue: '')
+  final String topicClassifier;
+
+  /// Lessons generated from this source by the ingestion pipeline (#3479).
+  /// Replaced (not appended) whenever the source is reprocessed with lesson
+  /// generation, so a backlink always describes the latest run and stale
+  /// lessons never accumulate here. Empty when no lesson was generated.
+  @HiveField(26, defaultValue: [])
+  final List<String> generatedLessonIds;
+
   Source({
     required this.id,
     required this.title,
@@ -120,6 +135,8 @@ class Source extends HiveObject {
     this.generatedConceptMapId = '',
     this.figuresJson = '',
     this.topicConfidence = '',
+    this.topicClassifier = '',
+    this.generatedLessonIds = const [],
   });
 
   ProcessingStatus get statusEnum => ProcessingStatus.values.firstWhere(
@@ -131,18 +148,8 @@ class Source extends HiveObject {
 
   /// Reads the recorded page count from the source's `extractionMeta` JSON, if
   /// present. Returns null when the meta is absent or unparseable.
-  int? get pageCount {
-    if (extractionMeta.isEmpty) return null;
-    try {
-      final decoded = jsonDecode(extractionMeta);
-      if (decoded is Map && decoded['pageCount'] is int) {
-        return decoded['pageCount'] as int;
-      }
-    } catch (e, stack) {
-      _logger.w('Failed to parse extractionMeta for source $id', e, stack);
-    }
-    return null;
-  }
+  int? get pageCount =>
+      SourceExtractionMeta.decode(extractionMeta, sourceId: id).pageCount;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -170,6 +177,8 @@ class Source extends HiveObject {
     'generatedConceptMapId': generatedConceptMapId,
     'figuresJson': figuresJson,
     'topicConfidence': topicConfidence,
+    'topicClassifier': topicClassifier,
+    'generatedLessonIds': generatedLessonIds,
   };
 
   factory Source.fromJson(Map<String, dynamic> json) => Source(
@@ -207,6 +216,11 @@ class Source extends HiveObject {
     generatedConceptMapId: json['generatedConceptMapId'] as String? ?? '',
     figuresJson: json['figuresJson'] as String? ?? '',
     topicConfidence: json['topicConfidence'] as String? ?? '',
+    topicClassifier: json['topicClassifier'] as String? ?? '',
+    generatedLessonIds: (json['generatedLessonIds'] as List<dynamic>?)
+            ?.map((e) => e as String)
+            .toList() ??
+        [],
   );
 
   Source copyWith({
@@ -235,6 +249,8 @@ class Source extends HiveObject {
     String? generatedConceptMapId,
     String? figuresJson,
     String? topicConfidence,
+    String? topicClassifier,
+    List<String>? generatedLessonIds,
   }) {
     return Source(
       id: id ?? this.id,
@@ -262,6 +278,129 @@ class Source extends HiveObject {
       generatedConceptMapId: generatedConceptMapId ?? this.generatedConceptMapId,
       figuresJson: figuresJson ?? this.figuresJson,
       topicConfidence: topicConfidence ?? this.topicConfidence,
+      topicClassifier: topicClassifier ?? this.topicClassifier,
+      generatedLessonIds: generatedLessonIds ?? this.generatedLessonIds,
     );
   }
+}
+
+/// Typed codec for the JSON stored in [Source.extractionMeta].
+///
+/// The field is one stringly-typed blob written by several pipeline stages
+/// (scraped page metadata, the extracted page count and the extractor's
+/// statistics). This class is the single owner of its encode/decode: readers
+/// and writers must go through it instead of `jsonDecode`-ing the field by
+/// hand, so a malformed or partial value is interpreted the same way
+/// everywhere.
+class SourceExtractionMeta {
+  /// Key holding the scraped [PageMetadata] map.
+  static const String pageMetadataKey = 'pageMetadata';
+
+  /// Key holding the extractor's page count.
+  static const String pageCountKey = 'pageCount';
+
+  /// Scraped web-page metadata, when the source came from a URL.
+  final PageMetadata? pageMetadata;
+
+  /// Number of pages/units reported by the extractor.
+  final int? pageCount;
+
+  /// Every other extraction statistic (method, confidences, truncation,
+  /// figure count, ...), preserved verbatim.
+  final Map<String, dynamic> extraction;
+
+  const SourceExtractionMeta({
+    this.pageMetadata,
+    this.pageCount,
+    this.extraction = const <String, dynamic>{},
+  });
+
+  static const SourceExtractionMeta empty = SourceExtractionMeta();
+
+  bool get isEmpty =>
+      (pageMetadata == null || pageMetadata!.isEmpty) &&
+      pageCount == null &&
+      extraction.isEmpty;
+
+  /// Decodes [raw]. Malformed or non-map JSON yields [empty] with a warning
+  /// log instead of throwing, so one corrupt source never fails a screen.
+  factory SourceExtractionMeta.decode(String raw, {String? sourceId}) {
+    if (raw.isEmpty) return empty;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return empty;
+      final map = Map<String, dynamic>.from(decoded);
+      final pageRaw = map.remove(pageMetadataKey);
+      final countRaw = map.remove(pageCountKey);
+      return SourceExtractionMeta(
+        pageMetadata: pageRaw is Map
+            ? PageMetadata.fromMap(Map<String, dynamic>.from(pageRaw))
+            : null,
+        pageCount: countRaw is int ? countRaw : null,
+        extraction: map,
+      );
+    } catch (e, stack) {
+      Source._logger.w(
+        'Failed to parse extractionMeta'
+        '${sourceId == null ? '' : ' for source $sourceId'}',
+        e,
+        stack,
+      );
+      return empty;
+    }
+  }
+
+  /// Builds the meta from an extractor's `toMetaJson()` map plus optional
+  /// scraped [pageMetadata], keeping [pageCountKey] in its typed slot.
+  factory SourceExtractionMeta.fromMetaJson(
+    Map<String, dynamic> meta, {
+    PageMetadata? pageMetadata,
+  }) {
+    final map = Map<String, dynamic>.from(meta);
+    final countRaw = map.remove(pageCountKey);
+    return SourceExtractionMeta(
+      pageMetadata: pageMetadata,
+      pageCount: countRaw is int ? countRaw : null,
+      extraction: map,
+    );
+  }
+
+  SourceExtractionMeta withPageMetadata(PageMetadata? page) {
+    if (page == null || page.isEmpty) return this;
+    return SourceExtractionMeta(
+      pageMetadata: page,
+      pageCount: pageCount,
+      extraction: extraction,
+    );
+  }
+
+  /// Returns a copy with [key] set in the extraction statistics, preserving
+  /// every other entry.
+  SourceExtractionMeta withExtractionEntry(String key, Object? value) {
+    return SourceExtractionMeta(
+      pageMetadata: pageMetadata,
+      pageCount: pageCount,
+      extraction: {...extraction, key: value},
+    );
+  }
+
+  /// Merges [page] into the already-encoded [raw] meta, returning [raw]
+  /// unchanged when there is nothing to persist.
+  static String mergePageMetadata(String raw, PageMetadata? page) {
+    if (page == null || page.isEmpty) return raw;
+    return SourceExtractionMeta.decode(raw)
+        .withPageMetadata(page)
+        .encode();
+  }
+
+  /// Encodes to the stored form; the empty meta stays `''` (the storage
+  /// default) instead of `'{}'`.
+  String encode() => isEmpty ? '' : jsonEncode(toJson());
+
+  Map<String, dynamic> toJson() => {
+        ...extraction,
+        if (pageCount != null) pageCountKey: pageCount,
+        if (pageMetadata != null && !pageMetadata!.isEmpty)
+          pageMetadataKey: pageMetadata!.toMap(),
+      };
 }

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/page_metadata.dart';
 
 void main() {
   group('Source', () {
@@ -33,6 +34,7 @@ void main() {
         expect(source.createdAt, isNull);
         expect(source.figuresJson, '');
         expect(source.topicConfidence, '');
+        expect(source.generatedLessonIds, isEmpty);
       });
 
       test('creates with all fields', () {
@@ -58,6 +60,7 @@ void main() {
           createdAt: createdAt,
           figuresJson: '[{"pageNumber":1,"bytes":"abc","caption":"Chart","mimeType":"image/png","source":"pdf"}]',
           topicConfidence: '0.85',
+          generatedLessonIds: ['lesson-1', 'lesson-2'],
         );
 
         expect(source.id, 'source-2');
@@ -80,6 +83,7 @@ void main() {
         expect(source.createdAt, createdAt);
         expect(source.figuresJson, contains('Chart'));
         expect(source.topicConfidence, '0.85');
+        expect(source.generatedLessonIds, ['lesson-1', 'lesson-2']);
       });
 
       test('applies default values for optional fields', () {
@@ -182,6 +186,7 @@ void main() {
         expect(json['createdAt'], isNull);
         expect(json['figuresJson'], '');
         expect(json['topicConfidence'], '');
+        expect(json['generatedLessonIds'], <String>[]);
       });
 
       test('serializes all fields correctly', () {
@@ -206,6 +211,7 @@ void main() {
           extractionMeta: '{}',
           createdAt: createdAt,
           topicConfidence: '0.72',
+          generatedLessonIds: ['lesson-1'],
         );
 
         final json = source.toJson();
@@ -214,6 +220,7 @@ void main() {
         expect(json['title'], 'Chemistry Notes');
         expect(json['type'], 'document');
         expect(json['topicConfidence'], '0.72');
+        expect(json['generatedLessonIds'], ['lesson-1']);
       });
     });
 
@@ -258,6 +265,8 @@ void main() {
           'createdAt': '2024-01-15T10:30:00.000',
           'figuresJson': '[{"pageNumber":1,"bytes":"abc","caption":"Chart"}]',
           'topicConfidence': '0.91',
+          'topicClassifier': 'jev',
+          'generatedLessonIds': ['lesson-1', 'lesson-2'],
         };
 
         final source = Source.fromJson(json);
@@ -282,6 +291,21 @@ void main() {
         expect(source.createdAt, DateTime(2024, 1, 15, 10, 30));
         expect(source.figuresJson, contains('Chart'));
         expect(source.topicConfidence, '0.91');
+        expect(source.topicClassifier, 'jev');
+        expect(source.generatedLessonIds, ['lesson-1', 'lesson-2']);
+      });
+
+      test('handles null generatedLessonIds', () {
+        final json = {
+          'id': 'source-1',
+          'title': 'Test',
+          'type': 'pdf',
+          'generatedLessonIds': null,
+        };
+
+        final source = Source.fromJson(json);
+
+        expect(source.generatedLessonIds, isEmpty);
       });
 
       test('handles null createdAt', () {
@@ -392,6 +416,7 @@ void main() {
           type: SourceType.pdf,
           processingStatus: 'completed',
           generatedQuestionIds: ['q1'],
+          generatedLessonIds: ['lesson-1'],
         );
         final copy = original.copyWith();
 
@@ -400,6 +425,20 @@ void main() {
         expect(copy.type, original.type);
         expect(copy.processingStatus, original.processingStatus);
         expect(copy.generatedQuestionIds, original.generatedQuestionIds);
+        expect(copy.generatedLessonIds, original.generatedLessonIds);
+      });
+
+      test('creates copy with replaced generatedLessonIds', () {
+        final original = Source(
+          id: 'source-1',
+          title: 'Physics',
+          type: SourceType.pdf,
+          generatedLessonIds: ['lesson-old'],
+        );
+        final copy = original.copyWith(generatedLessonIds: ['lesson-new']);
+
+        expect(copy.generatedLessonIds, ['lesson-new']);
+        expect(original.generatedLessonIds, ['lesson-old']);
       });
 
       test('returns new instance', () {
@@ -607,6 +646,70 @@ void main() {
         );
         expect(source.pageCount, isNull);
       });
+    });
+  });
+
+  group('SourceExtractionMeta', () {
+    test('round-trips page metadata, page count and extraction stats', () {
+      const meta = SourceExtractionMeta(
+        pageMetadata: PageMetadata(
+          title: 'Page',
+          author: 'An Author',
+          canonicalUrl: 'https://example.com/page',
+        ),
+        pageCount: 7,
+        extraction: {'extractionMethod': 'pdf_text_extracted'},
+      );
+
+      final decoded = SourceExtractionMeta.decode(meta.encode());
+
+      expect(decoded.pageCount, 7);
+      expect(decoded.extraction['extractionMethod'], 'pdf_text_extracted');
+      expect(decoded.pageMetadata?.title, 'Page');
+      expect(decoded.pageMetadata?.author, 'An Author');
+      expect(decoded.pageMetadata?.canonicalUrl, 'https://example.com/page');
+    });
+
+    test('decodes malformed JSON as empty without throwing', () {
+      final decoded = SourceExtractionMeta.decode('{not json');
+      expect(decoded.isEmpty, isTrue);
+    });
+
+    test('mergePageMetadata keeps existing stats and ignores empty pages', () {
+      final raw = const SourceExtractionMeta(
+        pageCount: 3,
+        extraction: {'ocrConfidence': 0.8},
+      ).encode();
+
+      expect(
+        SourceExtractionMeta.mergePageMetadata(raw, const PageMetadata()),
+        raw,
+      );
+
+      final merged = SourceExtractionMeta.decode(
+        SourceExtractionMeta.mergePageMetadata(
+          raw,
+          const PageMetadata(canonicalUrl: 'https://example.com/a'),
+        ),
+      );
+      expect(merged.pageCount, 3);
+      expect(merged.extraction['ocrConfidence'], 0.8);
+      expect(merged.pageMetadata?.canonicalUrl, 'https://example.com/a');
+    });
+
+    test('fromMetaJson keeps pageCount in its typed slot', () {
+      final meta = SourceExtractionMeta.fromMetaJson(
+        {'extractionMethod': 'x', 'pageCount': 12},
+        pageMetadata: const PageMetadata(title: 'T'),
+      );
+      expect(meta.pageCount, 12);
+      expect(meta.extraction.containsKey('pageCount'), isFalse);
+      expect(meta.encode(), contains('"pageCount":12'));
+      expect(meta.encode(), contains('"pageMetadata"'));
+    });
+
+    test('empty meta encodes to the storage default', () {
+      expect(SourceExtractionMeta.empty.encode(), '');
     });
   });
 }

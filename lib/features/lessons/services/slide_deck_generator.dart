@@ -134,11 +134,25 @@ class SlideDeckGenerator {
   }
 
   /// Analyzes the source content to identify chapter/section boundaries.
+  ///
+  /// A source that already carries heading structure is partitioned from its
+  /// Markdown headings - no offsets and no LLM guess (#2973). Only a source
+  /// without structure is sent to the LLM, and its offsets are then validated
+  /// against the windows the model actually saw.
   Future<List<_ChapterInfo>> _analyzeStructure({
     required String sourceContent,
     required String topicTitle,
     required String localeName,
   }) async {
+    final headingChapters = _chaptersFromHeadings(sourceContent);
+    if (headingChapters.isNotEmpty) {
+      _logger.d(
+        'Partitioned ${headingChapters.length} chapters from document '
+        'headings (no LLM structure analysis)',
+      );
+      return headingChapters;
+    }
+
     final prompt = _buildStructureAnalysisPrompt(sourceContent, topicTitle);
 
     final result = await _llmService.chat(
@@ -153,7 +167,113 @@ class SlideDeckGenerator {
       return [];
     }
 
-    return _parseStructureResponse(result.data!);
+    return _validateChapterOffsets(
+      _parseStructureResponse(result.data!),
+      windows: _structureWindows(sourceContent),
+    );
+  }
+
+  /// Regex for a Markdown heading line. Document extractors preserve HTML /
+  /// DOCX headings as `#`-prefixed lines (#2592), so this is in-band
+  /// structure rather than a guess.
+  static final RegExp _markdownHeadingPattern = RegExp(
+    r'^(#{1,6})[ \t]+(.+)$',
+    multiLine: true,
+  );
+
+  /// Partitions [source] into chapters from its Markdown headings.
+  ///
+  /// The split level is the shallowest heading level that occurs at least
+  /// twice (a lone document title does not title every chapter); when no
+  /// level repeats, the first heading titles one whole-document chapter.
+  /// Deeper headings inside a chapter become its sections. Returns an empty
+  /// list when the source has no headings, so the caller falls back to the
+  /// LLM analysis.
+  List<_ChapterInfo> _chaptersFromHeadings(String source) {
+    final headings = _markdownHeadingPattern.allMatches(source).toList();
+    if (headings.isEmpty) return [];
+
+    final counts = <int, int>{};
+    for (final heading in headings) {
+      final level = heading.group(1)!.length;
+      counts[level] = (counts[level] ?? 0) + 1;
+    }
+    var splitLevel = headings.first.group(1)!.length;
+    for (var level = 1; level <= 6; level++) {
+      if ((counts[level] ?? 0) >= 2) {
+        splitLevel = level;
+        break;
+      }
+    }
+
+    final boundaries = headings
+        .where((h) => h.group(1)!.length == splitLevel)
+        .toList();
+    if (boundaries.isEmpty) return [];
+
+    final chapters = <_ChapterInfo>[];
+    for (var i = 0; i < boundaries.length; i++) {
+      final boundary = boundaries[i];
+      final end =
+          i + 1 < boundaries.length ? boundaries[i + 1].start : source.length;
+      final sections = <String>[
+        for (final heading in headings)
+          if (heading.start > boundary.start &&
+              heading.start < end &&
+              heading.group(1)!.length > splitLevel)
+            heading.group(2)!.trim(),
+      ];
+      chapters.add(
+        _ChapterInfo(
+          title: boundary.group(2)!.trim(),
+          sections: sections,
+          // The preface before the first heading belongs to chapter one.
+          startIndex: i == 0 ? 0 : boundary.start,
+          endIndex: end,
+        ),
+      );
+    }
+    return chapters;
+  }
+
+  /// Drops LLM offsets the model could not have observed.
+  ///
+  /// Each offset pair is accepted only when it lies entirely inside one of
+  /// the sampled windows sent to the structure call. Anything else (a
+  /// boundary in an unsampled gap is indistinguishable from a
+  /// hallucination) is rejected with a warning and becomes a proportional
+  /// chapter via null offsets - never silently sliced.
+  List<_ChapterInfo> _validateChapterOffsets(
+    List<_ChapterInfo> chapters, {
+    required List<(int, int)> windows,
+  }) {
+    final validated = <_ChapterInfo>[];
+    for (final chapter in chapters) {
+      final start = chapter.startIndex;
+      final end = chapter.endIndex;
+      if (start == null || end == null) {
+        validated.add(chapter);
+        continue;
+      }
+      final observed = windows.any((w) => start >= w.$1 && end <= w.$2);
+      if (observed) {
+        validated.add(chapter);
+        continue;
+      }
+      _logger.w(
+        'Rejecting chapter offsets [$start, $end) for "${chapter.title}": '
+        'outside the sampled windows $windows; using proportional slice',
+      );
+      validated.add(
+        _ChapterInfo(
+          title: chapter.title,
+          sections: chapter.sections,
+          startIndex: null,
+          endIndex: null,
+        ),
+      );
+    }
+    return validated;
   }
 
   /// Generates slides for each chapter and returns lesson objects.
@@ -438,6 +558,7 @@ class SlideDeckGenerator {
             content: map['content']?.toString() ?? '',
             order: order++,
             answerKey: _coerceAnswerKey(map['answerKey']),
+            options: _coerceOptions(map['options']),
             chapterTitle: chapterTitle,
             sectionTitle: map['sectionTitle']?.toString(),
             chapterOrder: chapterIndex,
@@ -465,6 +586,24 @@ class SlideDeckGenerator {
       return value.map((e) => e?.toString() ?? '').join('||');
     }
     return value.toString();
+  }
+
+  /// Coerces the LLM `options` field into a list of choice labels.
+  ///
+  /// A JSON array is the contract; a bare string is tolerated as a single
+  /// option so a badly typed field does not discard the choices. Anything
+  /// else means "no options", which the UI treats as authoritative.
+  static List<String> _coerceOptions(dynamic value) {
+    if (value is List) {
+      return value
+          .map((option) => option?.toString().trim() ?? '')
+          .where((option) => option.isNotEmpty)
+          .toList();
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      return [value.trim()];
+    }
+    return const [];
   }
 
   static int? _coerceSectionOrder(dynamic value) {
@@ -708,7 +847,7 @@ class SlideDeckGenerator {
     final totalLength = sourceContent.length;
     final sampled = totalLength > _structurePromptBudget;
     final visible = sampled
-        ? _sampleSourceWindows(sourceContent, _structurePromptBudget)
+        ? _sampleSourceWindows(sourceContent)
         : sourceContent;
     return 'Analyze the following source material and identify its chapter/section structure.\n\n'
         'Topic: $topicTitle\n\n'
@@ -729,33 +868,47 @@ class SlideDeckGenerator {
   /// silently truncated to their head (#2536).
   static const int _structurePromptBudget = 8000;
 
-  /// Splits [budget] excerpt characters across the head, middle and tail of
-  /// [source], prefixing every excerpt with its absolute character range.
-  /// The ranges are what lets the model return offsets that are valid for
-  /// the full source instead of only for the visible head (#2536).
-  String _sampleSourceWindows(String source, int budget) {
-    final length = source.length;
-    // Reserve room for the three `[source chars A-B]\n` labels.
-    final available = budget - 120;
-    final headLength = available ~/ 3;
-    final middleLength = available ~/ 3;
-    final tailLength = available - headLength - middleLength;
-    final middleStart = (length - middleLength) ~/ 2;
-    final windows = <(int, int)>[
-      (0, headLength),
-      (middleStart, middleStart + middleLength),
-      (length - tailLength, length),
-    ];
-
+  /// Splits the structure-call budget across the head, middle and tail of
+  /// [source] and prefixes every excerpt with its absolute character range.
+  /// The ranges are what lets the model return offsets that can be validated
+  /// against what it actually saw (#2536).
+  String _sampleSourceWindows(String source) {
     final buffer = StringBuffer();
-    for (final (rawStart, rawEnd) in windows) {
-      final start = _codePointBoundary(source, rawStart);
-      final end = _codePointBoundary(source, rawEnd);
-      if (end <= start) continue;
+    for (final (start, end) in _structureWindows(source)) {
       buffer.writeln('[source chars $start-$end]');
       buffer.writeln(source.substring(start, end));
     }
     return buffer.toString().trimRight();
+  }
+
+  /// The character ranges visible to the structure call, in source order.
+  ///
+  /// One window covering the whole source when it fits the budget, otherwise
+  /// head, middle and tail excerpts. Shared by the prompt builder and by
+  /// [_validateChapterOffsets] so validation uses exactly what was shown.
+  List<(int, int)> _structureWindows(String source) {
+    final length = source.length;
+    if (length <= _structurePromptBudget) return [(0, length)];
+    // Reserve room for the three `[source chars A-B]\n` labels.
+    final available = _structurePromptBudget - 120;
+    final headLength = available ~/ 3;
+    final middleLength = available ~/ 3;
+    final tailLength = available - headLength - middleLength;
+    final middleStart = (length - middleLength) ~/ 2;
+    final rawWindows = <(int, int)>[
+      (0, headLength),
+      (middleStart, middleStart + middleLength),
+      (length - tailLength, length),
+    ];
+    return [
+      for (final (rawStart, rawEnd) in rawWindows)
+        if (_codePointBoundary(source, rawEnd) >
+            _codePointBoundary(source, rawStart))
+          (
+            _codePointBoundary(source, rawStart),
+            _codePointBoundary(source, rawEnd),
+          ),
+    ];
   }
 
   /// Clamps [index] into [text] and moves it off a UTF-16 surrogate-pair
@@ -813,7 +966,9 @@ class SlideDeckGenerator {
         '- "content": the slide content (markdown-style text)\n'
         '- "sectionTitle": which section this slide belongs to (from the section list)\n'
         '- "sectionOrder": numeric order within the chapter\n'
-        '- "answerKey": (for quiz slides only) the correct answer\n\n'
+        '- "answerKey": (for quiz slides only) the correct answer\n'
+        '- "options": (for quiz slides only) a JSON array of answer choices; '
+        'an empty array for open-ended questions\n\n'
         'Return ONLY the JSON array, no explanation.';
   }
 

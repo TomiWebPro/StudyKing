@@ -10,9 +10,21 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
 class FakeLlmTaskManager extends LlmTaskManager {
+  FakeLlmTaskManager() {
+    // The portal hides Retry when no handler is registered (#2127); this
+    // fake records retries itself through the retryTask override below.
+    onRetry = (task) {};
+  }
+
+  // This fake re-runs any task, unlike the idle executor the screen wires up,
+  // which only owns prep work (#3845).
+  @override
+  bool canRetryTask(LlmTask task) => canRetry;
+
   final List<LlmTask> _tasks = [];
   int _counter = 0;
 
@@ -24,7 +36,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   String createTask({
@@ -33,6 +45,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
     String? description,
     String? taskType,
     String? sessionId,
+    String? sourceId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _tasks.add(LlmTask(
@@ -43,6 +56,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
       description: description,
       taskType: taskType,
       sessionId: sessionId,
+      sourceId: sourceId,
     ));
     _notify();
     return id;
@@ -134,6 +148,36 @@ class FakeLlmTaskManager extends LlmTaskManager {
     );
   }
 
+  /// Marks several tasks failed and notifies once, like a batch mutation:
+  /// the screen can then only announce one failure per notification.
+  void failTasksAtomically(List<String> taskIds) {
+    for (final taskId in taskIds) {
+      final idx = _tasks.indexWhere((t) => t.id == taskId);
+      if (idx == -1) continue;
+      _tasks[idx] = _modifyTask(_tasks[idx],
+        status: LlmTaskStatus.failed,
+        endTime: DateTime.now(),
+        error: 'batch error',
+      );
+    }
+    _notify();
+  }
+
+  /// Adds a failure that happened before the screen existed, then notifies -
+  /// the shape of the persisted history the box load replays (#1040, #3990).
+  void seedHistoricalFailure({required DateTime failedAt}) {
+    _tasks.add(LlmTask(
+      id: 'task_${++_counter}_historic',
+      feature: 'history',
+      modelId: 'gpt-4',
+      status: LlmTaskStatus.failed,
+      startTime: failedAt.subtract(const Duration(minutes: 5)),
+      endTime: failedAt,
+      error: 'old failure',
+    ));
+    _notify();
+  }
+
   void failTaskWithoutError(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
@@ -196,12 +240,30 @@ class FakeLlmTaskManager extends LlmTaskManager {
 TestNavigatorObserver? testNavigatorObserver;
 late FakeLlmTaskManager manager;
 
+/// In-memory usage meter: no Hive box is opened and no usage is recorded,
+/// so the portal's prep budget starts empty in every test.
+class _FakeLlmUsageMeter extends LlmUsageMeter {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      const <String, int>{};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      const <String, double>{};
+
+  @override
+  Map<String, int> getTotalTokensPerTaskType() => const <String, int>{};
+}
+
 Widget _buildTestApp(FakeLlmTaskManager manager, {PrepBudgetService? prepBudgetService}) {
   return ProviderScope(
     overrides: [
       llmTaskManagerProvider.overrideWithValue(manager),
       prepBudgetServiceProvider.overrideWithValue(
-        prepBudgetService ?? PrepBudgetService(meter: LlmUsageMeter()),
+        prepBudgetService ?? PrepBudgetService(meter: _FakeLlmUsageMeter()),
       ),
     ],
     child: MaterialApp(
@@ -657,7 +719,7 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
-    testWidgets('snackbar appears on init when failed task already exists',
+    testWidgets('no snackbar on init for a task that failed before mount',
         (tester) async {
       final id = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       manager.failTask(id, 'Timeout');
@@ -665,7 +727,21 @@ void main() {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
-      expect(find.text('AI task failed: chat'), findsOneWidget);
+      expect(find.text('AI task failed: chat'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('ignores a historical failure replayed after mount',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      manager.seedHistoricalFailure(
+        failedAt: DateTime.now().subtract(const Duration(days: 2)),
+      );
+      await tester.pump();
+
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     // =====================
@@ -724,6 +800,24 @@ void main() {
       expect(manager.tasks.length, 2);
       expect(manager.tasks.last.feature, 'chat');
       expect(manager.tasks.last.modelId, 'gpt-4');
+    });
+
+    testWidgets('hides retry affordances when no retry handler is registered',
+        (tester) async {
+      final id = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      // After the first build: the queued-prep section instantiates the
+      // idle executor provider, which registers itself as the retry owner.
+      // Clear it to simulate an app where nothing can re-run the work.
+      manager.onRetry = null;
+      manager.failTask(id, 'Timeout');
+      await tester.pump();
+
+      expect(find.byType(SnackBarAction), findsNothing);
+      expect(find.byIcon(Icons.refresh), findsNothing);
     });
 
     testWidgets('retry button creates new task preserving feature and model',
@@ -879,9 +973,9 @@ void main() {
     });
 
     // =====================
-    // SINGLE SNACKBAR ON INIT
+    // SINGLE SNACKBAR PER NOTIFICATION
     // =====================
-    testWidgets('break limits to one snackbar on init with multiple failed tasks',
+    testWidgets('no snackbar on init with multiple failed tasks',
         (tester) async {
       final id1 = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final id2 = manager.createTask(feature: 'teach', modelId: 'gpt-4');
@@ -891,6 +985,19 @@ void main() {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('break limits to one snackbar per notification', (tester) async {
+      final id1 = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final id2 = manager.createTask(feature: 'teach', modelId: 'gpt-4');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      manager.failTasksAtomically([id1, id2]);
+      await tester.pump();
+
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
@@ -898,10 +1005,11 @@ void main() {
         (tester) async {
       final id1 = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final id2 = manager.createTask(feature: 'teach', modelId: 'gpt-4');
-      manager.failTask(id1, 'err1');
-      manager.failTask(id2, 'err2');
 
       await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      manager.failTasksAtomically([id1, id2]);
       await tester.pump();
 
       expect(find.byType(SnackBar), findsOneWidget);
