@@ -180,7 +180,7 @@ class LlmPlannerAdvisorStrategy implements PlannerAdvisorStrategy {
     try {
       // The shared decoder copes with fences, prose and nested objects (#3017).
       final decoded = LlmJson.decodeObject(response, context: 'PlannerAdvisor');
-      if (decoded.isFailure) throw FormatException('${decoded.error}');
+      if (decoded.isFailure) return _unparsed(response, '${decoded.error}');
       final json = decoded.data!;
 
       return AdvisorAnalysis(
@@ -194,16 +194,20 @@ class LlmPlannerAdvisorStrategy implements PlannerAdvisorStrategy {
       );
     } catch (e) {
       _logger.w('Failed to parse advisor response', e);
-      return AdvisorAnalysis(
-        workloadEstimate: null,
-        pathwaySuggestion: null,
-        motivationalReasoning: null,
-        adaptationReasoning: null,
-        metadata: {
-          'raw_response': response,
-          'parse_error': e.toString(),
-        },
-      );
+      return _unparsed(response, e.toString());
     }
+  }
+
+  AdvisorAnalysis _unparsed(String response, String error) {
+    return AdvisorAnalysis(
+      workloadEstimate: null,
+      pathwaySuggestion: null,
+      motivationalReasoning: null,
+      adaptationReasoning: null,
+      metadata: {
+        'raw_response': response,
+        'parse_error': error,
+      },
+    );
   }
 }
