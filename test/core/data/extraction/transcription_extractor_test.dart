@@ -510,16 +510,27 @@ void main() {
 
       test('returns file_no_llm (not file_read_error) for unreadable file without LLM', () async {
         // #698: with no LLM/ASR the recording must not be read at all.
-        // A chmod-000 file would fail to read (file_read_error) if the
+        // An unreadable file would fail to read (file_read_error) if the
         // read were still attempted; the early return yields file_no_llm.
         final dir = Directory.systemTemp.createTempSync('audio_unreadable_test_');
         final file = File('${dir.path}/unreadable.mp3');
         await file.writeAsBytes([0xFF, 0xFB, 0x90]);
-        await Process.run('chmod', ['000', file.path]);
-        addTearDown(() async {
-          await Process.run('chmod', ['600', file.path]);
-          if (dir.existsSync()) dir.deleteSync(recursive: true);
-        });
+        if (Platform.isWindows) {
+          // Windows has no chmod, but its file locks are mandatory: every
+          // other handle fails to read while this one holds the lock.
+          final lock = file.openSync(mode: FileMode.append)..lockSync();
+          addTearDown(() {
+            lock.closeSync();
+            if (dir.existsSync()) dir.deleteSync(recursive: true);
+          });
+          expect(file.readAsBytesSync, throwsA(isA<FileSystemException>()));
+        } else {
+          await Process.run('chmod', ['000', file.path]);
+          addTearDown(() async {
+            await Process.run('chmod', ['600', file.path]);
+            if (dir.existsSync()) dir.deleteSync(recursive: true);
+          });
+        }
 
         final extractor = TranscriptionExtractor(modelId: 'test-model', localeName: 'en');
         addTearDown(extractor.dispose);

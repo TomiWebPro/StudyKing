@@ -38,7 +38,7 @@ class StudyGuideGenerator {
 
       if (result.isFailure) {
         _logger.w('Study guide generation failed: ${result.error}');
-        return Result.failure(result.error!);
+        return Result.failure(result.error ?? 'Failed to generate the study guide');
       }
 
       final guideContent = result.data!.trim();
@@ -60,7 +60,7 @@ class StudyGuideGenerator {
       final saveResult = await _repository.create(guide);
       if (saveResult.isFailure) {
         _logger.w('Failed to save study guide: ${saveResult.error}');
-        return Result.failure(saveResult.error!);
+        return Result.failure(saveResult.error ?? 'Failed to save the study guide');
       }
 
       _logger.d('Generated study guide for source $sourceId');
