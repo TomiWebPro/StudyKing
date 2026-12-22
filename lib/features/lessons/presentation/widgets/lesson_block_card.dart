@@ -330,7 +330,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
               if (isShortAnswer)
                 TextField(
                   decoration: InputDecoration(
-                    hintText: l10n.yourAnswer,
+                    labelText: l10n.yourAnswer,
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -550,7 +550,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
               TextField(
                 maxLines: 4,
                 decoration: InputDecoration(
-                  hintText: l10n.yourAnswer,
+                  labelText: l10n.yourAnswer,
                   border: const OutlineInputBorder(),
                   alignLabelWithHint: true,
                 ),
