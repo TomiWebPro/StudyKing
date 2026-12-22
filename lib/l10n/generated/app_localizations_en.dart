@@ -7188,6 +7188,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Topic extraction from the syllabus failed; no topics were created.';
 
   @override
+  String get pipelineErrorSyllabusTopicExtractionSkipped =>
+      'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.';
+
+  @override
+  String get pipelineErrorTopicSuggestionFailed =>
+      'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.';
+
+  @override
   String get cancelling => 'Cancelling...';
 
   @override

@@ -3361,6 +3361,10 @@ void main() {
         type: SourceType.image,
         studentId: 's1',
         subjectId: 'sub1',
+        // An existing topic keeps this on the classification path: the
+        // subject has topics, so no topic suggestion runs (#3946) and a
+        // wrongly-entered syllabus extraction would still be caught.
+        possibleTopics: const ['Biology'],
         classificationModelId: 'm',
         summarizationModelId: 'm',
         generationModelId: 'm',
@@ -3369,6 +3373,10 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(topicRepo.stored, isEmpty);
       expect(subjectRepo.links, isEmpty);
+      expect(
+        result.data!.extractionMeta,
+        isNot(contains('syllabusTopicExtraction')),
+      );
     });
   });
 
@@ -3708,6 +3716,182 @@ void main() {
       expect(
         result.data!.extractionMeta,
         isNot(contains('syllabusTopicExtractionFailed')),
+      );
+    });
+  });
+
+  // --- topic suggestion when the subject has no topics (#3946) ---
+  group('ContentPipeline topic suggestion (#3946)', () {
+    Future<Result<Source>> runPipeline({
+      required String llmReply,
+      required FakeChunkedContentProcessor chunked,
+      required StoringTopicRepository topicRepo,
+      required RecordingSubjectRepository subjectRepo,
+    }) {
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(llmReply),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: topicRepo,
+        questionRepository: FakeQuestionRepository(),
+        subjectRepository: subjectRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'photosynthesis notes',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: chunked,
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      return pipeline.processFullPipeline(
+        title: 'Material T',
+        content: 'some material content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'sub1',
+        possibleTopics: const [],
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+    }
+
+    test('proposes topics and links questions when none exist', () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingSubjectRepository();
+      final result = await runPipeline(
+        llmReply: '["Algebra", "Geometry"]',
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Algebra', confidence: 0.9),
+        ),
+        topicRepo: topicRepo,
+        subjectRepo: subjectRepo,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, hasLength(1));
+      expect(topicRepo.stored.single.title, 'Algebra');
+      expect(topicRepo.stored.single.subjectId, 'sub1');
+      expect(subjectRepo.linkedTopicIds, [topicRepo.stored.single.id]);
+      expect(result.data!.topicId, topicRepo.stored.single.id);
+      expect(
+        result.data!.extractionMeta,
+        isNot(contains('topicSuggestionFailed')),
+      );
+    });
+
+    test('links the first proposal when the classifier declines', () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runPipeline(
+        llmReply: '["Algebra", "Geometry"]',
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        topicRepo: topicRepo,
+        subjectRepo: RecordingSubjectRepository(),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isNotEmpty);
+      expect(topicRepo.stored.single.title, 'Algebra');
+    });
+
+    test('an unparsable proposal records a stage problem', () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runPipeline(
+        llmReply: 'Here are the topics:\n1. Algebra',
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        topicRepo: topicRepo,
+        subjectRepo: RecordingSubjectRepository(),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, isEmpty);
+      expect(result.data!.topicId, isEmpty);
+      expect(result.data!.extractionMeta, contains('topicSuggestionFailed'));
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorTopicSuggestionFailed),
+      );
+    });
+  });
+
+  // --- syllabus intent without a subject (#3982) ---
+  group('ContentPipeline syllabus without subject (#3982)', () {
+    Future<Result<Source>> runPipeline({
+      required String llmReply,
+      required String subjectId,
+    }) {
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(llmReply),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: StoringTopicRepository(),
+        questionRepository: FakeQuestionRepository(),
+        subjectRepository: RecordingSubjectRepository(),
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      return pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.pdf,
+        syllabusMode: true,
+        studentId: 's1',
+        subjectId: subjectId,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+    }
+
+    test('records a stage problem when no subject is selected', () async {
+      final result = await runPipeline(llmReply: '["Algebra"]', subjectId: '');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+      expect(
+        result.data!.extractionMeta,
+        contains('syllabusTopicExtractionSkipped'),
+      );
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionSkipped),
+      );
+    });
+
+    test('extracts topics normally when a subject is selected', () async {
+      final result =
+          await runPipeline(llmReply: '["Algebra"]', subjectId: 'sub1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isNotEmpty);
+      expect(
+        result.data!.extractionMeta,
+        isNot(contains('syllabusTopicExtractionSkipped')),
       );
     });
   });
