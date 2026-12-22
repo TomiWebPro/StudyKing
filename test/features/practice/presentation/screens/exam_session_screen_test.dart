@@ -748,6 +748,47 @@ void main() {
       expect(examService.capturedStartConfig!.easyCount, greaterThan(0));
     });
 
+    testWidgets(
+        'lowering question count after raising difficulty slider does not crash (#1886)',
+        (tester) async {
+      final examService = _captureService();
+      await tester.pumpWidget(_buildStartCaptureApp(
+        questions: [_createQuestion(id: 'q1')],
+        examService: examService,
+      ));
+      await tester.pumpAndSettle();
+
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(3));
+      // Drag the easy slider far past the end so it saturates at the
+      // default question count (10), then lower the count to 5. Before
+      // the fix this built Slider(value: 10, max: 5) and asserted.
+      await tester.drag(sliders.at(0), const Offset(600, 0));
+      await tester.pumpAndSettle();
+      final raisedValue =
+          tester.widget<Slider>(find.byType(Slider).at(0)).value;
+      expect(raisedValue, greaterThan(5));
+
+      await tester.ensureVisible(find.text('5'));
+      await tester.pump();
+      await tester.tap(find.text('5'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      for (var i = 0; i < 3; i++) {
+        final slider = tester.widget<Slider>(find.byType(Slider).at(i));
+        expect(slider.value, lessThanOrEqualTo(slider.max));
+        expect(slider.value, lessThanOrEqualTo(5));
+      }
+
+      // The clamped count is what reaches the started exam.
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+      expect(examService.capturedStartConfig, isNotNull);
+      expect(examService.capturedStartConfig!.easyCount,
+          inInclusiveRange(1, 5));
+    });
+
     testWidgets('starts exam when Start Exam is tapped', (tester) async {
       await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion(id: 'q1')]));
       await tester.pumpAndSettle();
