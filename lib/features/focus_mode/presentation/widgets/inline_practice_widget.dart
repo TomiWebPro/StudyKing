@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +17,7 @@ import 'package:studyking/features/practice/presentation/widgets/confidence_sele
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider;
+import 'package:studyking/core/providers/service_providers.dart' show StudentIdResolver;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class InlinePracticeWidget extends ConsumerStatefulWidget {
@@ -62,6 +64,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isSubmitted = false;
   bool _isCorrect = false;
   bool _isLoading = true;
+  bool _loadFailed = false;
   bool _isComplete = false;
   bool _isCompleting = false;
   bool _advancing = false;
@@ -70,7 +73,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   final _perTopicTotal = <String, int>{};
   int _selectedConfidence = 3;
   final _answerRecords = <PracticeAnswerRecord>[];
-  late AnswerValidationService _validationService;
+  bool _isSubmitting = false;
   late final MasteryRecorder _masteryRecorder;
 
   @override
@@ -82,13 +85,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
   Future<void> _loadQuestions() async {
     try {
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       final focusPracticeService = ref.read(focusPracticeServiceProvider);
       final subjectIds = widget.subjectId != null && widget.subjectId!.isNotEmpty
           ? [widget.subjectId!]
@@ -104,12 +103,19 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         topicId: widget.topicId != null && widget.topicId!.isNotEmpty ? widget.topicId : null,
         limit: widget.questionCount,
       );
-      final questions = questionsResult.data ?? [];
-      var selected = questions.toList();
+      if (questionsResult.isFailure) {
+        _showLoadError(questionsResult.error);
+        return;
+      }
+      var selected = (questionsResult.data ?? []).toList();
 
       if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
         final srService = ref.read(spacedRepetitionServiceProvider);
         final dueResult = await srService.getQuestionsDueForReview();
+        if (dueResult.isFailure) {
+          _showLoadError(dueResult.error);
+          return;
+        }
         var fallback = dueResult.data ?? [];
         if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
           fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
@@ -128,29 +134,45 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         });
       }
     } catch (e) {
-      _logger.w('Failed to load questions for inline practice', e);
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      _showLoadError(e);
     }
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _validationService = AnswerValidationService(
-      messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
-    );
+  void _showLoadError(Object? error) {
+    _logger.w('Failed to load questions for inline practice', error);
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+    }
   }
 
-  void _submitAnswer() {
-    if (_currentAnswer == null || _currentAnswer!.isEmpty) return;
-
-    final question = _questions[_currentIndex];
-    final result = _validationService.validateAnswerForQuestion(question, _currentAnswer!);
-    final isCorrect = result.isCorrect;
-
+  void _retryLoad() {
     setState(() {
+      _isLoading = true;
+      _loadFailed = false;
+    });
+    unawaited(_loadQuestions());
+  }
+
+  Future<void> _submitAnswer() async {
+    if (_isSubmitting || _isSubmitted || _currentAnswer == null || _currentAnswer!.trim().isEmpty) return;
+    setState(() => _isSubmitting = true);
+    final question = _questions[_currentIndex];
+    final userAnswer = _currentAnswer!;
+    final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
+    if (!mounted) return;
+    if (isCorrect == null) {
+      setState(() => _isSubmitting = false);
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${l10n.somethingWentWrong} ${l10n.tryAgain}')),
+      );
+      return;
+    }
+    setState(() {
+      _isSubmitting = false;
       _isSubmitted = true;
       _isCorrect = isCorrect;
     });
@@ -164,7 +186,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     _answerRecords.add(PracticeAnswerRecord(
       questionId: question.id,
       questionType: question.type,
-      userAnswer: _currentAnswer!,
+      userAnswer: answerForHistory(question, userAnswer),
       isCorrect: isCorrect,
       timeSpent: Duration.zero,
     ));
@@ -181,10 +203,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     final index = _currentIndex;
     final question = _questions[index];
     try {
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      final studentId = await ref.requireStudentId();
       await _masteryRecorder.recordAttempt(
         questionId: question.id,
         studentId: studentId,
@@ -193,7 +212,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         isCorrect: _isCorrect,
         timeSpentMs: 0,
         confidence: _selectedConfidence,
-        userAnswer: _currentAnswer ?? '',
+        userAnswer: answerForHistory(question, _currentAnswer ?? ''),
       );
     } catch (e) {
       _logger.w('Failed to record attempt in inline practice', e);
@@ -241,6 +260,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
     if (_isLoading) {
       return const LoadingIndicator();
+    }
+
+    if (_loadFailed) {
+      return ErrorRetryWidget(onRetry: _retryLoad);
     }
 
     if (_questions.isEmpty) {
@@ -320,10 +343,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         PracticeSessionQuestionCard(
           question: question,
           currentAnswer: _currentAnswer,
-          isSubmitted: _isSubmitted,
+          isSubmitted: _isSubmitted || _isSubmitting,
+          isCorrect: _isSubmitted ? _isCorrect : null,
           isFeedbackVisible: _isSubmitted,
           onAnswerSelected: (answer) {
-            if (!_isSubmitted) {
+            if (!_isSubmitted && !_isSubmitting) {
               setState(() => _currentAnswer = answer);
             }
           },
@@ -353,7 +377,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _currentAnswer != null ? _submitAnswer : null,
+              onPressed: !_isSubmitting && _currentAnswer != null ? _submitAnswer : null,
               icon: const Icon(Icons.check),
               label: Text(l10n.submitAnswer),
             ),

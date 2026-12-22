@@ -13,7 +13,10 @@ import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 
 class WebScraper {
-  final http.Client _httpClient;
+  /// Injected HTTP client (tests / callers that own one). Production leaves
+  /// this `null` so each fetch goes through [SsrfGuard.guardedGet], which
+  /// pins the connection to the validated address.
+  final http.Client? _httpClient;
   final PublicHostResolver _hostResolver;
   final ScrapeCache? _cache;
   final Duration politenessDelay;
@@ -38,7 +41,7 @@ class WebScraper {
     PublicHostResolver? hostResolver,
     this.politenessDelay = Duration.zero,
     this.bodyTimeout = Timeouts.apiCall,
-  })  : _httpClient = httpClient ?? http.Client(),
+  })  : _httpClient = httpClient,
         _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
         _cache = cache;
 
@@ -68,20 +71,21 @@ class WebScraper {
       // written below, after the initial URL has passed the guard.
       var current = uri;
       for (var hop = 0; hop <= 5; hop++) {
-        if (!await SsrfGuard.isAllowedPublicUrl(
-          current,
-          allowedSchemes: const {'http', 'https'},
-          hostResolver: _hostResolver,
-        )) {
+        final http.StreamedResponse response;
+        try {
+          response = await SsrfGuard.guardedGet(
+            current,
+            allowedSchemes: const {'http', 'https'},
+            hostResolver: _hostResolver,
+            client: _httpClient,
+            headers: {'User-Agent': ApiConfig.userAgent},
+          ).timeout(Timeouts.apiCall);
+        } on SsrfBlockedException {
           _logger.w('Blocked web scrape URL by SSRF guard: ${current.host}');
           return Result.failure(
             'Invalid URL: private or internal addresses are not allowed',
           );
         }
-        final request = http.Request('GET', current);
-        request.followRedirects = false;
-        request.headers['User-Agent'] = ApiConfig.userAgent;
-        final response = await _httpClient.send(request).timeout(Timeouts.apiCall);
         final isRedirectStatus = response.statusCode == 301 ||
             response.statusCode == 302 ||
             response.statusCode == 303 ||
@@ -111,7 +115,8 @@ class WebScraper {
           await response.stream.listen(null).cancel();
           return Result.failure('Web page exceeds the download size limit');
         }
-        final mediaType = _tryParseMediaType(response.headers['content-type']);
+        final mediaType =
+            _tryParseMediaType(response.headers['content-type']);
         if (mediaType != null && !_isSupportedMediaType(mediaType)) {
           await response.stream.listen(null).cancel();
           final mimeType = mediaType.mimeType.normalized;
@@ -139,8 +144,9 @@ class WebScraper {
         }
         final body = _decodeBody(bytes.takeBytes(), mediaType);
         final isPlainText = mediaType?.mimeType.normalized == 'text/plain';
-        final extracted =
-            isPlainText ? body.trim() : DocumentExtractor.stripHtmlToText(body);
+        final extracted = isPlainText
+            ? body.trim()
+            : DocumentExtractor.stripHtmlToText(body);
         if (extracted.isEmpty) {
           return Result.failure(
             'No readable content found on the page',
@@ -334,6 +340,6 @@ class WebScraper {
   }
 
   void dispose() {
-    _httpClient.close();
+    _httpClient?.close();
   }
 }

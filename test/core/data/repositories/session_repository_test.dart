@@ -569,6 +569,33 @@ void main() {
         // as a plausible empty streak.
         expect(result.data, isNull);
       });
+
+      test('bridges a planned rest day between study days (#3958)', () async {
+        final restRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2026, 3, 21, 12, 0)),
+        );
+        await restRepo.save(
+          'before-rest',
+          createSession(
+            id: 'before-rest',
+            startTime: DateTime(2026, 3, 19, 10, 0),
+            completed: true,
+            actualDurationMs: 60000,
+          ),
+        );
+
+        // Without rest days the missing 20th breaks the run: 0.
+        final withoutRest = await restRepo.getConsecutiveStudyDays();
+        expect(withoutRest.isSuccess, isTrue);
+        expect(withoutRest.data, 0);
+
+        // The planned rest day is neutral: the run before it survives.
+        final withRest = await restRepo.getConsecutiveStudyDays(
+          restDays: {DateTime(2026, 3, 20)},
+        );
+        expect(withRest.isSuccess, isTrue);
+        expect(withRest.data, 1);
+      });
     });
 
     group('getTodayDurationBySubject', () {
@@ -931,7 +958,14 @@ void main() {
       });
 
       test('delete on missing key does not throw', () async {
-        await repo.delete('nonexistent');
+        final existing = createSession(id: 'keep', startTime: clock.now());
+        await repo.save('keep', existing);
+
+        final result = await repo.delete('nonexistent');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('nonexistent')).data, isNull);
+        expect((await repo.get('keep')).data?.id, 'keep');
       });
 
       test('getAll on empty returns empty list', () async {
@@ -1061,6 +1095,25 @@ void main() {
       test('getStaleOrphaned returns failure', () async {
         final result = await repo.getStaleOrphaned();
         expect(result.isFailure, isTrue);
+      });
+
+      test('getConsecutiveStudyDays returns failure instead of success 0',
+          () async {
+        // Regression (#979): a failed session read was returned as a
+        // successful 0-day streak, silently suppressing streak nudges.
+        final result = await repo.getConsecutiveStudyDays();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, 'Simulated failure');
+      });
+    });
+
+    group('getConsecutiveStudyDays', () {
+      test('returns success 0 for an empty store (distinct from failure)',
+          () async {
+        final result = await repo.getConsecutiveStudyDays();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 0);
       });
     });
   });

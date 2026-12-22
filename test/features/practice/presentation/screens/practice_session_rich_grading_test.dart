@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -31,10 +32,8 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     feedback: 'Does not match',
   );
   int graphCalls = 0;
-  int canvasCalls = 0;
   int audioCalls = 0;
   String? lastDrawing;
-  String? lastCanvas;
   String? lastAudio;
 
   @override
@@ -44,16 +43,6 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   ) async {
     graphCalls++;
     lastDrawing = drawingBase64;
-    return Result.success(nextResult);
-  }
-
-  @override
-  Future<Result<EvaluationResult>> evaluateCanvasDrawing(
-    String drawingBase64,
-    Markscheme? markscheme,
-  ) async {
-    canvasCalls++;
-    lastCanvas = drawingBase64;
     return Result.success(nextResult);
   }
 
@@ -240,14 +229,14 @@ void main() {
 
       // The old sync stub marked any non-empty drawing correct. The
       // evaluator must decide, and its verdict is what mastery records.
-      expect(evaluator.canvasCalls, 1);
-      expect(evaluator.lastCanvas, isNotNull);
-      expect(evaluator.lastCanvas, isNotEmpty);
+      expect(evaluator.graphCalls, 1);
+      expect(evaluator.lastDrawing, isNotNull);
+      expect(evaluator.lastDrawing, isNotEmpty);
       expect(recorder.callCount, 1);
       expect(recorder.lastIsCorrect, isTrue);
     });
 
-    testWidgets('manual-review canvas outcome skips the mastery write',
+    testWidgets('manual-review canvas outcome records no mastery and stays retryable',
         (tester) async {
       final evaluator = _FakeEvaluator()
         ..nextResult = const EvaluationResult(
@@ -265,15 +254,14 @@ void main() {
       );
       await submitCanvas(tester);
 
-      expect(evaluator.canvasCalls, 1);
+      expect(evaluator.graphCalls, 1);
       // An ungraded answer must never persist an attempt/SM-2/mastery.
       expect(recorder.callCount, 0);
-      // The question is still submitted with feedback and one answer record.
-      expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
-      final feedback = tester.widget<PracticeFeedbackWidget>(
-        find.byType(PracticeFeedbackWidget),
-      );
-      expect(feedback.isCorrect, isFalse);
+      // The screen reports the ungraded outcome and lets the student retry
+      // instead of showing a synthetic verdict.
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text(_l10n.skip), findsOneWidget);
     });
   });
 }

@@ -21,8 +21,12 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 
 class FakeMasteryGraphRepository extends MasteryGraphRepository {
   FakeMasteryGraphRepository();
+  int initCalls = 0;
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<MasteryState>> getMasteryState(String studentId, String topicId, {String? subjectId}) async {
@@ -142,7 +146,7 @@ class FakeFailingPlanAdherenceRepository extends PlanAdherenceRepository {
       Result.failure('adherence store unavailable');
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async =>
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5, Set<DateTime> restDays = const {}}) async =>
       Result.failure('adherence store unavailable');
 }
 
@@ -217,7 +221,9 @@ void main() {
 
     group('init', () {
       test('initializes successfully', () async {
+        final callsBefore = mockRepo.initCalls;
         await service.init();
+        expect(mockRepo.initCalls, callsBefore + 1);
       });
     });
 
@@ -900,6 +906,59 @@ void main() {
         _capturedLogs.any((l) => l.contains('[W]') && l.contains('exportInstrumentationData')),
         isTrue,
       );
+    });
+  });
+
+  group('MasteryImprovementTracker - reload', () {
+    test('metrics recorded by another instance appear without restart and without duplicates', () async {
+      final dashboardTracker = MasteryImprovementTracker();
+      await dashboardTracker.init();
+      expect(dashboardTracker.getImprovements('student1'), isEmpty);
+
+      // The session tracker records through its own instance/box handle.
+      final sessionTracker = MasteryImprovementTracker();
+      await sessionTracker.init();
+      var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
+      state = state.copyWith(accuracy: 0.5);
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+      state = state.copyWith(accuracy: 0.7);
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+
+      // Direct read on the long-lived instance sees the new metric.
+      expect(dashboardTracker.getImprovements('student1'), hasLength(1));
+
+      // Pull-to-refresh path: re-init reloads instead of no-oping, and
+      // must not duplicate the already-known metric.
+      await dashboardTracker.init();
+      expect(dashboardTracker.getImprovements('student1'), hasLength(1));
+      expect(dashboardTracker.getRecentImprovements('student1', days: 7), hasLength(1));
+    });
+
+    test('dashboard reads see metrics recorded after the service was initialized', () async {
+      final svc = InstrumentationService(repository: FakeMasteryGraphRepository());
+      await svc.init();
+
+      var before = await svc.getInstrumentationDashboard('student1');
+      expect(before.isSuccess, isTrue);
+      expect((before.data!['masteryImprovement'] as Map)['recentImprovementsCount'], equals(0));
+
+      final sessionTracker = MasteryImprovementTracker();
+      await sessionTracker.init();
+      var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
+      state = state.copyWith(accuracy: 0.5);
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+      state = state.copyWith(accuracy: 0.7);
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+
+      final after = await svc.getInstrumentationDashboard('student1');
+      expect(after.isSuccess, isTrue);
+      expect((after.data!['masteryImprovement'] as Map)['recentImprovementsCount'], equals(1));
+
+      // Refreshing through init() keeps exactly one metric.
+      await svc.init();
+      final refreshed = await svc.getInstrumentationDashboard('student1');
+      expect((refreshed.data!['masteryImprovement'] as Map)['recentImprovementsCount'], equals(1));
+      expect(svc.getImprovementHistory('student1').data, hasLength(1));
     });
   });
 }

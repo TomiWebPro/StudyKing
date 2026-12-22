@@ -77,6 +77,42 @@ class _ChipLabelColor extends WidgetStateColor {
   int get hashCode => Object.hash(defaultColor, selectedColor, disabledColor);
 }
 
+/// Resolves navigation destination label colors across widget states so the
+/// user-scaled [TextTheme.labelSmall] keeps Material 3's foreground colors
+/// instead of falling back to the inherited [ColorScheme.onSurface].
+class _NavigationLabelTextStyle extends WidgetStateProperty<TextStyle?> {
+  _NavigationLabelTextStyle({
+    required this.base,
+    required this.colorScheme,
+  });
+
+  final TextStyle? base;
+  final ColorScheme colorScheme;
+
+  @override
+  TextStyle? resolve(Set<WidgetState> states) {
+    if (states.contains(WidgetState.disabled)) {
+      return base?.copyWith(
+        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+    }
+    if (states.contains(WidgetState.selected)) {
+      return base?.copyWith(color: colorScheme.onSurface);
+    }
+    return base?.copyWith(color: colorScheme.onSurfaceVariant);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NavigationLabelTextStyle &&
+          base == other.base &&
+          colorScheme == other.colorScheme;
+
+  @override
+  int get hashCode => Object.hash(base, colorScheme);
+}
+
 class AppTheme {
   static TextTheme createTextTheme(double fontSize) {
     return TextTheme(
@@ -436,12 +472,14 @@ class AppTheme {
         backgroundColor: nestedSurface(colorScheme),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        indicatorShape: AppRadius.roundedSm,
         height: largeTouchTargets ? 88 : null,
         elevation: 2,
         surfaceTintColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        labelTextStyle: WidgetStatePropertyAll(
-          createTextTheme(fontSize).labelSmall,
+        labelTextStyle: _NavigationLabelTextStyle(
+          base: createTextTheme(fontSize).labelSmall,
+          colorScheme: colorScheme,
         ),
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
@@ -461,6 +499,7 @@ class AppTheme {
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
+        indicatorShape: AppRadius.roundedSm,
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
             ? colorScheme.secondaryContainer
@@ -621,10 +660,25 @@ class AppTheme {
     double fontSize = 16,
     bool largeTouchTargets = false,
   }) {
+    // High contrast pins the surface family instead of trusting the
+    // fromSeed(contrastLevel: 1.0) harmonics: the seeded containers regressed
+    // text contrast below the default themes (dark onSurface on the card was
+    // 9.37:1 vs 15.80:1 default), and an accessibility mode must never lower
+    // contrast (#258). The rest of the scheme still comes from the seed;
+    // non-text separation keeps the 1px card border and 2px dividers.
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF00665D),
       brightness: Brightness.light,
       contrastLevel: 1.0,
+    ).copyWith(
+      surface: const Color(0xFFFFFFFF),
+      onSurface: const Color(0xFF000000),
+      onSurfaceVariant: const Color(0xFF1A1A1A),
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: const Color(0xFFFCFDFD),
+      surfaceContainer: const Color(0xFFF9FBFB),
+      surfaceContainerHigh: const Color(0xFFF6F9F8),
+      surfaceContainerHighest: const Color(0xFFF3F7F6),
     );
     final base = _baseTheme(
       highContrast: true,
@@ -759,10 +813,20 @@ class AppTheme {
     double fontSize = 16,
     bool largeTouchTargets = false,
   }) {
+    // Mirror of the light pin (#258): near-black surfaces, near-white text.
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF70DACA),
       brightness: Brightness.dark,
       contrastLevel: 1.0,
+    ).copyWith(
+      surface: const Color(0xFF000000),
+      onSurface: const Color(0xFFFFFFFF),
+      onSurfaceVariant: const Color(0xFFF2F2F2),
+      surfaceContainerLowest: const Color(0xFF000000),
+      surfaceContainerLow: const Color(0xFF030505),
+      surfaceContainer: const Color(0xFF060909),
+      surfaceContainerHigh: const Color(0xFF090D0D),
+      surfaceContainerHighest: const Color(0xFF0C1111),
     );
     final base = _baseTheme(
       highContrast: true,
