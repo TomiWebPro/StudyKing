@@ -283,7 +283,7 @@ class ProgressExportService {
       _ => null,
     };
     if (parsed == null) return value == null ? '' : '$value';
-    return localizedDateTime(parsed, l10n.localeName);
+    return localizedDateTime(parsed, l10n.localeName, unknownLabel: l10n.unknown);
   }
 
   /// UTC ISO-8601 rendering of a [DateTime] or ISO string value for

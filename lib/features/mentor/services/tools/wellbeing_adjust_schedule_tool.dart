@@ -121,7 +121,7 @@ class WellbeingAdjustScheduleTool extends AgentTool {
 
     final reminderTypeRaw = args['reminderType']?.toString() ?? '';
     final timeRaw = args['time']?.toString() ?? '';
-    final enabled = args['enabled'] as bool? ?? true;
+    final enabled = AgentTool.boolArg(args, 'enabled') ?? true;
     final note = args['note']?.toString();
 
     // Validate reminderType — tolerate case/whitespace differences from the LLM.

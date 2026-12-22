@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -163,6 +164,13 @@ void main() {
     test('returns Unknown for null date with l10n', () {
       final l10n = AppLocalizationsEn();
       expect(formatDate(null, l10n: l10n), l10n.unknown);
+    });
+
+    test('returns Unknown for the restored-timestamp sentinel, never 1970', () {
+      final l10n = AppLocalizationsEn();
+      final sentinel = DateTimeCodec.unknown;
+      expect(formatDate(sentinel, l10n: l10n), l10n.unknown);
+      expect(formatDate(sentinel), 'Unknown');
     });
 
     test('returns formatted date for future date (tomorrow)', () {
@@ -361,6 +369,49 @@ void main() {
       final date1 = DateTime.utc(2026, 12, 25, 0, 0, 0);
       final date2 = DateTime.utc(2026, 12, 25, 23, 59, 59);
       expect(date1.isSameDay(date2), isTrue);
+    });
+  });
+
+  group('DateTimeX.localCalendarDay', () {
+    test('is the local date-only value of the instant', () {
+      final instant = DateTime.utc(2026, 3, 10, 23, 30);
+      final local = instant.toLocal();
+      expect(
+        instant.localCalendarDay,
+        DateTime(local.year, local.month, local.day),
+      );
+      expect(instant.localCalendarDay.hour, 0);
+    });
+
+    test('one instant written as UTC and as local is one local day', () {
+      final localLate = DateTime(2026, 6, 15, 23, 30);
+      final utcForm = localLate.toUtc();
+      expect(localLate.isSameLocalCalendarDay(utcForm), isTrue);
+      expect(utcForm.localCalendarDay, localLate.localCalendarDay);
+    });
+
+    test('a UTC blackout matches the same local calendar day', () {
+      final blackout = DateTime.utc(2026, 1, 15);
+      final local = blackout.toLocal();
+      expect(
+        blackout.isSameLocalCalendarDay(DateTime(local.year, local.month, local.day, 8)),
+        isTrue,
+      );
+    });
+
+    test('25 hours apart is never the same local day', () {
+      final start = DateTime(2026, 5, 1, 9);
+      expect(
+        start.isSameLocalCalendarDay(start.add(const Duration(hours: 25))),
+        isFalse,
+      );
+    });
+
+    test('different local days do not match', () {
+      expect(
+        DateTime(2026, 5, 1).isSameLocalCalendarDay(DateTime(2026, 5, 2)),
+        isFalse,
+      );
     });
   });
 

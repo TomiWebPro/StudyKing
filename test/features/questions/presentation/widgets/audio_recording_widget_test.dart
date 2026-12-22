@@ -25,6 +25,7 @@ class FakePendingRecordPlatform extends RecordPlatform {
   final Completer<bool> _hasPermission = Completer<bool>();
   final Completer<void> _start = Completer<void>();
   final Completer<String?> _stop = Completer<String?>();
+  int hasPermissionCalls = 0;
 
   void completeHasPermission(bool granted) => _hasPermission.complete(granted);
 
@@ -39,8 +40,10 @@ class FakePendingRecordPlatform extends RecordPlatform {
   Future<bool> hasPermission(
     String recorderId, {
     bool request = true,
-  }) =>
-      _hasPermission.future;
+  }) {
+    hasPermissionCalls++;
+    return _hasPermission.future;
+  }
 
   @override
   Future<void> start(
@@ -225,6 +228,43 @@ void main() {
         );
 
         expect(find.text('recording_12345.m4a'), findsOneWidget);
+      });
+    });
+
+    group('re-entrancy guard', () {
+      testWidgets('double tap during a pending start requests the mic once',
+          (tester) async {
+        final previousPlatform = RecordPlatform.instance;
+        final fakeRecord = FakePendingRecordPlatform();
+        RecordPlatform.instance = fakeRecord;
+        try {
+          await tester.pumpWidget(
+            buildApp(
+              AudioRecordingWidget(
+                currentAnswer: null,
+                isSubmitted: false,
+                onAnswerChanged: (_) {},
+              ),
+            ),
+          );
+
+          // Two taps before the first frame rebuild: the second must be
+          // dropped by the shared in-flight guard, so only one start path
+          // ever reaches the recorder.
+          await tester.tap(find.widgetWithText(OutlinedButton, 'Start recording'));
+          await tester.tap(find.widgetWithText(OutlinedButton, 'Start recording'));
+          await tester.pump();
+
+          expect(fakeRecord.hasPermissionCalls, 1);
+
+          // Finish after unmount (as the dispose tests below do) so the
+          // plugin's global call semaphore drains.
+          await tester.pumpWidget(const SizedBox());
+          fakeRecord.completeHasPermission(true);
+          await tester.pump();
+        } finally {
+          RecordPlatform.instance = previousPlatform;
+        }
       });
     });
 
