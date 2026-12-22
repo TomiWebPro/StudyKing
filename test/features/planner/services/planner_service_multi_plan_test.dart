@@ -88,6 +88,15 @@ void main() {
       );
     });
 
+    test('a failed active-plan read is a failure, not "no plan" (#3925)',
+        () async {
+      contextRepo.failOnGetActive = true;
+
+      final result = await service.getActivePlanId();
+
+      expect(result.isFailure, isTrue);
+    });
+
     test('getPlans returns all plans for the student', () async {
       await planRepo.savePlan(_samplePlan(
         studentId: 'test-student',
@@ -228,6 +237,175 @@ void main() {
       expect((await service.getPlans()).data, hasLength(1));
       expect((await contextRepo.getActivePlanId('test-student')).data,
           'plan-a');
+    });
+
+    // Regression #2286: plan-generation paths discarded savePlan
+    // failures and only logged setActivePlanId failures, then returned
+    // success — callers showed a success message for a plan that was
+    // never persisted (addSubjectToPlan then reloaded the old plan).
+    test('generatePlan returns failure when saving the plan fails', () async {
+      planRepo.failOnSave = true;
+
+      final result = await service.generatePlan(
+        course: 'Math',
+        daysValue: 30,
+        hoursValue: 2,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('save plan failure'));
+      expect((await service.getPlans()).data, isEmpty);
+      expect((await service.getActivePlanId()).data, isNull);
+    });
+
+    test('generatePlan does not report plain success when the active '
+        'pointer write fails', () async {
+      await planRepo.savePlan(_samplePlan(
+        studentId: 'test-student',
+        planId: 'plan-a',
+        name: 'A',
+      ));
+      await contextRepo.setActivePlanId('test-student', 'plan-a');
+      contextRepo.failOnSetActive = true;
+
+      final result = await service.generatePlan(
+        course: 'Math',
+        daysValue: 30,
+        hoursValue: 2,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('set active plan failed'));
+      // Previous active selection is untouched.
+      expect((await contextRepo.getActivePlanId('test-student')).data,
+          'plan-a');
+    });
+
+    test('generatePlanFromSyllabus returns failure when saving the plan '
+        'fails', () async {
+      planRepo.failOnSave = true;
+
+      final result = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(subjectId: 's1', subjectTitle: 'Math'),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('save plan failure'));
+      expect((await service.getPlans()).data, isEmpty);
+    });
+
+    test('generatePlanFromSyllabus (existing plan) returns failure when '
+        'saving the plan fails', () async {
+      await planRepo.savePlan(_samplePlan(
+        studentId: 'test-student',
+        planId: 'plan-a',
+        name: 'A',
+      ));
+      planRepo.failOnSave = true;
+
+      final result = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(subjectId: 's1', subjectTitle: 'Math'),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+        existingPlanId: 'plan-a',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('save plan failure'));
+      // Stored plan is still the pre-existing one.
+      final plans = (await service.getPlans()).data!;
+      expect(plans, hasLength(1));
+      expect(plans.single.planId, 'plan-a');
+    });
+
+    test('generatePlanFromSyllabus (existing plan) does not report plain '
+        'success when the active pointer write fails', () async {
+      await planRepo.savePlan(_samplePlan(
+        studentId: 'test-student',
+        planId: 'plan-a',
+        name: 'A',
+      ));
+      await planRepo.savePlan(_samplePlan(
+        studentId: 'test-student',
+        planId: 'plan-b',
+        name: 'B',
+      ));
+      await contextRepo.setActivePlanId('test-student', 'plan-b');
+      contextRepo.failOnSetActive = true;
+
+      final result = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(subjectId: 's1', subjectTitle: 'Math'),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+        existingPlanId: 'plan-a',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('set active plan failed'));
+      expect((await contextRepo.getActivePlanId('test-student')).data,
+          'plan-b');
+    });
+
+    test('addSubjectToPlan returns failure when saving the plan fails',
+        () async {
+      final existing = _samplePlan(
+        studentId: 'test-student',
+        planId: 'plan-a',
+        name: 'A',
+      );
+      planRepo.failOnSave = true;
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new',
+          subjectTitle: 'New Subject',
+          targetDays: 7,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: existing,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('save plan failure'));
+    });
+
+    test('addSubjectToPlan does not report plain success when the active '
+        'pointer write fails', () async {
+      final existing = _samplePlan(
+        studentId: 'test-student',
+        planId: 'plan-a',
+        name: 'A',
+      );
+      await contextRepo.setActivePlanId('test-student', 'plan-a');
+      contextRepo.failOnSetActive = true;
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new',
+          subjectTitle: 'New Subject',
+          targetDays: 7,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: existing,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('set active plan failed'));
     });
 
     test('switching the active plan changes loadExistingPlan result', () async {

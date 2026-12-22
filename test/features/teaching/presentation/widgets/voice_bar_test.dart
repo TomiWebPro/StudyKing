@@ -1,5 +1,7 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/teaching/presentation/widgets/voice_bar.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -248,6 +250,65 @@ void main() {
       await tester.pump();
       expect(find.text('Second'), findsOneWidget);
       expect(find.text('First'), findsNothing);
+    });
+
+    testWidgets('announces partials silently and the settled transcript once (#3694)', (tester) async {
+      final announcements = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockDecodedMessageHandler<Object?>(
+        SystemChannels.accessibility,
+        (message) async {
+          final event = message as Map<Object?, Object?>?;
+          if (event?['type'] == 'announce') {
+            final data = event!['data'] as Map<Object?, Object?>;
+            announcements.add(data['message'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => messenger.setMockDecodedMessageHandler<Object?>(
+          SystemChannels.accessibility,
+          null,
+        ),
+      );
+
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      final liveRegionFinder = find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.liveRegion == true,
+      );
+
+      for (final partial in ['Hel', 'Hello', 'Hello wor', 'Hello world', 'Hello world!']) {
+        controller.addTranscription(partial);
+        await tester.pump();
+        expect(
+          announcements,
+          isEmpty,
+          reason: 'partial "$partial" must not be announced while listening',
+        );
+        expect(liveRegionFinder, findsNothing);
+      }
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      expect(announcements, ['Hello world!']);
+      expect(liveRegionFinder, findsNothing);
+
+      // The pending review overlay must not announce the same transcript again.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(announcements, ['Hello world!']);
+      expect(submitted, ['Hello world!']);
     });
 
     testWidgets('hides waveform AnimatedBuilder when not listening', (tester) async {
@@ -607,6 +668,47 @@ void main() {
       await tester.pump();
 
       expect(submitted, isEmpty);
+    });
+
+    testWidgets('restarting mic during review window cancels the pending submission', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      controller.addTranscription('Hello world');
+      await tester.pump();
+
+      // Stop: the review overlay arms a 2-second submit timer.
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      expect(find.byIcon(Icons.close), findsOneWidget);
+
+      // Restart within the review window: the pending submit must be
+      // dropped and the live transcription kept (#2795).
+      await tester.tap(find.byIcon(Icons.mic_none));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.text('Hello world'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+
+      expect(submitted, isEmpty);
+
+      // The next take still submits its own transcription exactly once.
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+
+      expect(submitted, ['Hello world']);
     });
 
     testWidgets('permission denied shows dialog and retry re-requests permission', (tester) async {

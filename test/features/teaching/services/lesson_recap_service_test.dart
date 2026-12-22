@@ -31,6 +31,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     if (shouldThrow) throw Exception('Simulated LLM transport error');
     if (shouldFail) return Result.failure('Simulated LLM failure');
@@ -204,6 +205,52 @@ void main() {
       // derived recap uses session topics when LLM gives nothing usable
       expect(recap.topicsCovered, contains('mitosis'));
       expect(recap.homework, isEmpty);
+    });
+
+    test('generateAndStoreRecap derives the recap when the LLM returns {}',
+        () async {
+      llm.chatResponse = '{}';
+      final result = await service.generateAndStoreRecap(
+        session: makeSession(),
+        messages: makeMessages(),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final recap = result.data!;
+      // A valid-but-empty object is not a recap: the derived fallback wins.
+      expect(recap.summary, contains('Cell Division'));
+      expect(recap.topicsCovered, contains('mitosis'));
+      final stored = await repo.getBySession('sess-1');
+      expect(stored.data?.id, recap.id);
+    });
+
+    test('generateAndStoreRecap derives the recap when the LLM returns only an error',
+        () async {
+      llm.chatResponse = '{"error": "rate limited"}';
+      final result = await service.generateAndStoreRecap(
+        session: makeSession(),
+        messages: makeMessages(),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final recap = result.data!;
+      expect(recap.summary, contains('Cell Division'));
+      expect(recap.topicsCovered, contains('mitosis'));
+      expect(recap.struggles, isEmpty);
+    });
+
+    test('generateAndStoreRecap keeps session topics when LLM omits them',
+        () async {
+      llm.chatResponse = '{"summary": "Great lesson on cell division."}';
+      final result = await service.generateAndStoreRecap(
+        session: makeSession(),
+        messages: makeMessages(),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final recap = result.data!;
+      expect(recap.summary, 'Great lesson on cell division.');
+      expect(recap.topicsCovered, containsAll(['mitosis', 'meiosis']));
     });
 
     test('generateAndStoreRecap recovers with derived recap when the LLM throws',

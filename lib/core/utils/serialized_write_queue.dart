@@ -20,7 +20,7 @@ class SerializedWriteQueue {
     return previous.then((_) => action()).whenComplete(() {
       if (!done.isCompleted) done.complete();
       if (identical(_tails[key], done.future)) {
-        _tails.remove(key);
+        _tails.removeWhere((k, _) => k == key);
       }
     });
   }

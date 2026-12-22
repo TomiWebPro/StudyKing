@@ -10,7 +10,7 @@ class FakeSourceRepository extends SourceRepository {
   int getFailedCalls = 0;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getFailed() async {

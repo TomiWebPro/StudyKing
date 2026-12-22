@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 @HiveType(typeId: 19)
 class PersonalLearningPlan extends HiveObject {
@@ -51,6 +52,20 @@ class PersonalLearningPlan extends HiveObject {
 
   String get id => planId;
 
+  /// The plan's rest days as calendar days (#520/#3372).
+  ///
+  /// Single source for every streak walk that can read the plan: session
+  /// streaks and adherence walks must treat the same planned rest day as
+  /// neutral, otherwise following the plan (studying less on a rest day)
+  /// breaks one streak while the other bridges it. Day identity is the
+  /// calendar date (`DateTime(y, m, d)`), never an elapsed span, so DST
+  /// transition days stay correct.
+  Set<DateTime> get restDays => {
+        for (final day in dailyPlans)
+          if (day.isRestDay)
+            DateTime(day.date.year, day.date.month, day.date.day),
+      };
+
   PersonalLearningPlan copyWith({
     String? studentId,
     DateTime? generatedAt,
@@ -81,17 +96,38 @@ class PersonalLearningPlan extends HiveObject {
 
   List<SyllabusGoal> get syllabusGoals {
     if (metadata == null || !metadata!.containsKey('syllabus_goals')) return [];
-    return (metadata!['syllabus_goals'] as List)
-        .map((e) => SyllabusGoal.fromJson(Map<String, dynamic>.from(e)))
+    return AdapterDecodeUtils.filterTypedList<dynamic>(
+      metadata!['syllabus_goals'],
+      context: 'PersonalLearningPlan.syllabus_goals',
+    )
+        .map((e) => AdapterDecodeUtils.safeStringMap(
+              e,
+              context: 'SyllabusGoal.fromJson',
+            ))
+        .whereType<Map<String, dynamic>>()
+        .map(SyllabusGoal.fromJson)
         .toList();
   }
 
   Map<String, List<DailyPlan>> get subjectPlans {
-    if (metadata == null || !metadata!.containsKey('subject_plans')) return {};
-    final raw = metadata!['subject_plans'] as Map;
+    final raw = AdapterDecodeUtils.safeStringMap(
+      metadata?['subject_plans'],
+      context: 'PersonalLearningPlan.subject_plans',
+    );
+    if (raw == null) return {};
     return raw.map((key, value) => MapEntry(
-      key as String,
-      (value as List).map((e) => DailyPlan.fromJson(Map<String, dynamic>.from(e))).toList(),
+      key,
+      AdapterDecodeUtils.filterTypedList<dynamic>(
+        value,
+        context: 'subject_plans.$key',
+      )
+          .map((e) => AdapterDecodeUtils.safeStringMap(
+                e,
+                context: 'DailyPlan.fromJson (subject_plans.$key)',
+              ))
+          .whereType<Map<String, dynamic>>()
+          .map(DailyPlan.fromJson)
+          .toList(),
     ));
   }
 
@@ -114,13 +150,42 @@ class PersonalLearningPlan extends HiveObject {
     planId: json['planId'] as String? ?? json['studentId'] as String,
     name: json['name'] as String? ?? '',
     generatedAt: DateTime.parse(json['generatedAt']),
-    dailyPlans: (json['dailyPlans'] as List).map((d) => DailyPlan.fromJson(d)).toList(),
-    summary: PlanSummary.fromJson(json['summary']),
-    recommendations: (json['recommendations'] as List).map((r) => PlanRecommendation.fromJson(r)).toList(),
+    dailyPlans: AdapterDecodeUtils.filterTypedList<dynamic>(
+      json['dailyPlans'],
+      context: 'PersonalLearningPlan.dailyPlans',
+    )
+        .map((d) => AdapterDecodeUtils.safeStringMap(
+              d,
+              context: 'DailyPlan.fromJson',
+            ))
+        .whereType<Map<String, dynamic>>()
+        .map(DailyPlan.fromJson)
+        .toList(),
+    summary: PlanSummary.fromJson(
+      AdapterDecodeUtils.safeStringMap(
+            json['summary'],
+            context: 'PlanSummary.fromJson',
+          ) ??
+          <String, dynamic>{},
+    ),
+    recommendations: AdapterDecodeUtils.filterTypedList<dynamic>(
+      json['recommendations'],
+      context: 'PersonalLearningPlan.recommendations',
+    )
+        .map((r) => AdapterDecodeUtils.safeStringMap(
+              r,
+              context: 'PlanRecommendation.fromJson',
+            ))
+        .whereType<Map<String, dynamic>>()
+        .map(PlanRecommendation.fromJson)
+        .toList(),
     planDurationDays: json['planDurationDays'] ?? 7,
     targetMinutesPerDay: (json['targetMinutesPerDay'] ?? 30.0).toDouble(),
     targetQuestionsPerDay: json['targetQuestionsPerDay'] ?? 15,
-    metadata: json['metadata'] != null ? Map<String, dynamic>.from(json['metadata']) : null,
+    metadata: AdapterDecodeUtils.safeStringMap(
+      json['metadata'],
+      context: 'PersonalLearningPlan.metadata',
+    ),
   );
 }
 
@@ -241,9 +306,28 @@ class DailyPlan extends HiveObject {
   factory DailyPlan.fromJson(Map<String, dynamic> json) => DailyPlan(
     date: DateTime.parse(json['date']),
     dayNumber: json['dayNumber'],
-    priorityTopics: (json['priorityTopics'] as List).map((t) => PlannedTopic.fromJson(t)).toList(),
-    reviewQuestionIds: List<String>.from(json['reviewQuestionIds'] ?? []),
-    stretchGoalQuestionIds: List<String>.from(json['stretchGoalQuestionIds'] ?? []),
+    // Hive decodes nested maps as Map<dynamic, dynamic>; normalize each
+    // topic eagerly (dropping corrupt entries with a log) before handing it
+    // to a Map<String, dynamic> factory.
+    priorityTopics: AdapterDecodeUtils.filterTypedList<dynamic>(
+      json['priorityTopics'],
+      context: 'DailyPlan.priorityTopics',
+    )
+        .map((t) => AdapterDecodeUtils.safeStringMap(
+              t,
+              context: 'PlannedTopic.fromJson',
+            ))
+        .whereType<Map<String, dynamic>>()
+        .map(PlannedTopic.fromJson)
+        .toList(),
+    reviewQuestionIds: AdapterDecodeUtils.filterTypedList<String>(
+      json['reviewQuestionIds'],
+      context: 'DailyPlan.reviewQuestionIds',
+    ),
+    stretchGoalQuestionIds: AdapterDecodeUtils.filterTypedList<String>(
+      json['stretchGoalQuestionIds'],
+      context: 'DailyPlan.stretchGoalQuestionIds',
+    ),
     targetQuestions: json['targetQuestions'],
     targetMinutes: json['targetMinutes'],
     focus: json['focus'],
@@ -318,7 +402,10 @@ class PlannedTopic extends HiveObject {
     reviewUrgency: (json['reviewUrgency'] ?? 0.0).toDouble(),
     estimatedQuestions: json['estimatedQuestions'] ?? 0,
     estimatedMinutes: json['estimatedMinutes'] ?? 0,
-    reasons: List<String>.from(json['reasons'] ?? []),
+    reasons: AdapterDecodeUtils.filterTypedList<String>(
+      json['reasons'],
+      context: 'PlannedTopic.reasons',
+    ),
     subjectId: json['subjectId'] ?? '',
   );
 }
@@ -346,6 +433,10 @@ class PlanSummary extends HiveObject {
   @HiveField(6)
   final Map<String, dynamic>? workloadDistribution;
 
+  /// Prefer [PlanSummary.fromDailyPlans] whenever the plan's days are at
+  /// hand: [totalQuestions] and [totalMinutes] must be the fold over them.
+  /// This constructor remains for deserialization and for callers that have
+  /// no day rows.
   PlanSummary({
     required this.totalQuestions,
     required this.totalMinutes,
@@ -355,6 +446,31 @@ class PlanSummary extends HiveObject {
     required this.focusAreas,
     this.workloadDistribution,
   });
+
+  /// Builds a summary whose totals are the fold over [dailyPlans]:
+  /// [totalQuestions] is the sum of the days' `targetQuestions` and
+  /// [totalMinutes] the sum of their `targetMinutes`, the invariant summary
+  /// cards and pace calculations rely on. Content fields describe the plan
+  /// itself and are supplied by the caller.
+  factory PlanSummary.fromDailyPlans(
+    List<DailyPlan> dailyPlans, {
+    int newTopics = 0,
+    int reviewTopics = 0,
+    double estimatedCoverage = 0.0,
+    List<String> focusAreas = const [],
+    Map<String, dynamic>? workloadDistribution,
+  }) {
+    return PlanSummary(
+      totalQuestions:
+          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
+      totalMinutes: dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+      newTopics: newTopics,
+      reviewTopics: reviewTopics,
+      estimatedCoverage: estimatedCoverage,
+      focusAreas: focusAreas,
+      workloadDistribution: workloadDistribution,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'totalQuestions': totalQuestions,
@@ -367,15 +483,21 @@ class PlanSummary extends HiveObject {
   };
 
   factory PlanSummary.fromJson(Map<String, dynamic> json) => PlanSummary(
-    totalQuestions: json['totalQuestions'],
-    totalMinutes: json['totalMinutes'],
+    // Required fields degrade to zero with a warning from the decode helper
+    // upstream rather than throwing a TypeError on a corrupt frame.
+    totalQuestions: json['totalQuestions'] ?? 0,
+    totalMinutes: json['totalMinutes'] ?? 0,
     newTopics: json['newTopics'] ?? 0,
     reviewTopics: json['reviewTopics'] ?? 0,
     estimatedCoverage: (json['estimatedCoverage'] ?? 0.0).toDouble(),
-    focusAreas: List<String>.from(json['focusAreas'] ?? []),
-    workloadDistribution: json['workloadDistribution'] != null
-        ? Map<String, dynamic>.from(json['workloadDistribution'])
-        : null,
+    focusAreas: AdapterDecodeUtils.filterTypedList<String>(
+      json['focusAreas'],
+      context: 'PlanSummary.focusAreas',
+    ),
+    workloadDistribution: AdapterDecodeUtils.safeStringMap(
+      json['workloadDistribution'],
+      context: 'PlanSummary.workloadDistribution',
+    ),
   );
 }
 
@@ -432,7 +554,10 @@ class PlanRecommendation extends HiveObject {
     reason: json['reason'],
     recommendationType: json['recommendationType'],
     priority: (json['priority'] ?? 0.0).toDouble(),
-    explanations: List<String>.from(json['explanations'] ?? []),
+    explanations: AdapterDecodeUtils.filterTypedList<String>(
+      json['explanations'],
+      context: 'PlanRecommendation.explanations',
+    ),
     prerequisiteReason: json['prerequisiteReason'],
     weaknessReason: json['weaknessReason'],
     reviewReason: json['reviewReason'],
