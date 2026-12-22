@@ -69,6 +69,44 @@ class ConfigurablePdfExtractor extends PdfExtractor {
       Result.success(result);
 }
 
+/// PDF extractor fake that fails the way the real one does for a
+/// scanned/image-only PDF (`no_text_found`, needs OCR) and counts
+/// invocations so tests can prove a file was rejected before the
+/// extractor was ever reached (#1514).
+class FailingPdfExtractor extends PdfExtractor {
+  int callCount = 0;
+
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
+    callCount++;
+    return Result.failure(
+      'no_text_found: no extractable text; OCR not available',
+    );
+  }
+}
+
+/// Parses PNG chunks into (type, data) pairs for structural assertions.
+List<(String, Uint8List)> parsePngChunks(Uint8List png) {
+  const signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+  expect(png.length, greaterThan(signature.length));
+  expect(png.sublist(0, 8), signature);
+  final chunks = <(String, Uint8List)>[];
+  var offset = 8;
+  while (offset + 8 <= png.length) {
+    final length = (png[offset] << 24) |
+        (png[offset + 1] << 16) |
+        (png[offset + 2] << 8) |
+        png[offset + 3];
+    final type = String.fromCharCodes(png.sublist(offset + 4, offset + 8));
+    final data =
+        png.sublist(offset + 8, offset + 8 + length);
+    chunks.add((type, Uint8List.fromList(data)));
+    offset += 12 + length;
+    if (type == 'IEND') break;
+  }
+  return chunks;
+}
+
 /// PDF extractor that always reports an encrypted document (#1087), as
 /// the real [PdfExtractor] now does for `/Encrypt`-bearing files.
 class EncryptedPdfExtractor extends PdfExtractor {
@@ -1473,7 +1511,11 @@ void main() {
       expect(figures[0].hasBytes, isTrue);
     });
 
-    test('defaults to image/png for unknown filter', () {
+    test('marks undimensioned Flate samples as non-renderable octet-stream '
+        '(#1635)', () {
+      // Raw decoded samples without geometry cannot be wrapped in a PNG,
+      // so they must never be labelled image/png: the MIME type has to
+      // match the actual byte format.
       final images = [
         PdfPageImage(
           pageNumber: 3,
@@ -1482,8 +1524,72 @@ void main() {
         ),
       ];
       final figures = DocumentExtractor.figuresFromPdfImages(images);
-      expect(figures[0].mimeType, 'image/png');
+      expect(figures[0].mimeType, 'application/octet-stream');
+      expect(figures[0].bytes, [1, 2, 3]);
       expect(figures[0].pageNumber, 3);
+    });
+
+    test('wraps Flate samples with dimensions into a real PNG (#1635)', () {
+      // 2x2 RGB, 8 bits/component: red, green / blue, white.
+      final pixels = Uint8List.fromList([
+        255, 0, 0, 0, 255, 0, //
+        0, 0, 255, 255, 255, 255,
+      ]);
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: pixels,
+          width: 2,
+          height: 2,
+          bitsPerComponent: 8,
+          colorSpace: 'DeviceRGB',
+          filter: 'FlateDecode',
+          name: 'chart',
+        ),
+      ];
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+      expect(figures, hasLength(1));
+      expect(figures[0].mimeType, 'image/png');
+
+      final chunks = parsePngChunks(figures[0].bytes);
+      expect(chunks.map((c) => c.$1), ['IHDR', 'IDAT', 'IEND']);
+      final ihdr = chunks[0].$2;
+      int be32(int i) =>
+          (ihdr[i] << 24) | (ihdr[i + 1] << 16) | (ihdr[i + 2] << 8) | ihdr[i + 3];
+      expect(be32(0), 2, reason: 'IHDR width');
+      expect(be32(4), 2, reason: 'IHDR height');
+      expect(ihdr[8], 8, reason: 'IHDR bit depth');
+      expect(ihdr[9], 2, reason: 'IHDR color type (truecolor)');
+
+      final idat = chunks.firstWhere((c) => c.$1 == 'IDAT').$2;
+      final inflated = ZLibDecoder().decodeBytes(idat);
+      expect(inflated, [
+        0, 255, 0, 0, 0, 255, 0, // row 0: filter byte + red, green
+        0, 0, 0, 255, 255, 255, 255, // row 1: filter byte + blue, white
+      ]);
+    });
+
+    test('maps CCITT filter to octet-stream, never image/tiff (#1635)', () {
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          filter: 'CCITTFaxDecode',
+        ),
+      ];
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+      expect(figures[0].mimeType, 'application/octet-stream');
+    });
+
+    test('skips figures above the byte ceiling (#1514)', () {
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: Uint8List(DocumentExtractor.maxFigureBytes + 1),
+          filter: 'DCTDecode',
+        ),
+      ];
+      expect(DocumentExtractor.figuresFromPdfImages(images), isEmpty);
     });
 
     test('uses empty caption when image name is null', () {
@@ -1611,7 +1717,13 @@ void main() {
           ),
           PdfPageImage(
             pageNumber: 2,
-            bytes: Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+            // Real decoded samples (2x1 RGB), not PNG-magic bytes: the
+            // extractor must wrap them into an actual PNG container (#1635).
+            bytes: Uint8List.fromList([255, 0, 0, 0, 255, 0]),
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            colorSpace: 'DeviceRGB',
             filter: 'FlateDecode',
             name: 'Figure 2: Diagram',
           ),
@@ -1645,8 +1757,15 @@ void main() {
         expect(result.figures.length, 2);
         expect(result.figures[0].pageNumber, 1);
         expect(result.figures[0].mimeType, 'image/jpeg');
+        expect(result.figures[0].bytes, jpegBytes);
         expect(result.figures[1].pageNumber, 2);
+        // The FlateDecode samples were re-wrapped into a real PNG (#1635):
+        // the bytes start with the PNG signature, not the raw samples.
         expect(result.figures[1].mimeType, 'image/png');
+        expect(
+          result.figures[1].bytes.sublist(0, 4),
+          [0x89, 0x50, 0x4E, 0x47],
+        );
       } finally {
         await dir.delete(recursive: true);
       }
@@ -5023,6 +5142,101 @@ void main() {
         } finally {
           await dir.delete(recursive: true);
         }
+      },
+    );
+  });
+
+  // --- #4075: one undecodable OOXML part must not discard the document ---
+  group('DocumentExtractor OOXML part isolation (#4075)', () {
+    Future<ExtractionResult> extractArchive(
+      Archive archive,
+      String fileName,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_ooxml_4075');
+      try {
+        final path = '${dir.path}/$fileName';
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(outcome.isSuccess, isTrue, reason: outcome.error);
+        return outcome.data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    ArchiveFile badPart(String name) => ArchiveFile(name, 2, [0xFF, 0xFE]);
+
+    ArchiveFile goodPart(String name, String xml) {
+      final bytes = utf8.encode(xml);
+      return ArchiveFile(name, bytes.length, bytes);
+    }
+
+    test('XLSX keeps readable sheets when one sheet is undecodable', () async {
+      final archive = Archive()
+        ..addFile(badPart('xl/worksheets/sheet1.xml'))
+        ..addFile(
+          goodPart(
+            'xl/worksheets/sheet2.xml',
+            '<worksheet><sheetData><row><c><v>KEPT-SHEET</v></c></row>'
+                '</sheetData></worksheet>',
+          ),
+        );
+
+      final result = await extractArchive(archive, 'book.xlsx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('KEPT-SHEET'));
+    });
+
+    test(
+      'XLSX reports a typed failure when every sheet is undecodable',
+      () async {
+        final archive = Archive()..addFile(badPart('xl/worksheets/sheet1.xml'));
+
+        final result = await extractArchive(archive, 'book.xlsx');
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('XLSX'));
+      },
+    );
+
+    test('PPTX keeps readable slides when one slide is undecodable', () async {
+      final archive = Archive()
+        ..addFile(badPart('ppt/slides/slide1.xml'))
+        ..addFile(
+          goodPart(
+            'ppt/slides/slide2.xml',
+            '<p:sld xmlns:p="p" xmlns:a="a"><p:sp><a:t>KEPT-SLIDE</a:t>'
+                '</p:sp></p:sld>',
+          ),
+        );
+
+      final result = await extractArchive(archive, 'deck.pptx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('KEPT-SLIDE'));
+    });
+
+    test(
+      'PPTX reports a typed failure when every slide is undecodable',
+      () async {
+        final archive = Archive()..addFile(badPart('ppt/slides/slide1.xml'));
+
+        final result = await extractArchive(archive, 'deck.pptx');
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('PPTX'));
       },
     );
   });
