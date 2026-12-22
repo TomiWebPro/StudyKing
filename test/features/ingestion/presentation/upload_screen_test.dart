@@ -1658,7 +1658,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
-        expect(fetchButton().onPressed, isNotNull);
+        // A completed fetch leaves URL mode (#2343): the button is gone and
+        // the fetched text is visible in the paste field instead.
+        expect(find.widgetWithText(TextButton, 'Fetch & Scrape'), findsNothing);
+        expect(find.text('Fetched content'), findsOneWidget);
       });
     });
 
