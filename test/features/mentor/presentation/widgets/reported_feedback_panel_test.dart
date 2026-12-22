@@ -40,6 +40,12 @@ class FailingLessonFeedbackRepository extends LessonFeedbackRepository {
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
     return Result.failure('reported read failed');
   }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
+      String studentId) async {
+    return Result.failure('reported read failed');
+  }
 }
 
 LessonFeedbackModel makeReported({
@@ -124,6 +130,7 @@ void main() {
         overrides: [
           lessonFeedbackRepositoryProvider
               .overrideWithValue(FailingLessonFeedbackRepository()),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
         child: const MaterialApp(
           locale: Locale('en'),
