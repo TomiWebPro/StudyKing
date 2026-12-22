@@ -758,6 +758,8 @@ class DataBackupService {
       'daily_evening_check_last_run',
       // PrepBudgetWindow.name, parsed back by PrepBudgetWindow.fromName.
       'prepBudgetWindow',
+      // Student the scheduler's cadence markers belong to (#3934).
+      'engagement_marker_student',
     ])
       key: _isString,
     // Remaining PrepBudgetRepository keys.

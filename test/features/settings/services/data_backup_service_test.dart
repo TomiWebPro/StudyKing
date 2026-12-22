@@ -1590,21 +1590,21 @@ void main() {
       test('re-derives backup paths inside the documents directory (#1116)', () {
         expect(
           DataBackupService.resolveTrustedBackupPath('/etc/passwd', '/docs'),
-          '/docs/passwd',
+          path.join(path.normalize('/docs'), 'passwd'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath(
             '../../etc/passwd',
             '/docs',
           ),
-          '/docs/passwd',
+          path.join(path.normalize('/docs'), 'passwd'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath(
             '/docs/../secret/sk.sk...bak',
             '/docs',
           ),
-          '/docs/sk.sk...bak',
+          path.join(path.normalize('/docs'), 'sk.sk...bak'),
         );
         expect(
           DataBackupService.resolveTrustedBackupPath('', '/docs'),
@@ -1899,7 +1899,7 @@ void main() {
         expect(DataBackupService.resolveTrustedBackupPath('   ', '/docs'), isNull);
         expect(
           DataBackupService.resolveTrustedBackupPath(r'C:\Users\evil\backup.sk...', '/docs'),
-          '/docs/backup.sk...',
+          path.join(path.normalize('/docs'), 'backup.sk...'),
         );
       });
 

@@ -596,8 +596,10 @@ void main() {
       test('does nothing when session is paused', () async {
         await service.startSession(plannedDurationMinutes: 25);
         service.pauseSession();
+        // Whatever ran before the pause is already credited, maybe 1 ms.
+        final atPause = service.elapsedMs;
         service.reconcileElapsedMs(5000);
-        expect(service.elapsedMs, 0);
+        expect(service.elapsedMs, atPause);
       });
 
       test('increments elapsedMs when active and not paused', () async {
