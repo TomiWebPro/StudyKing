@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 
 class _FakeHttpClient extends http.BaseClient {
   Future<http.Response> Function(http.Request)? handler;
+  int callCount = 0;
   final List<http.Request> requests = [];
   bool closed = false;
 
@@ -20,6 +21,7 @@ class _FakeHttpClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    callCount++;
     final req = request is http.Request
         ? request
         : http.Request(request.method, request.url)
@@ -409,6 +411,76 @@ void main() {
         final result = await service.embed(text: 'T', modelId: 'm');
         expect(result.isSuccess, isTrue);
         expect(result.data, [0.9]);
+      });
+    });
+
+    group('custom provider routing (#985, #1030)', () {
+      test('custom without base URL sends no request and fails closed',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async =>
+            http.Response('must not be called', 200);
+
+        final service = EmbeddingService(
+          apiKey: 'sk-custom-secret',
+          provider: LlmProvider.custom,
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Base URL required'));
+        expect(client.callCount, 0,
+            reason: 'The custom key must never reach api.openai.com');
+      });
+
+      test('custom at http localhost without a key embeds locally', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.scheme, 'http');
+          expect(request.url.host, 'localhost');
+          expect(request.url.port, 1234);
+          expect(request.headers.containsKey('Authorization'), isFalse);
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'embedding': [0.7]}
+              ]
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final service = EmbeddingService(
+          apiKey: '',
+          provider: LlmProvider.custom,
+          baseUrl: 'http://localhost:1234/v1',
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, [0.7]);
+        expect(client.callCount, 1);
+      });
+
+      test('custom at a public plaintext host is still rejected', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async =>
+            http.Response('must not be called', 200);
+
+        final service = EmbeddingService(
+          apiKey: 'sk-custom-secret',
+          provider: LlmProvider.custom,
+          baseUrl: 'http://example.com/v1',
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Insecure or invalid provider endpoint'));
+        expect(client.callCount, 0);
       });
     });
 

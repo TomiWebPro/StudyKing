@@ -225,6 +225,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       case QuestionType.graphDrawing:
         return GraphDrawingWidget(
           instruction: question.text,
+          initialDrawing: currentAnswer,
+          isSubmitted: isSubmitted,
           onDrawingComplete: (data) => onAnswerSelected(base64Encode(data)),
           largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
         );
@@ -549,7 +551,8 @@ class _CanvasAnswerWithVisionState
               widget.onAnswerSelected(base64Encode(data)),
           onTextRecognized: (text) => widget.onAnswerSelected(text),
           showInputModeSelector: true,
-          initialDrawing: null,
+          initialDrawing: widget.currentAnswer,
+          isSubmitted: widget.isSubmitted,
           largeTouchTargets: widget.largeTouchTargets,
         ),
         const SizedBox(height: 12),

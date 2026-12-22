@@ -1154,6 +1154,48 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
+    testWidgets('rejects saving a custom provider without a base URL (#985)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialProvider: LlmProvider.custom,
+        initialBaseUrl: '',
+        initialApiKey: 'sk-custom',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Base URL is required for a custom provider.'),
+          findsOneWidget);
+      expect(find.byType(ApiConfigScreen), findsOneWidget,
+          reason: 'The rejected save must not persist or navigate away');
+    });
+
+    testWidgets('saves a keyless local custom provider (#1030)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialProvider: LlmProvider.custom,
+        initialBaseUrl: 'http://localhost:1234/v1',
+        initialApiKey: '',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('API keys saved successfully'), findsOneWidget);
+    });
+
     testWidgets('toggling visibility shows/hides API key', (tester) async {
       await tester.pumpWidget(buildApiConfigScreen());
       await tester.pumpAndSettle();

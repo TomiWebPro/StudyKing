@@ -32,8 +32,6 @@ const Map<String, String> allowedModuleLoggers = <String, String>{
       'used by top-level provider callbacks only',
   'lib/features/subjects/providers/subjects_list_provider.dart:_subjectListLogger':
       'used by top-level provider callbacks only',
-  'lib/features/planner/providers/plan_providers.dart:_logger':
-      'used by top-level provider callbacks only',
   'lib/features/planner/providers/adherence_providers.dart:_logger':
       'used by top-level provider callbacks only',
   'lib/features/planner/providers/syllabus_providers.dart:_logger':

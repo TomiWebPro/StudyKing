@@ -11,6 +11,7 @@ import 'package:studyking/features/practice/data/repositories/mastery_graph_repo
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
@@ -54,6 +55,7 @@ class PersonalLearningPlanService {
   final MasteryGraphRepository _repository;
   final TopicRepository _topicRepository;
   final PlanRepository _planRepository;
+  final PlanContextRepository _planContextRepository;
   final PlanAdherenceRepository _adherenceRepository;
   final QuestionRepository _questionRepository;
   final SubjectRepository _subjectRepository;
@@ -70,6 +72,7 @@ class PersonalLearningPlanService {
     MasteryGraphRepository? repository,
     TopicRepository? topicRepository,
     PlanRepository? planRepository,
+    PlanContextRepository? planContextRepository,
     PlanAdherenceRepository? adherenceRepository,
     RoadmapRepository? roadmapRepository,
     QuestionRepository? questionRepository,
@@ -84,6 +87,8 @@ class PersonalLearningPlanService {
         _repository = repository ?? MasteryGraphRepository(),
         _topicRepository = topicRepository ?? TopicRepository(),
         _planRepository = planRepository ?? PlanRepository(),
+        _planContextRepository =
+            planContextRepository ?? PlanContextRepository(),
         _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
         _roadmapRepository = roadmapRepository ?? RoadmapRepository(),
         _questionRepository = questionRepository ?? QuestionRepository(),
@@ -298,16 +303,63 @@ class PersonalLearningPlanService {
     final resolver = _syllabusResolver;
     if (resolver != null) {
       try {
-        final subjectId = syllabusGoals != null
-            ? syllabusGoals.first.subjectId
-            : studentId;
-        final resolved = await resolver.resolveSyllabus(
-          subjectId: subjectId,
-          studentId: studentId,
-          l10n: _l10n,
-        );
-        if (resolved.isSuccess && resolved.data!.isNotEmpty) {
-          learningLevels = resolver.buildLearningLevels(resolved.data!);
+        // Resolve levels per distinct subject id present in this plan:
+        // the syllabus goals' subjects, the syllabus topics fetched
+        // above, and the subjects backing the recommendations. The
+        // student id is never a subject id — passing it queried
+        // `getBySubject(studentId)`, matched nothing, and silently
+        // dropped learning-level ordering on the primary path.
+        final subjectIds = <String>{};
+        if (syllabusGoals != null) {
+          for (final goal in syllabusGoals) {
+            if (goal.subjectId.isNotEmpty) subjectIds.add(goal.subjectId);
+          }
+        }
+        for (final topic in allTopics.values) {
+          if (topic.subjectId.isNotEmpty) subjectIds.add(topic.subjectId);
+        }
+        try {
+          await _topicRepository.init();
+          final topicsResult = await _topicRepository.getAll();
+          if (topicsResult.isSuccess) {
+            final recommendationTopicIds =
+                recommendations.map((r) => r.topicId).toSet();
+            for (final topic in topicsResult.data ?? const <Topic>[]) {
+              if (recommendationTopicIds.contains(topic.id) &&
+                  topic.subjectId.isNotEmpty) {
+                subjectIds.add(topic.subjectId);
+              }
+            }
+          } else {
+            _logger.w(
+              'Failed to load topics for syllabus resolution: '
+              '${topicsResult.error ?? 'unknown error'}',
+            );
+          }
+        } catch (e) {
+          _logger.w('Failed to read topics for syllabus resolution', e);
+        }
+
+        if (subjectIds.isNotEmpty) {
+          final allNodes = <SyllabusTopicNode>[];
+          for (final subjectId in subjectIds) {
+            final resolved = await resolver.resolveSyllabus(
+              subjectId: subjectId,
+              studentId: studentId,
+              l10n: _l10n,
+            );
+            if (resolved.isSuccess && resolved.data!.isNotEmpty) {
+              allNodes.addAll(resolved.data!);
+            } else if (resolved.isFailure) {
+              _logger.w(
+                'Failed to resolve syllabus for subject $subjectId: '
+                '${resolved.error ?? 'unknown error'}',
+              );
+            }
+          }
+          if (allNodes.isNotEmpty) {
+            learningLevels = resolver.buildLearningLevels(allNodes);
+          }
         }
       } catch (e) {
         _logger.w('Failed to resolve syllabus', e);
@@ -1706,10 +1758,41 @@ class PersonalLearningPlanService {
     return Result.success(readyTopics);
   }
 
+  /// Active plan id for [studentId] (plan-context pointer, then the
+  /// loaded plan), or null for the student-wide legacy read.
+  /// Resolution failures are logged and fall through.
+  Future<String?> _resolveActivePlanId(String studentId) async {
+    try {
+      await _planContextRepository.init();
+      final activeResult =
+          await _planContextRepository.getActivePlanId(studentId);
+      final activeId = activeResult.data;
+      if (activeResult.isSuccess &&
+          activeId != null &&
+          activeId.isNotEmpty) {
+        return activeId;
+      }
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from plan context', e);
+    }
+    try {
+      final planResult = await _planRepository.loadPlan(studentId);
+      final planId = planResult.data?.planId;
+      if (planId != null && planId.isNotEmpty) return planId;
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from loaded plan', e);
+    }
+    return null;
+  }
+
   Future<Result<double>> getCurrentAdherence(String studentId) async {
     try {
       await _adherenceRepository.init();
-      final result = await _adherenceRepository.getAverageAdherence(studentId);
+      final planId = await _resolveActivePlanId(studentId);
+      final result = planId != null
+          ? await _adherenceRepository.getAverageAdherenceForPlan(
+              studentId, planId)
+          : await _adherenceRepository.getAverageAdherence(studentId);
       if (result.isFailure) {
         _logger.w('Failed to get current adherence: ${result.error}');
         return Result.failure(result.error);
@@ -1724,7 +1807,11 @@ class PersonalLearningPlanService {
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId) async {
     try {
       await _adherenceRepository.init();
-      final result = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+      final planId = await _resolveActivePlanId(studentId);
+      final result = planId != null
+          ? await _adherenceRepository.getConsecutiveLowAdherenceDaysForPlan(
+              studentId, planId)
+          : await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
       if (result.isFailure) {
         _logger.w('Failed to get consecutive low adherence days: ${result.error}');
         return Result.failure(result.error);

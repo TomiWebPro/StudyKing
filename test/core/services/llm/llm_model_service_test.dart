@@ -927,6 +927,36 @@ void main() {
         expect(result.data!.length, 1);
         expect(result.data![0].id, 'custom-model');
       });
+
+      test('custom at http localhost without a key lists local models (#1030)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.scheme, 'http');
+          expect(request.url.host, 'localhost');
+          expect(request.url.port, 1234);
+          expect(request.headers.containsKey('Authorization'), isFalse);
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'local-model'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final service = ModelListingService(
+          apiKey: '',
+          baseUrl: 'http://localhost:1234/v1',
+          httpClient: client,
+          provider: LlmProvider.custom,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data![0].id, 'local-model');
+      });
     });
   });
 }
