@@ -35,6 +35,7 @@ class _DelayedErrorLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     await Future<void>.delayed(errorDelay);
     throw Exception('Simulated stream error after delay');
@@ -64,10 +65,35 @@ class _DelayedChatLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     await Future<void>.delayed(chatDelay);
     return Result.failure('Simulated summarizer failure after delay');
+  }
+}
+
+/// Hand-written fake whose [chat] records the model id it was called with
+/// and returns a fixed summary, so conversation-memory compression can be
+/// observed end to end.
+class _SummarizerLlmService extends FakeLlmService {
+  final List<String> chatModelIds = [];
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async {
+    chatModelIds.add(modelId);
+    return Result.success('Earlier topics: fractions and decimals.');
   }
 }
 
@@ -88,6 +114,7 @@ class _CountingChatLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     return Result.success('summary');
@@ -109,6 +136,7 @@ class _PartialThenErrorLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Hello';
     throw Exception('Simulated mid-stream error');
@@ -133,6 +161,7 @@ class _SummaryCapturingLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     chatModelIds.add(modelId);
     return Result.success('Compressed summary of earlier turns');
@@ -158,6 +187,7 @@ class _RequestCapturingLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     capturedMessage = message;
     capturedMemoryAtCall = memory;
@@ -186,6 +216,7 @@ class _SetupErrorLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     capturedMemory = memory;
     yield LlmStreamSetupError(issue);
@@ -212,6 +243,7 @@ class _ControllableStreamLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) {
     final controller = StreamController<String>(
       onCancel: () => cancelled = true,
@@ -1504,6 +1536,51 @@ void main() {
     });
   });
 
+  group('QuickGuideScreen - memory compression', () {
+    testWidgets(
+        'summarizer uses the resolved model id and compression keeps context',
+        (tester) async {
+      final llm = _SummarizerLlmService();
+      llm.chunks.add('Answer.');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 16 exchanges = 32 memory messages, the 80% compression
+      // threshold for ConversationMemory's default 20 turns.
+      for (var i = 0; i < 16; i++) {
+        await tester.enterText(find.byType(TextField), 'Message $i');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // The summarizer must never be called with the empty model id
+      // that LlmService rejects outright (#2014).
+      expect(llm.chatModelIds, isNotEmpty);
+      expect(llm.chatModelIds.every((id) => id.isNotEmpty), isTrue);
+
+      final history = llm.capturedMemory!.getHistory();
+      expect(
+        history.any((m) => m.content.contains('[Earlier conversation summary]')),
+        isTrue,
+        reason: 'compression should have replaced old messages with a summary',
+      );
+      expect(
+        history.any(
+            (m) => m.content.contains('Older messages are no longer visible')),
+        isFalse,
+        reason: 'successful compression must not fall back to truncation',
+      );
+    });
+  });
+
   group('QuickGuideScreen - reduce motion', () {
     testWidgets('renders with reduceMotion enabled without error',
         (tester) async {
@@ -2610,6 +2687,42 @@ void main() {
 
       expect(find.textContaining('URL base no configurada'), findsOneWidget);
       expect(llm.capturedMemory?.getHistory() ?? const [], isEmpty);
+    });
+  });
+
+  group('QuickGuideScreen - short viewports', () {
+    testWidgets('no overflow at 640x360 landscape', (tester) async {
+      tester.view.physicalSize = const Size(640, 360);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(buildTestApp(
+        screen: const QuickGuideScreen(showModeNavigation: true),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Pre-message content scrolls with the list instead of
+      // overflowing the Column (#1613).
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('no overflow at 360x640 with 2x text scale', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(() {
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        tester.view.reset();
+      });
+
+      await tester.pumpWidget(buildTestApp(
+        screen: const QuickGuideScreen(showModeNavigation: true),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(tester.takeException(), isNull);
     });
   });
 }

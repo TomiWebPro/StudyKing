@@ -205,7 +205,6 @@ class _FakeSettingsRepository extends SettingsRepository {
   final bool failUpdates;
   SettingsBox persisted = SettingsBox();
   final List<SettingsUpdate> updates = [];
-  final List<LlmProvider> savedProviders = [];
 
   @override
   Future<Result<SettingsBox>> getSettings() async => Result.success(persisted);
@@ -219,14 +218,6 @@ class _FakeSettingsRepository extends SettingsRepository {
       selectedModel: update.selectedModel,
       llmProviderName: update.llmProviderName,
     );
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async {
-    savedProviders.add(provider);
-    if (failUpdates) return Result.failure('settings storage unavailable');
-    persisted = persisted.copyWith(llmProviderName: provider.name);
     return Result.success(null);
   }
 }
@@ -656,6 +647,11 @@ void main() {
       Hive.init(hivePath);
       await Hive.openBox(HiveBoxNames.idleTasks);
       await Hive.box(HiveBoxNames.idleTasks).clear();
+      // llmAgentProvider -> AgentFactory.create now opens agent memory in
+      // production wiring (issue #1038); pre-open it plaintext like
+      // idleTasks so the factory init is clean.
+      await Hive.openBox(HiveBoxNames.agentMemory);
+      await Hive.box(HiveBoxNames.agentMemory).clear();
     });
 
     tearDown(() async {
@@ -726,6 +722,26 @@ void main() {
       await _drainBudgetLoad();
       expect(agent, isA<LlmAgent>());
       expect(agent!.toolRegistry.toolNames.length, greaterThanOrEqualTo(6));
+    });
+
+    // Issue #1038: the agent handed out by the production provider must
+    // have its memory store initialized — no separate init call exists in
+    // lib/ — so rememberFact -> recallFact round-trips through the real
+    // provider wiring.
+    test('provider-created agent memory is initialized in production wiring',
+        () async {
+      final container = _createContainer(apiKey: 'test-key');
+      addTearDown(() => container.dispose());
+
+      final agent = container.read(llmAgentProvider('student-1'))!;
+      await agent.memoryInitComplete;
+
+      expect(agent.memory.isInitialized, isTrue,
+          reason: 'create() must open agent memory (issue #1038)');
+      final result = await agent.rememberFact('fatigue', 'high');
+      expect(result.isSuccess, isTrue);
+      expect(agent.recallFact('fatigue'), 'high');
+      await _drainBudgetLoad();
     });
 
     test('different student IDs produce different agents', () async {
@@ -873,11 +889,13 @@ void main() {
       expect(container.read(apiKeyProvider).reveal(), 'sk-new-openai-key');
     });
 
-    test('switching to custom without baseUrl clears the previous endpoint',
+    test('switching to custom without baseUrl fails without mutation (#985)',
         () async {
       final container = _createContainer(
           apiKey: 'old-key', storedApiKey: 'sk-new-custom-key');
       addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
       container.read(apiBaseUrlProvider.notifier).state =
           ApiConfig.openAIDefaultUrl;
       container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
@@ -886,10 +904,29 @@ void main() {
         'provider': 'custom',
       });
 
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Base URL required'));
+      // Atomicity: the rejected switch leaves the previous config intact,
+      // so the new key is never paired with the previous endpoint.
+      expect(container.read(llmProviderProvider), LlmProvider.openAI);
+      expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl);
+      expect(container.read(apiKeyProvider).reveal(), 'old-key');
+    });
+
+    test('switching to a keyless local custom endpoint succeeds (#1030)',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+
+      final result = await switchTool(container).execute({
+        'provider': 'custom',
+        'baseUrl': 'http://localhost:1234/v1',
+      });
+
       expect(result['success'], isTrue);
       expect(container.read(llmProviderProvider), LlmProvider.custom);
-      expect(container.read(apiBaseUrlProvider), isEmpty,
-          reason: 'No stale host may be kept for a custom endpoint');
+      expect(container.read(apiBaseUrlProvider), 'http://localhost:1234/v1');
+      expect(container.read(apiKeyProvider).reveal(), isEmpty);
     });
 
     test('explicit baseUrl is honored on switch', () async {
@@ -1022,7 +1059,7 @@ void main() {
       expect(update.llmProviderName, 'openAI');
       expect(update.apiBaseUrl, ApiConfig.openAIDefaultUrl);
       expect(update.selectedModel, 'gpt-4o');
-      expect(settingsRepo.savedProviders, [LlmProvider.openAI]);
+      expect(settingsRepo.persisted.llmProviderName, 'openAI');
       expect(secure.savedKey, 'sk-new-openai-key');
 
       // Restart simulation: a fresh container reads the persisted settings

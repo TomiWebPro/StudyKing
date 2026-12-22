@@ -789,13 +789,13 @@ class DocumentExtractor {
           if (isZip) {
             final extension = _extensionOf(filePath);
             try {
-              final extracted = _extractFromZip(bytes, extension);
+              final extracted = await _extractFromZip(bytes, extension);
               if (extracted.isFailure) {
                 final error = extracted.error ?? 'unknown archive error';
                 _logger.w('Rejected $extension archive: $error');
                 return ExtractionResult(
                   text: '',
-                  extractionMethod: '${extension}_too_large',
+                  extractionMethod: '${extension}_no_text',
                   errorMessage: error,
                 );
               }
@@ -1090,14 +1090,14 @@ class DocumentExtractor {
   }
 
   ExtractionResult _extractWebPage(String rawContent, String? sourceUrl) {
-    final isHtml = rawContent.trim().startsWith('<') &&
-        rawContent.contains('</');
-    if (isHtml) {
+    // #2593: any content starting with markup is parsed as HTML, even when it
+    // only carries opening tags (the DOM parser closes them). The raw-text
+    // path is kept only when stripping yields no readable text.
+    if (rawContent.trimLeft().startsWith('<')) {
       final text = stripHtmlToText(rawContent);
-      return ExtractionResult(
-        text: text,
-        extractionMethod: 'html_stripped',
-      );
+      if (text.isNotEmpty) {
+        return ExtractionResult(text: text, extractionMethod: 'html_stripped');
+      }
     }
     // A bare URL is not readable content. The upload screen must scrape it
     // first (Fetch) or the student must paste the material directly. Never
@@ -1627,9 +1627,13 @@ class DocumentExtractor {
   static String _renderMainText(Element root) {
     final blocks = <String>[];
 
-    void addBlock(String text) {
-      final t = text.trim();
-      if (t.isNotEmpty) blocks.add(t);
+    // Ordinary text is split into one block per line, as before. Table
+    // blocks are added whole so their rows stay adjacent.
+    void addText(String text) {
+      for (final line in text.split(RegExp(r'\s*\n\s*'))) {
+        final t = line.trim();
+        if (t.isNotEmpty) blocks.add(t);
+      }
     }
 
     // Emits every piece of text under [e] exactly once, in document order:
@@ -1643,7 +1647,8 @@ class DocumentExtractor {
       final buffer = StringBuffer();
 
       void flush() {
-        addBlock(buffer.toString());
+        // Inline nodes may already include the space between words.
+        addText(buffer.toString().replaceAll(RegExp(r'[ \t]+'), ' '));
         buffer.clear();
       }
 
@@ -1656,9 +1661,28 @@ class DocumentExtractor {
         if (node is! Element) continue;
         final tag = node.localName?.toLowerCase();
         if (tag == null) continue;
-        if (_terminalBlockTags.contains(tag)) {
+        if (tag == 'table') {
           flush();
-          addBlock(node.text);
+          // #2587: render a whole table as one markdown table instead of
+          // emitting every cell as its own paragraph.
+          final caption = node.querySelector('caption')?.text.trim();
+          if (caption != null && caption.isNotEmpty) blocks.add(caption);
+          final rows = <List<String>>[];
+          for (final row in node.querySelectorAll('tr')) {
+            final cells = <String>[];
+            for (final cell in row.children) {
+              final cellTag = cell.localName?.toLowerCase();
+              if (cellTag == 'td' || cellTag == 'th') {
+                cells.add(cell.text.trim());
+              }
+            }
+            if (cells.isNotEmpty) rows.add(cells);
+          }
+          final tableText = renderMarkdownTable(rows);
+          if (tableText.isNotEmpty) blocks.add(tableText.trim());
+        } else if (_terminalBlockTags.contains(tag)) {
+          flush();
+          addText(node.text);
         } else if (tag == 'br') {
           flush();
         } else if (node.querySelectorAll(_terminalBlockSelector).isEmpty) {
@@ -1677,17 +1701,39 @@ class DocumentExtractor {
     }
 
     collect(root);
-    if (blocks.isEmpty) {
-      final t = root.text.trim();
-      if (t.isNotEmpty) blocks.add(t);
+    if (blocks.isEmpty) addText(root.text);
+
+    return blocks.join('\n\n');
+  }
+
+  /// Renders [rows] as a GitHub-style markdown table: the first row is the
+  /// header, followed by the separator, and every row is padded to the widest
+  /// row so cells stay aligned. Shared by the HTML and DOCX table paths
+  /// (#2587); the ODT path keeps its budget-aware variant that emits the same
+  /// dialect while bounding repeated cells.
+  static String renderMarkdownTable(List<List<String>> rows) {
+    if (rows.isEmpty) return '';
+    final maxCols = rows.fold<int>(
+      0,
+      (max, row) => row.length > max ? row.length : max,
+    );
+    if (maxCols == 0) return '';
+
+    final buffer = StringBuffer();
+    void writeRow(List<String> row) {
+      final cells = List<String>.generate(
+        maxCols,
+        (i) => i < row.length ? row[i].trim() : '',
+      );
+      buffer.writeln('| ${cells.join(' | ')} |');
     }
 
-    final lines = blocks
-        .expand((b) => b.split(RegExp(r'\s*\n\s*')))
-        .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
-        .toList();
-    return lines.join('\n\n');
+    writeRow(rows.first);
+    buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+    for (final row in rows.skip(1)) {
+      writeRow(row);
+    }
+    return buffer.toString();
   }
 
   /// Extracts page metadata (title, description, author, publish date, site
@@ -1782,26 +1828,28 @@ class DocumentExtractor {
     return null;
   }
 
-  Result<(String, List<SourceFigure>)> _extractFromZip(
-      List<int> bytes, String extension) {
+  Future<Result<(String, List<SourceFigure>)>> _extractFromZip(
+      List<int> bytes, String extension) async {
     final archive = ZipDecoder().decodeBytes(bytes);
     // #941: the declared-size ceiling is a failure of this extraction, not an
     // exception - the caller turns it into a student-readable error like every
     // other archive parse failure.
     final sizeError = archiveDeclaredSizeError(archive);
     if (sizeError != null) return Result.failure(sizeError);
-    final (String, List<SourceFigure>) extracted = switch (extension) {
-      'docx' => _extractDocx(archive),
-      'epub' => _extractEpub(archive),
-      'xlsx' => _extractXlsx(archive),
-      'pptx' => _extractPptx(archive),
-      'odt' => _extractOdt(archive),
-      'pages' => _extractIwork(archive, 'pages'),
-      'numbers' => _extractIwork(archive, 'numbers'),
-      'key' => _extractIwork(archive, 'keynote'),
-      _ => ('', const <SourceFigure>[]),
+    // iWork extraction is async (QuickLook preview PDF, #3357) and can fail
+    // with its own student-readable error; every other extractor is sync.
+    final Result<(String, List<SourceFigure>)> extracted = switch (extension) {
+      'docx' => Result.success(_extractDocx(archive)),
+      'epub' => Result.success(_extractEpub(archive)),
+      'xlsx' => Result.success(_extractXlsx(archive)),
+      'pptx' => Result.success(_extractPptx(archive)),
+      'odt' => Result.success(_extractOdt(archive)),
+      'pages' => await _extractIwork(archive, 'pages'),
+      'numbers' => await _extractIwork(archive, 'numbers'),
+      'key' => await _extractIwork(archive, 'keynote'),
+      _ => Result.success(('', const <SourceFigure>[])),
     };
-    return Result.success(extracted);
+    return extracted;
   }
 
   (String, List<SourceFigure>) _extractDocx(Archive archive) {
@@ -2022,26 +2070,7 @@ class DocumentExtractor {
       }
       rows.add(cells);
     }
-
-    if (rows.isEmpty) return '';
-
-    final buffer = StringBuffer();
-    final maxCols = rows.fold<int>(0, (max, row) => row.length > max ? row.length : max);
-
-    if (rows.isNotEmpty) {
-      buffer.writeln('| ${rows[0].join(' | ')} |');
-      buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
-    }
-
-    for (var i = 1; i < rows.length; i++) {
-      final row = rows[i];
-      while (row.length < maxCols) {
-        row.add('');
-      }
-      buffer.writeln('| ${row.join(' | ')} |');
-    }
-
-    return buffer.toString();
+    return renderMarkdownTable(rows);
   }
 
   String _resolveDocxImagePath(Archive archive, String rId) {
@@ -2508,7 +2537,55 @@ class DocumentExtractor {
           .toList()
         ..sort(_comparePartNames);
 
-      for (final sheetFile in sheetFiles) {
+      // #2590: keep worksheet boundaries by emitting `## <sheet name>`
+      // before each sheet's rows. Sheet names and their order live in
+      // xl/workbook.xml, which references the worksheet parts through
+      // xl/_rels/workbook.xml.rels. Without that metadata the worksheets
+      // are still extracted in part-name order, just unnamed.
+      final sheetsInWorkbookOrder = <(String?, ArchiveFile)>[];
+      final workbookXml = readFile(archive, 'xl/workbook.xml');
+      final workbookRelsXml = readFile(archive, 'xl/_rels/workbook.xml.rels');
+      if (workbookXml.isNotEmpty && workbookRelsXml.isNotEmpty) {
+        try {
+          final targets = <String, String>{};
+          for (final rel in XmlDocument.parse(
+            workbookRelsXml,
+          ).findAllElements('Relationship')) {
+            final id = rel.getAttribute('Id');
+            final target = rel.getAttribute('Target');
+            if (id == null || target == null) continue;
+            targets[id] = target.startsWith('/')
+                ? target.substring(1)
+                : 'xl/$target';
+          }
+          for (final sheet in XmlDocument.parse(
+            workbookXml,
+          ).findAllElements('sheet')) {
+            final name = sheet.getAttribute('name');
+            final rId = sheet.getAttribute('r:id');
+            final part = rId != null ? targets[rId] : null;
+            if (part == null) continue;
+            final file = sheetFiles.firstWhere(
+              (f) => f.name == part,
+              orElse: () => ArchiveFile('', 0, 0),
+            );
+            if (file.size > 0) sheetsInWorkbookOrder.add((name, file));
+          }
+        } catch (e) {
+          _logger.w('Failed to read XLSX sheet names: $e');
+        }
+      }
+      final namedParts = sheetsInWorkbookOrder.map((s) => s.$2.name).toSet();
+      for (final file in sheetFiles) {
+        if (!namedParts.contains(file.name)) {
+          sheetsInWorkbookOrder.add((null, file));
+        }
+      }
+
+      for (final (sheetName, sheetFile) in sheetsInWorkbookOrder) {
+        if (sheetName != null && sheetName.isNotEmpty) {
+          buffer.writeln('## $sheetName');
+        }
         final sheetXml = utf8.decode(sheetFile.content);
         final sheet = XmlDocument.parse(sheetXml);
 
@@ -3050,7 +3127,8 @@ class DocumentExtractor {
     return lines.join('\n\n');
   }
 
-  (String, List<SourceFigure>) _extractIwork(Archive archive, String type) {
+  Future<Result<(String, List<SourceFigure>)>> _extractIwork(
+      Archive archive, String type) async {
     String readFile(String path) {
       final file = archive.files.firstWhere(
         (f) => f.name == path,
@@ -3060,40 +3138,82 @@ class DocumentExtractor {
       return utf8.decode(file.content);
     }
 
+    Uint8List? readBytes(String path) {
+      final file = archive.files.firstWhere(
+        (f) => f.name == path,
+        orElse: () => ArchiveFile('', 0, 0),
+      );
+      if (file.size == 0) return null;
+      final content = file.content;
+      if (content is! List<int>) return null;
+      final bytes = Uint8List.fromList(content);
+      return bytes.isEmpty ? null : bytes;
+    }
+
     try {
       final indexXml = readFile('index.xml');
-      if (indexXml.isEmpty) return ('', const []);
+      if (indexXml.isNotEmpty) {
+        final document = XmlDocument.parse(indexXml);
+        final buffer = StringBuffer();
 
-      final document = XmlDocument.parse(indexXml);
-      final buffer = StringBuffer();
-
-      for (final text in document.findAllElements('t')) {
-        final content = text.innerText;
-        if (content.isNotEmpty) {
-          buffer.write(content);
-          buffer.write(' ');
+        for (final text in document.findAllElements('t')) {
+          final content = text.innerText;
+          if (content.isNotEmpty) {
+            buffer.write(content);
+            buffer.write(' ');
+          }
         }
+
+        for (final text in document.findAllElements('text')) {
+          final content = text.innerText;
+          if (content.isNotEmpty && content.length > 2) {
+            buffer.writeln(content);
+          }
+        }
+
+        final result = buffer.toString().trim();
+        if (result.isNotEmpty) {
+          return Result.success((result, const <SourceFigure>[]));
+        }
+
+        final allText = document.toXmlString();
+        final textOnly = allText.replaceAll(RegExp(r'<[^>]+>'), ' ');
+        final cleaned = textOnly
+            .split(RegExp(r'\s+'))
+            .where((w) => w.length > 2)
+            .join(' ');
+        return Result.success((cleaned, const <SourceFigure>[]));
       }
 
-      for (final text in document.findAllElements('text')) {
-        final content = text.innerText;
-        if (content.isNotEmpty && content.length > 2) {
-          buffer.writeln(content);
+      // Modern iWork packages (2013+) carry no index.xml: the body is binary
+      // IWA protobuf. The QuickLook preview, however, is a real PDF holding
+      // the visible text, so reuse the PDF extractor on it (#3357).
+      final previewPdf = readBytes('QuickLook/Preview.pdf');
+      if (previewPdf != null) {
+        final pdfResult = await _pdfExtractor.extractFromBytes(previewPdf);
+        final previewText = pdfResult.fold((data) => data.text, (_) => '');
+        if (previewText.trim().isNotEmpty) {
+          _logger.w(
+            'Read $type text from the QuickLook preview PDF '
+            '(modern iWork package has no index.xml)',
+          );
+          return Result.success((previewText, const <SourceFigure>[]));
         }
+        return Result.failure(
+          'This $type file is a modern iWork package and its '
+          'QuickLook preview PDF has no readable text. Export the '
+          'document as a PDF and upload that instead.',
+        );
       }
 
-      final result = buffer.toString().trim();
-      if (result.isNotEmpty) return (result, const []);
-
-      final allText = document.toXmlString();
-      final textOnly = allText.replaceAll(RegExp(r'<[^>]+>'), ' ');
-      final cleaned = textOnly.split(RegExp(r'\s+'))
-          .where((w) => w.length > 2)
-          .join(' ');
-      return (cleaned, const []);
+      return Result.failure(
+        'This $type file is a modern iWork package, which cannot be '
+        'read directly. Only legacy iWork packages are supported - '
+        'export the document as a PDF and upload that instead.',
+      );
     } catch (e) {
       _logger.w('$type extraction failed: $e');
-      return ('', const []);
+      return Result.success(('', const <SourceFigure>[]));
     }
   }
 

@@ -426,6 +426,74 @@ void main() {
     );
   });
 
+  group('DocumentExtractor input byte ceiling (#1993)', () {
+    test('rejects an oversized file before its bytes are loaded', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_size_ceiling');
+      final filePath = '${dir.path}/big.pdf';
+      await File(filePath).writeAsBytes(
+        Uint8List.fromList('%PDF-1.4\n${'x' * 512}'.codeUnits),
+      );
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxInputBytes: 128,
+      );
+      try {
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.errorMessage, contains('limit'));
+        expect(result.text, isEmpty);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('extracts a file within the ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_size_ok');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(
+          const PdfExtractionResult(
+            text: 'UnderLimit',
+            extractionMethod: 'pdf_parsed',
+          ),
+        ),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxInputBytes: 128,
+      );
+      try {
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+        expect(result.isError, isFalse);
+        expect(result.text, contains('UnderLimit'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   group('DocumentExtractor size ceiling (chunks)', () {
     test(
       'caps chunks to maxCharsPerSource for oversized single-paragraph pdf text',
@@ -3295,6 +3363,259 @@ void main() {
     );
   });
 
+  // --- #2587: HTML/DOCX/ODT tables share one markdown renderer. ---
+  group('DocumentExtractor table markdown (#2587)', () {
+    Future<String> extractZip(
+      String fileName,
+      Map<String, String> files,
+    ) async {
+      final archive = Archive();
+      files.forEach((path, xml) {
+        archive.addFile(
+          ArchiveFile(path, utf8.encode(xml).length, utf8.encode(xml)),
+        );
+      });
+      final dir = await Directory.systemTemp.createTemp('sk_table_2587');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isSuccess, isTrue, reason: result.error);
+        return result.data!.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('renders an HTML table as markdown rows instead of loose cells', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><table>'
+        '<tr><th>Name</th><th>Age</th></tr>'
+        '<tr><td>Ann</td><td>30</td></tr>'
+        '</table></body></html>',
+      );
+
+      expect(text, '| Name | Age |\n|---|---|\n| Ann | 30 |');
+    });
+
+    test('keeps inline prose in order around a captioned table', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<article>Before <span>class</span>'
+        '<table><caption>Units</caption><tr><th>Time</th></tr>'
+        '<tr><td>Seconds</td></tr></table>After class</article>',
+      );
+
+      expect(
+        text,
+        'Before class\n\nUnits\n\n| Time |\n|---|\n| Seconds |\n\nAfter class',
+      );
+    });
+
+    test('HTML and DOCX tables produce identical markdown', () async {
+      final html = DocumentExtractor.stripHtmlToText(
+        '<html><body><table>'
+        '<tr><td>Name</td><td>Age</td></tr>'
+        '<tr><td>Ann</td><td>30</td></tr>'
+        '</table></body></html>',
+      );
+      const docxBody =
+          '<w:tbl>'
+          '<w:tr><w:tc><w:p><w:r><w:t>Name</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>Age</w:t></w:r></w:p></w:tc></w:tr>'
+          '<w:tr><w:tc><w:p><w:r><w:t>Ann</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>30</w:t></w:r></w:p></w:tc></w:tr>'
+          '</w:tbl>';
+      final docx = await extractZip('table.docx', {
+        'word/document.xml':
+            '<w:document xmlns:w="w" xmlns:r="r">'
+            '<w:body>$docxBody</w:body></w:document>',
+      });
+
+      expect(docx.trim(), html);
+    });
+
+    test('ODT tables use the same markdown renderer', () async {
+      final odt = await extractZip('table.odt', {
+        'content.xml':
+            '<office:document-content xmlns:office="urn:o" '
+            'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
+            '<office:text>'
+            '<table:table>'
+            '<table:table-row>'
+            '<table:table-cell><text:p>Name</text:p></table:table-cell>'
+            '<table:table-cell><text:p>Age</text:p></table:table-cell>'
+            '</table:table-row>'
+            '<table:table-row>'
+            '<table:table-cell><text:p>Ann</text:p></table:table-cell>'
+            '<table:table-cell><text:p>30</text:p></table:table-cell>'
+            '</table:table-row>'
+            '</table:table>'
+            '</office:text></office:document-content>',
+      });
+
+      expect(odt.trim(), '| Name | Age |\n|---|---|\n| Ann | 30 |');
+    });
+
+    test('pads short rows to the widest row', () {
+      final text = DocumentExtractor.renderMarkdownTable([
+        ['A', 'B', 'C'],
+        ['1'],
+        ['2', '3'],
+      ]);
+
+      expect(text, '| A | B | C |\n|---|---|---|\n| 1 |  |  |\n| 2 | 3 |  |\n');
+    });
+
+    test('returns empty for no rows', () {
+      expect(DocumentExtractor.renderMarkdownTable([]), '');
+      expect(DocumentExtractor.renderMarkdownTable([[]]), '');
+    });
+  });
+
+  // --- #2590: worksheet boundaries keep their sheet names in workbook order.
+  group('DocumentExtractor XLSX sheet boundaries (#2590)', () {
+    Future<String> extractXlsx(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_xlsx_2590');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.xlsx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isSuccess, isTrue, reason: result.error);
+        return result.data!.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test(
+      'two-sheet workbook keeps both sheet names in workbook order',
+      () async {
+        final archive = Archive();
+        void addXml(String path, String xml) {
+          archive.addFile(
+            ArchiveFile(path, utf8.encode(xml).length, utf8.encode(xml)),
+          );
+        }
+
+        addXml(
+          'xl/workbook.xml',
+          '<workbook xmlns:r="r"><sheets>'
+              '<sheet name="Answers" sheetId="2" r:id="rId2"/>'
+              '<sheet name="Questions" sheetId="1" r:id="rId1"/>'
+              '</sheets></workbook>',
+        );
+        addXml(
+          'xl/_rels/workbook.xml.rels',
+          '<Relationships>'
+              '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+              '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/>'
+              '</Relationships>',
+        );
+        addXml(
+          'xl/worksheets/sheet1.xml',
+          '<worksheet><sheetData><row><c r="A1"><v>Q1</v></c></row>'
+              '</sheetData></worksheet>',
+        );
+        addXml(
+          'xl/worksheets/sheet2.xml',
+          '<worksheet><sheetData><row><c r="A1"><v>A1</v></c></row>'
+              '</sheetData></worksheet>',
+        );
+
+        final text = await extractXlsx(archive);
+
+        expect(text, contains('## Answers'), reason: text);
+        expect(text, contains('## Questions'), reason: text);
+        // Workbook order (Answers first), not worksheet part order.
+        expect(
+          text.indexOf('## Answers'),
+          lessThan(text.indexOf('## Questions')),
+          reason: text,
+        );
+        expect(
+          text.indexOf('## Answers'),
+          lessThan(text.indexOf('A1')),
+          reason: text,
+        );
+        expect(
+          text.indexOf('## Questions'),
+          lessThan(text.indexOf('Q1')),
+          reason: text,
+        );
+      },
+    );
+  });
+
+  // --- #2593: markup starting with `<` is parsed even without a closing tag.
+  group('DocumentExtractor web page markup detection (#2593)', () {
+    test('strips unclosed markup that only has opening tags', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: '<p>Hello <b>world',
+        sourceType: SourceType.webPage,
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.extractionMethod, 'html_stripped');
+      expect(result.data!.text, contains('Hello'));
+      expect(result.data!.text, contains('world'));
+      expect(result.data!.text, isNot(contains('<p>')));
+      expect(result.data!.text, isNot(contains('<b>')));
+    });
+
+    test('keeps raw text when markup carries no readable text', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: '<div></div>',
+        sourceType: SourceType.webPage,
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.extractionMethod, 'web_direct');
+      expect(result.data!.text, '<div></div>');
+    });
+  });
+
+  // --- #2745: bare text in non-terminal containers must not be dropped just
+  // because a terminal block exists elsewhere in the selected root. ---
+  group('DocumentExtractor mixed bare text (#2745)', () {
+    test('keeps div-wrapped prose next to a paragraph', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body>'
+        '<div>Plain sentence</div>'
+        '<p>Short.</p>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Plain sentence'));
+      expect(text, contains('Short.'));
+    });
+  });
+
   // --- #2584/#2585/#2586/#2588/#2589: office/HTML format edge cases. ---
   group('DocumentExtractor format edge cases', () {
     Future<String> extractOffice(
@@ -4456,6 +4777,136 @@ void main() {
       } finally {
         await dir.delete(recursive: true);
       }
+    });
+  });
+
+  group('DocumentExtractor iWork packages (#3357)', () {
+    /// Minimal uncompressed PDF with one text-bearing page, matching what the
+    /// real PdfExtractor can parse (same shape as the pdf_extractor tests).
+    Uint8List previewPdf(String text) {
+      const fontNum = 5;
+      final content = 'BT /F1 12 Tf 72 720 Td ($text) Tj ET';
+      final buffer = StringBuffer('%PDF-1.4\n');
+      buffer.writeln('1 0 obj');
+      buffer.writeln('<< /Type /Catalog /Pages 2 0 R >>');
+      buffer.writeln('endobj');
+      buffer.writeln('2 0 obj');
+      buffer.writeln('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+      buffer.writeln('endobj');
+      buffer.writeln('3 0 obj');
+      buffer.writeln('<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+          '/Resources << /Font << /F1 $fontNum 0 R >> >> >>');
+      buffer.writeln('endobj');
+      buffer.writeln('4 0 obj');
+      buffer.writeln('<< /Length ${content.length} >>');
+      buffer.writeln('stream');
+      buffer.write(content);
+      buffer.writeln();
+      buffer.writeln('endstream');
+      buffer.writeln('endobj');
+      buffer.writeln('$fontNum 0 obj');
+      buffer.writeln(
+          '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+      buffer.writeln('endobj');
+      buffer.writeln('trailer');
+      buffer.writeln('<< /Root 1 0 R >>');
+      buffer.writeln('startxref');
+      buffer.writeln('0');
+      buffer.writeln('%%EOF');
+      return Uint8List.fromList(buffer.toString().codeUnits);
+    }
+
+    Future<Result<ExtractionResult>> extractIwork(
+      Archive archive,
+      String fileName, {
+      bool realPdf = false,
+    }) async {
+      final dir = await Directory.systemTemp.createTemp('sk_iwork');
+      try {
+        final path = '${dir.path}/$fileName';
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = realPdf
+            ? buildExtractorWithRealPdf()
+            : buildExtractor(
+                const OcrExtractionResult(text: '', extractionMethod: 'x'),
+              );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts text from a legacy package (index.xml)', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'index.xml',
+          utf8.encode(
+            '<document><body><t>Legacy Pages Heading</t>'
+            '<t>Legacy body paragraph.</t></body></document>',
+          ).length,
+          utf8.encode(
+            '<document><body><t>Legacy Pages Heading</t>'
+            '<t>Legacy body paragraph.</t></body></document>',
+          ),
+        ));
+
+      final resultOutcome = await extractIwork(archive, 'legacy.pages');
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Legacy Pages Heading'));
+      expect(result.extractionMethod, 'pages_parsed');
+    });
+
+    test('extracts the QuickLook preview PDF of a modern package', () async {
+      final pdf = previewPdf('Modern Preview Text');
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'Index/Document.iwa',
+          4,
+          Uint8List.fromList([1, 2, 3, 4]),
+        ))
+        ..addFile(ArchiveFile('QuickLook/Preview.pdf', pdf.length, pdf));
+
+      final resultOutcome =
+          await extractIwork(archive, 'modern.pages', realPdf: true);
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Modern Preview Text'));
+      expect(result.extractionMethod, 'pages_parsed');
+    });
+
+    test('a modern package without a preview gets a precise error', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'Index/Document.iwa',
+          4,
+          Uint8List.fromList([1, 2, 3, 4]),
+        ));
+
+      final resultOutcome = await extractIwork(archive, 'modern.key');
+      // The extractor reports this as an extraction-level failure carried by
+      // a successful Result (nothing threw), so assert both layers.
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'key_no_text');
+      expect(result.errorMessage, contains('modern iWork package'));
+      expect(result.errorMessage, contains('export'));
+      expect(
+        result.errorMessage,
+        isNot(contains('empty, corrupt, or in an unsupported format')),
+      );
     });
   });
 
