@@ -436,6 +436,7 @@ class AppTheme {
         backgroundColor: nestedSurface(colorScheme),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        indicatorShape: AppRadius.roundedSm,
         // Navigation destinations are already >= 64dp tall in Material 3
         // (the bar is 80dp), so `largeTouchTargets` - which raises 48dp-default
         // controls to 56dp - deliberately does not grow the bar (#292).
@@ -463,6 +464,7 @@ class AppTheme {
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
+        indicatorShape: AppRadius.roundedSm,
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
             ? colorScheme.secondaryContainer
