@@ -109,6 +109,27 @@ void main() {
         expect(roadmap.plannedVsActual, {'p': 5.0});
       });
 
+      test('accepts integral JSON values in plannedVsActual', () {
+        final json = {
+          'id': id, 'studentId': studentId, 'goal': goal,
+          'createdAt': now.toIso8601String(),
+          'plannedVsActual': {'w1': 1, 'w2': 2.5},
+        };
+        final roadmap = RoadmapModel.fromJson(json);
+        expect(roadmap.plannedVsActual, {'w1': 1.0, 'w2': 2.5});
+        expect(roadmap.plannedVsActual!['w1'], isA<double>());
+      });
+
+      test('yields null plannedVsActual for a non-map value', () {
+        final json = {
+          'id': id, 'studentId': studentId, 'goal': goal,
+          'createdAt': now.toIso8601String(),
+          'plannedVsActual': 'not-a-map',
+        };
+        final roadmap = RoadmapModel.fromJson(json);
+        expect(roadmap.plannedVsActual, isNull);
+      });
+
       test('handles missing optional fields', () {
         final json = {
           'id': id, 'studentId': studentId, 'goal': goal,

@@ -1,6 +1,8 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/database_migration.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 
 import '../../helpers/hive_test_utils.dart';
@@ -20,6 +22,10 @@ class FakeSecureStorage extends FlutterSecureStorage {
 
   /// When true, writes are silently ignored (verification must catch it).
   bool dropWrites = false;
+
+  /// When true, writes store a different value than requested, as a storage
+  /// backend that mangles the payload would (verification must catch it).
+  bool corruptWrites = false;
 
   @override
   Future<String?> read({
@@ -49,7 +55,7 @@ class FakeSecureStorage extends FlutterSecureStorage {
     }
     if (dropWrites) return;
     if (value != null) {
-      store[key] = value;
+      store[key] = corruptWrites ? 'mangled-$value' : value;
     } else {
       store.remove(key);
     }
@@ -208,29 +214,23 @@ void main() {
       );
     });
 
-    test(
-      'a silently dropped migration write is caught by verification',
-      () async {
-        final data = FakeSecureStorage()..dropWrites = true;
-        final legacy = FakeSecureStorage({_dataKeyName: 'legacy-key'});
+    test('a mangled migration write is dropped, the legacy key kept', () async {
+      // Verification catches a copy that does not match. Keeping the bad copy
+      // would make the next launch trust a key that cannot open the data, so
+      // it is deleted and the known-good legacy key survives for the retry
+      // (#4009).
+      final data = FakeSecureStorage()..corruptWrites = true;
+      final legacy = FakeSecureStorage({_dataKeyName: 'legacy-key'});
 
-        await expectLater(
-          HiveInitializer.readDataKeyForTest(
-            dataKeyStorage: data,
-            legacyDataKeyStorage: legacy,
-          ),
-          throwsA(
-            isA<HiveKeyUnavailableException>().having(
-              (e) => e.kind,
-              'kind',
-              HiveKeyFailureKind.unwritable,
-            ),
-          ),
-        );
-        // The legacy copy must survive a failed migration.
-        expect(legacy.store[_dataKeyName], 'legacy-key');
-      },
-    );
+      final result = await HiveInitializer.readDataKeyForTest(
+        dataKeyStorage: data,
+        legacyDataKeyStorage: legacy,
+      );
+
+      expect(result, 'legacy-key');
+      expect(data.store, isEmpty);
+      expect(legacy.store[_dataKeyName], 'legacy-key');
+    });
 
     test(
       'no legacy key returns null without touching isolated storage',
@@ -246,5 +246,185 @@ void main() {
         expect(data.store, isEmpty);
       },
     );
+  });
+
+  group('openIsolatedlyAndMigrate (#976)', () {
+    test('one throwing box open still runs migrations for healthy boxes', () async {
+      final opened = <String>[];
+      Set<String>? failedSeenByMigration;
+      final opens = <String, Future<dynamic> Function()>{
+        'healthy_box': () async => opened.add('healthy_box'),
+        'broken_box': () async => throw StateError('cannot open broken_box'),
+        'other_healthy': () async => opened.add('other_healthy'),
+      };
+
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (failed) async => failedSeenByMigration = failed,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('broken_box'),
+          ),
+        ),
+      );
+      expect(opened, containsAll(<String>['healthy_box', 'other_healthy']));
+      expect(failedSeenByMigration, {'broken_box'});
+    });
+
+    test('all failures are collected, not just the first', () async {
+      final opens = <String, Future<dynamic> Function()>{
+        'bad_one': () async => throw StateError('bad_one failed'),
+        'bad_two': () async => throw StateError('bad_two failed'),
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(opens, migrate: (_) async {}),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('bad_one'), contains('bad_two')),
+          ),
+        ),
+      );
+    });
+
+    test('completes when every box opens and migrations succeed', () async {
+      Set<String>? failedSeenByMigration;
+      var migrated = false;
+      final opens = <String, Future<dynamic> Function()>{
+        'box_a': () async => 'a',
+        'box_b': () async => 'b',
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (failed) async {
+            failedSeenByMigration = failed;
+            migrated = true;
+          },
+        ),
+        completes,
+      );
+      expect(migrated, isTrue);
+      expect(failedSeenByMigration, isEmpty);
+    });
+
+    test('a throwing migration is surfaced as initialization failure', () async {
+      final opens = <String, Future<dynamic> Function()>{
+        'box_a': () async => 'a',
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (_) async => throw StateError('migration blew up'),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('migrations failed'),
+          ),
+        ),
+      );
+    });
+
+    test('a key-vault failure wins over the aggregated error', () async {
+      // The startup error screen keys its retry copy off the key-vault
+      // exception, so it must not be buried in the aggregated StateError
+      // (#1698/#787), even when another box and the migration also failed.
+      final opens = <String, Future<dynamic> Function()>{
+        'key_vault': () async =>
+            throw const HiveKeyUnavailableException.missingKey(),
+        'broken': () async => throw StateError('broken box'),
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (_) async => throw StateError('migration failed'),
+        ),
+        throwsA(isA<HiveKeyUnavailableException>()),
+      );
+    });
+
+    test('a downgrade migration error keeps its user-facing type', () async {
+      // The startup error screen explains a downgrade only when the typed
+      // exception survives (#2417), so it must not be buried in the
+      // aggregated StateError.
+      final opens = <String, Future<dynamic> Function()>{
+        'box_a': () async => 'a',
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (_) async => throw const UnsupportedDatabaseVersionException(
+            storedVersion: 99,
+            supportedVersion: 42,
+          ),
+        ),
+        throwsA(isA<UnsupportedDatabaseVersionException>()),
+      );
+    });
+
+    test(
+      'a downgrade error still wins over the aggregate when a box failed',
+      () async {
+        final opens = <String, Future<dynamic> Function()>{
+          'broken': () async => throw StateError('broken box'),
+        };
+        await expectLater(
+          HiveInitializer.openIsolatedlyAndMigrate(
+            opens,
+            migrate: (_) async =>
+                throw const UnsupportedDatabaseVersionException(
+                  storedVersion: 99,
+                  supportedVersion: 42,
+                ),
+          ),
+          throwsA(isA<UnsupportedDatabaseVersionException>()),
+        );
+      },
+    );
+  });
+
+  group('migrateOpenedBoxes (#976)', () {
+    test('a failed session box skips DatabaseMigration', () async {
+      final versions = Hive.box<int>(HiveBoxNames.dbVersion);
+      await versions.delete('version');
+
+      await HiveInitializer.migrateOpenedBoxes({HiveBoxNames.sessions});
+
+      expect(
+        versions.get('version'),
+        isNull,
+        reason: 'runMigrations must not run while a session box is unavailable',
+      );
+
+      // With every box healthy the same call runs the migrations.
+      await HiveInitializer.migrateOpenedBoxes({});
+      expect(
+        versions.get('version'),
+        equals(DatabaseMigration.currentVersionNum),
+      );
+    });
+
+    test('a failed lesson-recap box skips the recaps45 marker', () async {
+      final versions = Hive.box<int>(HiveBoxNames.dbVersion);
+      await versions.delete('recaps45');
+
+      await HiveInitializer.migrateOpenedBoxes({HiveBoxNames.lessonRecaps});
+
+      expect(
+        versions.get('recaps45'),
+        isNull,
+        reason: 'the rewrite marker must not claim a skipped rewrite',
+      );
+
+      await HiveInitializer.migrateOpenedBoxes({});
+      expect(versions.get('recaps45'), equals(1));
+    });
   });
 }

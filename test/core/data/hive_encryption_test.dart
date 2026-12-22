@@ -215,6 +215,38 @@ void main() {
       });
     });
 
+    test(
+      'a mangled stored key is a permanent failure, not a raw crash',
+      () async {
+        await withTempHive((dir) async {
+          final box = await HiveInitializer.box<dynamic>('settings');
+          await box.put('sentinel', 'encrypted');
+          await HiveInitializer.closeAll();
+
+          for (final mangled in <String>[
+            'not-base64',
+            base64Encode(<int>[1, 2, 3]),
+          ]) {
+            await storage.write(key: keyName, value: mangled);
+            await expectLater(
+              HiveInitializer.box<dynamic>('settings'),
+              throwsA(
+                isA<HiveKeyUnavailableException>().having(
+                  (e) => e.kind.isPermanent,
+                  'kind.isPermanent',
+                  isTrue,
+                ),
+              ),
+              reason: 'stored key "$mangled" must be a permanent failure',
+            );
+            // Only the confirmed reset may replace an unusable key: a
+            // failed open must never silently re-provision it.
+            expect(await storage.read(key: keyName), mangled);
+          }
+        });
+      },
+    );
+
     test('closeAll closes Hive and surfaces the startup error', () async {
       await withTempHive((dir) async {
         final box = await HiveInitializer.box<dynamic>('settings');
