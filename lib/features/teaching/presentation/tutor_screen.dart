@@ -143,6 +143,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
 
+  /// Whether the current lesson's LLM calls failed over to the backup
+  /// provider (#1140). Driven out of band by the manager's failover
+  /// callback so the notice is a localized banner, never tutor text.
+  bool _providerFailoverOccurred = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -315,6 +320,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _manager!.enableVoiceOutput = _voiceOutputEnabled;
           _manager!.reduceMotion =
               settings.reduceMotion || MediaQuery.disableAnimationsOf(context);
+          // Failover arrives out of band from the LLM service (#1140):
+          // show the localized banner instead of any notice text in the
+          // tutor's reply bubble.
+          _manager!.onProviderFailover = () {
+            if (mounted) setState(() => _providerFailoverOccurred = true);
+          };
           _displayMessages = List.of(manager.messages);
           _isInitialized = true;
           _initError = false;
@@ -1315,6 +1326,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 if (isEnding && _isInitialized && _manager != null)
                   _buildTimeEndedBanner(l10n),
                 if (_retryMessage != null) _buildRetryBanner(l10n),
+                if (_providerFailoverOccurred)
+                  _buildProviderFailoverBanner(l10n),
                 if (_throttleWasActive)
                   Semantics(
                     liveRegion: true,
@@ -1546,6 +1559,47 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             label: Text(l10n.cancel),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Localized out-of-band failover banner (#1140): rendered in the
+  /// presentation layer so the English control text never becomes part of
+  /// the tutor's persisted reply.
+  Widget _buildProviderFailoverBanner(AppLocalizations l10n) {
+    final cs = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      label: l10n.providerFailoverNotice,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        color: cs.tertiaryContainer,
+        child: Row(
+          children: [
+            Icon(
+              Icons.swap_horiz,
+              size: AppIconSize.inline,
+              color: cs.onTertiaryContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.providerFailoverNotice,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onTertiaryContainer),
+              ),
+            ),
+            IconButton(
+              onPressed: () =>
+                  setState(() => _providerFailoverOccurred = false),
+              icon: const Icon(Icons.close, size: AppIconSize.inline),
+              color: cs.onTertiaryContainer,
+              tooltip: l10n.cancel,
+            ),
+          ],
+        ),
       ),
     );
   }

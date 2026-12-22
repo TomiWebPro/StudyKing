@@ -8606,6 +8606,10 @@
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
     },
+    "providerFailoverNotice": "The primary AI provider failed, so this reply came from a backup provider.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
+    },
     "whatIsApiKey": "What is an API key?",
     "@whatIsApiKey": {
       "description": "Expandable section title in onboarding asking what an API key is"
