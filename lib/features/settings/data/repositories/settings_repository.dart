@@ -24,7 +24,9 @@ class SettingsRepository {
 
   // Serializes profile record + active-pointer saves so two concurrent
   // saves cannot interleave their writes (record, record, pointer, pointer).
-  final SerializedWriteQueue _profileSaveQueue = SerializedWriteQueue();
+  // Static so all repository instances in the isolate share one queue, like
+  // [_settingsWriteQueue] (#2611) - the guarantee must hold across instances.
+  static final SerializedWriteQueue _profileSaveQueue = SerializedWriteQueue();
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 

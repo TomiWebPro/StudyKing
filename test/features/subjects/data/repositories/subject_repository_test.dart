@@ -1213,6 +1213,29 @@ void main() {
         expect(subject.data!.topicIds, ['topic-2', 'topic-3']);
       });
 
+      // #1129: production has several SubjectRepository instances (the
+      // subject screen uses subjectsRepositoryProvider, ContentPipeline
+      // constructs its own default), so serialization must hold across
+      // instances - a per-instance queue still loses the update.
+      test('concurrent add + remove across two instances never loses an operation',
+          () async {
+        final screenRepository = SubjectRepository();
+        final pipelineRepository = SubjectRepository();
+        await screenRepository.init();
+        await pipelineRepository.init();
+        await screenRepository.create(
+            Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+
+        final results = await Future.wait([
+          pipelineRepository.addTopicToSubject('1', 'topic-3'),
+          screenRepository.removeTopicFromSubject('1', 'topic-1'),
+        ]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final subject = await screenRepository.get('1');
+        expect(subject.data!.topicIds, ['topic-2', 'topic-3']);
+      });
+
       test('addTopicToSubject returns success Result and persists the link',
           () async {
         final repository = SubjectRepository();

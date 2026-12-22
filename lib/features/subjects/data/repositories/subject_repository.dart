@@ -107,8 +107,12 @@ class SubjectRepository extends Repository<Subject> {
   static final Logger _logger = const Logger('SubjectRepository');
 
   // Serializes the topicIds read-modify-write per subject so two concurrent
-  // link/unlink calls cannot interleave and lose an update (#1129).
-  final SerializedWriteQueue _topicMutationQueue = SerializedWriteQueue();
+  // link/unlink calls cannot interleave and lose an update (#1129). Static:
+  // production constructs several instances (subjectsRepositoryProvider vs
+  // ContentPipeline's default), and the queue only prevents lost updates if
+  // every writer shares it.
+  static final SerializedWriteQueue _topicMutationQueue =
+      SerializedWriteQueue();
 
   SubjectRepository() : super(boxName: HiveBoxNames.subjects);
 
