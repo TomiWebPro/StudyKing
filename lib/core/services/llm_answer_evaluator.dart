@@ -37,12 +37,31 @@ class LlmEvaluation {
   });
 }
 
+/// One typed unit of media for multimodal grading.
+///
+/// The persisted answer format is `name||base64`, but that string is parsed
+/// exactly once, at the [LlmAnswerEvaluator] boundary, into this payload:
+/// [base64] is the submission's real content, [mimeType] is resolved from
+/// those bytes (never from the display name), and [displayName] is the
+/// student-facing file name. Downstream clients receive the typed value and
+/// never re-split the string or re-infer a type.
+class GradingMedia {
+  final String base64;
+  final String mimeType;
+  final String displayName;
+
+  const GradingMedia({
+    required this.base64,
+    required this.mimeType,
+    this.displayName = '',
+  });
+}
+
 /// Abstraction over a multimodal LLM capable of grading media (images/files).
 abstract class MultimodalLlmClient {
   Future<Result<LlmEvaluation>> evaluate({
     required String prompt,
-    required String mediaBase64,
-    required String mediaType,
+    required GradingMedia media,
   });
 }
 
@@ -64,8 +83,7 @@ class UnavailableMultimodalLlmClient extends MultimodalLlmClient {
   @override
   Future<Result<LlmEvaluation>> evaluate({
     required String prompt,
-    required String mediaBase64,
-    required String mediaType,
+    required GradingMedia media,
   }) async {
     return Result.failure('Multimodal LLM client is not configured');
   }
@@ -125,10 +143,9 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
   @override
   Future<Result<LlmEvaluation>> evaluate({
     required String prompt,
-    required String mediaBase64,
-    required String mediaType,
+    required GradingMedia media,
   }) async {
-    if (mediaBase64.trim().isEmpty) {
+    if (media.base64.trim().isEmpty) {
       return Result.failure('No media provided for evaluation');
     }
     // The chat channel used here attaches an `image_url` content part (and
@@ -136,15 +153,15 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
     // PDF/DOCX sent as an image data URL is rejected or silently ignored by
     // the provider (#1943): refuse it explicitly so the caller falls back to
     // manual review instead of pretending the document was graded.
-    if (!_isImageMediaType(mediaType)) {
+    if (!_isImageMediaType(media.mimeType)) {
       _logger.w(
-        'Refusing non-image media type "$mediaType" for the image grading channel',
+        'Refusing non-image media type "${media.mimeType}" for the image grading channel',
       );
       return Result.failure(
-        'Unsupported media type for image grading: $mediaType',
+        'Unsupported media type for image grading: ${media.mimeType}',
       );
     }
-    final imageDataUrl = 'data:$mediaType;base64,$mediaBase64';
+    final imageDataUrl = 'data:${media.mimeType};base64,${media.base64}';
     final message = '$prompt\n\n'
         'The student submission is attached as an image.';
     try {
@@ -401,8 +418,11 @@ class LlmAnswerEvaluator {
     final prompt = _buildPrompt('hand-drawn graph', markscheme);
     final llmResult = await _llmClient.evaluate(
       prompt: prompt,
-      mediaBase64: drawingBase64,
-      mediaType: imageMimeType(drawingBase64) ?? 'image/png',
+      media: GradingMedia(
+        base64: drawingBase64,
+        mimeType: imageMimeType(drawingBase64) ?? 'image/png',
+        displayName: 'graph drawing',
+      ),
     );
 
     if (llmResult.isFailure) {
@@ -431,10 +451,12 @@ class LlmAnswerEvaluator {
       ));
     }
 
-    // The picker supplies name||base64. Never send a local file path as
-    // image data, or infer the media type from substrings in encoded bytes.
+    // The picker supplies name||base64. This is the only place that parses
+    // it: the submission then travels as a typed GradingMedia payload whose
+    // mime type is resolved from the bytes, never from the display name.
     final parts = fileData.split('||');
     final payload = parts.last;
+    final displayName = parts.length > 1 ? parts.first : '';
     final type = imageMimeType(payload);
     if (type == null) {
       final extension = parts.first.split('.').last.toLowerCase();
@@ -453,8 +475,11 @@ class LlmAnswerEvaluator {
     }
     final llmResult = await _llmClient.evaluate(
       prompt: _buildPrompt('uploaded image', markscheme),
-      mediaBase64: payload,
-      mediaType: type,
+      media: GradingMedia(
+        base64: payload,
+        mimeType: type,
+        displayName: displayName,
+      ),
     );
 
     if (llmResult.isFailure) {

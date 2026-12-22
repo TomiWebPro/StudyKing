@@ -70,6 +70,44 @@ class ConfigurablePdfExtractor extends PdfExtractor {
       Result.success(result);
 }
 
+/// PDF extractor fake that fails the way the real one does for a
+/// scanned/image-only PDF (`no_text_found`, needs OCR) and counts
+/// invocations so tests can prove a file was rejected before the
+/// extractor was ever reached (#1514).
+class FailingPdfExtractor extends PdfExtractor {
+  int callCount = 0;
+
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
+    callCount++;
+    return Result.failure(
+      'no_text_found: no extractable text; OCR not available',
+    );
+  }
+}
+
+/// Parses PNG chunks into (type, data) pairs for structural assertions.
+List<(String, Uint8List)> parsePngChunks(Uint8List png) {
+  const signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+  expect(png.length, greaterThan(signature.length));
+  expect(png.sublist(0, 8), signature);
+  final chunks = <(String, Uint8List)>[];
+  var offset = 8;
+  while (offset + 8 <= png.length) {
+    final length = (png[offset] << 24) |
+        (png[offset + 1] << 16) |
+        (png[offset + 2] << 8) |
+        png[offset + 3];
+    final type = String.fromCharCodes(png.sublist(offset + 4, offset + 8));
+    final data =
+        png.sublist(offset + 8, offset + 8 + length);
+    chunks.add((type, Uint8List.fromList(data)));
+    offset += 12 + length;
+    if (type == 'IEND') break;
+  }
+  return chunks;
+}
+
 /// PDF extractor that always reports an encrypted document (#1087), as
 /// the real [PdfExtractor] now does for `/Encrypt`-bearing files.
 class EncryptedPdfExtractor extends PdfExtractor {
@@ -443,6 +481,74 @@ void main() {
         expect(result.truncated, isFalse);
       },
     );
+  });
+
+  group('DocumentExtractor input byte ceiling (#1993)', () {
+    test('rejects an oversized file before its bytes are loaded', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_size_ceiling');
+      final filePath = '${dir.path}/big.pdf';
+      await File(filePath).writeAsBytes(
+        Uint8List.fromList('%PDF-1.4\n${'x' * 512}'.codeUnits),
+      );
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxInputBytes: 128,
+      );
+      try {
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.errorMessage, contains('limit'));
+        expect(result.text, isEmpty);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('extracts a file within the ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_size_ok');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(
+          const PdfExtractionResult(
+            text: 'UnderLimit',
+            extractionMethod: 'pdf_parsed',
+          ),
+        ),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxInputBytes: 128,
+      );
+      try {
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+        expect(result.isError, isFalse);
+        expect(result.text, contains('UnderLimit'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
   });
 
   group('DocumentExtractor size ceiling (chunks)', () {
@@ -1464,7 +1570,11 @@ void main() {
       expect(figures[0].hasBytes, isTrue);
     });
 
-    test('defaults to image/png for unknown filter', () {
+    test('marks undimensioned Flate samples as non-renderable octet-stream '
+        '(#1635)', () {
+      // Raw decoded samples without geometry cannot be wrapped in a PNG,
+      // so they must never be labelled image/png: the MIME type has to
+      // match the actual byte format.
       final images = [
         PdfPageImage(
           pageNumber: 3,
@@ -1473,8 +1583,72 @@ void main() {
         ),
       ];
       final figures = DocumentExtractor.figuresFromPdfImages(images);
-      expect(figures[0].mimeType, 'image/png');
+      expect(figures[0].mimeType, 'application/octet-stream');
+      expect(figures[0].bytes, [1, 2, 3]);
       expect(figures[0].pageNumber, 3);
+    });
+
+    test('wraps Flate samples with dimensions into a real PNG (#1635)', () {
+      // 2x2 RGB, 8 bits/component: red, green / blue, white.
+      final pixels = Uint8List.fromList([
+        255, 0, 0, 0, 255, 0, //
+        0, 0, 255, 255, 255, 255,
+      ]);
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: pixels,
+          width: 2,
+          height: 2,
+          bitsPerComponent: 8,
+          colorSpace: 'DeviceRGB',
+          filter: 'FlateDecode',
+          name: 'chart',
+        ),
+      ];
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+      expect(figures, hasLength(1));
+      expect(figures[0].mimeType, 'image/png');
+
+      final chunks = parsePngChunks(figures[0].bytes);
+      expect(chunks.map((c) => c.$1), ['IHDR', 'IDAT', 'IEND']);
+      final ihdr = chunks[0].$2;
+      int be32(int i) =>
+          (ihdr[i] << 24) | (ihdr[i + 1] << 16) | (ihdr[i + 2] << 8) | ihdr[i + 3];
+      expect(be32(0), 2, reason: 'IHDR width');
+      expect(be32(4), 2, reason: 'IHDR height');
+      expect(ihdr[8], 8, reason: 'IHDR bit depth');
+      expect(ihdr[9], 2, reason: 'IHDR color type (truecolor)');
+
+      final idat = chunks.firstWhere((c) => c.$1 == 'IDAT').$2;
+      final inflated = ZLibDecoder().decodeBytes(idat);
+      expect(inflated, [
+        0, 255, 0, 0, 0, 255, 0, // row 0: filter byte + red, green
+        0, 0, 0, 255, 255, 255, 255, // row 1: filter byte + blue, white
+      ]);
+    });
+
+    test('maps CCITT filter to octet-stream, never image/tiff (#1635)', () {
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          filter: 'CCITTFaxDecode',
+        ),
+      ];
+      final figures = DocumentExtractor.figuresFromPdfImages(images);
+      expect(figures[0].mimeType, 'application/octet-stream');
+    });
+
+    test('skips figures above the byte ceiling (#1514)', () {
+      final images = [
+        PdfPageImage(
+          pageNumber: 1,
+          bytes: Uint8List(DocumentExtractor.maxFigureBytes + 1),
+          filter: 'DCTDecode',
+        ),
+      ];
+      expect(DocumentExtractor.figuresFromPdfImages(images), isEmpty);
     });
 
     test('uses empty caption when image name is null', () {
@@ -1602,7 +1776,13 @@ void main() {
           ),
           PdfPageImage(
             pageNumber: 2,
-            bytes: Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+            // Real decoded samples (2x1 RGB), not PNG-magic bytes: the
+            // extractor must wrap them into an actual PNG container (#1635).
+            bytes: Uint8List.fromList([255, 0, 0, 0, 255, 0]),
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            colorSpace: 'DeviceRGB',
             filter: 'FlateDecode',
             name: 'Figure 2: Diagram',
           ),
@@ -1636,8 +1816,15 @@ void main() {
         expect(result.figures.length, 2);
         expect(result.figures[0].pageNumber, 1);
         expect(result.figures[0].mimeType, 'image/jpeg');
+        expect(result.figures[0].bytes, jpegBytes);
         expect(result.figures[1].pageNumber, 2);
+        // The FlateDecode samples were re-wrapped into a real PNG (#1635):
+        // the bytes start with the PNG signature, not the raw samples.
         expect(result.figures[1].mimeType, 'image/png');
+        expect(
+          result.figures[1].bytes.sublist(0, 4),
+          [0x89, 0x50, 0x4E, 0x47],
+        );
       } finally {
         await dir.delete(recursive: true);
       }
@@ -4008,6 +4195,35 @@ void main() {
   // halts instead of running LLM stages on binary garbage. Plain `.txt`/`.md`
   // uploads keep working through the UTF-8 fallback.
   group('DocumentExtractor binary containers never decoded as text', () {
+    test('a scanned PDF keeps its page images on the error (#3926)', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_scan_images');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/scan.pdf';
+      // One page that only draws a JPEG: no text layer.
+      const draw = 'q 1 0 0 1 0 0 cm /Im0 Do Q';
+      await File(path).writeAsString(
+        '%PDF-1.4\n'
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n'
+        '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n'
+        '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /XObject << /Im0 5 0 R >> >> >> endobj\n'
+        '4 0 obj << /Length ${draw.length} >>\nstream\n$draw\nendstream endobj\n'
+        '5 0 obj << /Type /XObject /Subtype /Image /Width 1 /Height 1 '
+        '/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode '
+        '/Length 4 >>\nstream\nJPEG\nendstream endobj\n'
+        'trailer << /Root 1 0 R >>\n%%EOF\n',
+      );
+
+      final result = (await buildExtractorWithRealPdf().extractText(
+        rawContent: 'file://$path',
+        sourceType: SourceType.pdf,
+      )).data!;
+
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'pdf_figures_only');
+      expect(result.figures, isNotEmpty);
+    });
+
     test('scanned/image-only PDF returns an error with empty text', () async {
       final dir = await Directory.systemTemp.createTemp('sk_scan_pdf');
       try {
@@ -4771,6 +4987,136 @@ void main() {
     });
   });
 
+  group('DocumentExtractor iWork packages (#3357)', () {
+    /// Minimal uncompressed PDF with one text-bearing page, matching what the
+    /// real PdfExtractor can parse (same shape as the pdf_extractor tests).
+    Uint8List previewPdf(String text) {
+      const fontNum = 5;
+      final content = 'BT /F1 12 Tf 72 720 Td ($text) Tj ET';
+      final buffer = StringBuffer('%PDF-1.4\n');
+      buffer.writeln('1 0 obj');
+      buffer.writeln('<< /Type /Catalog /Pages 2 0 R >>');
+      buffer.writeln('endobj');
+      buffer.writeln('2 0 obj');
+      buffer.writeln('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+      buffer.writeln('endobj');
+      buffer.writeln('3 0 obj');
+      buffer.writeln('<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+          '/Resources << /Font << /F1 $fontNum 0 R >> >> >>');
+      buffer.writeln('endobj');
+      buffer.writeln('4 0 obj');
+      buffer.writeln('<< /Length ${content.length} >>');
+      buffer.writeln('stream');
+      buffer.write(content);
+      buffer.writeln();
+      buffer.writeln('endstream');
+      buffer.writeln('endobj');
+      buffer.writeln('$fontNum 0 obj');
+      buffer.writeln(
+          '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+      buffer.writeln('endobj');
+      buffer.writeln('trailer');
+      buffer.writeln('<< /Root 1 0 R >>');
+      buffer.writeln('startxref');
+      buffer.writeln('0');
+      buffer.writeln('%%EOF');
+      return Uint8List.fromList(buffer.toString().codeUnits);
+    }
+
+    Future<Result<ExtractionResult>> extractIwork(
+      Archive archive,
+      String fileName, {
+      bool realPdf = false,
+    }) async {
+      final dir = await Directory.systemTemp.createTemp('sk_iwork');
+      try {
+        final path = '${dir.path}/$fileName';
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = realPdf
+            ? buildExtractorWithRealPdf()
+            : buildExtractor(
+                const OcrExtractionResult(text: '', extractionMethod: 'x'),
+              );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts text from a legacy package (index.xml)', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'index.xml',
+          utf8.encode(
+            '<document><body><t>Legacy Pages Heading</t>'
+            '<t>Legacy body paragraph.</t></body></document>',
+          ).length,
+          utf8.encode(
+            '<document><body><t>Legacy Pages Heading</t>'
+            '<t>Legacy body paragraph.</t></body></document>',
+          ),
+        ));
+
+      final resultOutcome = await extractIwork(archive, 'legacy.pages');
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Legacy Pages Heading'));
+      expect(result.extractionMethod, 'pages_parsed');
+    });
+
+    test('extracts the QuickLook preview PDF of a modern package', () async {
+      final pdf = previewPdf('Modern Preview Text');
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'Index/Document.iwa',
+          4,
+          Uint8List.fromList([1, 2, 3, 4]),
+        ))
+        ..addFile(ArchiveFile('QuickLook/Preview.pdf', pdf.length, pdf));
+
+      final resultOutcome =
+          await extractIwork(archive, 'modern.pages', realPdf: true);
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Modern Preview Text'));
+      expect(result.extractionMethod, 'pages_parsed');
+    });
+
+    test('a modern package without a preview gets a precise error', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'Index/Document.iwa',
+          4,
+          Uint8List.fromList([1, 2, 3, 4]),
+        ));
+
+      final resultOutcome = await extractIwork(archive, 'modern.key');
+      // The extractor reports this as an extraction-level failure carried by
+      // a successful Result (nothing threw), so assert both layers.
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'key_no_text');
+      expect(result.errorMessage, contains('modern iWork package'));
+      expect(result.errorMessage, contains('export'));
+      expect(
+        result.errorMessage,
+        isNot(contains('empty, corrupt, or in an unsupported format')),
+      );
+    });
+  });
+
   // --- #954: EPUB embedded images ---
   group('DocumentExtractor EPUB figures (#954)', () {
     test(
@@ -4855,6 +5201,101 @@ void main() {
         } finally {
           await dir.delete(recursive: true);
         }
+      },
+    );
+  });
+
+  // --- #4075: one undecodable OOXML part must not discard the document ---
+  group('DocumentExtractor OOXML part isolation (#4075)', () {
+    Future<ExtractionResult> extractArchive(
+      Archive archive,
+      String fileName,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_ooxml_4075');
+      try {
+        final path = '${dir.path}/$fileName';
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(outcome.isSuccess, isTrue, reason: outcome.error);
+        return outcome.data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    ArchiveFile badPart(String name) => ArchiveFile(name, 2, [0xFF, 0xFE]);
+
+    ArchiveFile goodPart(String name, String xml) {
+      final bytes = utf8.encode(xml);
+      return ArchiveFile(name, bytes.length, bytes);
+    }
+
+    test('XLSX keeps readable sheets when one sheet is undecodable', () async {
+      final archive = Archive()
+        ..addFile(badPart('xl/worksheets/sheet1.xml'))
+        ..addFile(
+          goodPart(
+            'xl/worksheets/sheet2.xml',
+            '<worksheet><sheetData><row><c><v>KEPT-SHEET</v></c></row>'
+                '</sheetData></worksheet>',
+          ),
+        );
+
+      final result = await extractArchive(archive, 'book.xlsx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('KEPT-SHEET'));
+    });
+
+    test(
+      'XLSX reports a typed failure when every sheet is undecodable',
+      () async {
+        final archive = Archive()..addFile(badPart('xl/worksheets/sheet1.xml'));
+
+        final result = await extractArchive(archive, 'book.xlsx');
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('XLSX'));
+      },
+    );
+
+    test('PPTX keeps readable slides when one slide is undecodable', () async {
+      final archive = Archive()
+        ..addFile(badPart('ppt/slides/slide1.xml'))
+        ..addFile(
+          goodPart(
+            'ppt/slides/slide2.xml',
+            '<p:sld xmlns:p="p" xmlns:a="a"><p:sp><a:t>KEPT-SLIDE</a:t>'
+                '</p:sp></p:sld>',
+          ),
+        );
+
+      final result = await extractArchive(archive, 'deck.pptx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('KEPT-SLIDE'));
+    });
+
+    test(
+      'PPTX reports a typed failure when every slide is undecodable',
+      () async {
+        final archive = Archive()..addFile(badPart('ppt/slides/slide1.xml'));
+
+        final result = await extractArchive(archive, 'deck.pptx');
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('PPTX'));
       },
     );
   });

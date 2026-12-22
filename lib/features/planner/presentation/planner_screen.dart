@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -213,32 +214,39 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                     ],
                   )
                 else
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedSubjectId.isNotEmpty
-                        ? selectedSubjectId
-                        : null,
-                    decoration: InputDecoration(
-                      labelText: l10n.subjectOptional,
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    hint: Text(l10n.subjectOptional),
-                    isExpanded: true,
-                    items: [
-                      DropdownMenuItem(value: '', child: Text(l10n.none)),
-                      ..._allSubjects.map(
-                        (s) => DropdownMenuItem(
-                          value: s.id,
-                          child: Text(s.name, overflow: TextOverflow.ellipsis),
+                  Builder(builder: (context) {
+                    final dropdown = safeDropdown<String>(
+                      items: [
+                        DropdownMenuItem(value: '', child: Text(l10n.none)),
+                        ..._allSubjects.map(
+                          (s) => DropdownMenuItem(
+                            value: s.id,
+                            child:
+                                Text(s.name, overflow: TextOverflow.ellipsis),
+                          ),
                         ),
+                      ],
+                      current: selectedSubjectId.isEmpty
+                          ? null
+                          : selectedSubjectId,
+                    );
+                    return DropdownButtonFormField<String>(
+                      initialValue: dropdown.value,
+                      decoration: InputDecoration(
+                        labelText: l10n.subjectOptional,
+                        border: const OutlineInputBorder(),
+                        isDense: true,
                       ),
-                    ],
-                    onChanged: (v) {
-                      setDialogState(() {
-                        selectedSubjectId = v ?? '';
-                      });
-                    },
-                  ),
+                      hint: Text(l10n.subjectOptional),
+                      isExpanded: true,
+                      items: dropdown.items,
+                      onChanged: (v) {
+                        setDialogState(() {
+                          selectedSubjectId = v ?? '';
+                        });
+                      },
+                    );
+                  }),
               ],
             ),
           ),
@@ -364,6 +372,13 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
+    final isXs = ResponsiveUtils.breakpointOf(context).isXs;
+    // The plan switcher and the overflow menu squeeze the title width; only
+    // reserve a single line when nothing narrows the title.
+    final hasPlanSwitcher =
+        (ref.watch(plansProvider).valueOrNull ?? const <PersonalLearningPlan>[])
+            .isNotEmpty;
+    final titleLines = isXs && !hasPlanSwitcher ? 1 : 2;
 
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {
@@ -419,10 +434,13 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
 
     return Scaffold(
       appBar: ScreenAppBar(
-        toolbarHeight: ScreenAppBar.heightFor(context),
+        // At XS the title is the short form, so one line is enough at large
+        // text scales - unless the plan switcher narrows the title.
+        toolbarHeight: ScreenAppBar.heightFor(context, titleLines: titleLines),
+        titleLines: titleLines,
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(
-          ResponsiveUtils.breakpointOf(context).isXs &&
+          isXs &&
                   (state.plan != null || MediaQuery.textScalerOf(context).scale(16) > 20)
               ? l10n.studyPlannerShort
               : l10n.studyPlanner,
@@ -516,14 +534,26 @@ class _PlanSwitcher extends ConsumerWidget {
     return plansAsync.when(
       data: (plans) {
         if (plans.isEmpty) return const SizedBox.shrink();
-        final currentId = activeId ?? plans.first.planId;
+        final dropdown = safeDropdown<String>(
+          items: plans.map((p) {
+            return DropdownMenuItem<String>(
+              value: p.planId,
+              child: Text(
+                _planLabel(p, l10n),
+                overflow: TextOverflow.ellipsis,
+              ),
+            );
+          }),
+          current: activeId,
+          fallback: plans.first.planId,
+        );
         return ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 140),
           child: Tooltip(
             message: l10n.switchStudyPlan,
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
-                value: currentId,
+                value: dropdown.value,
                 isExpanded: true,
                 icon: const Icon(Icons.swap_horiz),
                 onChanged: (planId) async {
@@ -532,15 +562,7 @@ class _PlanSwitcher extends ConsumerWidget {
                       .read(plannerProvider.notifier)
                       .switchActivePlan(planId);
                 },
-                items: plans.map((p) {
-                  return DropdownMenuItem<String>(
-                    value: p.planId,
-                    child: Text(
-                      _planLabel(p, l10n),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  );
-                }).toList(),
+                items: dropdown.items,
               ),
             ),
           ),

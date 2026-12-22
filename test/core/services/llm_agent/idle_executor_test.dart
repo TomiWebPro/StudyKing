@@ -2325,6 +2325,56 @@ void main() {
       executor.dispose();
       await executor.persistenceComplete;
     });
+
+    test(
+        'listener registered before init is notified of restored tasks '
+        '(#1928)', () async {
+      // A task persisted by a previous process.
+      final seeded = IdleTask(
+        id: 'idle_9_1000',
+        description: 'restored portal task',
+        createdAt: DateTime(2024, 1, 1),
+        requiresHeavy: true,
+        taskType: 'pdf_ingestion',
+        feature: 'pdf_ingestion',
+        jobId: 'portal_job',
+      );
+      await Hive.box(HiveBoxNames.idleTasks)
+          .put(seeded.id, seeded.toPersistJson());
+
+      final executor = IdleExecutor(
+        // Defer so no execution notification can mask the restore one.
+        shouldDeferForQuietHours: (_) => true,
+      );
+      var notifications = 0;
+      // Registered BEFORE the box opens/restores, exactly like the prep
+      // portal does against the provider's fire-and-forget init().
+      executor.addListener(() => notifications++);
+
+      await executor.init();
+
+      expect(executor.queue.any((t) => t.id == seeded.id), isTrue);
+      expect(notifications, greaterThanOrEqualTo(1),
+          reason: 'restored tasks must reach listeners registered before init');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('init does not notify when nothing was restored (#1928)', () async {
+      final executor = IdleExecutor();
+      var notifications = 0;
+      executor.addListener(() => notifications++);
+
+      await executor.init();
+
+      expect(executor.queue, isEmpty);
+      expect(notifications, 0,
+          reason: 'an empty restore must not re-render portal listeners');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
   });
 
   group('IdleExecutor deferred-task visibility (portal bridge)', () {
@@ -3299,6 +3349,114 @@ void main() {
       executor.dispose();
     });
   });
+
+  group('IdleExecutor gate/reconstructor exception containment (#1931)', () {
+    test(
+        'a throwing reconstructor does not escape and leaves the executor '
+        'usable', () async {
+      var defer = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      var ran = false;
+      await executor.enqueue('restored job', () async {
+        ran = true;
+      });
+      executor.queue.first.taskFn = null;
+      executor.addTaskReconstructor(
+        (_) => throw StateError('hive lookup failed'),
+      );
+
+      defer = false;
+      // Must complete normally instead of surfacing the reconstructor error
+      // as an unhandled async error from the fire-and-forget entry point.
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.first.isCompleted, isFalse,
+          reason: 'a throwing reconstructor must leave the task queued');
+      expect(executor.hasPendingTasks, isTrue);
+
+      // Still usable: a working reconstructor resumes the same task.
+      executor.addTaskReconstructor((_) => () async {
+            ran = true;
+            return Result.success(null);
+          });
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a throwing gate does not escape and leaves the task queued',
+        () async {
+      var gateThrows = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) {
+          if (gateThrows) throw StateError('clock unavailable');
+          return false;
+        },
+      );
+
+      var ran = false;
+      // enqueue fires _tryExecuteNext: before the fix the gate exception
+      // escaped as an unhandled async error.
+      await executor.enqueue('gated job', () async {
+        ran = true;
+      });
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.single.isCompleted, isFalse,
+          reason: 'a throwing gate must leave the task queued');
+
+      gateThrows = false;
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.single.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a throwing budget predicate does not escape and leaves the task queued',
+        () async {
+      final budget = MutableFakePrepBudgetService(meter: LlmUsageMeter())
+        ..throwOnCanSpend = true;
+      final executor = IdleExecutor(prepBudgetService: budget);
+
+      var ran = false;
+      await executor.enqueuePrepTool(
+        'pdf prep over budget',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 8000,
+        estimatedOutputTokens: 2000,
+      );
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.single.isCompleted, isFalse,
+          reason: 'a throwing budget predicate must leave the task queued');
+
+      budget.throwOnCanSpend = false;
+      budget.canSpendValue = true;
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.single.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+  });
 }
 
 /// Hand-written, mutable fake [SystemMonitorService] for deterministic testing
@@ -3354,6 +3512,10 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
   bool canSpendValue;
   int remainingForValue;
 
+  /// When true, [canSpend] throws - simulates an unavailable budget predicate
+  /// so the executor's exception containment (#1931) can be exercised.
+  bool throwOnCanSpend = false;
+
   MutableFakePrepBudgetService({
     this.canSpendValue = true,
     this.remainingForValue = 0,
@@ -3361,7 +3523,10 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
   });
 
   @override
-  bool canSpend(PrepCategory category, int tokens) => canSpendValue;
+  bool canSpend(PrepCategory category, int tokens) {
+    if (throwOnCanSpend) throw StateError('budget predicate unavailable');
+    return canSpendValue;
+  }
 
   @override
   int remainingFor(PrepCategory category) => remainingForValue;
@@ -3381,6 +3546,15 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
 class _GatedFakeBox implements Box<dynamic> {
   final Map<dynamic, dynamic> storage = {};
   final List<String> ops = [];
+
+  @override
+  Iterable<dynamic> get keys => storage.keys;
+
+  @override
+  Future<void> delete(dynamic key) async {
+    storage.remove(key);
+  }
+
 
   bool _gateArmed = false;
   Completer<void> _putGate = Completer<void>();
