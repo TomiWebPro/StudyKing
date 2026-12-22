@@ -169,6 +169,10 @@ class SessionMigrationService {
     for (final key in migratedKeys) {
       await source.delete(key);
     }
+    // Flushed before the one-shot flag is: otherwise a crash could keep the
+    // flag and bring the drained rows back for good (#3935). The caller logs
+    // the invalid rows and collisions from the report this returns.
+    await source.flush();
     return SessionMigrationReport(
       moved: moved,
       skippedInvalid: skippedInvalid,

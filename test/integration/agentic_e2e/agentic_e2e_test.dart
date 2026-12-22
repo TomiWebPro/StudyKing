@@ -211,13 +211,14 @@ void main() {
           systemPrompt: 'You are a tutor.',
         );
 
-        // The strict matcher only returns a call whose ARGUMENTS decode
-        // to a Map, so the malformed payload never executes the tool.
+        // Malformed arguments are never executed (#396): the model receives
+        // a parse-error observation and retries, so the final content is
+        // the retry turn's reply, not the raw malformed payload.
         expect(tool.callCount, 0);
         expect(tool.receivedArgs, isEmpty);
 
-        // AgentLoop produced a final content rather than crashing.
-        expect(response.content, contains('{this is not valid json}'));
+        expect(response.content, contains('I will try again with valid input.'));
+        expect(response.content, isNot(contains('{this is not valid json}')));
         expect(response.toolCalls, isEmpty);
         expect(response.error, isNull);
       });
@@ -300,10 +301,14 @@ void main() {
         expect(tool.callCount, AgentLoop.maxIterations);
         expect(response.toolCalls.length, AgentLoop.maxIterations);
 
-        // The loop sets a default completion message when finalContent is empty.
+        // Cap exhaustion reports the limit, never fabricated success (#397).
         expect(
           response.content,
-          contains('completed the required actions'),
+          contains('stopped after 10 tool steps without finishing'),
+        );
+        expect(
+          response.content,
+          isNot(contains('completed the required actions')),
         );
       });
 
