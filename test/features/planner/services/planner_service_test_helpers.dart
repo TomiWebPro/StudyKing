@@ -378,7 +378,7 @@ class ThrowingInitPlanRepository extends PlanRepository {
 }
 
 class StubLessonAgentService implements LessonAgentService {
-  final Future<Lesson?> Function(String subjectId, String topicId, String topicTitle, String localeName, String feature) _generate;
+  final Future<Result<Lesson>> Function(String subjectId, String topicId, String topicTitle, String localeName, String feature) _generate;
 
   StubLessonAgentService(this._generate);
 
@@ -391,11 +391,7 @@ class StubLessonAgentService implements LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    final lesson =
-        await _generate(subjectId, topicId, topicTitle, localeName, feature);
-    return lesson == null
-        ? Result.failure('Lesson generation failed')
-        : Result.success(lesson);
+    return _generate(subjectId, topicId, topicTitle, localeName, feature);
   }
 
   @override

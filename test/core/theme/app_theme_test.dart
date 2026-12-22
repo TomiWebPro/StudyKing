@@ -697,6 +697,12 @@ void main() {
         (AppTheme.highContrastLightTheme(), AppTheme.lightTheme()),
         (AppTheme.highContrastDarkTheme(), AppTheme.darkTheme()),
       ]) {
+        expect(
+          textOnSurfacePairs(normal),
+          isNotEmpty,
+          reason: 'an empty pair list would make the regression check '
+              'below assert nothing',
+        );
         expectNoContrastRegression(
           highContrast: highContrast,
           normal: normal,
