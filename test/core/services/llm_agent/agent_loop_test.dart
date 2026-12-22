@@ -1709,7 +1709,7 @@ void main() {
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _SlowStreamingFakeLlmService();
