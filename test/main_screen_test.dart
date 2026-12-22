@@ -300,6 +300,16 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
   }
 }
 
+/// Tutor-session stub with no in-progress sessions, for flows that must not
+/// open the orphaned-session dialog (#3403).
+class _NoTutorSessionsRepository extends TutorSessionRepository {
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
+    return Result.success(const <TutorSession>[]);
+  }
+}
+
 /// Plan service stub recording catch-up extensions and returning
 /// [extendResult], so tests can prove a failed extension is surfaced
 /// instead of being discarded (#2649).
@@ -1183,6 +1193,26 @@ void main() {
           ProviderScope(
             overrides: [
               studentIdValueProvider.overrideWithValue('test-student'),
+              // Resolve the id without the Hive-backed init: real box IO
+              // does not complete under the widget-test fake async zone
+              // (#3403).
+              studentIdProvider.overrideWith((ref) async => 'test-student'),
+              // The fixed-id startup seam reads the tutor-session
+              // repository; real Hive IO never completes in a widget test's
+              // fake-async zone (#3403), so keep the read on an in-memory
+              // stub.
+              databaseProvider.overrideWithValue(
+                DatabaseService(
+                  topicRepository: TopicRepository(),
+                  questionRepository: QuestionRepository(),
+                  attemptRepository: AttemptRepository(),
+                  lessonRepository: LessonRepository(),
+                  sessionRepository: SessionRepository(),
+                  subjectRepository: SubjectRepository(),
+                  conversationRepository: ConversationRepository(),
+                  tutorSessionRepository: _NoTutorSessionsRepository(),
+                ),
+              ),
               mentorServiceProvider('test-student').overrideWithValue(mentor),
               subjectsRepositoryProvider.overrideWith(
                 () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
