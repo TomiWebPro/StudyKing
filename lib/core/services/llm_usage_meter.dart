@@ -204,6 +204,15 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
   /// generated identifiers, so a `__`-prefixed key never collides with one.
   static const String aggregatesBoxKey = '__usage_aggregates_v1__';
 
+  /// Whether [value] is the persisted aggregates payload written under
+  /// [aggregatesBoxKey] rather than a usage record.
+  ///
+  /// The aggregates share the usage box, so backup/restore must round-trip
+  /// this sentinel as opaque data instead of decoding it as a record
+  /// ([LlmUsageRecord.fromJson] throws on it and would abort a restore).
+  static bool isAggregatesPayload(Object? value) =>
+      value is Map && value['buckets'] is Map;
+
   /// How long raw records are retained, measured from the newest record.
   static const Duration rawRecordRetention = Duration(days: 8);
 

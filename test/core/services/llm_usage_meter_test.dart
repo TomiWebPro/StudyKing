@@ -959,10 +959,18 @@ void main() {
         budget: PrepBudget.defaults,
         now: () => now,
       );
-      expect(budget.remainingFor(PrepCategory.lessonPrep), 100000 - 15015);
-      expect(budget.canSpend(PrepCategory.lessonPrep, 100000 - 15015), isTrue);
+      // The cap is master's partition default (#1041): never hardcode it.
+      final lessonPrepCap = PrepBudget.defaults.caps[PrepCategory.lessonPrep]!;
       expect(
-        budget.canSpend(PrepCategory.lessonPrep, 100000 - 15015 + 1),
+        budget.remainingFor(PrepCategory.lessonPrep),
+        lessonPrepCap - 15015,
+      );
+      expect(
+        budget.canSpend(PrepCategory.lessonPrep, lessonPrepCap - 15015),
+        isTrue,
+      );
+      expect(
+        budget.canSpend(PrepCategory.lessonPrep, lessonPrepCap - 15015 + 1),
         isFalse,
       );
     });
