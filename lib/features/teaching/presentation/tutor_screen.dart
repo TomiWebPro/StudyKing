@@ -262,6 +262,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         openedLessonId: widget.lessonId,
         localeName: l10n.localeName,
       );
+      if (startResult.isFailure || startResult.data == null) {
+        _logger.w(
+            'Failed to initialize tutor conversation', startResult.error);
+        if (mounted) {
+          setState(() {
+            _initError = true;
+          });
+        }
+        return;
+      }
+      final manager = startResult.data!;
 
       if (!mounted || _cancelRequested) {
         // The route was left (Cancel/back) while startLesson was still in
@@ -277,14 +288,6 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
         return;
       }
-      if (startResult.isFailure) {
-        _logger.w('Failed to start tutor lesson: ${startResult.error}');
-        setState(() {
-          _initError = true;
-        });
-        return;
-      }
-      final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 

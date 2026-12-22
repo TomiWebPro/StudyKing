@@ -2872,6 +2872,18 @@ abstract class AppLocalizations {
   /// **'API key cannot be empty'**
   String get apiKeyCannotBeEmpty;
 
+  /// Error when saving a custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL is required for a custom provider.'**
+  String get customProviderBaseUrlRequired;
+
+  /// Error when saving a custom backup provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL is required for a custom backup provider.'**
+  String get customBackupProviderBaseUrlRequired;
+
   /// Success message when API keys are saved
   ///
   /// In en, this message translates to:
@@ -3123,6 +3135,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This Week'**
   String get thisWeek;
+
+  /// Label for days with adherence below the low threshold on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'Low Days'**
+  String get lowAdherenceDays;
+
+  /// Heading for the last-7-days adherence trend on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'7-Day Trend'**
+  String get adherenceWeeklyTrend;
 
   /// Label for total topics stat
   ///
@@ -11603,6 +11627,18 @@ abstract class AppLocalizations {
   /// **'Could not read this file. Make sure it\'s a valid PDF or document.'**
   String get pipelineErrorUnreadableFile;
 
+  /// Content pipeline error: encrypted source file
+  ///
+  /// In en, this message translates to:
+  /// **'This document is password-protected or encrypted, so its content cannot be read.'**
+  String get pipelineErrorEncryptedFile;
+
+  /// Content pipeline error: file has no extractable text
+  ///
+  /// In en, this message translates to:
+  /// **'No readable text was found in this file. It may be a scanned or image-only document.'**
+  String get pipelineErrorNoTextFound;
+
   /// Content pipeline error: duplicate upload with no known title
   ///
   /// In en, this message translates to:
@@ -11770,6 +11806,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
+
+  /// Total share of the preparation budget allocated across all category caps, which partition one reference budget
+  ///
+  /// In en, this message translates to:
+  /// **'Total allocated: {percent}% of the preparation budget'**
+  String prepBudgetTotalShare(int percent);
 
   /// Section title listing off-period prep jobs that are waiting to run
   ///
@@ -12047,6 +12089,36 @@ abstract class AppLocalizations {
   /// **'{provider} runs locally - no API key is needed.'**
   String localProviderNoKeyNeeded(String provider);
 
+  /// Provider picker label for a user-defined endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get providerLabelCustom;
+
+  /// API key field hint for the local Ollama provider
+  ///
+  /// In en, this message translates to:
+  /// **'Not required for local Ollama'**
+  String get localProviderNoKeyHint;
+
+  /// API key field hint for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'your-api-key'**
+  String get apiKeyHintCustom;
+
+  /// Explains where the OpenAI API key is sent and where to get it
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'**
+  String get openAiKeyDescription;
+
+  /// Explains how the API key is sent to a custom endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Sent as a Bearer token to your custom endpoint.'**
+  String get customEndpointKeyDescription;
+
   /// Tooltip for reloading the model list from the provider
   ///
   /// In en, this message translates to:
@@ -12232,6 +12304,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore backup'**
   String get restoreBackup;
+
+  /// Screen-reader label for the drag handle that reorders topics
+  ///
+  /// In en, this message translates to:
+  /// **'Reorder topic'**
+  String get reorderTopic;
+
+  /// Menu action that moves a topic one position up
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get moveTopicUp;
+
+  /// Menu action that moves a topic one position down
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get moveTopicDown;
+
+  /// Accessible label for a math toolbar button; {name} is the spoken name of the symbol
+  ///
+  /// In en, this message translates to:
+  /// **'Insert {name}'**
+  String insertMathSymbol(String name);
+
+  /// No description provided for @mathSymbolPower.
+  ///
+  /// In en, this message translates to:
+  /// **'power'**
+  String get mathSymbolPower;
+
+  /// No description provided for @mathSymbolSubscript.
+  ///
+  /// In en, this message translates to:
+  /// **'subscript'**
+  String get mathSymbolSubscript;
+
+  /// No description provided for @mathSymbolSquareRoot.
+  ///
+  /// In en, this message translates to:
+  /// **'square root'**
+  String get mathSymbolSquareRoot;
+
+  /// No description provided for @mathSymbolPi.
+  ///
+  /// In en, this message translates to:
+  /// **'pi'**
+  String get mathSymbolPi;
+
+  /// No description provided for @mathSymbolTheta.
+  ///
+  /// In en, this message translates to:
+  /// **'theta'**
+  String get mathSymbolTheta;
+
+  /// No description provided for @mathSymbolAlpha.
+  ///
+  /// In en, this message translates to:
+  /// **'alpha'**
+  String get mathSymbolAlpha;
+
+  /// No description provided for @mathSymbolBeta.
+  ///
+  /// In en, this message translates to:
+  /// **'beta'**
+  String get mathSymbolBeta;
+
+  /// No description provided for @mathSymbolInfinity.
+  ///
+  /// In en, this message translates to:
+  /// **'infinity'**
+  String get mathSymbolInfinity;
+
+  /// No description provided for @mathSymbolSum.
+  ///
+  /// In en, this message translates to:
+  /// **'sum'**
+  String get mathSymbolSum;
+
+  /// No description provided for @mathSymbolIntegral.
+  ///
+  /// In en, this message translates to:
+  /// **'integral'**
+  String get mathSymbolIntegral;
+
+  /// No description provided for @mathSymbolFraction.
+  ///
+  /// In en, this message translates to:
+  /// **'fraction'**
+  String get mathSymbolFraction;
+
+  /// No description provided for @mathSymbolPlusMinus.
+  ///
+  /// In en, this message translates to:
+  /// **'plus-minus'**
+  String get mathSymbolPlusMinus;
+
+  /// No description provided for @mathSymbolTimes.
+  ///
+  /// In en, this message translates to:
+  /// **'times'**
+  String get mathSymbolTimes;
+
+  /// No description provided for @mathSymbolRightArrow.
+  ///
+  /// In en, this message translates to:
+  /// **'right arrow'**
+  String get mathSymbolRightArrow;
+
+  /// No description provided for @mathSymbolGreaterOrEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'greater than or equal'**
+  String get mathSymbolGreaterOrEqual;
+
+  /// No description provided for @mathSymbolLessOrEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'less than or equal'**
+  String get mathSymbolLessOrEqual;
+
+  /// No description provided for @mathSymbolNotEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'not equal'**
+  String get mathSymbolNotEqual;
 }
 
 class _AppLocalizationsDelegate
