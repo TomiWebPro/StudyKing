@@ -2,12 +2,14 @@ import 'dart:async' show Completer;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:studyking/core/data/box_memory_owner.dart';
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/init_gate.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
@@ -88,17 +90,23 @@ class LlmUsageRecord {
     'sessionId': sessionId,
   };
 
+  /// Decodes one persisted usage record through the shared [JsonDecode]
+  /// policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmUsageRecord.fromJson(Map<String, dynamic> json) => LlmUsageRecord(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    inputTokens: (json['inputTokens'] as num).toInt(),
-    outputTokens: (json['outputTokens'] as num).toInt(),
-    cost: (json['cost'] as num).toDouble(),
-    timestamp: DateTime.parse(json['timestamp'] as String),
-    success: json['success'] as bool? ?? true,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens'),
+    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens'),
+    cost: JsonDecode.toDouble(json['cost'], 'cost'),
+    timestamp: JsonDecode.toDateTime(json['timestamp'], 'timestamp'),
+    success: JsonDecode.toBool(json['success'], 'success', fallback: true),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
   );
 }
 
@@ -154,7 +162,22 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
-    final loaded = _readBoxRecords(box);
+    final loaded = <LlmUsageRecord>[];
+    for (final entry in box.values) {
+      if (entry is Map) {
+        // One malformed persisted record must never abort the whole restore:
+        // init() is fire-and-forget, and the next save rewrites the box from
+        // the (then partial) list, permanently deleting the remaining
+        // history (#2145).
+        try {
+          loaded.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        } catch (e) {
+          _logger.w('Skipping corrupt usage record', e);
+        }
+      } else {
+        _logger.w('Skipping non-map usage record');
+      }
+    }
     // Merge rather than clear: records created while init was in
     // flight (#2282) must survive the load; persisted (older)
     // records come first.
@@ -240,14 +263,11 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
       return;
     }
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // records or leaves stale ones behind for the next init().
-      await box.clear();
-      for (final record in _records) {
-        await box.put(record.id, record.toJson());
-      }
+      // Snapshot: a record added while a write is pending must not change the
+      // list being iterated.
+      await rewriteBox(box, {
+        for (final record in List.of(_records)) record.id: record.toJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
     }
@@ -287,13 +307,17 @@ class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwn
     final pricing =
         TokenPricingConfig.pricingFor(modelId, recordedAt) ??
         UsageRecord.pricingConfig;
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+    // Last line of defence: a negative record would raise the remaining
+    // preparation budget above its cap (#3865).
+    final input = inputTokens < 0 ? 0 : inputTokens;
+    final output = outputTokens < 0 ? 0 : outputTokens;
+    final cost = pricing.calculateTotalCost(input, output, 0);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cost: cost,
       timestamp: recordedAt,
       success: success,
