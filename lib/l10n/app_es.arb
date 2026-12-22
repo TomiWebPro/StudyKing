@@ -1,4 +1,19 @@
 {
+  "lessonByCall": "Clase por llamada",
+  "callConsent": "¿Iniciar una llamada de pago por internet? El proveedor recibirá el audio, los objetivos, el tema y hasta seis mensajes de texto recientes. La transcripción se añadirá al historial de la clase. Si sale de StudyKing, la llamada finalizará.",
+  "liveMute": "Silenciar",
+  "liveUnmute": "Activar micrófono",
+  "liveMuted": "Micrófono silenciado · La llamada sigue generando cargos.",
+  "liveVoice": "Voz en directo",
+  "liveUnavailable": "Use la aplicación nativa y configure en Ajustes una clave de API directa de OpenAI con acceso a GPT-Live. Puede continuar en el chat.",
+  "liveConsent": "¿Iniciar una llamada de pago? El proveedor recibirá el audio del micrófono, el tema y hasta seis mensajes de texto recientes. Puede interrumpir en cualquier momento. La llamada no modificará el chat, las calificaciones ni el plan.",
+  "liveConnecting": "Conectando el micrófono…",
+  "liveActive": "Micrófono activo · Hable cuando esté listo.",
+  "liveFailed": "La voz en directo se detuvo. Revise los permisos del micrófono, la conexión y los límites de la API.",
+  "liveDenied": "Revise su clave de API y el acceso al modelo.",
+  "liveEnd": "Finalizar llamada",
+  "liveEnded": "Llamada finalizada",
+  "liveBusy": "Detenga la grabación antes de iniciar la voz en directo.",
   "lessonsLoadFailed": "No se pudieron cargar las lecciones.",
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
@@ -486,6 +501,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Respuesta de dibujo o imagen",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Su Respuesta ({count} caracteres)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",
@@ -634,6 +653,8 @@
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
   },
+  "noDueQuestionsForTopic": "No hay preguntas pendientes para {topic}.",
+  "practiceWholeSubject": "Practicar toda la asignatura",
   "dueQuestionsCount": "{count,plural,=1{1 pendiente} other{{count} pendientes}}",
   "@dueQuestionsCount": {
     "description": "Badge showing number of due questions",
@@ -2044,6 +2065,14 @@
   "@apiKeyCannotBeEmpty": {
     "description": "Error message when API key is empty"
   },
+  "customProviderBaseUrlRequired": "Se requiere una URL base para un proveedor personalizado.",
+  "@customProviderBaseUrlRequired": {
+    "description": "Error when saving a custom provider without a base URL"
+  },
+  "customBackupProviderBaseUrlRequired": "Se requiere una URL base para un proveedor de respaldo personalizado.",
+  "@customBackupProviderBaseUrlRequired": {
+    "description": "Error when saving a custom backup provider without a base URL"
+  },
   "apiKeysSavedSuccessfully": "Claves API guardadas exitosamente",
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"
@@ -2237,6 +2266,22 @@
   "thisWeek": "Esta semana",
   "@thisWeek": {
     "description": "Label for this week stat"
+  },
+  "lowAdherenceDays": "Días bajos",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "Tendencia de 7 días",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
+  },
+  "lowAdherenceDays": "Días bajos",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "Tendencia de 7 días",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
   },
   "totalTopics": "Temas totales",
   "@totalTopics": {
@@ -8514,6 +8559,10 @@
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
     },
+    "providerFailoverNotice": "El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
+    },
     "whatIsApiKey": "¿Qué es una clave API?",
     "@whatIsApiKey": {
       "description": "Expandable section title in onboarding asking what an API key is"
@@ -9076,6 +9125,18 @@
   "@fullScreenTooltip": {
     "description": "Tooltip for entering the fullscreen slide presentation"
   },
+  "slideAnswerCorrect": "Respuesta correcta desde las diapositivas",
+  "@slideAnswerCorrect": {
+    "description": "Explanation stored for a correct quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerIncorrect": "Respuesta incorrecta desde las diapositivas",
+  "@slideAnswerIncorrect": {
+    "description": "Explanation stored for an incorrect quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerUngraded": "No se pudo calificar la respuesta de la diapositiva",
+  "@slideAnswerUngraded": {
+    "description": "Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded"
+  },
   "slideGridTooltip": "Cuadrícula de diapositivas",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
@@ -9154,6 +9215,14 @@
   "pipelineErrorUnreadableFile": "No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.",
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
+  },
+  "pipelineErrorEncryptedFile": "Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.",
+  "@pipelineErrorEncryptedFile": {
+    "description": "Content pipeline error: encrypted source file"
+  },
+  "pipelineErrorNoTextFound": "No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.",
+  "@pipelineErrorNoTextFound": {
+    "description": "Content pipeline error: file has no extractable text"
   },
   "pipelineErrorDuplicate": "Este contenido ya se había subido. No se volvió a subir.",
   "@pipelineErrorDuplicate": {
@@ -9281,6 +9350,15 @@
   "prepBudgetDisabled": "El presupuesto de preparación está desactivado; las tareas de preparación están pausadas",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetTotalShare": "Total asignado: {percent}% del presupuesto de preparación",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
   },
   "prepQueuedSectionTitle": "Preparación en cola",
   "@prepQueuedSectionTitle": {
@@ -9514,6 +9592,26 @@
       "provider": { "type": "String" }
     }
   },
+  "providerLabelCustom": "Personalizado",
+  "@providerLabelCustom": {
+    "description": "Provider picker label for a user-defined endpoint"
+  },
+  "localProviderNoKeyHint": "No se requiere para Ollama local",
+  "@localProviderNoKeyHint": {
+    "description": "API key field hint for the local Ollama provider"
+  },
+  "apiKeyHintCustom": "tu-clave-api",
+  "@apiKeyHintCustom": {
+    "description": "API key field hint for a custom provider"
+  },
+  "openAiKeyDescription": "Se envía a OpenAI. Obtenga su clave en https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "Explains where the OpenAI API key is sent and where to get it"
+  },
+  "customEndpointKeyDescription": "Se envía como token Bearer a su endpoint personalizado.",
+  "@customEndpointKeyDescription": {
+    "description": "Explains how the API key is sent to a custom endpoint"
+  },
   "refreshModels": "Actualizar modelos disponibles",
   "@refreshModels": {
     "description": "Tooltip for reloading the model list from the provider"
@@ -9566,5 +9664,34 @@
   "resetLocalDataConfirmWord": "BORRAR",
   "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
   "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
-  "restoreBackup": "Restaurar copia"
+  "restoreBackup": "Restaurar copia",
+  "reorderTopic": "Reordenar tema",
+  "moveTopicUp": "Mover hacia arriba",
+  "moveTopicDown": "Mover hacia abajo",
+  "insertMathSymbol": "Insertar {name}",
+  "@insertMathSymbol": {
+    "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mathSymbolPower": "potencia",
+  "mathSymbolSubscript": "subíndice",
+  "mathSymbolSquareRoot": "raíz cuadrada",
+  "mathSymbolPi": "pi",
+  "mathSymbolTheta": "theta",
+  "mathSymbolAlpha": "alfa",
+  "mathSymbolBeta": "beta",
+  "mathSymbolInfinity": "infinito",
+  "mathSymbolSum": "sumatoria",
+  "mathSymbolIntegral": "integral",
+  "mathSymbolFraction": "fracción",
+  "mathSymbolPlusMinus": "más menos",
+  "mathSymbolTimes": "multiplicación",
+  "mathSymbolRightArrow": "flecha a la derecha",
+  "mathSymbolGreaterOrEqual": "mayor o igual que",
+  "mathSymbolLessOrEqual": "menor o igual que",
+  "mathSymbolNotEqual": "distinto de"
 }
