@@ -1976,6 +1976,85 @@ void main() {
         expect(metrics.get('m1')?.studentId, 'student-legacy');
       });
 
+      test('auto-backup keeps settings and prep budget and drops bookkeeping',
+          () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.clear();
+        const caps = {
+          'pdf_ingestion': 500,
+          'lesson_prep': 1200,
+        };
+        await settings.put(
+          'settings',
+          SettingsBox(
+            themeMode: 2,
+            fontSize: 18.0,
+            studyRemindersEnabled: false,
+            dailyReminderEnabled: false,
+            weeklyDigestEnabled: false,
+          ),
+        );
+        await settings.put('prepBudgetCaps', caps);
+        await settings.put('prepBudgetEnabled', false);
+        await settings.put(
+          DataBackupService.lastAutoBackupDateKey,
+          '2026-01-01T00:00:00.000',
+        );
+        await settings.put(
+          DataBackupService.lastAutoBackupPathKey,
+          '/old/backup.skbak',
+        );
+        await settings.put('apiKey', 'legacy-secret');
+
+        final autoBackup = service.collectAutoBackupBoxData();
+        expect(autoBackup.isSuccess, isTrue);
+        final data = autoBackup.data!.boxData;
+        final exportedKeys = data[HiveBoxNames.settings]!
+            .map((record) => record['_backupKey'])
+            .toSet();
+        expect(exportedKeys, contains('settings'));
+        expect(exportedKeys, contains('prepBudgetCaps'));
+        expect(
+          exportedKeys,
+          isNot(contains(DataBackupService.lastAutoBackupDateKey)),
+        );
+        expect(
+          exportedKeys,
+          isNot(contains(DataBackupService.lastAutoBackupPathKey)),
+        );
+        expect(exportedKeys, isNot(contains('apiKey')));
+
+        final exported = await service.exportAllData(boxData: data);
+        expect(exported.isSuccess, isTrue);
+
+        await settings.clear();
+        final restored = await service.restoreData(exported.data!);
+        expect(restored.isSuccess, isTrue);
+        final applied = await service.applyRestore(
+          restored.data!,
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+        expect(applied.error, isNull);
+
+        // Restoring the auto-backup brings back the preferences and the prep
+        // budget instead of resetting them to defaults (#1568).
+        final restoredSettings =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restoredSettings['themeMode'], 2);
+        expect(restoredSettings['fontSize'], 18.0);
+        expect(restoredSettings['studyRemindersEnabled'], isFalse);
+        expect(restoredSettings['dailyReminderEnabled'], isFalse);
+        expect(restoredSettings['weeklyDigestEnabled'], isFalse);
+        expect(settings.get('prepBudgetCaps'), equals(caps));
+        expect(settings.get('prepBudgetEnabled'), isFalse);
+        // Bookkeeping and legacy secrets are not resurrected.
+        expect(settings.get(DataBackupService.lastAutoBackupDateKey), isNull);
+        expect(settings.get(DataBackupService.lastAutoBackupPathKey), isNull);
+        expect(settings.get('apiKey'), isNull);
+      });
+
       test('decode merges a partial SettingsBox payload onto current settings',
           () {
         final current = SettingsBox(

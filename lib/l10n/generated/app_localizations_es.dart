@@ -1695,6 +1695,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'La clave API no puede estar vacía';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor personalizado.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor de respaldo personalizado.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'Claves API guardadas exitosamente';
 
   @override
@@ -1838,6 +1846,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get thisWeek => 'Esta semana';
+
+  @override
+  String get lowAdherenceDays => 'Días bajos';
+
+  @override
+  String get adherenceWeeklyTrend => 'Tendencia de 7 días';
 
   @override
   String get totalTopics => 'Temas totales';

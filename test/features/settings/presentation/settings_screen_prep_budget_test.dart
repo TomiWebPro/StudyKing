@@ -565,6 +565,37 @@ void main() {
       expect(fakePrepRepo.current.quietHoursStart, 23);
       expect(fakePrepRepo.current.quietHoursEnd, 6);
     });
+
+    // Issue #209: a persisted hour outside 0..23 must be clamped to a real
+    // dropdown item instead of tripping DropdownButton's value assertion.
+    testWidgets(
+      'out-of-range persisted quiet hours are clamped to valid items',
+      (tester) async {
+        final fakePrepRepo = FakePrepBudgetRepository();
+        fakePrepRepo.setQuietHours(24, 8);
+        await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'an out-of-range persisted hour must not assert',
+        );
+
+        await scrollToWidget(tester, find.text('Quiet Hours'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DropdownButton<int>), findsNWidgets(2));
+        // Both dropdowns are backed by real item values: 24 falls back to the
+        // clamped 23, and 8 is already valid.
+        final dropdowns = tester
+            .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
+            .toList();
+        expect(dropdowns.map((d) => d.value), [23, 8]);
+        expect(find.text('23:00'), findsWidgets);
+        expect(find.text('08:00'), findsWidgets);
+      },
+    );
   });
 
   group('SettingsScreen - Per-subject preparation', () {
