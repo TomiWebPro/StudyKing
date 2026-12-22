@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
@@ -149,6 +150,14 @@ class FakeSettingsRepository implements SettingsRepository {
     auxiliaryValues[key] = value;
     return Result.success(null);
   }
+
+  @override
+  Future<Result<void>> setDailyCapMinutes(int minutes) async => Result.success(null);
+  @override
+  Future<Result<void>> setAutoBackupIntervalDays(int days) async => Result.success(null);
+  @override
+  Future<Result<void>> setSpacedRepetitionValue(String key, int value) async =>
+      Result.success(null);
 }
 
 final fakeRepo = FakeSettingsRepository();
