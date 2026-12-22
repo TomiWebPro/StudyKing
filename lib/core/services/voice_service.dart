@@ -121,9 +121,29 @@ class VoiceService {
   /// must pass these along or recognition status updates are
   /// silently dropped.
   void _handleSpeechError(SpeechRecognitionError error) {
-    _isAvailable = false;
+    final message = error.errorMsg;
+    _isListening = false;
     _emitListeningState(false);
+    if (_isPermissionError(message)) {
+      _isAvailable = false;
+      _logger.w('Speech recognition permission error: $message');
+      _emitError('Microphone permission is required. Please grant access.');
+      return;
+    }
+    // Transient errors (no-match, speech timeout, network, busy, audio)
+    // must not disable the engine for the rest of the session (#3964):
+    // the mobile implementations mark every error permanent, so the
+    // message - not [SpeechRecognitionError.permanent] - decides.
+    _logger.w('Speech recognition error (retryable): $message');
     _emitError('Speech recognition error');
+  }
+
+  /// Whether [message] reports a missing/revoked microphone permission
+  /// rather than a transient recognition failure.
+  static bool _isPermissionError(String message) {
+    final normalized = message.toLowerCase();
+    return normalized.contains('permission') ||
+        normalized.contains('insufficient');
   }
 
   void _handleSpeechStatus(String status) {

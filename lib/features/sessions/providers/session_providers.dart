@@ -4,9 +4,24 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show databaseProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
+import 'package:studyking/features/sessions/services/study_timer_service.dart';
 
 final sessionRepositoryProvider = Provider<SessionRepository>((ref) {
   return ref.watch(databaseProvider).sessionRepository;
+});
+
+/// Shared Daily Study Cap guard for every study surface (#3945).
+///
+/// The cap reads are stateless, so this uses its own [StudyTimerService]
+/// instead of focus mode's active-session instance: no session state is
+/// shared, and callers pass the elapsed time of the surface they gate.
+final studyCapGuardProvider = Provider<StudyCapGuard>((ref) {
+  return StudyCapGuard(
+    timerService: StudyTimerService(
+      repository: ref.watch(sessionRepositoryProvider),
+    ),
+  );
 });
 
 // Convenience providers wrapping sessionRepositoryProvider for future consumers.
