@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
 class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
@@ -26,12 +27,20 @@ class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
         fields[9],
         context: 'PlanAdherenceModel.metadata',
       ),
+      reportedDimensions: switch (fields[10]) {
+        final List names => {
+            for (final name in names)
+              for (final dimension in AdherenceDimension.values)
+                if (dimension.name == name.toString()) dimension,
+          },
+        _ => null,
+      },
     );
   }
 
   @override
   void write(BinaryWriter writer, PlanAdherenceModel obj) {
-    writer.writeByte(10);
+    writer.writeByte(11);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -52,5 +61,7 @@ class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
     writer.write(obj.planId);
     writer.writeByte(9);
     writer.write(obj.metadata);
+    writer.writeByte(10);
+    writer.write(obj.reportedDimensions?.map((d) => d.name).toList());
   }
 }

@@ -27,11 +27,21 @@ const int lateNightHour = 22;
 const int msPerSecond = 1000;
 const int msPerMinute = 60000;
 
+/// A dimension of daily plan adherence a record may or may not observe.
+///
+/// Focus mode observes minutes only, a quiz observes questions only, and
+/// most activities observe both. Whether a dimension was observed is a
+/// property of the record, never something to infer from a zero actual
+/// (#1938).
+enum AdherenceDimension { questions, minutes }
+
 double calculateAdherenceScore({
   required int plannedQuestions,
   required int actualQuestions,
   required int plannedMinutes,
   required int actualMinutes,
+  bool questionsReported = true,
+  bool minutesReported = true,
 }) {
   // Nothing planned means nothing to adhere to. A rest day (or a day
   // outside the plan) must never score as perfect adherence, or it
@@ -45,16 +55,16 @@ double calculateAdherenceScore({
       ? (actualMinutes / plannedMinutes).clamp(0.0, adherenceMaxTimeScore)
       : adherenceDefaultScore;
 
-  // Only weigh the dimensions the record actually reports (#1938). A
-  // dimension with no plan target does not exist, and a zero actual on one
-  // dimension while the other has activity means it was never reported
-  // (focus mode records minutes only, a quiz records questions only):
-  // scoring it as zero would make a perfect minutes-only day look like low
-  // adherence. Renormalize over the remaining weights instead.
-  var questionWeight = plannedQuestions > 0 ? adherenceQuestionWeight : 0.0;
-  var timeWeight = plannedMinutes > 0 ? adherenceTimeWeight : 0.0;
-  if (actualQuestions == 0 && actualMinutes > 0) questionWeight = 0.0;
-  if (actualMinutes == 0 && actualQuestions > 0) timeWeight = 0.0;
+  // Only weigh dimensions the record explicitly reports (#1938): a
+  // dimension nobody observed is unknown, not zero, so it must not be
+  // scored as if the student had done nothing. A reported zero stays a
+  // real zero (a practice session with no answered question scores 0),
+  // and a dimension with no plan target does not exist. Renormalize over
+  // the weights that remain instead of guessing from the actual values.
+  final questionWeight =
+      questionsReported && plannedQuestions > 0 ? adherenceQuestionWeight : 0.0;
+  final timeWeight =
+      minutesReported && plannedMinutes > 0 ? adherenceTimeWeight : 0.0;
 
   final totalWeight = questionWeight + timeWeight;
   if (totalWeight == 0) return 0.0;

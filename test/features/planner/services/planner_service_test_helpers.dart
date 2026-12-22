@@ -25,6 +25,7 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 class FakeMasteryGraphRepository extends MasteryGraphRepository {
   final Map<String, MasteryState> _masteryStates = {};
@@ -355,7 +356,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 
   @override
-  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
+  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId, Set<AdherenceDimension>? reportedDimensions }) async {
     return Result.success(null);
   }
 }

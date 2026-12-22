@@ -21,6 +21,7 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
@@ -1903,6 +1904,65 @@ void main() {
           expect(result.isSuccess, isTrue);
           expect(adherenceRepo.records, hasLength(1));
           expect(adherenceRepo.records.first.adherenceScore, greaterThanOrEqualTo(0.5));
+        });
+
+        test('keeps a reported zero distinct from an unobserved dimension',
+            () async {
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 30,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15, totalMinutes: 30,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          // A focus session observes minutes only: the unanswered questions
+          // are unknown, not zero (#1938).
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 0,
+            actualMinutes: 30,
+            reportedDimensions: {AdherenceDimension.minutes},
+          );
+          expect(adherenceRepo.records, hasLength(1));
+          expect(
+            adherenceRepo.records.first.reportedDimensions,
+            {AdherenceDimension.minutes},
+          );
+          expect(adherenceRepo.records.first.adherenceScore, 1.0);
+
+          // A later quiz observes questions: the day now reports both, and
+          // its zero answered questions is a real zero, so the merged score
+          // drops instead of staying perfect.
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 0,
+            actualMinutes: 0,
+            reportedDimensions: {AdherenceDimension.questions},
+          );
+          expect(adherenceRepo.records, hasLength(1));
+          expect(
+            adherenceRepo.records.first.reportedDimensions,
+            AdherenceDimension.values.toSet(),
+          );
+          expect(adherenceRepo.records.first.adherenceScore, lessThan(1.0));
         });
 
         test('persists the plan\'s own planId (not studentId) when planId is omitted', () async {

@@ -214,7 +214,9 @@ class _FakePlanService extends PersonalLearningPlanService {
     required int actualQuestions,
     required int actualMinutes,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     final model = PlanAdherenceModel(
       id: 'test_${DateTime.now().millisecondsSinceEpoch}',
       studentId: studentId,
@@ -1868,7 +1870,9 @@ class _FailingPlanService extends PersonalLearningPlanService {
     required int actualQuestions,
     required int actualMinutes,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     return Result.failure('adherence write failed');
   }
 }

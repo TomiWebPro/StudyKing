@@ -109,16 +109,17 @@ void main() {
       expect(score, lessThan(1.0));
     });
 
-    test('minutes-only record meeting planned minutes is not low adherence', () {
-      // Focus mode records minutes only; the unreported question count must
-      // not be scored as zero (#1938).
+    test('minutes-only record is scored on minutes alone', () {
+      // Focus mode observes minutes only; the unreported question count is
+      // unknown, not zero (#1938).
       final score = calculateAdherenceScore(
         plannedQuestions: 15,
         actualQuestions: 0,
         plannedMinutes: 60,
         actualMinutes: 60,
+        questionsReported: false,
+        minutesReported: true,
       );
-      expect(score, greaterThanOrEqualTo(0.5));
       expect(score, 1.0);
     });
 
@@ -128,6 +129,8 @@ void main() {
         actualQuestions: 0,
         plannedMinutes: 60,
         actualMinutes: 30,
+        questionsReported: false,
+        minutesReported: true,
       );
       expect(score, closeTo(0.5, 1e-9));
     });
@@ -141,17 +144,46 @@ void main() {
           actualQuestions: 15,
           plannedMinutes: 60,
           actualMinutes: 0,
+          questionsReported: true,
+          minutesReported: false,
         );
         expect(score, 1.0);
       },
     );
 
-    test('zero actuals on both dimensions still score zero', () {
+    test('a reported zero question count is never optimized away', () {
+      // The exact ambiguity #1938 is about: answering none of the planned
+      // questions must score 0 even when minutes were never observed -
+      // a zero actual is a real result once the dimension is reported.
       final score = calculateAdherenceScore(
         plannedQuestions: 15,
         actualQuestions: 0,
         plannedMinutes: 60,
         actualMinutes: 0,
+        questionsReported: true,
+        minutesReported: false,
+      );
+      expect(score, 0.0);
+    });
+
+    test('both dimensions reported with zero actuals score zero', () {
+      final score = calculateAdherenceScore(
+        plannedQuestions: 15,
+        actualQuestions: 0,
+        plannedMinutes: 60,
+        actualMinutes: 0,
+      );
+      expect(score, 0.0);
+    });
+
+    test('no reported dimension scores zero instead of a default', () {
+      final score = calculateAdherenceScore(
+        plannedQuestions: 15,
+        actualQuestions: 10,
+        plannedMinutes: 60,
+        actualMinutes: 40,
+        questionsReported: false,
+        minutesReported: false,
       );
       expect(score, 0.0);
     });

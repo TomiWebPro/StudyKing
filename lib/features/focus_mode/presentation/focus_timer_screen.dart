@@ -323,6 +323,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       await planAdapter.recordActivity(
         studentId: studentId,
         actualMinutes: actualMinutes,
+        // Focus mode observes minutes only: the question count is
+        // unknown, not zero, so it must not drag the adherence score down
+        // (#1938).
+        reportedDimensions: {AdherenceDimension.minutes},
       );
     } catch (e) {
       _logger.w('Failed to record focus-mode adherence', e);

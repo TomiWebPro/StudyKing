@@ -29,6 +29,7 @@ import 'package:studyking/features/planner/data/models/pending_action_model.dart
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
@@ -404,7 +405,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 
   @override
-  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
+  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId, Set<AdherenceDimension>? reportedDimensions }) async {
     return Result.success(null);
   }
 }

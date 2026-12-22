@@ -9,6 +9,7 @@ import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/services/lesson_study_recorder.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 class _FixedClock implements Clock {
   final DateTime value;
@@ -71,7 +72,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     if (fail) return Result.failure('adherence write failed');
     activities.add({
       'studentId': studentId,

@@ -803,6 +803,7 @@ class PersonalLearningPlanService {
     required int actualQuestions,
     required int actualMinutes,
     String? planId,
+    Set<AdherenceDimension>? reportedDimensions,
   }) {
     return _adherenceWrites.run(
       studentId,
@@ -811,6 +812,7 @@ class PersonalLearningPlanService {
         actualQuestions: actualQuestions,
         actualMinutes: actualMinutes,
         planId: planId,
+        reportedDimensions: reportedDimensions,
       ),
     );
   }
@@ -820,6 +822,7 @@ class PersonalLearningPlanService {
     required int actualQuestions,
     required int actualMinutes,
     String? planId,
+    Set<AdherenceDimension>? reportedDimensions,
   }) async {
     try {
       await _adherenceRepository.init();
@@ -876,6 +879,15 @@ class PersonalLearningPlanService {
       var totalActualMinutes = actualMinutes;
       String? recordId;
       DateTime recordDate = today;
+      // What the day's row actually observed: the new session's dimensions
+      // plus every dimension an earlier same-day row already reported. A
+      // legacy row (no stored set) reports both, so the union never loses
+      // evidence. Missingness stays explicit - a reported zero is never
+      // reinterpreted as "not observed" (#1938).
+      final reportedToday = <AdherenceDimension>{
+        ...(reportedDimensions ?? AdherenceDimension.values),
+        for (final r in existingToday) ...r.effectiveReportedDimensions,
+      };
       if (existingToday.isNotEmpty) {
         recordId = existingToday.first.id;
         recordDate = existingToday.first.date;
@@ -890,6 +902,8 @@ class PersonalLearningPlanService {
         actualQuestions: totalActualQuestions,
         plannedMinutes: plannedMinutes,
         actualMinutes: totalActualMinutes,
+        questionsReported: reportedToday.contains(AdherenceDimension.questions),
+        minutesReported: reportedToday.contains(AdherenceDimension.minutes),
       );
 
       final model = PlanAdherenceModel(
@@ -902,6 +916,7 @@ class PersonalLearningPlanService {
         actualMinutes: totalActualMinutes,
         adherenceScore: adherenceScore,
         planId: planId ?? plan.planId,
+        reportedDimensions: reportedToday,
       );
 
       // Collapse legacy same-day duplicates BEFORE writing the merged row:
@@ -987,6 +1002,7 @@ class PersonalLearningPlanService {
         var dayPlannedQuestions = 0;
         var dayActualMinutes = 0;
         var dayActualQuestions = 0;
+        final dayReportedDimensions = <AdherenceDimension>{};
         for (final record in dayRecords) {
           if (record.plannedMinutes > dayPlannedMinutes) {
             dayPlannedMinutes = record.plannedMinutes;
@@ -996,12 +1012,17 @@ class PersonalLearningPlanService {
           }
           dayActualMinutes += record.actualMinutes;
           dayActualQuestions += record.actualQuestions;
+          dayReportedDimensions.addAll(record.effectiveReportedDimensions);
         }
         final dayScore = calculateAdherenceScore(
           plannedQuestions: dayPlannedQuestions,
           actualQuestions: dayActualQuestions,
           plannedMinutes: dayPlannedMinutes,
           actualMinutes: dayActualMinutes,
+          questionsReported:
+              dayReportedDimensions.contains(AdherenceDimension.questions),
+          minutesReported:
+              dayReportedDimensions.contains(AdherenceDimension.minutes),
         );
         final missed = dayPlannedMinutes - dayActualMinutes;
         if (dayScore < criticalAdherenceThreshold && missed > 0) {

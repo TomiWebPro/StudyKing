@@ -46,6 +46,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import '../../../helpers/model_grader.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 // ── Fake SubjectRepository ──────────────────────────────────────────────
 
@@ -282,7 +283,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool recordActivityCalled = false;
 
   @override
-  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
+  Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId, Set<AdherenceDimension>? reportedDimensions }) async {
     recordActivityCalled = true;
     return Result.success(null);
   }

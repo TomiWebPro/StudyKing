@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
 void main() {
@@ -166,6 +167,62 @@ void main() {
         expect(restored.metadata, isNull);
         expect(restored.plannedQuestions, 0);
         expect(restored.adherenceScore, 0.0);
+      });
+    });
+
+    group('reported dimensions', () {
+      test('legacy rows without a stored set report both dimensions', () {
+        final model = PlanAdherenceModel(
+          id: id, studentId: studentId, date: date,
+        );
+        expect(model.reportedDimensions, isNull);
+        expect(model.reportsQuestions, isTrue);
+        expect(model.reportsMinutes, isTrue);
+        expect(model.effectiveReportedDimensions,
+            AdherenceDimension.values.toSet());
+      });
+
+      test('a stored set limits the reported dimensions', () {
+        final model = PlanAdherenceModel(
+          id: id, studentId: studentId, date: date,
+          reportedDimensions: {AdherenceDimension.minutes},
+        );
+        expect(model.reportsQuestions, isFalse);
+        expect(model.reportsMinutes, isTrue);
+      });
+
+      test('serializes and restores the set', () {
+        final model = PlanAdherenceModel(
+          id: id, studentId: studentId, date: date,
+          reportedDimensions: {AdherenceDimension.questions},
+        );
+        final json = model.toJson();
+        expect(json['reportedDimensions'], ['questions']);
+        expect(
+          PlanAdherenceModel.fromJson(json).reportedDimensions,
+          {AdherenceDimension.questions},
+        );
+      });
+
+      test('fromJson ignores unknown dimension names', () {
+        final model = PlanAdherenceModel.fromJson({
+          'id': id,
+          'studentId': studentId,
+          'date': date.toIso8601String(),
+          'reportedDimensions': ['minutes', 'futureDimension'],
+        });
+        expect(model.reportedDimensions, {AdherenceDimension.minutes});
+      });
+
+      test('copyWith can change the set', () {
+        final model = PlanAdherenceModel(
+          id: id, studentId: studentId, date: date,
+          reportedDimensions: {AdherenceDimension.minutes},
+        );
+        final copy = model.copyWith(
+          reportedDimensions: {AdherenceDimension.questions},
+        );
+        expect(copy.reportedDimensions, {AdherenceDimension.questions});
       });
     });
 

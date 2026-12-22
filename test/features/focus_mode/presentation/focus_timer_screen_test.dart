@@ -35,6 +35,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/fakes.dart' show FakeStudentIdService;
 import '../../../helpers/navigator_observer_helper.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, studentIdValueProvider;
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _today = DateTime.now();
 
@@ -691,7 +692,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async =>
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async =>
       Result.success(null);
 }
 

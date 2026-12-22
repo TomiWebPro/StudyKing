@@ -37,6 +37,7 @@ class _AdherenceSnapshot {
   final int actualQuestions;
   final int plannedMinutes;
   final int actualMinutes;
+  final Set<AdherenceDimension> reportedDimensions;
 
   const _AdherenceSnapshot({
     required this.date,
@@ -44,6 +45,7 @@ class _AdherenceSnapshot {
     required this.actualQuestions,
     required this.plannedMinutes,
     required this.actualMinutes,
+    required this.reportedDimensions,
   });
 }
 
@@ -143,6 +145,7 @@ class GetAdherenceTrendsTool extends AgentTool {
           plannedMinutes: record.plannedMinutes,
           actualQuestions: record.actualQuestions,
           actualMinutes: record.actualMinutes,
+          reportedDimensions: record.effectiveReportedDimensions,
         ),
       ).toList(),
     );
@@ -212,6 +215,11 @@ class GetAdherenceTrendsTool extends AgentTool {
         0,
         (sum, m) => sum + m.actualMinutes,
       );
+      // A day reports a dimension when any of its sessions observed it;
+      // never infer missingness from the summed values (#1938).
+      final reportedDimensions = <AdherenceDimension>{
+        for (final record in dayRecords) ...record.reportedDimensions,
+      };
       return _DayAdherence(
         date: entry.key,
         plannedQuestions: plannedQuestions,
@@ -223,6 +231,10 @@ class GetAdherenceTrendsTool extends AgentTool {
           actualQuestions: actualQuestions,
           plannedMinutes: plannedMinutes,
           actualMinutes: actualMinutes,
+          questionsReported:
+              reportedDimensions.contains(AdherenceDimension.questions),
+          minutesReported:
+              reportedDimensions.contains(AdherenceDimension.minutes),
         ),
       );
     }).toList();

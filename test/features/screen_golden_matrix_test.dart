@@ -142,6 +142,7 @@ import '../helpers/screen_golden_registry.dart';
 import '../helpers/visual_goldens.dart' show loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
 import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_helpers;
+import 'package:studyking/core/utils/study_utils.dart';
 
 // ---------------------------------------------------------------------------
 // Shared plumbing
@@ -529,7 +530,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async => Result.success(null);
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async => Result.success(null);
 }
 
 class _FakeFlashcardRepository extends FlashcardRepository {

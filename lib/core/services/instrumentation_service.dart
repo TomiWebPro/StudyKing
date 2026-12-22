@@ -173,6 +173,10 @@ class InstrumentationService {
         plannedMinutes: plannedMinutes,
         actualMinutes: actualMinutes,
         adherenceScore: score,
+        // This path records a finished session that counted both answered
+        // questions and minutes, so both dimensions are observed - state it
+        // instead of leaving the row ambiguous (#1938).
+        reportedDimensions: AdherenceDimension.values.toSet(),
       );
       final createResult = await _adherenceRepository?.create(model);
       if (createResult != null && createResult.isFailure) {

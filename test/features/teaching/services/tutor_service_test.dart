@@ -53,6 +53,7 @@ import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _logger = Logger('TutorServiceTest');
 
@@ -213,7 +214,9 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     recordActivityCalled = true;
     lastStudentId = studentId;
     lastActualMinutes = actualMinutes;
