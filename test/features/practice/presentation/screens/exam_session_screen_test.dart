@@ -360,7 +360,9 @@ class _DeterministicExamSessionService extends ExamSessionService {
         tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
       );
       await _repo.save(session.id, session);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
     return Result.success(result);
   }
 }
