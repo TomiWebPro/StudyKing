@@ -97,18 +97,19 @@ class GetAdherenceTrendsTool extends AgentTool {
         .toInt();
     // A failed/empty student id is an error, never a query id: querying as
     // '' would report a nonexistent student as having no adherence data.
-    final (:studentId, :error) = AgentTool.readStudentId(
+    final (studentId: id, :error) = AgentTool.readStudentId(
       _studentIdService.getStudentId(),
       tool: name,
     );
     if (error != null) return error;
+    final studentId = id!;
 
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
 
     final now = DateTime.now();
     final start = now.subtract(Duration(days: days));
-    final recordsResult = await repo.getByDateRange(studentId!, start, now);
+    final recordsResult = await repo.getByDateRange(studentId, start, now);
     if (recordsResult.isFailure) {
       // A read failure is not "the student did nothing": report it as an
       // error so the model never tells the student they had no activity.

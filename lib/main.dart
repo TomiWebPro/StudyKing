@@ -1446,6 +1446,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           barrierDismissible: false,
           builder: (_) => const OnboardingDialog(),
         );
+        // Shown with the first launch only; onboarding is not repeated (#3992).
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (_) => const LocalDataNotice(),
+          );
+        }
       }
 
       if (mounted) {
@@ -1898,22 +1905,34 @@ class StudyKingShell extends StatelessWidget {
         ),
         bottomNavigationBar: isWideScreen
             ? null
-            : MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.35,
-                child: NavigationBar(
-                  selectedIndex: selectedIndex,
-                  onDestinationSelected: onSelected,
-                  labelBehavior: MediaQuery.textScalerOf(context).scale(14) > 18
-                      ? NavigationDestinationLabelBehavior.onlyShowSelected
-                      : NavigationDestinationLabelBehavior.alwaysShow,
-                  destinations: _buildDestinations(l10n).map((d) {
-                    return NavigationDestination(
-                      icon: Icon(d.icon),
-                      selectedIcon: Icon(d.selectedIcon),
-                      tooltip: d.tooltip,
-                      label: d.label,
-                    );
-                  }).toList(),
+            // The same edge the rail has, on the side facing the page (#295).
+            : DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      width: Theme.of(context).dividerTheme.thickness ?? 1,
+                    ),
+                  ),
+                ),
+                // Labels are capped, so they can all stay (#266).
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.35,
+                  child: NavigationBar(
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: onSelected,
+                    labelBehavior:
+                        NavigationDestinationLabelBehavior.alwaysShow,
+                    destinations: _buildDestinations(l10n).map((d) {
+                      return NavigationDestination(
+                        icon: Icon(d.icon),
+                        selectedIcon: Icon(d.selectedIcon),
+                        tooltip: d.tooltip,
+                        label: d.label,
+                      );
+                    }).toList(),
+                  ),
                 ),
               ),
       ),

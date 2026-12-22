@@ -70,23 +70,33 @@ class GetSyllabusStructureTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectId = AgentTool.stringArg(args, 'subjectId');
-    final topicId = AgentTool.stringArg(args, 'topicId');
+    // Models often send "" for an argument they do not mean to set (#2140).
+    String? optionalId(String key) {
+      final value = AgentTool.stringArg(args, key)?.trim() ?? '';
+      return value.isEmpty ? null : value;
+    }
+
+    final subjectId = optionalId('subjectId');
+    final topicId = optionalId('topicId');
     final includePrerequisites =
         AgentTool.boolArg(args, 'includePrerequisites') ?? true;
     final includeProgress = AgentTool.boolArg(args, 'includeProgress') ?? true;
     // A failed/empty student id is an error, never a query id: mastery would
     // otherwise be read for a nonexistent student and reported as zero
-    // progress.
-    final (:studentId, :error) = AgentTool.readStudentId(
-      _studentIdService.getStudentId(),
-      tool: name,
-    );
-    if (error != null) return error;
+    // progress. Only progress is per student; the structure itself needs no id.
+    var studentId = '';
+    if (includeProgress) {
+      final (studentId: id, :error) = AgentTool.readStudentId(
+        _studentIdService.getStudentId(),
+        tool: name,
+      );
+      if (error != null) return error;
+      studentId = id!;
+    }
 
     if (subjectId == null) {
       return _listAllSubjects(
-        studentId: studentId!,
+        studentId: studentId,
         includeProgress: includeProgress,
       );
     }
@@ -95,7 +105,7 @@ class GetSyllabusStructureTool extends AgentTool {
       return _getTopicDetails(
         subjectId: subjectId,
         topicId: topicId,
-        studentId: studentId!,
+        studentId: studentId,
         includePrerequisites: includePrerequisites,
         includeProgress: includeProgress,
       );
@@ -103,7 +113,7 @@ class GetSyllabusStructureTool extends AgentTool {
 
     return _getSubjectTopicTree(
       subjectId: subjectId,
-      studentId: studentId!,
+      studentId: studentId,
       includePrerequisites: includePrerequisites,
       includeProgress: includeProgress,
     );

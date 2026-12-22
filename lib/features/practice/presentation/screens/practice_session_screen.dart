@@ -26,6 +26,8 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
 import 'package:studyking/features/practice/services/practice_session_service.dart';
 import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
@@ -147,6 +149,17 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Timer? _voiceTimeout;
   String? _voiceTranscriptionPreview;
   int _voiceCaptureGeneration = 0;
+  late final StudyCapGuard _capGuard;
+  /// Serializes the practice modal dialogs (start cap gate, mid-session cap
+  /// dialog, resume prompt) so they never stack on each other.
+  bool _capDialogOpen = false;
+  int _lastMidCapCheckSeconds = 0;
+  /// Completes once the start-of-session cap gate closed, so the resume
+  /// prompt never stacks on top of the cap dialog.
+  final Completer<void> _startCapGate = Completer<void>();
+  /// Downtime included in [PracticeSessionService] elapsed when a recent
+  /// draft is resumed; subtracted before feeding the elapsed to the cap.
+  Duration _capElapsedDowntime = Duration.zero;
 
   @override
   void initState() {
@@ -162,6 +175,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     _sourceRepo = ref.read(sourceRepositoryProvider);
     _clock = ref.read(practiceClockProvider);
     _voiceService = ref.read(voiceServiceProvider);
+    _capGuard = ref.read(studyCapGuardProvider);
     _draftRepo = ref.read(sessionDraftRepositoryProvider);
     WidgetsBinding.instance.addObserver(this);
     final sessionRepo = ref.read(sessionRepositoryProvider);
@@ -172,10 +186,22 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       subjectId: widget.args.subjectId,
       clock: _clock,
     );
-    unawaited(_loadQuestions().then((_) => _maybeOfferResume()));
+    unawaited(_loadQuestions().then((_) async {
+      // Wait for the start cap gate: the resume prompt must not stack on it.
+      await _startCapGate.future;
+      if (mounted) await _maybeOfferResume();
+    }));
     _loadTopicsAndSources();
     _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
+    // The overwork guard covers practice too (#3945): check after the first
+    // frame so a dialog can be shown before any answer is written.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_enforceStartCap().whenComplete(() {
+        if (!_startCapGate.isCompleted) _startCapGate.complete();
+      }));
+    });
   }
 
   void _onElapsedChanged() {
@@ -183,6 +209,56 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     setState(() {
       _elapsedTimeFormatted = formatDurationFromContext(context, _sessionService.elapsedNotifier.value);
     });
+    _maybeCheckMidSessionCap();
+  }
+
+  /// Pre-session Daily Study Cap gate (#3945). Declining leaves the session
+  /// instead of silently studying past the overwork limit.
+  Future<void> _enforceStartCap() async {
+    if (_capDialogOpen) return;
+    _capDialogOpen = true;
+    try {
+      final allowed = await enforceStudyCapBeforeStart(context, guard: _capGuard);
+      if (allowed || !mounted) return;
+      // Only leave when the session route is on top: this pop must never
+      // dismiss another dialog (e.g. a resume prompt).
+      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
+    } finally {
+      _capDialogOpen = false;
+    }
+  }
+
+  /// Checks the cap at most once a minute while the practice session runs.
+  void _maybeCheckMidSessionCap() {
+    if (_capDialogOpen || _isSessionComplete) return;
+    final rawElapsed = _sessionService.elapsedNotifier.value;
+    // A resumed draft carries its downtime in elapsed; the cap counts study
+    // time, so remove that gap (clamped at zero).
+    final activeElapsed = rawElapsed - _capElapsedDowntime;
+    final elapsed = activeElapsed.isNegative ? Duration.zero : activeElapsed;
+    final seconds = elapsed.inSeconds;
+    // A restarted/redone session resets elapsed: re-arm the throttle so the
+    // previous period's checkpoint cannot suppress this one.
+    if (seconds < _lastMidCapCheckSeconds) _lastMidCapCheckSeconds = 0;
+    if (seconds - _lastMidCapCheckSeconds < 60) return;
+    _lastMidCapCheckSeconds = seconds;
+    unawaited(_checkMidSessionCap(elapsed));
+  }
+
+  Future<void> _checkMidSessionCap(Duration elapsed) async {
+    _capDialogOpen = true;
+    try {
+      final keepStudying = await enforceStudyCapMidSession(
+        context,
+        guard: _capGuard,
+        elapsed: elapsed,
+      );
+      // The student chose to end the session: save and leave in one action
+      // instead of asking for the exit confirmation again.
+      if (!keepStudying && mounted) await _finalizeAndExit();
+    } finally {
+      _capDialogOpen = false;
+    }
   }
 
   @override
@@ -286,26 +362,32 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
     if (!mounted) return;
     final l10n = AppLocalizations.of(context)!;
-    final resume = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.resumeSessionTitle),
-        content: Text(
-          l10n.resumeSessionBody(draft.answeredCount, draft.questionIds.length),
+    _capDialogOpen = true;
+    final bool? resume;
+    try {
+      resume = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.resumeSessionTitle),
+          content: Text(
+            l10n.resumeSessionBody(draft.answeredCount, draft.questionIds.length),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(l10n.discard),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(l10n.resume),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.discard),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.resume),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      _capDialogOpen = false;
+    }
     if (!mounted) return;
     if (resume == true) {
       await _restoreDraft(draft);
@@ -380,6 +462,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     // cannot record a day-long session.
     final isRecent = _clock.now().difference(draft.updatedAt) <=
         Timeouts.recentSessionWindow;
+    // The resumed elapsed counts wall-clock since the original start; the
+    // cap counts study time only, so remember the downtime to subtract.
+    final downtime = _clock.now().difference(draft.updatedAt);
+    _capElapsedDowntime =
+        isRecent && !downtime.isNegative ? downtime : Duration.zero;
     _sessionService.startTimer(startedAt: isRecent ? draft.startedAt : null);
   }
 
@@ -480,6 +567,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         return;
       }
       final questionMap = {for (final q in result.data!) q.id: q};
+      // An ordered list is the launcher's choice and can span subjects, or
+      // have none at all (#3956): fetch what this subject's read missed.
+      for (final id in widget.args.orderedQuestionIds!) {
+        if (questionMap.containsKey(id)) continue;
+        final other = (await _questionRepo.get(id)).data;
+        if (other != null) questionMap[id] = other;
+      }
+      if (!mounted) return;
       final ordered = widget.args.orderedQuestionIds!
           .map((id) => questionMap[id])
           .whereType<Question>()
@@ -750,6 +845,27 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       return;
     }
     setState(() => _isCorrect = isCorrect);
+    final historyAnswer = answerForHistory(question, userAnswer);
+    // Checkpoint before the mastery commit (#3860): if the process dies in
+    // between, resuming loses at most this attempt instead of serving the
+    // question again and counting it twice.
+    if (isCorrect) _correctAnswers++;
+    _answerRecords.add(PracticeAnswerRecord(
+      questionId: question.id,
+      questionType: question.type,
+      isCorrect: isCorrect,
+      timeSpent: Duration(milliseconds: timeSpentMs),
+      userAnswer: historyAnswer,
+    ));
+    if (!isCorrect) _mistakeQuestionIds.add(question.id);
+    _submittedByQuestionId[question.id] = _SubmittedAnswer(
+      answer: historyAnswer,
+      isCorrect: isCorrect,
+      confidence: _currentConfidence,
+    );
+    _draftAnswerByQuestionId.remove(question.id);
+    await _persistDraft();
+
     final recordResult = await _masteryRecorder.recordAttempt(
       studentId: _studentIdService.getStudentId().data ?? '',
       questionId: question.id,
@@ -758,8 +874,17 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       confidence: _currentConfidence,
-      userAnswer: answerForHistory(question, userAnswer),
+      userAnswer: historyAnswer,
     );
+    if (recordResult.isFailure) {
+      // Nothing was committed, so take the checkpoint back.
+      if (isCorrect) _correctAnswers--;
+      _answerRecords.removeWhere((r) => r.questionId == question.id);
+      _mistakeQuestionIds.remove(question.id);
+      _submittedByQuestionId.remove(question.id);
+      _draftAnswerByQuestionId[question.id] = userAnswer;
+      await _persistDraft();
+    }
 
     // The mastery write performs several sequential repository
     // writes, so the screen may be disposed (parent pop, routed
@@ -782,24 +907,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       return;
     }
 
-    if (isCorrect) _correctAnswers++;
-    _answerRecords.add(PracticeAnswerRecord(
-      questionId: question.id,
-      questionType: question.type,
-      isCorrect: isCorrect,
-      timeSpent: Duration(milliseconds: timeSpentMs),
-      userAnswer: answerForHistory(question, userAnswer),
-    ));
-    if (!isCorrect) {
-      _mistakeQuestionIds.add(question.id);
-      unawaited(_maybeQueueRetryVariant(question));
-    }
-    _submittedByQuestionId[question.id] = _SubmittedAnswer(
-      answer: answerForHistory(question, userAnswer),
-      isCorrect: isCorrect,
-      confidence: _currentConfidence,
-    );
-    _draftAnswerByQuestionId.remove(question.id);
+    if (!isCorrect) unawaited(_maybeQueueRetryVariant(question));
 
     _difficultyAdapter.recordResult(isCorrect);
     _difficultyAdapter.suggestNextDifficulty();
@@ -808,8 +916,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isSubmitted = true;
       _isFeedbackVisible = true;
     });
-    // Snapshot progress so a process death from here on can resume (#3482).
-    unawaited(_persistDraft());
   }
 
   void _reorderRemainingByDifficulty() {
@@ -1086,6 +1192,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       // The redo is a new practice period: reusing the completed session's
       // draft id would overwrite its already recorded row (#3706).
       _draftId = null;
+      // A new practice period restarts elapsed: re-arm the cap throttle.
+      _lastMidCapCheckSeconds = 0;
     });
     _sessionService.startTimer();
   }
@@ -1115,6 +1223,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       // The redo is a new practice period: reusing the completed session's
       // draft id would overwrite its already recorded row (#3706).
       _draftId = null;
+      // A new practice period restarts elapsed: re-arm the cap throttle.
+      _lastMidCapCheckSeconds = 0;
     });
     _sessionService.startTimer();
   }
@@ -1170,7 +1280,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     final planOrchestrator = ref.read(planOrchestratorProvider);
     await planOrchestrator.recordActivity(
       studentId: _studentIdService.getStudentId().data ?? '',
-      actualQuestions: _questions.length,
+      actualQuestions: _answerRecords.length,
       actualMinutes: elapsedMinutes.clamp(1, 480),
     );
   }
@@ -1224,20 +1334,24 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       ),
     );
     if (result == true) {
-      await _finalizeSession();
-      if (!mounted) return false;
-      if (_isSessionComplete) {
-        // Exit leaves the session in one action (#2459): after the save
-        // succeeded, pop with the result instead of switching to the
-        // inline results screen and making the student press back again.
-        Navigator.pop(context, PracticeSessionResult(
-          questionsAnswered: _questions.length,
-          correctAnswers: _correctAnswers,
-          topicBreakdown: _computeTopicBreakdown(),
-        ));
-      }
+      await _finalizeAndExit();
     }
     return false;
+  }
+
+  /// Saves the session and, when the save succeeded, leaves it in one action
+  /// with the results (#2459).
+  Future<void> _finalizeAndExit() async {
+    await _finalizeSession();
+    if (!mounted || !_isSessionComplete) return;
+    // Exit leaves the session in one action: after the save succeeded, pop
+    // with the result instead of switching to the inline results screen and
+    // making the student press back again.
+    Navigator.pop(context, PracticeSessionResult(
+      questionsAnswered: _answerRecords.length,
+      correctAnswers: _correctAnswers,
+      topicBreakdown: _computeTopicBreakdown(),
+    ));
   }
 
   void _restartSession() {
@@ -1261,6 +1375,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       // old one would overwrite the already completed session row.
       _draftId = null;
       _resumePromptShown = true;
+      // A new practice period restarts elapsed: re-arm the cap throttle.
+      _lastMidCapCheckSeconds = 0;
     });
     unawaited(_loadQuestions());
     _sessionService.startTimer();
@@ -1324,7 +1440,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
     if (listenResult.isFailure && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(listenResult.error ?? 'Failed to start listening')),
+        SnackBar(content: Text(listenResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed)),
       );
       return;
     }
@@ -1426,7 +1542,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         onPopInvokedWithResult: (didPop, _) {
           if (didPop || !mounted) return;
           Navigator.pop(context, PracticeSessionResult(
-            questionsAnswered: _questions.length,
+            questionsAnswered: _answerRecords.length,
             correctAnswers: _correctAnswers,
             topicBreakdown: _computeTopicBreakdown(),
           ));

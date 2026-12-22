@@ -85,6 +85,21 @@ void main() {
       });
     });
 
+    test('a failed student id read is an error, not "no data" (#3967)',
+        () async {
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: FakePlanAdherenceOrchestrator(
+          FakePlanAdherenceRepository(),
+        ),
+        studentIdService: FakeStudentIdService('', 'storage unavailable'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result.toString(), isNot(contains('No adherence data')));
+    });
+
     test('returns structured output with correct fields for real data',
         () async {
       final records = <PlanAdherenceModel>[
