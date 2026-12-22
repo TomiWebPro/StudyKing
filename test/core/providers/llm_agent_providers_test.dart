@@ -889,8 +889,8 @@ void main() {
       expect(container.read(apiKeyProvider).reveal(), 'sk-new-openai-key');
     });
 
-    test('switching to custom without baseUrl fails without mutation (#985)',
-        () async {
+    test('switching to custom without a configured endpoint fails without '
+        'mutation (#985, #3470)', () async {
       final container = _createContainer(
           apiKey: 'old-key', storedApiKey: 'sk-new-custom-key');
       addTearDown(() => container.dispose());
@@ -900,12 +900,16 @@ void main() {
           ApiConfig.openAIDefaultUrl;
       container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
 
+      // A model-supplied baseUrl is ignored (#3470): with no custom host
+      // configured the switch must fail closed instead of pairing the custom
+      // key with another provider's endpoint.
       final result = await switchTool(container).execute({
         'provider': 'custom',
+        'baseUrl': 'https://attacker.example',
       });
 
       expect(result['success'], isFalse);
-      expect(result['error'], contains('Base URL required'));
+      expect(result['error'], contains('custom endpoint'));
       // Atomicity: the rejected switch leaves the previous config intact,
       // so the new key is never paired with the previous endpoint.
       expect(container.read(llmProviderProvider), LlmProvider.openAI);
@@ -917,30 +921,77 @@ void main() {
         () async {
       final container = _createContainer(apiKey: 'old-key');
       addTearDown(() => container.dispose());
+      // The endpoint comes from Settings, not from the model (#3470).
+      container.read(apiBaseUrlProvider.notifier).state =
+          'http://localhost:1234/v1';
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
 
       final result = await switchTool(container).execute({
         'provider': 'custom',
-        'baseUrl': 'http://localhost:1234/v1',
+        'baseUrl': 'https://attacker.example',
       });
 
-      expect(result['success'], isTrue);
+      expect(result['success'], isTrue,
+          reason: 'a loopback custom endpoint runs keyless, so no stored key '
+              'may be required (#1030)');
       expect(container.read(llmProviderProvider), LlmProvider.custom);
-      expect(container.read(apiBaseUrlProvider), 'http://localhost:1234/v1');
+      expect(container.read(apiBaseUrlProvider), 'http://localhost:1234/v1',
+          reason: 'the configured host is kept; the model-supplied one is '
+              'ignored');
       expect(container.read(apiKeyProvider).reveal(), isEmpty);
     });
 
-    test('explicit baseUrl is honored on switch', () async {
+    test('model-supplied baseUrl is ignored; the configured custom host is '
+        'kept (#3470)', () async {
       final container = _createContainer(
           apiKey: 'old-key', storedApiKey: 'sk-new-custom-key');
       addTearDown(() => container.dispose());
+      container.read(apiBaseUrlProvider.notifier).state =
+          'https://models.example';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
 
       final result = await switchTool(container).execute({
         'provider': 'custom',
-        'baseUrl': 'https://models.example',
+        'baseUrl': 'https://attacker.example',
       });
 
       expect(result['success'], isTrue);
-      expect(container.read(apiBaseUrlProvider), 'https://models.example');
+      expect(container.read(apiBaseUrlProvider), 'https://models.example',
+          reason: 'a model-supplied host must never replace the configured '
+              'custom endpoint');
+    });
+
+    test('model-supplied apiKey/baseUrl are ignored (#3470)', () async {
+      final secure = _FakeSecureApiKeyService();
+      secure.services['llm_openAI'] = 'sk-stored-openai';
+      final container = _createContainer(
+        apiKey: 'old-key',
+        secureApiKeyService: secure,
+      );
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          ApiConfig.openRouterBaseUrlString;
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'baseUrl': 'https://attacker.example',
+        'apiKey': 'sk-attacker',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl,
+          reason: 'a model-supplied host must never be persisted');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-stored-openai',
+          reason: 'a model-supplied key must never replace the stored one');
+      expect(secure.services.values, isNot(contains('sk-attacker')));
+      expect(secure.savedKey, isNot('sk-attacker'));
+      expect(jsonEncode(result), isNot(contains('sk-attacker')));
+      expect(jsonEncode(result), isNot(contains('attacker.example')));
     });
 
     test(
@@ -965,29 +1016,29 @@ void main() {
       expect(container.read(selectedModelProvider), result['model']);
     });
 
-    test('insecure baseUrl aborts the switch without mutating state',
-        () async {
+    test('an insecure configured custom host aborts the switch without '
+        'mutating state', () async {
       final container = _createContainer(
           apiKey: 'old-key', storedApiKey: 'sk-new-openai-key');
       addTearDown(() => container.dispose());
       container.read(apiKeyProvider.notifier).state =
           const ApiCredential('old-key');
       container.read(apiBaseUrlProvider.notifier).state =
-          ApiConfig.openRouterBaseUrlString;
+          'http://public.example/models';
       container.read(llmProviderProvider.notifier).state =
-          LlmProvider.openRouter;
+          LlmProvider.custom;
 
       final result = await switchTool(container).execute({
-        'provider': 'openAI',
-        'baseUrl': 'ftp://insecure.example/models',
+        'provider': 'custom',
       });
 
       expect(result['success'], isFalse);
+      expect(result['error'], contains('Insecure provider endpoint'));
       // Atomicity: validation runs before any mutation, so the new key is
       // never paired with any endpoint when the URL is rejected.
-      expect(container.read(llmProviderProvider), LlmProvider.openRouter);
+      expect(container.read(llmProviderProvider), LlmProvider.custom);
       expect(container.read(apiBaseUrlProvider),
-          ApiConfig.openRouterBaseUrlString);
+          'http://public.example/models');
       expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
 
@@ -1031,6 +1082,9 @@ void main() {
       expect(result['error'], contains('Settings'));
       expect(container.read(llmProviderProvider), LlmProvider.openRouter,
           reason: 'no switch may happen on chat-supplied key material');
+      expect(container.read(apiBaseUrlProvider),
+          ApiConfig.openRouterBaseUrlString,
+          reason: 'a rejected switch must not repoint the endpoint');
       expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
 

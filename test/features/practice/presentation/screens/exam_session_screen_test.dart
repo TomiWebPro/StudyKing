@@ -22,7 +22,9 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
-import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider, studyCapGuardProvider;
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
+import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/practice/data/models/session_draft.dart';
 import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -35,6 +37,28 @@ class _FakeClock implements Clock {
   _FakeClock(this.fixed);
   @override
   DateTime now() => fixed;
+}
+
+/// The repository is never touched: every cap method is overridden.
+class _StubTimerService extends StudyTimerService {
+  _StubTimerService() : super(repository: _FakeSessionRepository());
+}
+
+class _FakeCapGuard extends StudyCapGuard {
+  _FakeCapGuard({Result<StudyCapStartDecision>? start})
+      : startResult = start ?? Result.success(StudyCapStartDecision.disabled),
+        super(timerService: _StubTimerService());
+
+  final Result<StudyCapStartDecision> startResult;
+  int startChecks = 0;
+
+  @override
+  Future<Result<StudyCapStartDecision>> checkBeforeStart({
+    int additionalMinutes = 0,
+  }) async {
+    startChecks++;
+    return startResult;
+  }
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -403,6 +427,7 @@ class _FlakyExamSessionService extends _CapturingExamSessionService {
     super.clock,
   });
 
+  Completer<void>? finishGate;
   bool shouldFail = true;
   int finishCalls = 0;
 
@@ -411,8 +436,9 @@ class _FlakyExamSessionService extends _CapturingExamSessionService {
     required ExamConfig config,
     required List<ExamQuestionResult> questionResults,
     bool autoSubmitted = false,
-  }) {
+  }) async {
     finishCalls++;
+    if (finishGate != null) await finishGate!.future;
     if (shouldFail) {
       capturedResults = List<ExamQuestionResult>.from(questionResults);
       capturedAutoSubmitted = autoSubmitted;
@@ -449,6 +475,7 @@ class _StartCapturingExamSessionService extends _DeterministicExamSessionService
 Widget _buildStartCaptureApp({
   required List<Question> questions,
   required _StartCapturingExamSessionService examService,
+  StudyCapGuard? capGuard,
 }) {
   final fakeQuestionRepo = _FakeQuestionRepository(questions);
   final fakeSessionRepo = _FakeSessionRepository();
@@ -459,6 +486,7 @@ Widget _buildStartCaptureApp({
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
+      studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
       masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
     ],
@@ -488,6 +516,7 @@ Widget _buildTestApp({
   MasteryRecorder? masteryRecorder,
   SessionDraftRepository? draftRepo,
   _FakeSessionRepository? sessionRepository,
+  StudyCapGuard? capGuard,
 }) {
   final fakeQuestionRepo = questionRepository ?? _FakeQuestionRepository(questions);
   final fakeSessionRepo = sessionRepository ?? _FakeSessionRepository();
@@ -505,6 +534,7 @@ Widget _buildTestApp({
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
+      studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
       masteryRecorderProvider.overrideWith((ref) => masteryRecorder ?? _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
       sessionDraftRepositoryProvider
@@ -590,6 +620,31 @@ void main() {
       expect(find.text('30m'), findsOneWidget);
       expect(find.text('15m'), findsOneWidget);
       expect(find.text('Start Exam'), findsOneWidget);
+    });
+
+    testWidgets('an exhausted daily cap warns before the exam starts',
+        (tester) async {
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_createQuestion(id: 'q1')],
+        capGuard: guard,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Start Exam'));
+      await tester.tap(find.text('Start Exam'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Daily Cap Warning'), findsOneWidget);
+      expect(guard.startChecks, 1);
+      // The gate must block the start, not only show a dialog: the config
+      // screen stays and no exam UI replaces it.
+      expect(find.text('Start Exam'), findsOneWidget);
+      expect(find.text('Exam Configuration'), findsOneWidget);
     });
 
     testWidgets('config screen shows subject name', (tester) async {
@@ -1172,6 +1227,48 @@ void main() {
       expect(skipped, hasLength(1));
       expect(skipped.single.question.id, 'q2');
     });
+
+    for (final answerAfterFailure in [false, true]) {
+      testWidgets('exit retry records each question once '
+          '(answer after failure: $answerAfterFailure) #3567', (tester) async {
+        final service = _FlakyExamSessionService(
+          sessionRepo: _FakeSessionRepository(),
+          studentIdService: _FakeStudentIdService(),
+          clock: _FakeClock(DateTime(2024, 6, 15, 12)),
+        );
+        await tester.pumpWidget(buildAppWithCapturingService(
+          service,
+          [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        ));
+        await tester.pumpAndSettle();
+        await _startExam(tester);
+
+        await _invokeExamPop(tester);
+        await tester.tap(find.text('Exit'));
+        await tester.pumpAndSettle();
+        expect(service.finishCalls, 1);
+        expect(service.capturedResults, hasLength(2));
+        if (answerAfterFailure) await _answerQuestion(tester, 'Answer q1');
+
+        service.shouldFail = false;
+        final gate = service.finishGate = Completer<void>();
+        await _invokeExamPop(tester);
+        await tester.tap(find.text('Exit'));
+        await tester.pumpAndSettle();
+        await _invokeExamPop(tester);
+        expect(find.text('Exit practice session?'), findsNothing);
+        gate.complete();
+        await tester.pumpAndSettle();
+
+        expect(service.finishCalls, 2);
+        expect(service.capturedAutoSubmitted, isFalse);
+        final results = service.capturedResults!;
+        expect(results.map((r) => r.question.id), ['q1', 'q2']);
+        expect(results.first.wasSkipped, !answerAfterFailure);
+        expect(results.last.wasSkipped, isTrue);
+        expect(find.text('Practice Complete!'), findsOneWidget);
+      });
+    }
 
     testWidgets('failed auto-submit keeps the exam active and drops the appended skipped results (#1352)',
         (tester) async {
