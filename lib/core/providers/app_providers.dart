@@ -86,9 +86,14 @@ final engagementSchedulerConfigProvider =
   // resolves once the persisted id is loaded instead of minting an unpersisted
   // UUID from a service whose box is not open yet.
   final id = ref.watch(studentIdValueProvider);
-  return EngagementSchedulerConfig(
-    studentId: id.isEmpty ? EngagementSchedulerConfig.fallbackStudentId : id,
-  );
+  if (!isUsableSchedulerStudentId(id)) {
+    _appProvidersLogger.w(
+      'engagementSchedulerConfigProvider: no usable persisted student id '
+      'yet (empty or \'default\'); the scheduler will refuse to create '
+      'nudges until the real id loads',
+    );
+  }
+  return EngagementSchedulerConfig(studentId: id);
 });
 
 /// Resolves entity ids to display names for user-facing nudge and
@@ -129,8 +134,9 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     // silent no-op in the shipped app.
     spacedRepetitionService: ref.watch(spacedRepetitionServiceProvider),
     // Vision: proactive nudges/backfill/weekly digest belong to the persisted
-    // student. Without this config the scheduler falls back to `'default'`,
-    // so every nudge it persists is invisible to the real student.
+    // student. Without this config the scheduler has no usable student id
+    // and refuses to persist any nudge, so nothing is silently attributed
+    // to a student that does not exist.
     config: ref.watch(engagementSchedulerConfigProvider),
     l10n: l10n ?? defaultL10n,
   );

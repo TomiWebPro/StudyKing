@@ -64,6 +64,7 @@ class _FakeLlmService extends LlmService {
   final List<String> _scriptedResponses;
   final List<List<Map<String, String>>> historyCalls = [];
   final List<String> messageCalls = [];
+  final List<bool> cacheableCalls = [];
 
   _FakeLlmService(this._scriptedResponses)
       : super(
@@ -84,9 +85,11 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
+    cacheableCalls.add(cacheable);
     return Result.success(_scriptedResponses.removeAt(0));
   }
 }
@@ -111,6 +114,7 @@ class _DisposableFakeLlmService extends _FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) {
     if (_closed) {
       throw StateError('Client is already closed');
@@ -164,6 +168,7 @@ class _TaskTrackingFakeLlmService extends _FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -194,6 +199,7 @@ class _StreamingFakeLlmService extends LlmService {
   final List<List<Map<String, String>>> historyCalls = [];
   final List<String> messageCalls = [];
   final List<String> allChunks = [];
+  final List<bool> cacheableCalls = [];
 
   _StreamingFakeLlmService(this._scriptedResponses)
       : super(
@@ -215,9 +221,11 @@ class _StreamingFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
+    cacheableCalls.add(cacheable);
 
     final response = _scriptedResponses.removeAt(0);
     // Split into word-sized chunks so the consumer can assert progressive yield.
@@ -253,6 +261,7 @@ class _FailingStreamingFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'partial answer ';
     throw StateError('stream failed');
@@ -286,6 +295,7 @@ class _RawChunkStreamingFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     final chunks = _turn < _scriptedTurns.length
         ? _scriptedTurns[_turn++]
@@ -322,6 +332,7 @@ class _TaskTrackingStreamingFakeLlmService extends _StreamingFakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -2209,6 +2220,46 @@ void main() {
       expect(response.content, 'Done.');
       expect(echo.executeCount, 1);
       expect(echo.receivedArgs, [{}]);
+    });
+  });
+
+  group('cacheability boundary (#2749)', () {
+    test('run() declares its turns non-cacheable', () async {
+      final fakeLlm = _FakeLlmService(['Plain answer.']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      // The reply may be parsed into a tool call and executed: the transport
+      // cache must neither serve nor store it, independent of its text.
+      expect(fakeLlm.cacheableCalls, [false]);
+    });
+
+    test('runStream() declares its turns non-cacheable', () async {
+      final fakeLlm = _StreamingFakeLlmService(['Plain answer.']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      await loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .join();
+
+      expect(fakeLlm.cacheableCalls, [false]);
     });
   });
 }

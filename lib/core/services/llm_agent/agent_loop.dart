@@ -112,6 +112,9 @@ class AgentLoop {
             history: messages.sublist(1, messages.length - 1),
             feature: feature,
             sessionId: sessionId,
+            // This reply may be parsed into a tool call and executed (#2749):
+            // the transport cache must neither serve nor store it.
+            cacheable: false,
           ),
           // Spend ownership (#2780): per-call tasks created inside this turn
           // are stamped with the agent-turn task id, so their spend rolls up
@@ -396,6 +399,8 @@ class AgentLoop {
             history: messages.sublist(1, messages.length - 1),
             feature: feature,
             sessionId: sessionId,
+            // Same #2749 boundary as run(): the stream may produce a tool call.
+            cacheable: false,
           ),
           // Spend ownership (#2780): per-call tasks created inside this turn
           // are stamped with the agent-turn task id, so their spend rolls up
