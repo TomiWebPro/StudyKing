@@ -35,6 +35,13 @@ class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
         .toList());
   }
 
+  // Same window as the fake getWeekly above so the dashboard card's weekly
+  // value and its average value agree in this integration test.
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getWeeklyForPlan(
+          String studentId, String planId) =>
+      getWeekly(studentId);
+
   @override
   Future<Result<double>> getAverageAdherence(String studentId) async {
     final records = _records.where((r) => r.studentId == studentId).toList();

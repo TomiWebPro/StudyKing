@@ -84,11 +84,13 @@ class FakePlanRepository extends PlanRepository {
   bool returnFailureOnLoad = false;
   bool returnFailureOnGetAll = false;
   bool throwOnSave = false;
+  bool failOnInit = false;
   bool failOnSave = false;
   bool failOnDelete = false;
 
   @override
   Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan init failed');
     return Result.success(null);
   }
 
@@ -419,12 +421,16 @@ class StubLessonAgentService implements LessonAgentService {
 
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
+  bool failOnInit = false;
   bool failOnGetActive = false;
   bool failOnSetActive = false;
   bool failOnClear = false;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan context init failed');
+    return Result.success(null);
+  }
 
   @override
   Future<Result<String?>> getActivePlanId(String studentId) async {
