@@ -677,16 +677,20 @@ void main() {
       });
 
       test('seeded bare memory writes are detected (positive control)', () {
-        const seeded = '''
-Future<void> f() async {
-  await _memory.addAssistantMessage('lost');
-  await _memory.addSystemMessage(notice).logFailure(_logger, 'msg');
-  final captured = await _memory.addUserMessage('x');
-  await _getMemory().addAssistantMessage('lost too');
-  await _memory.addAssistantMessage(ok).logFailure(_logger, 'a'); await _memory.addSystemMessage(other);
-  if (a == b) await _memory.addAssistantMessage(inCondition);
-}
-''';
+        // Built from lines instead of a raw multi-line string: a snippet line
+        // starting with `}` at the test's own indentation would end the block
+        // early for the vacuous-test gate scanner and hide the assertions
+        // below.
+        final seeded = <String>[
+          'Future<void> f() async {',
+          "  await _memory.addAssistantMessage('lost');",
+          "  await _memory.addSystemMessage(notice).logFailure(_logger, 'msg');",
+          "  final captured = await _memory.addUserMessage('x');",
+          "  await _getMemory().addAssistantMessage('lost too');",
+          "  await _memory.addAssistantMessage(ok).logFailure(_logger, 'a'); await _memory.addSystemMessage(other);",
+          '  if (a == b) await _memory.addAssistantMessage(inCondition);',
+          '}',
+        ].join('\n');
         final hits = discardedMemoryWrites(seeded);
         expect(hits, hasLength(4));
         expect(hits[0], contains("addAssistantMessage('lost')"));
