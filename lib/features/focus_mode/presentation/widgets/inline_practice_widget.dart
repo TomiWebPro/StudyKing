@@ -69,6 +69,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isSubmitted = false;
   bool _isCorrect = false;
   bool _isLoading = true;
+  bool _loadFailed = false;
   bool _isComplete = false;
   bool _isCompleting = false;
   bool _advancing = false;
@@ -127,12 +128,19 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         topicId: widget.topicId != null && widget.topicId!.isNotEmpty ? widget.topicId : null,
         limit: widget.questionCount,
       );
-      final questions = questionsResult.data ?? [];
-      var selected = questions.toList();
+      if (questionsResult.isFailure) {
+        _showLoadError(questionsResult.error);
+        return;
+      }
+      var selected = (questionsResult.data ?? []).toList();
 
       if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
         final srService = ref.read(spacedRepetitionServiceProvider);
         final dueResult = await srService.getQuestionsDueForReview();
+        if (dueResult.isFailure) {
+          _showLoadError(dueResult.error);
+          return;
+        }
         var fallback = dueResult.data ?? [];
         if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
           fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
@@ -155,11 +163,26 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         });
       }
     } catch (e) {
-      _logger.w('Failed to load questions for inline practice', e);
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      _showLoadError(e);
     }
+  }
+
+  void _showLoadError(Object? error) {
+    _logger.w('Failed to load questions for inline practice', error);
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+    }
+  }
+
+  void _retryLoad() {
+    setState(() {
+      _isLoading = true;
+      _loadFailed = false;
+    });
+    _loadQuestions();
   }
 
   Future<void> _submitAnswer() async {
@@ -275,6 +298,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
     if (_isLoading) {
       return const LoadingIndicator();
+    }
+
+    if (_loadFailed) {
+      return ErrorRetryWidget(onRetry: _retryLoad);
     }
 
     if (_questions.isEmpty) {

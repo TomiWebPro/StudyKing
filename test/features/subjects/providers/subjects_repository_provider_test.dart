@@ -16,7 +16,7 @@ class FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _storage = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String key) async =>

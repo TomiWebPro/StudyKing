@@ -60,6 +60,16 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
+class _PendingProbeNotificationService extends NotificationService {
+  int reads = 0;
+
+  @override
+  Future<Result<Set<int>>> pendingNotificationIds() async {
+    reads++;
+    return Result.success(<int>{});
+  }
+}
+
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
@@ -70,6 +80,21 @@ void main() {
   });
 
   group('app providers', () {
+    test('the engagement planner can reconcile lesson reminders (#3365)',
+        () async {
+      final notifications = _PendingProbeNotificationService();
+      final container = ProviderContainer(overrides: [
+        notificationServiceProvider.overrideWithValue(notifications),
+      ]);
+      addTearDown(container.dispose);
+
+      await container
+          .read(engagementPlannerServiceProvider)
+          .reconcileLessonReminders();
+
+      expect(notifications.reads, 1);
+    });
+
     test('shellTabProvider defaults to home', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
@@ -356,11 +381,11 @@ void main() {
       final config = container.read(engagementSchedulerConfigProvider);
 
       expect(config.studentId, equals('student-42'));
-      expect(config.studentId,
-          isNot(equals(EngagementSchedulerConfig.fallbackStudentId)));
+      expect(config.studentId, isNot(equals('default')));
+      expect(config.hasUsableStudentId, isTrue);
     });
 
-    test('behavioral: falls back only when the persisted id is empty',
+    test('behavioral: no fabricated id when the persisted id is empty (#2669)',
         () async {
       final container = ProviderContainer(
         overrides: [
@@ -371,10 +396,14 @@ void main() {
 
       await container.read(studentIdProvider.future);
 
-      expect(
-        container.read(engagementSchedulerConfigProvider).studentId,
-        equals(EngagementSchedulerConfig.fallbackStudentId),
-      );
+      final config = container.read(engagementSchedulerConfigProvider);
+      // The config must carry the empty id through (never the legacy
+      // fabricated 'default'), so the scheduler refuses to create nudges
+      // instead of attributing them to a student that does not exist.
+      expect(config.studentId, equals(''));
+      expect(config.studentId, isNot(equals('default')));
+      expect(config.hasUsableStudentId, isFalse);
+      expect(isUsableSchedulerStudentId(config.studentId), isFalse);
     });
   });
 
@@ -556,14 +585,20 @@ void main() {
     group('updateStats', () {
       test('updates session count', () async {
         await controller.updateStats(sessionCount: 10);
+        expect(controller.currentState.totalSessionCount, 10);
+        expect(fakeRepo.currentSettings.totalSessionCount, 10);
       });
 
       test('updates study time', () async {
         await controller.updateStats(studyTimeMs: 3600000);
+        expect(controller.currentState.totalStudyTimeMs, 3600000);
+        expect(fakeRepo.currentSettings.totalStudyTimeMs, 3600000);
       });
 
       test('updates questions count', () async {
         await controller.updateStats(questions: 50);
+        expect(controller.currentState.totalQuestions, 50);
+        expect(fakeRepo.currentSettings.totalQuestions, 50);
       });
     });
   });
@@ -583,6 +618,25 @@ class _FakeSettingsRepository implements SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async {
     if (shouldThrow) return Result.failure('storage error');
     return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<LlmProvider>> getProvider() async {
+    if (shouldThrow) return Result.failure('provider read error');
+    final provider = LlmProvider.tryParse(_settings.llmProviderName);
+    if (provider == null) {
+      return Result.failure(
+        'Unknown stored LLM provider: ${_settings.llmProviderName}',
+      );
+    }
+    return Result.success(provider);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (shouldThrow) return Result.failure('provider save error');
+    _settings = _settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
   }
 
   @override
@@ -609,6 +663,7 @@ class _FakeSettingsRepository implements SettingsRepository {
       dailyReminderMinute: update.dailyReminderMinute,
       firstFocusVisit: update.firstFocusVisit,
       dailyReminderEnabled: update.dailyReminderEnabled,
+      llmProviderName: update.llmProviderName,
       ocrMode: update.ocrMode,
     );
     return Result.success(null);
@@ -622,10 +677,12 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
+      Result.success(defaultValue);
 
   @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async =>
+      Result.success(null);
 
   @override
   Future<Result<String?>> getApiKey({required String service}) async => Result.success(null);
@@ -649,6 +706,11 @@ class _FakeSettingsRepository implements SettingsRepository {
     int? questions,
   }) async {
     if (shouldThrow) return Result.failure('stats update error');
+    _settings = _settings.copyWith(
+      totalSessionCount: sessionCount,
+      totalStudyTimeMs: studyTimeMs,
+      totalQuestions: questions,
+    );
     return Result.success(null);
   }
 
@@ -925,7 +987,7 @@ class _SchedulerAdherenceRepo extends PlanAdherenceRepository {
 
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
+      {double threshold = 0.5, Set<DateTime> restDays = const {}}) async {
     return Result.success(0);
   }
 
