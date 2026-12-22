@@ -9219,6 +9219,14 @@
   "@pipelineErrorSyllabusTopicExtractionFailed": {
     "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
   },
+  "pipelineErrorSyllabusTopicExtractionSkipped": "No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.",
+  "@pipelineErrorSyllabusTopicExtractionSkipped": {
+    "description": "Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run"
+  },
+  "pipelineErrorTopicSuggestionFailed": "No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.",
+  "@pipelineErrorTopicSuggestionFailed": {
+    "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
+  },
   "cancelling": "Cancelando...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"
