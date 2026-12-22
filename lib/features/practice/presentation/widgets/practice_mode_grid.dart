@@ -169,10 +169,11 @@ class PracticeModeGrid extends StatelessWidget {
                   minTitleHeight: heights[1],
                   subtitle: _getSpacedRepetitionSubtitle(l10n),
                   color: Theme.of(context).colorScheme.tertiary,
-                  onTap: dueCounts.values.any((c) => c > 0)
+                  onTap: !isLoadingDueCounts && dueCounts.values.any((c) => c > 0)
                       ? onSpacedRepetition
                       : null,
-                  onTapDisabled: dueCounts.values.every((c) => c <= 0)
+                  onTapDisabled: !isLoadingDueCounts &&
+                          dueCounts.values.every((c) => c <= 0)
                       ? () => _showDisabledCardDialog(
                           context,
                           l10n.spacedRepetition,
@@ -257,8 +258,8 @@ class PracticeModeGrid extends StatelessWidget {
   }
 
   String _getSpacedRepetitionSubtitle(AppLocalizations l10n) {
+    if (isLoadingDueCounts) return l10n.loading;
     final totalDue = dueCounts.values.fold(0, (a, b) => a + b);
-    if (isLoadingDueCounts) return l10n.comingSoon;
     if (totalDue == 0) return l10n.noReviewsScheduled;
     return l10n.dueQuestionsCount(totalDue);
   }
