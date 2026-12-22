@@ -4982,6 +4982,12 @@ abstract class AppLocalizations {
   /// **'No questions match your filters'**
   String get noQuestionsMatchFilters;
 
+  /// No description provided for @voiceListeningFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to start listening'**
+  String get voiceListeningFailed;
+
   /// No description provided for @weakTopicAlerts.
   ///
   /// In en, this message translates to:

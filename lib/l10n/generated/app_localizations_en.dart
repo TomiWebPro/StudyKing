@@ -2996,6 +2996,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noQuestionsMatchFilters => 'No questions match your filters';
 
   @override
+  String get voiceListeningFailed => 'Failed to start listening';
+
+  @override
   String get weakTopicAlerts => 'Weak topic reminders';
 
   @override

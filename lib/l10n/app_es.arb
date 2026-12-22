@@ -3771,6 +3771,7 @@
   "noQuestionsMatchFilters": "Ninguna pregunta coincide con los filtros",
   "weakTopicAlerts": "Recordatorios de temas débiles",
   "weakTopicAlertsDescription": "Avisos sobre los temas que menos dominas.",
+  "voiceListeningFailed": "No se pudo empezar a escuchar",
   "milestoneStatusOverdue": "Atrasado",
   "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {

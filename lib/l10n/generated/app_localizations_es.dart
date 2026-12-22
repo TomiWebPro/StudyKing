@@ -3031,6 +3031,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Ninguna pregunta coincide con los filtros';
 
   @override
+  String get voiceListeningFailed => 'No se pudo empezar a escuchar';
+
+  @override
   String get weakTopicAlerts => 'Recordatorios de temas débiles';
 
   @override
