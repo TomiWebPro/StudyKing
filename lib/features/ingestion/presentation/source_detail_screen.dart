@@ -1201,7 +1201,6 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 children: [
                   ..._topics.map((t) => ListTile(
                         title: Text(t.title),
-                        selected: t.id == _source?.topicId,
                         trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
                         onTap: () {
                           Navigator.pop(ctx);

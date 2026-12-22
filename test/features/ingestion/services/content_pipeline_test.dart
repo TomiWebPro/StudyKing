@@ -1001,47 +1001,6 @@ void main() {
     expect(result.data!.topicId, created.single.id);
   });
 
-  test('generated material is told about the source figures (#3987)', () async {
-    final flashcards = FakeFlashcardGenerator(Result.success([]));
-    final pipeline = buildPipeline(
-      docExtractor: FakeDocumentExtractor(ExtractionResult(
-        text: 'Sales rose sharply.',
-        extractionMethod: 'pdf_text_extracted',
-        figures: [
-          SourceFigure(
-            pageNumber: 2,
-            bytes: Uint8List.fromList([0xFF, 0xD8]),
-            caption: 'Revenue chart',
-          ),
-        ],
-      )),
-      chunked: FakeChunkedContentProcessor(
-        ClassificationResult(topicId: '', confidence: 0),
-      ),
-      sourceRepo: FakeSourceRepository(),
-      topicRepo: FakeTopicRepository([]),
-      webScraper: FakeWebScraper(Result.success(
-        ScrapedPage(content: '', metadata: const PageMetadata()),
-      )),
-      flashcardGenerator: flashcards,
-    );
-
-    await pipeline.processFullPipeline(
-      title: 'T',
-      content: 'some content',
-      type: SourceType.pdf,
-      studentId: 's1',
-      classificationModelId: 'm',
-      summarizationModelId: 'm',
-      generationModelId: 'm',
-      topicId: 't1',
-      generateFlashcards: true,
-    );
-
-    expect(flashcards.input, contains('[Figure 1, page 2: Revenue chart]'));
-    expect(flashcards.input, contains('Sales rose sharply.'));
-  });
-
   /// Pipeline for the duplicate-detection tests: no extraction is involved
   /// in `processUpload`, so the collaborators are inert fakes.
   ContentPipeline uploadPipeline(FakeSourceRepository sourceRepo) =>

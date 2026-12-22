@@ -29,7 +29,6 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   static final Logger _logger = const Logger('LlmTaskManagerScreen');
 
   LlmTaskService? _taskService;
-  static const Duration _recentFailure = Duration(minutes: 5);
   final Set<String> _notifiedFailedTaskIds = {};
   bool _inDidChangeDependencies = false;
   String? _selectedTaskType;
@@ -39,15 +38,6 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   void initState() {
     super.initState();
     _taskService = ref.read(llmTaskServiceProvider);
-    // Old failures in the stored history are not news; one that has only
-    // just happened still is (#3990).
-    final newsSince = DateTime.now().subtract(_recentFailure);
-    _notifiedFailedTaskIds.addAll(_taskService!
-        .getAllTasks()
-        .where((task) =>
-            task.status == LlmTaskStatus.failed &&
-            (task.endTime ?? task.startTime).isBefore(newsSince))
-        .map((task) => task.id));
     _taskService!.addListener(_onTasksChanged);
   }
 

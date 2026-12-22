@@ -361,7 +361,7 @@ class HiveInitializer {
       // encrypted and must not be opened as plaintext.
       throw const HiveKeyUnavailableException.manifestMissing();
     }
-    final key = _decodeDataKey(encoded);
+    final key = base64Decode(encoded);
     // Hive recovery can truncate undecodable frames on a key mismatch.
     try {
       final manifest = await _open<int>(_manifestName, HiveAesCipher(key));
@@ -372,21 +372,6 @@ class HiveInitializer {
         throw HiveKeyUnavailableException.keyMismatch(e);
       }
       throw HiveKeyUnavailableException.unreadable(e);
-    }
-  }
-
-  /// Decodes the stored data key. A mangled or wrong-length value can never
-  /// open the data however often startup is retried, so it is a permanent
-  /// failure that must offer the reset.
-  static List<int> _decodeDataKey(String encoded) {
-    try {
-      final key = base64Decode(encoded);
-      if (key.length == 32) return key;
-      throw FormatException('Data key has ${key.length} bytes, expected 32');
-    } on FormatException catch (e) {
-      // Without the source: the exception would otherwise carry the key.
-      _logger.w('Stored Hive data key is unusable: ${e.message}');
-      throw HiveKeyUnavailableException.keyMismatch(FormatException(e.message));
     }
   }
 

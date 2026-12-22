@@ -933,7 +933,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           children: options
               .map((days) => ListTile(
                     title: Text(l10n.mentorCheckinFrequencyDaysValue(days)),
-                    selected: days == current,
                     trailing: days == current
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
@@ -978,7 +977,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           children: options
               .map((m) => ListTile(
                     title: Text(m == 0 ? l10n.noLimit : l10n.minutesValue(m)),
-                    selected: m == current,
                     trailing: m == current
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
@@ -1100,7 +1098,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               final days = opt['value'] as int;
               return ListTile(
                 title: Text(opt['label'] as String),
-                selected: current == days,
                 trailing: current == days
                     ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                     : null,
@@ -1172,7 +1169,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((s) => ListTile(
                   title: Text(l10n.minutesValue(s ~/ 60)),
-                  selected: s == currentSeconds,
                   trailing: s == currentSeconds
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1224,7 +1220,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text('$d ${l10n.days}'),
-                  selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1248,7 +1243,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text('$d ${l10n.days}'),
-                  selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1277,7 +1271,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text(d == 0 ? l10n.noLimit : l10n.questionsCount(d)),
-                  selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1300,7 +1293,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((m) => ListTile(
                   title: Text(l10n.minutesValue(m)),
-                  selected: m == currentMinutes,
                   trailing: m == currentMinutes
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
