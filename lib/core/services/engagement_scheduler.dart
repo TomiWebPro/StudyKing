@@ -1663,6 +1663,18 @@ class EngagementScheduler {
         return Result.success((dueResult.data ?? []).length);
       },
       scheduledLessonsLoader: () => planner.getScheduledLessons(),
+      // Planned rest days keep the streak walk and the at-risk nudge in
+      // agreement with the plan (#3958). The triggers log and fall back
+      // to no rest days if this read fails.
+      restDaysLoader: () async {
+        final planResult = await planner.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(planResult.error);
+        }
+        return Result.success(
+          planResult.data?.restDays ?? const <DateTime>{},
+        );
+      },
       l10n: _l10n,
       clock: _clock,
     );

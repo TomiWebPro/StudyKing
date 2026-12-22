@@ -52,6 +52,20 @@ class PersonalLearningPlan extends HiveObject {
 
   String get id => planId;
 
+  /// The plan's rest days as calendar days (#520/#3372).
+  ///
+  /// Single source for every streak walk that can read the plan: session
+  /// streaks and adherence walks must treat the same planned rest day as
+  /// neutral, otherwise following the plan (studying less on a rest day)
+  /// breaks one streak while the other bridges it. Day identity is the
+  /// calendar date (`DateTime(y, m, d)`), never an elapsed span, so DST
+  /// transition days stay correct.
+  Set<DateTime> get restDays => {
+        for (final day in dailyPlans)
+          if (day.isRestDay)
+            DateTime(day.date.year, day.date.month, day.date.day),
+      };
+
   PersonalLearningPlan copyWith({
     String? studentId,
     DateTime? generatedAt,
