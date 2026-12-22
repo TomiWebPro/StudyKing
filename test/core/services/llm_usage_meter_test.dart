@@ -1631,13 +1631,14 @@ void main() {
           budget: PrepBudget.defaults,
           now: () => now,
         );
-        expect(budget.remainingFor(PrepCategory.lessonPrep), 100000 - 15015);
+        final lessonCap = PrepBudget.defaults.caps[PrepCategory.lessonPrep]!;
+        expect(budget.remainingFor(PrepCategory.lessonPrep), lessonCap - 15015);
         expect(
-          budget.canSpend(PrepCategory.lessonPrep, 100000 - 15015),
+          budget.canSpend(PrepCategory.lessonPrep, lessonCap - 15015),
           isTrue,
         );
         expect(
-          budget.canSpend(PrepCategory.lessonPrep, 100000 - 15015 + 1),
+          budget.canSpend(PrepCategory.lessonPrep, lessonCap - 15015 + 1),
           isFalse,
         );
       },
