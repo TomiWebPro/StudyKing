@@ -91,7 +91,6 @@ class _SummarizerLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
-    // Inherited from master's #2992 merge: LlmService.chat gained this param.
     bool cacheable = true,
   }) async {
     chatModelIds.add(modelId);
