@@ -179,6 +179,11 @@ class LessonProgressBar extends StatelessWidget {
                       ? Icons.play_circle_filled
                       : Icons.circle_outlined,
                   size: AppIconSize.small,
+                  semanticLabel: isCompleted
+                      ? l10n.completed
+                      : isCurrentSection
+                          ? l10n.inProgress
+                          : l10n.notStarted,
                   color: isCompleted
                       ? Theme.of(context).colorScheme.primary
                       : isCurrentSection

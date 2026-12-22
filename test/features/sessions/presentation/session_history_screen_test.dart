@@ -127,7 +127,7 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String>? result;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Result<String> getStudentId() => result ?? Result.success('u1');
@@ -153,8 +153,9 @@ class _FakeQuestionRepository extends QuestionRepository {
   final bool throwOnInit;
 
   @override
-  Future<void> init() async {
+  Future<Result<void>> init() async {
     if (throwOnInit) throw Exception('question init failed');
+    return Result.success(null);
   }
 }
 
@@ -185,7 +186,7 @@ class _FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _subjects;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String id) async =>
@@ -998,6 +999,17 @@ void main() {
         ),
       ]);
 
+      // The export writes files through path_provider; returning null makes
+      // each write fail fast so the shared guard is released between menu
+      // items instead of holding the next export out.
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathChannel, (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pathChannel, null);
+      });
+
       await tester.pumpWidget(_buildTestApp(repo));
       await tester.pumpAndSettle();
 
@@ -1018,6 +1030,53 @@ void main() {
       await tester.tap(find.text('JSON'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a second export while the first is in flight is a no-op',
+        (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, questionsAnswered: 10, correctAnswers: 8,
+          actualDurationMs: 1800000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      // The CSV write is real dart:io async work, which stays pending under
+      // the widget-test zone - exactly the in-flight window under test.
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathChannel, (call) async {
+        if (call.method == 'getTemporaryDirectory') {
+          return Directory.systemTemp.path;
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pathChannel, null);
+      });
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export CSV'));
+      await tester.pump();
+
+      // The export is in flight, so the share entry point is disabled and a
+      // second tap cannot open the export sheet again.
+      final shareButton = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.share),
+      );
+      expect(shareButton.onPressed, isNull);
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      expect(find.text('Export CSV'), findsNothing);
     });
 
     testWidgets('failed export shows error snackbar, not success', (tester) async {
@@ -1053,6 +1112,15 @@ void main() {
       // snackbar is shown and the success snackbar never is.
       expect(find.text('Session history exported to CSV'), findsNothing);
       expect(find.text('Export failed: Something went wrong'), findsAtLeastNWidgets(1));
+
+      // The shared guard releases in finally, so the entry point is usable
+      // again after a failed export.
+      expect(
+        tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.share),
+        ).onPressed,
+        isNotNull,
+      );
     });
   });
 
@@ -1472,6 +1540,29 @@ void main() {
 
       expect(find.widgetWithText(OutlinedButton, 'physics'), findsOneWidget);
     });
+
+    testWidgets('filter chip shows Unknown fallback for a deleted subject', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'deleted-subject-xyz',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unknown'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(OutlinedButton, 'Unknown'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'deleted-subject-xyz'), findsNothing);
+      expect(find.byType(Dismissible), findsOneWidget);
+    });
   });
 
   group('SessionHistoryScreen - Date filter edge cases', () {
@@ -1837,6 +1928,70 @@ void main() {
         equals(expected),
         reason: 'comprehensive export must match the shared tracker provider',
       );
+    });
+  });
+
+  group('SessionHistoryScreen - Export sheet layout (#1838)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      // Phone-sized logical surface: the size at which the six two-line
+      // export tiles used to overflow the default-height sheet and clip
+      // the bottom tiles out of reach.
+      view.physicalSize = const Size(375, 667);
+      view.devicePixelRatio = 1.0;
+    });
+
+    testWidgets('at phone height the sheet does not overflow and the last tile is tappable', (tester) async {
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+
+      // No RenderFlex overflow when the sheet opens.
+      expect(tester.takeException(), isNull);
+
+      // The last export tile must be reachable by scrolling and tappable;
+      // pre-#1838 it was laid out past the sheet edge and could not be hit.
+      final lastTile = find.text('Full Progress JSON');
+      expect(lastTile, findsOneWidget);
+      await tester.ensureVisible(lastTile);
+      await tester.pumpAndSettle();
+      await tester.tap(lastTile);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('at 2.0x text scale the sheet does not overflow', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      // The screen body (filter header + summary) has its own pre-existing
+      // RenderFlex overflow at 375x667 with 2.0x text - unrelated to the
+      // export sheet and present without the sheet open. Use the same
+      // phone width but a taller surface so this test isolates the sheet,
+      // which still needs to scroll at 2.0x (content > 0.85 * 1000).
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(375, 1000);
+      view.devicePixelRatio = 1.0;
+
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+
+      final lastTile = find.text('Full Progress JSON');
+      expect(lastTile, findsOneWidget);
+      await tester.ensureVisible(lastTile);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
   });
 

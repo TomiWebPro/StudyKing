@@ -13,14 +13,19 @@ class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
   int callCount = 0;
 
+  String? media;
+  String? mimeType;
+  String? displayName;
   _StubLlmClient({this.nextResult});
 
   @override
   Future<Result<LlmEvaluation>> evaluate({
     required String prompt,
-    required String mediaBase64,
-    required String mediaType,
+    required GradingMedia media,
   }) async {
+    this.media = media.base64;
+    mimeType = media.mimeType;
+    displayName = media.displayName;
     callCount++;
     return nextResult ??
         Result.success(const LlmEvaluation(isCorrect: true, score: 1.0, feedback: 'ok', confidence: 1.0));
@@ -154,6 +159,35 @@ void main() {
       expect(result.data!.needsManualReview, isFalse);
     });
 
+    test('only submission bytes reach the media model', () async {
+      final vision = _StubLlmClient();
+      final text = _StubTextLlmClient();
+      final evaluator = _evaluator(llm: vision, transcription: _StubTranscription(), textLlm: text);
+      final key = _markscheme('answer');
+      final old = await evaluator.evaluateFileUpload('answer.png||/tmp/answer.png', key);
+      expect(old.data!.needsManualReview, isTrue);
+      expect(vision.callCount, 0);
+      await evaluator.evaluateFileUpload('answer.png||iVBORw0KGgo=', key);
+      expect(vision.media, 'iVBORw0KGgo=');
+      await evaluator.evaluateFileUpload('notes.txt||${base64Encode(utf8.encode("actual submission"))}', key);
+      expect(text.lastPrompt, contains('actual submission'));
+    });
+
+    test('carries the submission typed: mime from bytes, name beside it', () async {
+      final vision = _StubLlmClient();
+      final evaluator = _evaluator(llm: vision, transcription: _StubTranscription());
+      final pngBase64 = base64Encode(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+      // A PNG payload misnamed .jpg: the type must come from the magic
+      // bytes, never from the display name.
+      await evaluator.evaluateFileUpload('photo.jpg||$pngBase64', _markscheme('answer'));
+
+      expect(vision.callCount, 1);
+      expect(vision.mimeType, 'image/png');
+      expect(vision.displayName, 'photo.jpg');
+      expect(vision.media, pngBase64);
+    });
+
     test('returns correct when LLM reports correct', () async {
       final llm = _StubLlmClient(
         nextResult: Result.success(const LlmEvaluation(
@@ -165,7 +199,7 @@ void main() {
       );
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      final result = await evaluator.evaluateFileUpload('filebytes', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('image.png||iVBORw0KGgo=', _markscheme('answer'));
 
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
@@ -175,7 +209,7 @@ void main() {
       final llm = _StubLlmClient(nextResult: Result.failure('boom'));
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      final result = await evaluator.evaluateFileUpload('filebytes', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('image.png||iVBORw0KGgo=', _markscheme('answer'));
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
@@ -202,7 +236,7 @@ void main() {
       expect(result.data!.isCorrect, isFalse);
     });
 
-    test('marks correct when transcript matches markscheme (fast path, no LLM call)', () async {
+    test('invokes the grader even when the transcript matches the key', () async {
       final transcription = _StubTranscription(nextResult: Result.success('hello'));
       final textLlm = _StubTextLlmClient();
       final evaluator = _evaluator(
@@ -219,7 +253,7 @@ void main() {
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
       expect(transcription.callCount, 1);
-      expect(textLlm.callCount, 0);
+      expect(textLlm.callCount, 1);
     });
 
     test('grades a paraphrased transcript with the text LLM instead of marking it incorrect', () async {
@@ -326,7 +360,7 @@ void main() {
   group('Unavailable clients', () {
     test('UnavailableMultimodalLlmClient reports failure', () async {
       final client = UnavailableMultimodalLlmClient();
-      final result = await client.evaluate(prompt: 'p', mediaBase64: 'x', mediaType: 'image/png');
+      final result = await client.evaluate(prompt: 'p', media: GradingMedia(base64: 'x', mimeType: 'image/png'));
       expect(result.isFailure, isTrue);
     });
 
@@ -374,8 +408,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: 'base64png',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'base64png', mimeType: 'image/png'),
       );
 
       expect(result.isSuccess, isTrue);
@@ -395,8 +428,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: 'base64png',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'base64png', mimeType: 'image/png'),
       );
 
       expect(result.isSuccess, isTrue);
@@ -417,8 +449,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: 'b64',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'b64', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -431,8 +462,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: 'b64',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'b64', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -445,8 +475,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: 'b64',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'b64', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -460,8 +489,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: 'b64',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'b64', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -473,8 +501,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: '   ',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: '   ', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -502,8 +529,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: 'base64png',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'base64png', mimeType: 'image/png'),
       );
 
       expect(result.isSuccess, isTrue);
@@ -539,8 +565,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this file',
-        mediaBase64: pdfBase64,
-        mediaType: 'application/pdf',
+        media: GradingMedia(base64: pdfBase64, mimeType: 'application/pdf'),
       );
 
       expect(result.isFailure, isTrue);
@@ -565,9 +590,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this file',
-        mediaBase64: 'UEsDBBQABgAIAAAAIQ==',
-        mediaType:
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        media: GradingMedia(base64: 'UEsDBBQABgAIAAAAIQ==', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
       );
 
       expect(result.isFailure, isTrue);

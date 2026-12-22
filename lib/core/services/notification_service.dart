@@ -35,6 +35,23 @@ class NotificationService {
 
   void setAppLocalizations(AppLocalizations l10n) {
     _l10n = l10n;
+    if (_initialized) {
+      // init() may have run before localizations were available (app startup
+      // wires the scheduler before l10n resolves), which skips channel
+      // creation while still marking init final. Retry now that l10n arrived
+      // so the Android channels actually exist (and pick up the locale).
+      unawaited(_refreshChannels());
+    }
+  }
+
+  /// (Re)creates the Android notification channels, logging instead of
+  /// throwing so late-l10n retries from [setAppLocalizations] stay silent.
+  Future<void> _refreshChannels() async {
+    try {
+      await _createNotificationChannels();
+    } catch (e) {
+      _logger.w('Failed to (re)create notification channels', e);
+    }
   }
 
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
@@ -339,6 +356,9 @@ class NotificationService {
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
+    // Kept for the tap payload: [topicName] is display text, the payload
+    // must stay an id so a consumer can target the topic.
+    String? topicId,
     required int daysSinceLastPractice,
   }) async {
     try {
@@ -348,7 +368,7 @@ class NotificationService {
         id: id,
         title: l10n.notifTitleTimeToReview,
         body: l10n.notificationTimeToReviewBody(daysSinceLastPractice, topicName),
-        payload: 'topic_$topicName',
+        payload: 'topic_${topicId ?? topicName}',
         channelId: NotificationChannelIds.revision,
         channelName: l10n.notifChannelRevision,
       );
@@ -488,6 +508,11 @@ class NotificationService {
     }
   }
 
+  /// [base] plus [hash], folded so the plugin's int32 limit is never passed.
+  /// Ids that already fitted are unchanged (#4031).
+  static int _inBand(int base, int hash) =>
+      base + hash % (0x7FFFFFFF - base + 1);
+
   /// Derives a stable OS notification ID for a lesson session.
   ///
   /// Uses a deterministic string hash (not Dart's runtime-salted
@@ -499,7 +524,7 @@ class NotificationService {
     for (final c in sessionId.codeUnits) {
       hash = ((hash << 5) + hash + c) & 0x7FFFFFFF;
     }
-    return NotificationIds.lessonReminderBase + hash;
+    return _inBand(NotificationIds.lessonReminderBase, hash);
   }
 
   /// Derives a stable OS notification ID for a "lesson ready" notification
@@ -514,7 +539,7 @@ class NotificationService {
     for (final c in lessonId.codeUnits) {
       hash = ((hash << 5) + hash + c) & 0x7FFFFFFF;
     }
-    return NotificationIds.lessonReadyBase + hash;
+    return _inBand(NotificationIds.lessonReadyBase, hash);
   }
 
   /// Schedules a one-shot OS-level lesson-reminder alarm via
