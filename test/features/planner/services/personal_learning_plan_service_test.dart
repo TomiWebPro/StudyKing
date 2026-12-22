@@ -1853,7 +1853,8 @@ void main() {
           expect(result.isSuccess, isTrue);
         });
 
-        test('records adherence with good score', () async {          final now = DateTime.now();
+        test('records adherence with good score', () async {
+          final now = DateTime.now();
           final plan = PersonalLearningPlan(
             studentId: 'student1',
             generatedAt: now,
