@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -11,6 +12,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
@@ -1043,6 +1045,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isCorrect = false;
       _currentConfidence = 3;
       _questionStartTime = _clock.now();
+      // The redo is a new practice period: reusing the completed session's
+      // draft id would overwrite its already recorded row (#3706).
+      _draftId = null;
     });
     _sessionService.startTimer();
   }
@@ -1069,6 +1074,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isCorrect = false;
       _currentConfidence = 3;
       _questionStartTime = _clock.now();
+      // The redo is a new practice period: reusing the completed session's
+      // draft id would overwrite its already recorded row (#3706).
+      _draftId = null;
     });
     _sessionService.startTimer();
   }
@@ -1511,9 +1519,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                             ],
                           );
                           if (reduceMotion) return child;
-                          return Semantics(
-                            liveRegion: true,
-                            child: AnimatedSwitcher(
+                          return AnimatedSwitcher(
               duration: Timeouts.ms100,
               switchInCurve: Curves.easeIn,
               switchOutCurve: Curves.easeOut,
@@ -1529,8 +1535,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                                 );
                               },
                               child: child,
-                            ),
-                          );
+                            );
                         },
                       ),
                     ],
@@ -1669,7 +1674,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(correctAnswer: correctTexts.first, acceptableAnswers: correctTexts.skip(1).toList());
+          markscheme = Markscheme(correctAnswer: MultiAnswerCodec.encode(correctTexts));
         }
       } else {
         final correctAnswerText = correctAnswerController.text.trim();
@@ -1734,6 +1739,22 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setInnerState) {
             attachRouteDisposal(ctx);
+            final typeDropdown = safeDropdown<String>(
+              items: QuestionType.values.map((t) => DropdownMenuItem(
+                value: t.name,
+                child: Text(questionTypeLabel(t, l10n)),
+              )),
+              current: selectedType,
+              fallback: QuestionType.singleChoice.name,
+            );
+            final difficultyDropdown = safeDropdown<String>(
+              items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
+                value: d,
+                child: Text(d[0].toUpperCase() + d.substring(1)),
+              )),
+              current: selectedDifficulty,
+              fallback: 'easy',
+            );
             return AlertDialog(
             title: Text(l10n.createQuestion),
             content: SingleChildScrollView(
@@ -1748,12 +1769,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedType,
+                    initialValue: typeDropdown.value,
                     decoration: InputDecoration(labelText: l10n.type, border: const OutlineInputBorder()),
-                    items: QuestionType.values.map((t) => DropdownMenuItem(
-                      value: t.name,
-                      child: Text(questionTypeLabel(t, l10n)),
-                    )).toList(),
+                    items: typeDropdown.items,
                     onChanged: (v) {
                       selectedType = v ?? QuestionType.singleChoice.name;
                       setInnerState(() {});
@@ -1768,15 +1786,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedDifficulty,
+                    initialValue: difficultyDropdown.value,
                     decoration: InputDecoration(
                       labelText: l10n.difficulty,
                       border: const OutlineInputBorder(),
                     ),
-                    items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
-                      value: d,
-                      child: Text(d[0].toUpperCase() + d.substring(1)),
-                    )).toList(),
+                    items: difficultyDropdown.items,
                     onChanged: (v) => selectedDifficulty = v ?? 'easy',
                   ),
                   if (sourcesForSubject().isNotEmpty) ...[

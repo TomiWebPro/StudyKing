@@ -45,8 +45,11 @@ class _FakeStudentIdService extends StudentIdService {
 class _FakeSessionRepository extends SessionRepository {
   _FakeSessionRepository() : super(clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)));
 
+  final List<Session> saved = [];
+
   @override
   Future<Result<void>> save(String key, Session item) async {
+    saved.add(item);
     return Result.success(null);
   }
 
@@ -327,9 +330,13 @@ class _DeterministicExamSessionService extends ExamSessionService {
     bool autoSubmitted = false,
   }) async {
     // Avoid Hive I/O in tests: create result in-memory and save session only.
+    // The session is built from the service's own (possibly capped) start
+    // time and injected clock so a resumed draft's duration stays testable.
+    final endTime = now;
+    final startTime = examStartTime.isAfter(endTime)
+        ? endTime.subtract(const Duration(minutes: 1))
+        : examStartTime;
     cancelExam();
-    final endTime = DateTime.now();
-    final startTime = endTime.subtract(const Duration(minutes: 1));
     final result = ExamResult(
       config: config,
       questionResults: questionResults,
@@ -480,9 +487,10 @@ Widget _buildTestApp({
   QuestionRepository? questionRepository,
   MasteryRecorder? masteryRecorder,
   SessionDraftRepository? draftRepo,
+  _FakeSessionRepository? sessionRepository,
 }) {
   final fakeQuestionRepo = questionRepository ?? _FakeQuestionRepository(questions);
-  final fakeSessionRepo = _FakeSessionRepository();
+  final fakeSessionRepo = sessionRepository ?? _FakeSessionRepository();
   final fixedClock = _FakeClock(DateTime(2024, 6, 15, 12, 0));
 
   final examService = _DeterministicExamSessionService(
@@ -738,6 +746,109 @@ void main() {
       // Continuing at the second question, not from zero.
       expect(find.bySemanticsLabel('Exam progress: 2 of 3'), findsOneWidget);
       expect(find.text('Submit Answer'), findsOneWidget);
+    });
+
+    testWidgets(
+        'an expired exam draft opens its report instead of a live exam (#3707)',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final sessionRepo = _FakeSessionRepository();
+      // Two days before the fake clock (2024-06-15 12:00): far beyond the
+      // 30-minute exam duration.
+      final startedAt = DateTime(2024, 6, 13, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: startedAt.add(const Duration(minutes: 5)),
+        currentIndex: 1,
+        questionIds: const ['q1', 'q2', 'q3'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: true,
+            userAnswer: 'Answer q1',
+            timeSpentMs: 1000,
+          ),
+        ],
+        examConfig: const {'durationMinutes': 30, 'questionCount': 3},
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+          _typedQuestion(id: 'q3'),
+        ],
+        draftRepo: draftRepo,
+        sessionRepository: sessionRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // The stale draft is not offered as a live resume.
+      expect(find.text('Exam draft expired'), findsOneWidget);
+      expect(find.text('Resume session?'), findsNothing);
+
+      await tester.tap(find.text('View results'));
+      await tester.pumpAndSettle();
+
+      // The report is shown and the live exam never is.
+      expect(find.text('Session Results'), findsWidgets);
+      expect(find.text('Submit Answer'), findsNothing);
+      expect(draftRepo.drafts, isEmpty);
+      // The saved session is bounded by the exam duration, not the
+      // two days of downtime.
+      expect(sessionRepo.saved, hasLength(1));
+      expect(
+        sessionRepo.saved.single.actualDurationMs,
+        const Duration(minutes: 30).inMilliseconds,
+      );
+    });
+
+    testWidgets('discarding an expired exam draft saves no session',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final sessionRepo = _FakeSessionRepository();
+      final startedAt = DateTime(2024, 6, 13, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: startedAt.add(const Duration(minutes: 5)),
+        currentIndex: 0,
+        questionIds: const ['q1', 'q2'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: false,
+            userAnswer: 'wrong',
+            timeSpentMs: 500,
+          ),
+        ],
+        examConfig: const {'durationMinutes': 30, 'questionCount': 2},
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+        ],
+        draftRepo: draftRepo,
+        sessionRepository: sessionRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Exam draft expired'), findsOneWidget);
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+
+      expect(draftRepo.drafts, isEmpty);
+      expect(sessionRepo.saved, isEmpty);
+      expect(find.text('Exam draft expired'), findsNothing);
     });
 
     testWidgets('shows timer display during exam', (tester) async {
@@ -1645,6 +1756,14 @@ void main() {
           expect(find.text('Incorrect'), findsOneWidget);
           expect(find.text('Skipped'), findsOneWidget);
           expect(find.text('Accuracy'), findsOneWidget);
+          for (final (id, label) in [('q1', 'Correct!'), ('q2', 'Incorrect')]) {
+            final question = find.text('Text question $id?');
+            await tester.ensureVisible(question);
+            await tester.pumpAndSettle();
+            final row = find.ancestor(of: question, matching: find.byType(Row)).first;
+            expect(find.descendant(of: row, matching: find.bySemanticsLabel(label)),
+                findsOneWidget);
+          }
         });
       });
 
