@@ -1841,8 +1841,8 @@ class DocumentExtractor {
     final Result<(String, List<SourceFigure>)> extracted = switch (extension) {
       'docx' => Result.success(_extractDocx(archive)),
       'epub' => Result.success(_extractEpub(archive)),
-      'xlsx' => Result.success(_extractXlsx(archive)),
-      'pptx' => Result.success(_extractPptx(archive)),
+      'xlsx' => _extractXlsx(archive),
+      'pptx' => _extractPptx(archive),
       'odt' => Result.success(_extractOdt(archive)),
       'pages' => await _extractIwork(archive, 'pages'),
       'numbers' => await _extractIwork(archive, 'numbers'),
@@ -2509,7 +2509,7 @@ class DocumentExtractor {
     return match != null ? int.parse(match.group(1)!) : null;
   }
 
-  (String, List<SourceFigure>) _extractXlsx(Archive archive) {
+  Result<(String, List<SourceFigure>)> _extractXlsx(Archive archive) {
     String readFile(Archive archive, String path) {
       final file = archive.files.firstWhere(
         (f) => f.name == path,
@@ -2523,11 +2523,18 @@ class DocumentExtractor {
       final sharedStringsXml = readFile(archive, 'xl/sharedStrings.xml');
       final sharedStrings = <int, String>{};
       if (sharedStringsXml.isNotEmpty) {
-        final ssDoc = XmlDocument.parse(sharedStringsXml);
-        var index = 0;
-        for (final si in ssDoc.findAllElements('si')) {
-          final textParts = si.findAllElements('t').map((t) => t.innerText).join();
-          sharedStrings[index++] = textParts;
+        // Isolate the shared-string table: when it is malformed the sheets
+        // can still be extracted (only `t="s"` cells lose their text), so a
+        // bad table must not discard the whole workbook (#4075).
+        try {
+          final ssDoc = XmlDocument.parse(sharedStringsXml);
+          var index = 0;
+          for (final si in ssDoc.findAllElements('si')) {
+            final textParts = si.findAllElements('t').map((t) => t.innerText).join();
+            sharedStrings[index++] = textParts;
+          }
+        } catch (e) {
+          _logger.w('Skipping unreadable XLSX shared strings: $e');
         }
       }
 
@@ -2582,12 +2589,27 @@ class DocumentExtractor {
         }
       }
 
+      var sheetCount = 0;
+      var failedSheets = 0;
       for (final (sheetName, sheetFile) in sheetsInWorkbookOrder) {
+        sheetCount++;
+        XmlDocument sheet;
+        // Decode and parse each sheet on its own: one malformed part must
+        // only lose that sheet, not every other sheet in the workbook
+        // (#4075).
+        try {
+          final sheetXml = utf8.decode(sheetFile.content);
+          sheet = XmlDocument.parse(sheetXml);
+        } catch (e) {
+          failedSheets++;
+          _logger.w(
+            'Skipping unreadable XLSX sheet ${sheetName ?? sheetFile.name}: $e',
+          );
+          continue;
+        }
         if (sheetName != null && sheetName.isNotEmpty) {
           buffer.writeln('## $sheetName');
         }
-        final sheetXml = utf8.decode(sheetFile.content);
-        final sheet = XmlDocument.parse(sheetXml);
 
         for (final row in sheet.findAllElements('row')) {
           // #2329: place each value at its column index (parsed from the
@@ -2628,14 +2650,19 @@ class DocumentExtractor {
         }
       }
 
-      return (buffer.toString().trim(), const []);
+      if (sheetCount > 0 && failedSheets == sheetCount) {
+        return Result.failure(
+          'No readable sheets could be extracted from this XLSX file.',
+        );
+      }
+      return Result.success((buffer.toString().trim(), const []));
     } catch (e) {
       _logger.w('XLSX extraction failed: $e');
-      return ('', const []);
+      return Result.failure('Failed to extract text from this XLSX file: $e');
     }
   }
 
-  (String, List<SourceFigure>) _extractPptx(Archive archive) {
+  Result<(String, List<SourceFigure>)> _extractPptx(Archive archive) {
     String extractSlideText(String xmlContent) {
       try {
         final slide = XmlDocument.parse(xmlContent);
@@ -2679,9 +2706,22 @@ class DocumentExtractor {
       ..sort(_comparePartNames);
 
     var slideNumber = 0;
+    var slideCount = 0;
+    var failedSlides = 0;
     for (final slideFile in slideFiles) {
       slideNumber++;
-      final xmlContent = utf8.decode(slideFile.content);
+      slideCount++;
+      final String xmlContent;
+      // Decode each slide on its own: one slide with malformed bytes must
+      // only lose that slide, not every other slide's text and figures
+      // (#4075).
+      try {
+        xmlContent = utf8.decode(slideFile.content);
+      } catch (e) {
+        failedSlides++;
+        _logger.w('Skipping unreadable PPTX slide ${slideFile.name}: $e');
+        continue;
+      }
       final text = extractSlideText(xmlContent);
       if (text.isNotEmpty) {
         buffer.writeln(text);
@@ -2704,7 +2744,14 @@ class DocumentExtractor {
       buffer.writeln('---');
     }
 
-    return (stripImagePlaceholders(buffer.toString().trim()), figures);
+    if (slideCount > 0 && failedSlides == slideCount) {
+      return Result.failure(
+        'No readable slides could be extracted from this PPTX file.',
+      );
+    }
+    return Result.success(
+      (stripImagePlaceholders(buffer.toString().trim()), figures),
+    );
   }
 
   /// Resolves [rId] from the relationship part of the slide [slidePath]
