@@ -52,8 +52,9 @@ void main() {
       final key = cache.buildKey('model-a', 'system prompt', 'user message');
       await box.put(key, {
         'response': '',
-        'expiresAt':
-            DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        'expiresAt': DateTime.now()
+            .add(const Duration(hours: 1))
+            .millisecondsSinceEpoch,
         'createdAt': DateTime.now().millisecondsSinceEpoch,
         'modelId': 'model-a',
       });
@@ -74,8 +75,10 @@ void main() {
     });
 
     test('separates cache fields without delimiter collisions', () {
-      expect(cache.buildKey('m', 'a|b', 'c'),
-          isNot(cache.buildKey('m', 'a', 'b|c')));
+      expect(
+        cache.buildKey('m', 'a|b', 'c'),
+        isNot(cache.buildKey('m', 'a', 'b|c')),
+      );
     });
 
     test('different modelId produces different key', () {
@@ -157,8 +160,7 @@ void main() {
 
     // #2282: invalidate/clear issued while init is in flight must run
     // against the box once it is ready, exactly like set().
-    test('invalidate and clear while init is in flight are deferred',
-        () async {
+    test('invalidate and clear while init is in flight are deferred', () async {
       final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
       await box.clear();
       await box.put('k1', {
@@ -191,19 +193,43 @@ void main() {
     });
 
     test('ttlForFeature returns correct TTLs', () {
-      expect(cache.ttlForFeature('classification'), equals(const Duration(hours: 24)));
-      expect(cache.ttlForFeature('lesson_plan'), equals(const Duration(hours: 1)));
+      expect(
+        cache.ttlForFeature('classification'),
+        equals(const Duration(hours: 24)),
+      );
+      expect(
+        cache.ttlForFeature('lesson_plan'),
+        equals(const Duration(hours: 1)),
+      );
       expect(cache.ttlForFeature('tutor'), equals(const Duration(minutes: 5)));
       expect(cache.ttlForFeature('chat'), equals(const Duration(minutes: 5)));
-      expect(cache.ttlForFeature('evaluation'), equals(const Duration(hours: 1)));
-      expect(cache.ttlForFeature('generation'), equals(const Duration(hours: 24)));
-      expect(cache.ttlForFeature('summarization'), equals(const Duration(hours: 1)));
+      expect(
+        cache.ttlForFeature('evaluation'),
+        equals(const Duration(hours: 1)),
+      );
+      expect(
+        cache.ttlForFeature('generation'),
+        equals(const Duration(hours: 24)),
+      );
+      expect(
+        cache.ttlForFeature('summarization'),
+        equals(const Duration(hours: 1)),
+      );
       // Bulk PDF ingestion pipeline calls share the 'pdf_ingestion' feature,
       // so cached pipeline artifacts (per-chunk classify/summarize/generate)
       // use the generation TTL.
-      expect(cache.ttlForFeature('pdf_ingestion'), equals(const Duration(hours: 24)));
-      expect(cache.ttlForFeature('general'), equals(const Duration(minutes: 10)));
-      expect(cache.ttlForFeature('unknown_feature'), equals(const Duration(minutes: 10)));
+      expect(
+        cache.ttlForFeature('pdf_ingestion'),
+        equals(const Duration(hours: 24)),
+      );
+      expect(
+        cache.ttlForFeature('general'),
+        equals(const Duration(minutes: 10)),
+      );
+      expect(
+        cache.ttlForFeature('unknown_feature'),
+        equals(const Duration(minutes: 10)),
+      );
     });
 
     test('ttlForFeature maps real call-site feature strings to their TTLs', () {
@@ -243,8 +269,11 @@ void main() {
         'slide_deck_structure',
         'slide_deck_chapter',
       ]) {
-        expect(cache.ttlForFeature(feature), equals(const Duration(hours: 24)),
-            reason: feature);
+        expect(
+          cache.ttlForFeature(feature),
+          equals(const Duration(hours: 24)),
+          reason: feature,
+        );
       }
       // Summarization call sites.
       for (final feature in [
@@ -254,8 +283,11 @@ void main() {
         'long_term_memory_summary',
         'conversation_memory_compression',
       ]) {
-        expect(cache.ttlForFeature(feature), equals(const Duration(hours: 1)),
-            reason: feature);
+        expect(
+          cache.ttlForFeature(feature),
+          equals(const Duration(hours: 1)),
+          reason: feature,
+        );
       }
     });
 
@@ -268,10 +300,7 @@ void main() {
         cache.ttlForFeature('LESSON_PLAN'),
         equals(const Duration(hours: 1)),
       );
-      expect(
-        cache.ttlForFeature('Tutor'),
-        equals(const Duration(minutes: 5)),
-      );
+      expect(cache.ttlForFeature('Tutor'), equals(const Duration(minutes: 5)));
     });
 
     test('ttlForFeature falls back to default TTL for unmapped features', () {
@@ -284,106 +313,112 @@ void main() {
         'general',
         'agent',
       ]) {
-        expect(cache.ttlForFeature(feature), equals(const Duration(minutes: 10)),
-            reason: feature);
-      }
-    });
-
-    test('ttlForFeature maps every live tutor feature to the tutor TTL (#1948)',
-        () {
-      for (final feature in [
-        'teaching',
-        'teaching_image_analysis',
-        'teaching_explanation',
-        'tutor_quick_guide',
-      ]) {
         expect(
           cache.ttlForFeature(feature),
-          equals(const Duration(minutes: 5)),
+          equals(const Duration(minutes: 10)),
           reason: feature,
         );
       }
-      // Summaries of teaching content keep the summarization TTL instead of
-      // inheriting the tutor TTL from the shared 'teaching' prefix.
-      expect(
-        cache.ttlForFeature('teaching_summary'),
-        equals(const Duration(hours: 1)),
-      );
     });
 
     test(
-        'every feature id emitted in lib/ is registered or explicitly default',
-        () {
-      // Drift guard for the exact-match TTL registry (#1948): a new feature
-      // string must be registered in LlmResponseCache (or added to the
-      // intentionally-default list below) instead of silently getting the
-      // default TTL. Best effort: only literal `feature: '...'` arguments on
-      // a single line are scanned; interpolated ids are skipped by the
-      // quoted-token pattern.
-      const intentionallyDefaultFeatures = {
-        'agent',
-        'chart_reconstruction',
-        // Metering-only label for the settings connection probe (raw HTTP,
-        // never routed through the response cache) - #3382.
-        'connection_test',
-        'general',
-        'idle_executor',
-        'lesson_prep',
-        'mastery_refresh',
-        'mentor_planning_intent',
-        'ocr_extraction',
-        'planner_advisor_plan_generation',
-        'planner_advisor_plan_adaptation',
-        'transcription',
-      };
-      final featureArg = RegExp(r'feature:\s*(.+)$');
-      final quotedId = RegExp(r"'([a-z][a-z0-9_]*)'");
-      final unregistered = <String>[];
-      final libDir = Directory('lib');
-      final dartFiles = libDir
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((file) => file.path.endsWith('.dart'));
-      for (final file in dartFiles) {
-        for (final line in file.readAsLinesSync()) {
-          final arg = featureArg.firstMatch(line);
-          if (arg == null) continue;
-          final rest = arg.group(1)!;
-          // `feature: json['feature']` reads a response field, not an id.
-          if (rest.contains('json[')) continue;
-          for (final match in quotedId.allMatches(rest)) {
-            final id = match.group(1)!;
-            if (cache.ttlForFeature(id) != const Duration(minutes: 10)) {
-              continue;
+      'ttlForFeature maps every live tutor feature to the tutor TTL (#1948)',
+      () {
+        for (final feature in [
+          'teaching',
+          'teaching_image_analysis',
+          'teaching_explanation',
+          'tutor_quick_guide',
+        ]) {
+          expect(
+            cache.ttlForFeature(feature),
+            equals(const Duration(minutes: 5)),
+            reason: feature,
+          );
+        }
+        // Summaries of teaching content keep the summarization TTL instead of
+        // inheriting the tutor TTL from the shared 'teaching' prefix.
+        expect(
+          cache.ttlForFeature('teaching_summary'),
+          equals(const Duration(hours: 1)),
+        );
+      },
+    );
+
+    test(
+      'every feature id emitted in lib/ is registered or explicitly default',
+      () {
+        // Drift guard for the exact-match TTL registry (#1948): a new feature
+        // string must be registered in LlmResponseCache (or added to the
+        // intentionally-default list below) instead of silently getting the
+        // default TTL. Best effort: only literal `feature: '...'` arguments on
+        // a single line are scanned; interpolated ids are skipped by the
+        // quoted-token pattern.
+        const intentionallyDefaultFeatures = {
+          'agent',
+          'chart_reconstruction',
+          // Metering-only label for the settings connection probe (raw HTTP,
+          // never routed through the response cache) - #3382.
+          'connection_test',
+          'general',
+          'idle_executor',
+          'lesson_prep',
+          'mastery_refresh',
+          'mentor_planning_intent',
+          'ocr_extraction',
+          'planner_advisor_plan_generation',
+          'planner_advisor_plan_adaptation',
+          'transcription',
+        };
+        final featureArg = RegExp(r'feature:\s*(.+)$');
+        final quotedId = RegExp(r"'([a-z][a-z0-9_]*)'");
+        final unregistered = <String>[];
+        final libDir = Directory('lib');
+        final dartFiles = libDir
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((file) => file.path.endsWith('.dart'));
+        for (final file in dartFiles) {
+          for (final line in file.readAsLinesSync()) {
+            final arg = featureArg.firstMatch(line);
+            if (arg == null) continue;
+            final rest = arg.group(1)!;
+            // `feature: json['feature']` reads a response field, not an id.
+            if (rest.contains('json[')) continue;
+            for (final match in quotedId.allMatches(rest)) {
+              final id = match.group(1)!;
+              if (cache.ttlForFeature(id) != const Duration(minutes: 10)) {
+                continue;
+              }
+              if (intentionallyDefaultFeatures.contains(id)) continue;
+              unregistered.add('$id (${file.path})');
             }
-            if (intentionallyDefaultFeatures.contains(id)) continue;
-            unregistered.add('$id (${file.path})');
           }
         }
-      }
-      expect(
-        unregistered,
-        isEmpty,
-        reason: 'Register new feature ids in LlmResponseCache._featureTtls '
-            'or in intentionallyDefaultFeatures',
-      );
-    });
+        expect(
+          unregistered,
+          isEmpty,
+          reason:
+              'Register new feature ids in LlmResponseCache._featureTtls '
+              'or in intentionallyDefaultFeatures',
+        );
+      },
+    );
 
-    test('a purge failure during init leaves the cache usable (#1947)',
-        () async {
-      final purgeFailingCache = LlmResponseCache();
-      // The fake box throws from deleteAll, exactly like a disk/keystore
-      // failure while purging expired entries.
-      await purgeFailingCache.init(box: _PurgeFailingBox());
+    test(
+      'a purge failure during init leaves the cache usable (#1947)',
+      () async {
+        final purgeFailingCache = LlmResponseCache();
+        // The fake box throws from deleteAll, exactly like a disk/keystore
+        // failure while purging expired entries.
+        await purgeFailingCache.init(box: _PurgeFailingBox());
 
-      purgeFailingCache.set('model-a', 'sp', 'msg', 'resp');
-      expect(
-        purgeFailingCache.get('model-a', 'sp', 'msg'),
-        equals('resp'),
-      );
-      // clear() also goes through deleteAll; the failure must stay contained.
-      purgeFailingCache.clear();
-    });
+        purgeFailingCache.set('model-a', 'sp', 'msg', 'resp');
+        expect(purgeFailingCache.get('model-a', 'sp', 'msg'), equals('resp'));
+        // clear() also goes through deleteAll; the failure must stay contained.
+        purgeFailingCache.clear();
+      },
+    );
 
     test('expired entries are still purged when deletion works', () async {
       final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
@@ -417,10 +452,179 @@ void main() {
       expect(cache.size, equals(2));
     });
 
-    test(
-        'does not persist a switch_provider response carrying an API key '
+    test('size stays bounded after many set calls', () async {
+      final bounded = LlmResponseCache(maxEntries: 3);
+      await bounded.init();
+      bounded.clear();
+
+      for (var i = 0; i < 10; i++) {
+        bounded.set('model-a', 'sp', 'msg-$i', 'resp-$i');
+      }
+
+      expect(bounded.size, equals(3));
+      // Oldest entries are evicted; the newest ones survive.
+      expect(bounded.get('model-a', 'sp', 'msg-0'), isNull);
+      expect(bounded.get('model-a', 'sp', 'msg-6'), isNull);
+      expect(bounded.get('model-a', 'sp', 'msg-7'), equals('resp-7'));
+      expect(bounded.get('model-a', 'sp', 'msg-9'), equals('resp-9'));
+    });
+
+    test('evicts the oldest live entry when over capacity', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final bounded = LlmResponseCache(maxEntries: 2, clock: () => now);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set('model-a', 'sp', 'oldest', 'resp-oldest');
+      now = now.add(const Duration(seconds: 1));
+      bounded.set('model-a', 'sp', 'middle', 'resp-middle');
+      now = now.add(const Duration(seconds: 1));
+      bounded.set('model-a', 'sp', 'newest', 'resp-newest');
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'oldest'), isNull);
+      expect(bounded.get('model-a', 'sp', 'middle'), equals('resp-middle'));
+      expect(bounded.get('model-a', 'sp', 'newest'), equals('resp-newest'));
+    });
+
+    test('evicts oldest writes even when the clock does not advance', () async {
+      // A frozen clock puts every write in the same millisecond:
+      // insertion order must still decide eviction, not Hive key order.
+      final frozen = DateTime(2026, 1, 1, 12);
+      final bounded = LlmResponseCache(maxEntries: 2, clock: () => frozen);
+      await bounded.init();
+      bounded.clear();
+
+      for (var i = 0; i < 5; i++) {
+        bounded.set('model-a', 'sp', 'same-ms-$i', 'resp-$i');
+      }
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'same-ms-3'), equals('resp-3'));
+      expect(bounded.get('model-a', 'sp', 'same-ms-4'), equals('resp-4'));
+    });
+
+    test('prunes expired entries on set without a restart', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final bounded = LlmResponseCache(maxEntries: 10, clock: () => now);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set(
+        'model-a',
+        'sp',
+        'short-lived',
+        'resp-short',
+        ttl: const Duration(minutes: 5),
+      );
+      bounded.set(
+        'model-a',
+        'sp',
+        'long-lived',
+        'resp-long',
+        ttl: const Duration(hours: 24),
+      );
+      expect(bounded.size, equals(2));
+
+      now = now.add(const Duration(minutes: 10));
+      bounded.set(
+        'model-a',
+        'sp',
+        'fresh',
+        'resp-fresh',
+        ttl: const Duration(hours: 24),
+      );
+
+      // The expired entry is gone even though capacity was not reached
+      // and get() was never called for it in between.
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'long-lived'), equals('resp-long'));
+      expect(bounded.get('model-a', 'sp', 'fresh'), equals('resp-fresh'));
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'short-lived'), isNull);
+    });
+
+    test('evicts expired entries before live entries', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final bounded = LlmResponseCache(maxEntries: 2, clock: () => now);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set(
+        'model-a',
+        'sp',
+        'expiring',
+        'resp-expiring',
+        ttl: const Duration(minutes: 5),
+      );
+      now = now.add(const Duration(seconds: 1));
+      bounded.set(
+        'model-a',
+        'sp',
+        'live',
+        'resp-live',
+        ttl: const Duration(hours: 24),
+      );
+
+      now = now.add(const Duration(minutes: 10));
+      bounded.set(
+        'model-a',
+        'sp',
+        'newest',
+        'resp-newest',
+        ttl: const Duration(hours: 24),
+      );
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'live'), equals('resp-live'));
+      expect(bounded.get('model-a', 'sp', 'newest'), equals('resp-newest'));
+      expect(bounded.get('model-a', 'sp', 'expiring'), isNull);
+    });
+
+    test('overwriting an existing key does not evict other entries', () async {
+      final bounded = LlmResponseCache(maxEntries: 2);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set('model-a', 'sp', 'msg-a', 'resp-a');
+      bounded.set('model-a', 'sp', 'msg-b', 'resp-b');
+      bounded.set('model-a', 'sp', 'msg-a', 'resp-a-updated');
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'msg-a'), equals('resp-a-updated'));
+      expect(bounded.get('model-a', 'sp', 'msg-b'), equals('resp-b'));
+    });
+
+    test('skips responses larger than the byte cap', () async {
+      final bounded = LlmResponseCache(maxResponseBytes: 4);
+      await bounded.init();
+      bounded.clear();
+
+      bounded.set('model-a', 'sp', 'too-big', '12345');
+      expect(bounded.size, equals(0));
+      expect(bounded.get('model-a', 'sp', 'too-big'), isNull);
+
+      bounded.set('model-a', 'sp', 'fits', '1234');
+      expect(bounded.get('model-a', 'sp', 'fits'), equals('1234'));
+    });
+
+    test('init bounds a pre-existing oversized box', () async {
+      for (var i = 0; i < 5; i++) {
+        cache.set('model-a', 'sp', 'pre-$i', 'resp-$i');
+      }
+      expect(cache.size, equals(5));
+
+      final bounded = LlmResponseCache(maxEntries: 2);
+      await bounded.init();
+
+      expect(bounded.size, equals(2));
+      expect(bounded.get('model-a', 'sp', 'pre-4'), equals('resp-4'));
+    });
+
+    test('does not persist a switch_provider response carrying an API key '
         '(#2749)', () async {
-      const secretResponse = 'TOOL_CALL: switch_provider\n'
+      const secretResponse =
+          'TOOL_CALL: switch_provider\n'
           'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}';
       cache.set('model-a', 'sp', 'switch please', secretResponse);
 
@@ -451,13 +655,13 @@ void main() {
       expect(cache.get('model-a', 'sp', 'ordinary'), 'plain lesson summary');
     });
 
-    test(
-        'discards a legacy secret-bearing entry instead of replaying it '
+    test('discards a legacy secret-bearing entry instead of replaying it '
         '(#2749)', () async {
       final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
       final key = cache.buildKey('model-a', 'sp', 'legacy switch');
       await box.put(key, {
-        'response': 'TOOL_CALL: switch_provider\n'
+        'response':
+            'TOOL_CALL: switch_provider\n'
             'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}',
         'expiresAt': DateTime.now()
             .add(const Duration(minutes: 5))
