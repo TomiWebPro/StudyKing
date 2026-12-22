@@ -127,7 +127,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      final snapshot = _collectAllBoxData();
+      final backupService = ref.read(dataBackupServiceProvider);
+      // The settings box is part of the backup (preferences + prep budget);
+      // collectAutoBackupBoxData strips only credential material and
+      // bookkeeping (#1568, #2077).
+      final snapshot = backupService.collectAutoBackupBoxData();
       if (snapshot.isFailure) {
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
         if (mounted) {
@@ -162,9 +166,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
       }
       final boxData = snapshot.data!.boxData;
-      // Exclude sensitive data from auto-backup
-      boxData.remove(HiveBoxNames.settings);
-      final backupService = ref.read(dataBackupServiceProvider);
       final result = await backupService.exportAllData(
         boxData: boxData,
         outputDir: BackupDirectory.persistent,

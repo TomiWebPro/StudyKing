@@ -256,7 +256,6 @@ void main() {
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
         'lib/core/routes/app_router.dart',
-        'lib/core/utils/sr_data_codec.dart',
         'lib/core/widgets/practice_performance_card.dart',
         'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
