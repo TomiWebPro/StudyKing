@@ -84,10 +84,14 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
         throw Exception(result.error ?? 'Failed to load sessions');
       }
       final sessions = result.data ?? [];
+      // Booked and cancelled sessions were never studied (#3970).
       return sessions
-          .where(
-              (s) => s.subjectId == widget.subjectId && s.studentId == studentId)
-          .toList();
+          .where((s) =>
+              s.subjectId == widget.subjectId &&
+              s.studentId == studentId &&
+              SessionRepository.sessionActuallyHappened(s))
+          .toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
     } catch (e) {
       _logger.w('Failed to load subject sessions', e);
       rethrow;

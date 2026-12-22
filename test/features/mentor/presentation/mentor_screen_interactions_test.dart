@@ -64,10 +64,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Hello mentor');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
-      for (var i = 0; i < 60; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-        if (find.text('Mentor response').evaluate().isNotEmpty) break;
-      }
+      await tester.pumpAndSettle();
 
       expect(find.text('Hello mentor'), findsOneWidget);
       expect(find.text('Mentor response'), findsWidgets);

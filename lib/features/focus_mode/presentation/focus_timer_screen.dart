@@ -291,8 +291,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _startBreakTimer();
     });
     unawaited(_loadStats());
-    _recordAdherence(session);
-    _checkBadges(session);
+    // Both log their own failures; neither holds up the screen.
+    unawaited(_recordAdherence(session));
+    unawaited(_checkBadges(session));
   }
 
   Future<void> _checkBadges(Session session) async {
@@ -509,8 +510,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           _todayStats = stats;
           _weeklyMs = weekly;
           _recentSessions = recent;
-          // A failed recent read is an error, not an empty list.
-          _statsError = recentResult.isFailure;
+          // A failed read is an error, not zero minutes or an empty list.
+          _statsError = statsResult.isFailure ||
+              weeklyResult.isFailure ||
+              recentResult.isFailure;
         });
       }
     } catch (e) {
@@ -704,6 +707,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     _loadDueCounts();
   }
 
+  /// A hub launcher whose read failed: say so, rather than claiming there is
+  /// nothing to study.
+  void _showLaunchError(AppLocalizations l10n, String what, Object? error) {
+    _logger.w(what, error);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.somethingWentWrong)),
+    );
+  }
+
   Future<void> _startWeakAreasPractice() async {
     if (_hubLaunching || _subjects.isEmpty) return;
     // Synchronous latch: both hub launchers await mastery/question reads
@@ -717,7 +730,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isFailure || weakResult.data == null || weakResult.data!.isEmpty) {
+      if (weakResult.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start weak-areas practice', weakResult.error);
+        return;
+      }
+      if (weakResult.data == null || weakResult.data!.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.noWeakAreasFound)),
@@ -728,6 +746,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final weakTopicIds = weakResult.data!.map((s) => s.topicId).toSet();
       final questionRepo = ref.read(questionRepositoryProvider);
       final allResult = await questionRepo.getAll();
+      if (allResult.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start weak-areas practice', allResult.error);
+        return;
+      }
       final allQuestions = allResult.data ?? [];
       final weakQuestions = allQuestions.where((q) => weakTopicIds.contains(q.topicId)).toList();
       if (weakQuestions.isEmpty) {
@@ -760,12 +783,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _loadDueCounts();
       }
     } catch (e) {
-      _logger.w('Failed to start weak-areas practice', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.noWeakAreasFound)),
-        );
-      }
+      _showLaunchError(l10n, 'Failed to start weak-areas practice', e);
     } finally {
       _hubLaunching = false;
       if (mounted) setState(() {});
@@ -780,7 +798,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final srService = ref.read(spacedRepetitionServiceProvider);
     try {
       final result = await srService.getPracticeQuestions(subject.id);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start spaced repetition', result.error);
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.noReviewsScheduled)),
@@ -1487,9 +1510,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
         for (final topic in currentWeakTopics.data!) {
           final tid = topic.topicId;
-          final beforeValue = masteryBefore[tid] ?? 0.0;
-          final afterValue = topic.accuracy;
-          masteryChanges[tid] = afterValue - beforeValue;
+          // Without a captured value the whole accuracy would read as gain.
+          final beforeValue = masteryBefore[tid];
+          if (beforeValue != null) {
+            masteryChanges[tid] = topic.accuracy - beforeValue;
+          }
         }
       }
     } catch (e) {

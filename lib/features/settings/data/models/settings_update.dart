@@ -31,6 +31,7 @@ class SettingsUpdate {
   final String? backupBaseUrl;
   final String? backupModel;
   final String? ocrMode;
+  final bool? weakTopicsEnabled;
 
   const SettingsUpdate({
     this.apiKey,
@@ -63,6 +64,7 @@ class SettingsUpdate {
     this.backupBaseUrl,
     this.backupModel,
     this.ocrMode,
+    this.weakTopicsEnabled,
   });
 
   SettingsUpdate copyWith({
@@ -96,6 +98,7 @@ class SettingsUpdate {
     String? backupBaseUrl,
     String? backupModel,
     String? ocrMode,
+    bool? weakTopicsEnabled,
   }) {
     return SettingsUpdate(
       apiKey: apiKey ?? this.apiKey,
@@ -128,6 +131,7 @@ class SettingsUpdate {
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
       ocrMode: ocrMode ?? this.ocrMode,
+      weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
     );
   }
 
@@ -167,6 +171,9 @@ class SettingsUpdate {
     if (backupBaseUrl != null) map['backupBaseUrl'] = backupBaseUrl;
     if (backupModel != null) map['backupModel'] = backupModel;
     if (ocrMode != null) map['ocrMode'] = ocrMode;
+    if (weakTopicsEnabled != null) {
+      map['weakTopicsEnabled'] = weakTopicsEnabled;
+    }
     return map;
   }
 }

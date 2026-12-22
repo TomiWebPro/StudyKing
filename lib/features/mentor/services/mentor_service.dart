@@ -331,7 +331,17 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    { final memResult = await _memory.addUserMessage(safeMessage); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
+    // A retry of a turn that never got a reply is already stored (#3674).
+    final turns = _memory.getHistory().where((m) => m.role != MessageRole.system);
+    final unanswered = turns.isNotEmpty &&
+        turns.last.role == MessageRole.student &&
+        turns.last.content == safeMessage;
+    if (!unanswered) {
+      final memResult = await _memory.addUserMessage(safeMessage);
+      if (memResult.isFailure) {
+        _logger.w('Failed to persist mentor message: ${memResult.error}');
+      }
+    }
 
     final memoryContext = await _buildLongTermMemoryContext();
 
