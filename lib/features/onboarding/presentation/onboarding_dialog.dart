@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -81,7 +83,8 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final reduceMotion = ref.watch(settingsProvider).reduceMotion;
+    final reduceMotion = ref.watch(settingsProvider).reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
     final pages = _buildPages(l10n, theme);
 
     // System back must not dismiss this (barrier-non-dismissible)
@@ -107,7 +110,10 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                 height: 360,
                 child: PageView(
                   controller: _pageController,
-                  onPageChanged: (page) => setState(() => _currentPage = page),
+                  onPageChanged: (page) {
+                    setState(() => _currentPage = page);
+                    _announcePage(page, pages.length, l10n);
+                  },
                   children: pages,
                 ),
               ),
@@ -176,10 +182,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                     children: [
                       if (_currentPage < pages.length - 1)
                         FilledButton(
-                          onPressed: () => _pageController.nextPage(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeInOut,
-                          ),
+                          onPressed: () {
+                            if (reduceMotion) {
+                              _pageController.jumpToPage(_currentPage + 1);
+                              return;
+                            }
+                            _pageController.nextPage(
+                              duration: const Duration(milliseconds: 300),
+                              curve: Curves.easeInOut,
+                            );
+                          },
                           child: Text(l10n.next),
                         )
                       else
@@ -220,21 +232,19 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                 ],
               ),
               const SizedBox(height: 8),
-              Semantics(
-                button: true,
-                checked: _dontShowAgain,
-                label: l10n.dontShowAgain,
-                child: CheckboxListTile(
-                  value: _dontShowAgain,
-                  onChanged: (v) => setState(() => _dontShowAgain = v ?? false),
-                  title: Text(
-                    l10n.dontShowAgain,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
+              // CheckboxListTile already exposes one checkbox node with its
+              // label and checked state; an extra Semantics wrapper would
+              // duplicate the label and add a conflicting button role.
+              CheckboxListTile(
+                value: _dontShowAgain,
+                onChanged: (v) => setState(() => _dontShowAgain = v ?? false),
+                title: Text(
+                  l10n.dontShowAgain,
+                  style: theme.textTheme.bodySmall,
                 ),
+                controlAffinity: ListTileControlAffinity.leading,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
               ),
             ],
           ),
@@ -242,6 +252,24 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
       ),
       ),
     );
+  }
+
+  /// Tells a screen reader which page arrived; focus stays on Next (#3677).
+  void _announcePage(int page, int total, AppLocalizations l10n) {
+    // Same order as _buildPages.
+    final titles = [
+      l10n.subjects,
+      l10n.practice,
+      l10n.mentor,
+      l10n.aiConfiguration,
+      l10n.focusMode,
+      l10n.settings,
+    ];
+    unawaited(SemanticsService.sendAnnouncement(
+      View.of(context),
+      '${l10n.pageIndicator(page + 1, total)}. ${titles[page]}',
+      Directionality.of(context),
+    ));
   }
 
   List<Widget> _buildPages(AppLocalizations l10n, ThemeData theme) {
@@ -311,6 +339,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
+                // The banner with the same action sits behind this modal,
+                // so the page itself must offer a way into configuration.
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pushNamed(context, AppRoutes.apiConfig);
+                  },
+                  icon: const Icon(Icons.settings),
+                  label: Text(l10n.configureNow),
+                ),
+                const SizedBox(height: 8),
                 InkWell(
                   onTap: () =>
                       setState(() => _apiKeyExpanded = !_apiKeyExpanded),
@@ -427,8 +465,11 @@ class ApiKeyBanner extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          // Wrap, not Row: three localized actions overflow a 320dp-wide
+          // banner (worst in Spanish), so they must flow onto a second line.
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
             children: [
               TextButton(
                 style: actionStyle,

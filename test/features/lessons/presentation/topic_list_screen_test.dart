@@ -22,7 +22,7 @@ class _FakeTopicRepository extends TopicRepository {
   Future<Result<List<Topic>>> getAll() async {
     getAllCallCount++;
     if (shouldThrow) throw Exception('Simulated DB error');
-    if (shouldFail) return Result.failure('Simulated storage failure');
+    if (shouldFail) return Result.failure('Simulated read failure');
     return Result.success(_topics);
   }
 
@@ -37,12 +37,16 @@ Widget _buildTestApp({
   TopicRepository? topicRepo,
   List<Topic>? topics,
   bool shouldThrow = false,
+  bool shouldFail = false,
   TestNavigatorObserver? navigatorObserver,
   bool standalone = false,
 }) {
   final repo = topicRepo ?? _FakeTopicRepository(topics: topics);
   if (repo is _FakeTopicRepository) {
-    repo.shouldThrow = shouldThrow;
+    // Only apply the requested failure mode: an explicitly passed repo keeps
+    // the flags its test already set (a false default must not clear them).
+    if (shouldThrow) repo.shouldThrow = true;
+    if (shouldFail) repo.shouldFail = true;
   }
   return ProviderScope(
     overrides: [
@@ -158,12 +162,24 @@ void main() {
       expect(find.byIcon(Icons.chevron_right), findsOneWidget);
     });
 
-    testWidgets('shows error snackbar with retry when load fails', (tester) async {
+    testWidgets('shows error state with retry when load throws', (tester) async {
       await tester.pumpWidget(_buildTestApp(shouldThrow: true));
       await tester.pumpAndSettle();
 
-      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('Could not load topics.'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No topics yet - add some!'), findsNothing);
+    });
+
+    testWidgets('repository failure renders error with retry, not the empty state',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(shouldFail: true));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load topics.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No topics yet - add some!'), findsNothing);
+      expect(find.text('Add Topic'), findsNothing);
     });
 
     testWidgets('retry callback reloads topics', (tester) async {
@@ -177,11 +193,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('Could not load topics.'), findsOneWidget);
       expect(repo.getAllCallCount, 1);
 
       repo.shouldThrow = false;
-      await tester.tap(find.widgetWithText(TextButton, 'Retry'));
+      await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
 
       expect(repo.getAllCallCount, 2);

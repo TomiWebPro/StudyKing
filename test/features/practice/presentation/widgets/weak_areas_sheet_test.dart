@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -81,6 +82,26 @@ void main() {
       await tester.tap(find.byIcon(Icons.refresh));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    });
+
+    testWidgets('lists the subject a mastery record belongs to (#3802)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _buildTestApp(
+          WeakAreasSheet(
+            subjects: [_subject(id: 'Mathematics', topicIds: const [])],
+            onSubjectSelected: (_) {},
+          ),
+          FakeMasteryGraphService(weakTopics: [
+            _weakTopic('switched-syllabus').copyWith(subjectId: 'Mathematics'),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mathematics'), findsOneWidget);
+      expect(find.text('1 weak topic'), findsOneWidget);
     });
 
     testWidgets('shows only subjects with weak topics and a count', (

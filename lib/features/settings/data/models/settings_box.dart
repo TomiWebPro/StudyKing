@@ -111,6 +111,10 @@ class SettingsBox {
   @HiveField(32)
   late String ocrMode;
 
+  /// Whether low-mastery topic nudges are sent (#3905).
+  @HiveField(33)
+  late bool weakTopicsEnabled;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -145,6 +149,7 @@ class SettingsBox {
     this.backupModel = '',
     this.weeklyDigestEnabled = true,
     this.ocrMode = defaultOcrMode,
+    this.weakTopicsEnabled = true,
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -191,6 +196,7 @@ class SettingsBox {
       'backupModel': backupModel,
       'weeklyDigestEnabled': weeklyDigestEnabled,
       'ocrMode': ocrMode,
+      'weakTopicsEnabled': weakTopicsEnabled,
     };
   }
 
@@ -269,6 +275,9 @@ class SettingsBox {
       ocrMode: json['ocrMode'] is String
           ? OcrMode.fromString(json['ocrMode'] as String).name
           : defaultOcrMode,
+      weakTopicsEnabled: json['weakTopicsEnabled'] is bool
+          ? json['weakTopicsEnabled'] as bool
+          : true,
     );
   }
 
@@ -306,6 +315,7 @@ class SettingsBox {
     String? backupModel,
     bool? weeklyDigestEnabled,
     String? ocrMode,
+    bool? weakTopicsEnabled,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -341,6 +351,7 @@ class SettingsBox {
       backupModel: backupModel ?? this.backupModel,
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
       ocrMode: ocrMode ?? this.ocrMode,
+      weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
     );
   }
 

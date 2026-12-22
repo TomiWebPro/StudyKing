@@ -2,13 +2,20 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 
 class TutorSessionRepository extends Repository<TutorSession> {
   static final Logger _logger = const Logger('TutorSessionRepository');
 
-  TutorSessionRepository() : super(boxName: HiveBoxNames.tutorSessions);
+  /// Clock used by the stats fold so study-time totals are testable and do
+  /// not silently depend on wall-clock time (#448).
+  final Clock _clock;
+
+  TutorSessionRepository({Clock? clock})
+      : _clock = clock ?? SystemClock(),
+        super(boxName: HiveBoxNames.tutorSessions);
 
   Future<void> init() async {
     await openBox(HiveBoxNames.tutorSessions);
@@ -27,12 +34,16 @@ class TutorSessionRepository extends Repository<TutorSession> {
   }
 
   Future<Result<List<TutorSession>>> getAllSessions() async {
-    return Result.capture(() async {
-      final getAllResult = await getAll();
-      final all = getAllResult.data ?? [];
-      all.sort((a, b) => b.startTime.compareTo(a.startTime));
-      return all;
-    }, context: 'getAllSessions');
+    final getAllResult = await getAll();
+    if (getAllResult.isFailure) {
+      _logger.w('Failed to load tutor sessions: ${getAllResult.error}');
+      return Result.failure(
+        getAllResult.error ?? 'Failed to load tutor sessions',
+      );
+    }
+    final all = getAllResult.data ?? [];
+    all.sort((a, b) => b.startTime.compareTo(a.startTime));
+    return Result.success(all);
   }
 
   Future<Result<List<TutorSession>>> getStudentSessions(
@@ -102,18 +113,29 @@ class TutorSessionRepository extends Repository<TutorSession> {
       final sessions = sessionsResult.data!;
       final completed =
           sessions.where((s) => s.status == SessionStatus.completed);
+      // Explanation-only lessons (or sessions the student ended before
+      // answering anything) have no accuracy to contribute: their
+      // `accuracy` is a hard 0.0 by definition, so averaging them in drags
+      // the mean down for every student who also did a graded lesson
+      // (#1364). completedSessions still counts every completed session.
+      final graded = completed.where((s) => s.questionsAsked > 0);
+      final now = _clock.now();
 
       return Result.success({
         'totalSessions': sessions.length,
         'completedSessions': completed.length,
         'totalHours': completed.fold<double>(
-            0, (sum, s) => sum + (s.elapsedMinutes / 60.0)),
+            0,
+            (sum, s) =>
+                sum +
+                (s.durationAt(now).inMilliseconds /
+                    Duration.millisecondsPerHour)),
         'totalQuestions':
             completed.fold<int>(0, (sum, s) => sum + s.questionsAsked),
-        'averageAccuracy': completed.isEmpty
+        'averageAccuracy': graded.isEmpty
             ? 0.0
-            : completed.fold<double>(0, (sum, s) => sum + s.accuracy) /
-                completed.length,
+            : graded.fold<double>(0, (sum, s) => sum + s.accuracy) /
+                graded.length,
       });
     } catch (e, stackTrace) {
       _logger.w('Failed to get session stats', e, stackTrace);
