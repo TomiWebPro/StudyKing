@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -233,7 +234,9 @@ class CreatePlanTool extends AgentTool {
 
     if (action == null) {
       action = PendingActionModel(
-        id: 'create_plan_${DateTime.now().microsecondsSinceEpoch}',
+        // Not a bare timestamp: two proposals in one clock tick would share
+        // an id and the second would overwrite the first.
+        id: IdGenerator.generate('create_plan'),
         studentId: studentId,
         actionType: PendingActionType.createPlan.name,
         topicTitle: course,

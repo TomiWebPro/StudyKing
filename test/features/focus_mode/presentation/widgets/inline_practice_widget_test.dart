@@ -1,3 +1,4 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -18,7 +19,7 @@ import 'package:studyking/features/practice/presentation/widgets/confidence_sele
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusPracticeServiceProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryRecorderProvider, spacedRepetitionServiceProvider, masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show llmAnswerEvaluatorProvider, masteryRecorderProvider, spacedRepetitionServiceProvider, masteryGraphServiceProvider;
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
@@ -75,6 +76,20 @@ class _FakeQuestionRepository extends QuestionRepository {
   Future<Result<List<Question>>> getAll() async => Result.success(List.from(_questions));
 }
 
+void _ignoreCompletion(int correct, int total, Map<String, TopicAccuracy> _) {}
+
+class _FailingPracticeService extends Fake implements FocusPracticeService {
+  @override
+  Future<Result<List<Question>>> getQuestionsForSessionType({
+    required FocusSessionType sessionType,
+    required String studentId,
+    List<String>? subjectIds,
+    String? topicId,
+    int limit = 10,
+  }) async =>
+      Result.failure('box closed');
+}
+
 class _FakeMasteryRecorder extends MasteryRecorder {
   int recordAttemptCallCount = 0;
   bool? lastIsCorrect;
@@ -123,6 +138,7 @@ Widget _buildTestApp(
   final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQRepo),
       masteryRecorderProvider.overrideWithValue(
         masteryRecorder ?? _FakeMasteryRecorder(),
@@ -187,6 +203,31 @@ void main() {
         InlinePracticeWidget(onComplete: _noopOnComplete),
       ));
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('a failed load offers a retry (#620)', (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          focusPracticeServiceProvider
+              .overrideWithValue(_FailingPracticeService()),
+          masteryRecorderProvider.overrideWithValue(_FakeMasteryRecorder()),
+          studentIdValueProvider.overrideWithValue('s1'),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: InlinePracticeWidget(
+              sessionType: FocusSessionType.quickPractice,
+              onComplete: _ignoreCompletion,
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
     });
 
     testWidgets('shows empty state when no questions available', (tester) async {

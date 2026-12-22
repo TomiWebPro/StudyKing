@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
@@ -177,6 +179,60 @@ void main() {
         expect(find.text('File attached'), findsOneWidget);
         expect(find.text('image.png'), findsOneWidget);
       });
+    });
+
+    testWidgets('submits the selected bytes and never the file path', (tester) async {
+      final previous = FilePickerPlatform.instance;
+      final picker = FakePendingFilePickerPlatform();
+      FilePickerPlatform.instance = picker;
+      addTearDown(() => FilePickerPlatform.instance = previous);
+      String? submission;
+      await tester.pumpWidget(buildApp(FileUploadWidget(
+        currentAnswer: null,
+        isSubmitted: false,
+        onAnswerChanged: (value) => submission = value,
+      )));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Upload file'));
+      picker.completePick(FilePickerResult([PlatformFile(
+        name: 'notes.txt', path: '/private/notes.txt', size: 3,
+        readStream: Stream.value([97,98,99]),
+      )]));
+      await tester.pumpAndSettle();
+      expect(submission, 'notes.txt||YWJj');
+      expect(find.text('notes.txt'), findsOneWidget);
+    });
+
+    testWidgets('submits the exact bytes of a real temp file', (tester) async {
+      final previous = FilePickerPlatform.instance;
+      final picker = FakePendingFilePickerPlatform();
+      FilePickerPlatform.instance = picker;
+      addTearDown(() => FilePickerPlatform.instance = previous);
+      final dir = Directory.systemTemp.createTempSync('file_upload_widget_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/essay.png')
+        ..writeAsBytesSync(<int>[
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3,
+        ]);
+      String? submission;
+      await tester.pumpWidget(buildApp(FileUploadWidget(
+        currentAnswer: null,
+        isSubmitted: false,
+        onAnswerChanged: (value) => submission = value,
+      )));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Upload file'));
+      picker.completePick(FilePickerResult([PlatformFile(
+        name: file.uri.pathSegments.last,
+        path: file.path,
+        size: file.lengthSync(),
+        readStream: Stream<List<int>>.value(file.readAsBytesSync()),
+      )]));
+      await tester.pumpAndSettle();
+
+      final parts = submission!.split('||');
+      expect(parts.first, 'essay.png');
+      // The persisted payload must be the file's real bytes, so the
+      // evaluator can type it from magic bytes (#2143).
+      expect(base64Decode(parts.last), file.readAsBytesSync());
     });
 
     group('dispose mid-flight', () {

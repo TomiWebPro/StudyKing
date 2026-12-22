@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -551,42 +550,6 @@ void sharedSettingsRepositoryTests({
       expect(retrieved.data, isNotNull);
       expect(retrieved.data!.id, equals('default_profile'));
       expect(retrieved.data!.name, equals(''));
-    });
-  });
-
-  group('saveProvider', () {
-    test('saves and retrieves openRouter provider', () async {
-      final repo = createInitialized();
-      await repo.saveProvider(LlmProvider.openRouter);
-      expect((await repo.getProvider()).data, LlmProvider.openRouter);
-    });
-
-    test('saves and retrieves ollama provider', () async {
-      final repo = createInitialized();
-      await repo.saveProvider(LlmProvider.ollama);
-      expect((await repo.getProvider()).data, LlmProvider.ollama);
-    });
-
-    test('saves and retrieves openAI provider', () async {
-      final repo = createInitialized();
-      await repo.saveProvider(LlmProvider.openAI);
-      expect((await repo.getProvider()).data, LlmProvider.openAI);
-    });
-
-    test('overwrites existing provider', () async {
-      final repo = createInitialized();
-      await repo.saveProvider(LlmProvider.openRouter);
-      await repo.saveProvider(LlmProvider.openAI);
-      expect((await repo.getProvider()).data, LlmProvider.openAI);
-    });
-  });
-
-  group('getProvider', () {
-    test('defaults to openRouter when no provider saved', () async {
-      final repo = createInitialized();
-      final result = await repo.getProvider();
-      expect(result.isSuccess, isTrue);
-      expect(result.data, LlmProvider.openRouter);
     });
   });
 

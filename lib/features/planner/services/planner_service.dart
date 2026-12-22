@@ -200,7 +200,9 @@ class PlannerService {
   /// an unknown schedule (#2048).
   Future<Result<int>> _plannedMinutesOn(DateTime day,
       {String? excludeSessionId}) async {
-    final result = await sessionRepo.getAll();
+    // Student-scoped (#1732): another student's booked lessons in the
+    // shared box must never eat into this student's daily cap.
+    final result = await sessionRepo.getByStudent(studentId);
     if (result.isFailure) {
       _logger.w(
         'Failed to load sessions while checking planned minutes for '
@@ -298,7 +300,8 @@ class PlannerService {
     try {
       await planContextRepo.init();
       final result = await planContextRepo.getActivePlanId(studentId);
-      return Result.success(result.isSuccess ? result.data : null);
+      if (result.isFailure) return Result.failure(result.error);
+      return Result.success(result.data);
     } catch (e) {
       _logger.w('getActivePlanId failed', e);
       return Result.failure(e.toString());
@@ -772,7 +775,13 @@ class PlannerService {
       );
 
       await roadmapRepo.init();
-      await roadmapRepo.saveRoadmap(roadmap);
+      final saveResult = await roadmapRepo.saveRoadmap(roadmap);
+      if (saveResult.isFailure) {
+        // A failed write is not a created roadmap (#517): the UI would
+        // claim success while the roadmap was never persisted.
+        _logger.w('Failed to save created roadmap', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(roadmap);
     } catch (e) {
       _logger.w('createRoadmap failed', e);
@@ -945,7 +954,13 @@ class PlannerService {
         plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
       );
 
-      await roadmapRepo.saveRoadmap(updated);
+      final saveResult = await roadmapRepo.saveRoadmap(updated);
+      if (saveResult.isFailure) {
+        // A failed write must not look like a completed milestone toggle
+        // (#517).
+        _logger.w('Failed to save milestone completion', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(updated);
     } catch (e) {
       _logger.w('toggleMilestoneCompletion failed', e);
@@ -1000,6 +1015,15 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    if (topicId.isEmpty || subjectId.isEmpty) {
+      _logger.w(
+        'Refusing to schedule lesson with empty ids: '
+        'topicId="$topicId" subjectId="$subjectId"',
+      );
+      return Result.failure(
+        'topicId and subjectId are required to schedule a lesson',
+      );
+    }
     // Set once the primary session save lands (#1861): from that point the
     // booking has happened, so no later secondary failure (lesson-state
     // write, reminder arming, prep enqueue) may report the booking as
@@ -1571,11 +1595,42 @@ class PlannerService {
     required String sessionId,
     required DateTime newStartTime,
     int durationMinutes = defaultSessionDurationMinutes,
+    DateTime? expectedStartTime,
   }) async {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
+      // Stale-original guard (#363): the confirmation may be accepted long
+      // after it was proposed. Refuse to move a session that was completed,
+      // cancelled or already moved elsewhere, so the student never loses
+      // the lesson they actually had. `expectedStartTime` is the start the
+      // proposal was based on; absent only for legacy actions.
+      final session = result.data!;
+      if (session.completed ||
+          session.status == SessionStatus.completed ||
+          session.status == SessionStatus.cancelled) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session is already '
+          '${session.status.name}',
+        );
+        return Result.failure(
+          'Session $sessionId is already ${session.status.name}; '
+          'it can no longer be rescheduled',
+        );
+      }
+      if (expectedStartTime != null &&
+          !session.startTime.isAtSameMomentAs(expectedStartTime)) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session moved from '
+          '${expectedStartTime.toIso8601String()} to '
+          '${session.startTime.toIso8601String()} after the proposal',
+        );
+        return Result.failure(
+          'Session $sessionId changed since this reschedule was proposed; '
+          'nothing was moved',
+        );
+      }
       // Daily-cap gate (#814): the moved lesson must not push the target
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();
@@ -1697,7 +1752,7 @@ class PlannerService {
   Future<Result<List<Session>>> getScheduledLessons() async {
     try {
       await sessionRepo.init();
-      final result = await sessionRepo.getAll();
+      final result = await sessionRepo.getByStudent(studentId);
       if (result.isFailure) {
         // #525: a failed read is not "no lessons" -- reporting success
         // empty hides the error behind an "all caught up" UI.
@@ -1726,7 +1781,7 @@ class PlannerService {
   Future<Result<List<Session>>> getMissedLessons() async {
     try {
       await sessionRepo.init();
-      final result = await sessionRepo.getAll();
+      final result = await sessionRepo.getByStudent(studentId);
       if (result.isFailure) {
         // #525: propagate the read failure so the planner can show an
         // error/retry state instead of a false "all caught up", and so
@@ -1757,6 +1812,16 @@ class PlannerService {
       final missed = missedResult.data!;
       final now = _clock.now();
       for (final session in missed) {
+        // Defence in depth (#1732): re-verify ownership immediately
+        // before mutating, so a stale/unscoped list can never
+        // complete another student's lesson.
+        if (session.studentId != studentId) {
+          _logger.w(
+            'dismissAllMissed skipped lesson ${session.id} owned by '
+            'another student',
+          );
+          continue;
+        }
         // Defense in depth (#2627/#358): never dismiss a session the
         // shared missed predicate no longer classifies as missed (e.g. a
         // still-running lesson that somehow reached the missed list).
@@ -1894,13 +1959,30 @@ class PlannerService {
       }
       final executed = executedResult.data ?? false;
       if (executed) {
-        final completedResult = await pendingActionRepo.markCompleted(actionId);
+        final completedResult =
+            await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
+          // The side effects already happened, so the claim must never be
+          // handed back (a retry would execute the action twice). Move it
+          // to the terminal `executed-unconfirmed` state instead and
+          // surface the error for manual resolution.
+          final unconfirmedResult =
+              await pendingActionRepo.markExecutedUnconfirmed(actionId);
+          if (unconfirmedResult.isFailure) {
+            _logger.w(
+              'Pending action $actionId was executed but neither marked completed '
+              'nor executed-unconfirmed; it stays executing: ${unconfirmedResult.error}',
+            );
+          }
           _logger.w(
             'Pending action $actionId was executed but failed to mark completed '
             '(left non-pending so it cannot be executed again): ${completedResult.error}',
           );
-          return Result.failure(completedResult.error);
+          return Result.failure(
+            'Pending action $actionId was executed but its completion could not '
+            'be saved; it is left non-pending for manual review: '
+            '${completedResult.error}',
+          );
         }
       } else {
         // Executor ran but reported no booking; restore pending so a
@@ -1965,7 +2047,9 @@ class PlannerService {
   }) async {
     try {
       await sessionRepo.init();
-      final result = await sessionRepo.getAll();
+      // Student-scoped (#1732): another student's sessions must not
+      // produce conflicts for this student.
+      final result = await sessionRepo.getByStudent(studentId);
       if (result.isFailure) {
         _logger.w(
           'Failed to load sessions while checking scheduling conflicts; '
@@ -1993,6 +2077,42 @@ class PlannerService {
     }
   }
 
+  /// The active plan's id for [forStudentId], or null when no plan is
+  /// active (student-wide legacy read). Resolution failures fall through
+  /// to the next source instead of failing the adherence read: a broken
+  /// plan-context box must not blank the dashboard.
+  Future<String?> _resolveActivePlanId(String forStudentId) async {
+    try {
+      await planContextRepo.init();
+      final activeResult =
+          await planContextRepo.getActivePlanId(forStudentId);
+      final activeId = activeResult.data;
+      if (activeId != null && activeId.isNotEmpty) return activeId;
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from plan context', e);
+    }
+    try {
+      final planResult = await loadExistingPlanFor(forStudentId);
+      final planId = planResult.data?.planId;
+      if (planId != null && planId.isNotEmpty) return planId;
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from existing plan', e);
+    }
+    return null;
+  }
+
+  /// Adherence records for the active plan only (#1800), plus legacy
+  /// rows with no plan id. Falls back to the student-wide read when no
+  /// plan is active so pre-plan histories stay visible.
+  Future<Result<List<PlanAdherenceModel>>> _scopedAdherenceRecords(
+      String forStudentId) async {
+    final planId = await _resolveActivePlanId(forStudentId);
+    if (planId != null) {
+      return adherenceRepo.getByPlan(forStudentId, planId);
+    }
+    return adherenceRepo.getByStudent(forStudentId);
+  }
+
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() =>
       getAdherenceRecordsFor(studentId);
 
@@ -2003,8 +2123,7 @@ class PlannerService {
       String studentId) async {
     try {
       await adherenceRepo.init();
-      final result = await adherenceRepo.getByStudent(studentId);
-      return result;
+      return await _scopedAdherenceRecords(studentId);
     } catch (e) {
       _logger.w('getAdherenceRecordsFor($studentId) failed', e);
       return Result.failure(e.toString());
@@ -2020,7 +2139,16 @@ class PlannerService {
       String studentId) async {
     try {
       await adherenceRepo.init();
-      final recordsResult = await adherenceRepo.getByStudent(studentId);
+      final recordsResult = await _scopedAdherenceRecords(studentId);
+      if (recordsResult.isFailure) {
+        _logger.w(
+          'getAdherenceMetrics failed to read adherence records',
+          recordsResult.error,
+        );
+        return Result.failure(
+          recordsResult.error ?? 'Failed to read adherence records',
+        );
+      }
       final records = recordsResult.data ?? [];
       final now = DateTime.now();
       final todayStart = now.dateOnly;

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -8,10 +9,51 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   static final Logger _logger = const Logger('PendingActionRepository');
   PendingActionRepository() : super(boxName: HiveBoxNames.pendingActions);
 
+  /// Ids claimed by this process through [markExecuting] and not yet
+  /// released. The crash-recovery sweep must never reset these: a row left
+  /// `executing` after a failed completion is deliberately non-pending so it
+  /// cannot be executed again, and a concurrent `init()` (every planner load,
+  /// accept or dismiss) must not resurrect an in-flight accept. A process
+  /// restart starts with an empty set, which is exactly when rows left by the
+  /// dead process should become retryable again.
+  static final Set<String> _claimsInProcess = {};
+
+  /// Clears the in-process claim registry. Test-only: production code never
+  /// needs it because a real restart starts from an empty set.
+  @visibleForTesting
+  static void clearInProcessClaims() => _claimsInProcess.clear();
+
   Future<Result<void>> init() async {
-    return Result.capture(() async {
+    final openResult = await Result.capture(() async {
       await openBox(HiveBoxNames.pendingActions);
     }, context: 'PendingActionRepository.init');
+    if (openResult.isFailure) return openResult;
+    return resetStaleExecutingActions();
+  }
+
+  /// Crash recovery: rows left in `executing` by a process that died between
+  /// claim and completion are reset to `pending` so they surface as retryable
+  /// again instead of being stranded outside [getPending] forever.
+  ///
+  /// Claims held by this process are skipped - see [_claimsInProcess].
+  Future<Result<void>> resetStaleExecutingActions() async {
+    try {
+      final stale = filterBy((a) => a.status, 'executing').toList();
+      for (final action in stale) {
+        if (_claimsInProcess.contains(action.id)) continue;
+        final pending = action.copyWith(status: 'pending');
+        final result = await super.save(action.id, pending);
+        if (result.isFailure) {
+          _logger.w('Failed to reset stale executing action ${action.id}',
+              result.error);
+          return result;
+        }
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to reset stale executing actions', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<void>> create(PendingActionModel action) async {
@@ -29,10 +71,15 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   Future<Result<void>> markCompleted(String id) async {
     try {
       final action = box.get(id);
-      if (action == null) return Result.success(null);
+      if (action == null) {
+        _claimsInProcess.remove(id);
+        return Result.success(null);
+      }
       final result = await super.save(id, action.copyWith(status: 'completed'));
       if (result.isFailure) {
         _logger.w('Failed to complete pending action $id', result.error);
+      } else {
+        _claimsInProcess.remove(id);
       }
       return result;
     } catch (e) {
@@ -45,13 +92,37 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   /// it to `executing` before any side effect runs. Fails (and writes
   /// nothing) when the action is missing or no longer pending, so a
   /// double tap / second accept can never execute it twice.
-  Future<Result<void>> markExecuting(String id) =>
-      _transitionStatus(id, fromStatus: 'pending', toStatus: 'executing');
+  Future<Result<void>> markExecuting(String id) async {
+    final result = await _transitionStatus(
+      id,
+      fromStatus: 'pending',
+      toStatus: 'executing',
+    );
+    if (result.isSuccess) _claimsInProcess.add(id);
+    return result;
+  }
 
   /// Reverts a claimed `executing` action back to `pending` after a
   /// failed (not-yet-executed) attempt so the user can retry it.
-  Future<Result<void>> markPending(String id) =>
-      _transitionStatus(id, fromStatus: 'executing', toStatus: 'pending');
+  Future<Result<void>> markPending(String id) async {
+    final result = await _transitionStatus(
+      id,
+      fromStatus: 'executing',
+      toStatus: 'pending',
+    );
+    if (result.isSuccess) _claimsInProcess.remove(id);
+    return result;
+  }
+
+  /// Terminal state for an action whose side effects already happened
+  /// but whose completion write failed.
+  ///
+  /// Never revert such an action to `pending` (nor release its claim):
+  /// a retry would execute it a second time. `executed-unconfirmed` is
+  /// not claimable by any accept path, and it must be resolved manually
+  /// (e.g. dismissed as rejected after checking the booked lesson).
+  Future<Result<void>> markExecutedUnconfirmed(String id) => _transitionStatus(
+      id, fromStatus: 'executing', toStatus: 'executed-unconfirmed');
 
   Future<Result<void>> _transitionStatus(
     String id, {
@@ -86,14 +157,68 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   Future<Result<void>> markRejected(String id) async {
     try {
       final action = box.get(id);
-      if (action == null) return Result.success(null);
+      if (action == null) {
+        _claimsInProcess.remove(id);
+        return Result.success(null);
+      }
       final result = await super.save(id, action.copyWith(status: 'rejected'));
       if (result.isFailure) {
         _logger.w('Failed to reject pending action $id', result.error);
+      } else {
+        _claimsInProcess.remove(id);
       }
       return result;
     } catch (e) {
       _logger.w('Failed to reject pending action $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Atomically claims a pending action for execution.
+  ///
+  /// Only a `pending` action transitions to `executing`; returns
+  /// `success(false)` when the action is missing or already handled, so a
+  /// second accept of the same action can never re-execute it.
+  Future<Result<bool>> claimPendingAction(String id) async {
+    try {
+      final action = box.get(id);
+      if (action == null || action.status != 'pending') {
+        return Result.success(false);
+      }
+      final result =
+          await super.save(id, action.copyWith(status: 'executing'));
+      if (result.isFailure) {
+        _logger.w('Failed to claim pending action $id', result.error);
+        return Result.failure(result.error);
+      }
+      return Result.success(true);
+    } catch (e) {
+      _logger.w('Failed to claim pending action $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Releases a previously claimed action back to `pending` so a failed
+  /// execution can be retried. No-op unless the action is `executing`.
+  ///
+  /// Only for failures that happened BEFORE any side effect. Once the
+  /// action has executed, never release its claim: use
+  /// [markExecutedUnconfirmed] instead, otherwise a retry would execute
+  /// it a second time.
+  Future<Result<void>> releaseClaim(String id) async {
+    try {
+      final action = box.get(id);
+      if (action == null || action.status != 'executing') {
+        return Result.success(null);
+      }
+      final result =
+          await super.save(id, action.copyWith(status: 'pending'));
+      if (result.isFailure) {
+        _logger.w('Failed to release claim on pending action $id', result.error);
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Failed to release claim on pending action $id', e);
       return Result.failure(e.toString());
     }
   }

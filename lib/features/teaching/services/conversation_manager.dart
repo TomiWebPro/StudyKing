@@ -3,13 +3,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -220,8 +220,37 @@ class ConversationManager {
   }
 
   bool _pendingExerciseQuestionCapture = false;
+
+  /// Tutor reply whose exercise classification failed, kept for exactly one
+  /// re-classification on the student's next turn (#3473). A failed
+  /// resolution is not the same as "does not pose an exercise": dropping it
+  /// silently skipped exercise capture and grading - and with them the
+  /// mastery / SM-2 write-through - for the rest of the lesson. At most one
+  /// reply is kept: a newer reply replaces it and any resolution clears it.
+  String? _unclassifiedTutorReply;
+
+  /// Pre-stream markers for the last started turn (#2251). Kept while its
+  /// reply stream is failing so a retry of the same message is idempotent;
+  /// cleared once the turn completes.
+  _TurnRecord? _unfinishedTurn;
   String localeName;
   int totalTokensUsed = 0;
+
+  /// Whether any call during this session failed over to the backup
+  /// provider (#1140). Failover is signalled out of band by [LlmService]
+  /// (see [onProviderFailover]); the notice text is never part of the
+  /// assistant replies streamed or persisted by this manager.
+  bool providerFailoverOccurred = false;
+
+  /// Presentation hook invoked when a call in this session fails over to
+  /// the backup provider, so the UI can show a localized banner. Set by
+  /// the presentation layer; invoked at most as a UI signal — it never
+  /// injects text into the conversation buffer.
+  void Function()? onProviderFailover;
+
+  bool _disposed = false;
+  void Function()? _removeTokenUsageListener;
+  void Function()? _removeProviderFailoverListener;
 
   /// Set by [requestStop] while a live turn is streaming. The turn loop checks
   /// it after each chunk (and the cancellable wrapper closes the inner stream
@@ -265,6 +294,7 @@ class ConversationManager {
         _agentLoop = agentLoop,
         _intentResolver = intentResolver ??
             LlmConversationIntentResolver(
+              syllabusTitles: availableSyllabi.map((g) => g.subjectTitle).toList(),
               llmService: llmService,
               modelId: modelId,
             ),
@@ -274,26 +304,85 @@ class ConversationManager {
           maxTurns: 30,
           sessionId: sessionId,
           repository: persistenceRepo,
-          summarizer: (messages) => _summarizeMessages(messages, llmService, modelId),
+          summarizer: (messages) => _summarizeMessages(
+            messages,
+            llmService,
+            modelId,
+            sessionId: sessionId,
+          ),
         ) {
-    // Wire the LLM service's token-usage callback so this session's
-    // totalTokensUsed reflects actual API-returned counts (input + output)
-    // rather than the previous chars/4 heuristic. The callback is invoked
-    // from LlmService._recordCompletion on every completed LLM call —
-    // streaming and non-streaming — so removing the per-line
-    // `totalTokensUsed += content.length ~/ 4` increments below is safe.
-    // (Vision Next-Term thesis §0: students must see where tokens go.)
-    _llmService.onTokenUsage = (inputTokens, outputTokens, model) {
-      totalTokensUsed += inputTokens + outputTokens;
-    };
+    // Register session-scoped listeners on the shared LLM service so this
+    // session's totalTokensUsed reflects actual API-returned counts
+    // (input + output) for *this session's calls only* (#888) rather than
+    // the previous chars/4 heuristic — and rather than every call made
+    // through the app-wide service. The callbacks are invoked from
+    // LlmService._recordCompletion with the call's session id, so removing
+    // the per-line `totalTokensUsed += content.length ~/ 4` increments
+    // below is safe. (Vision Next-Term thesis §0: students must see where
+    // tokens go.) Both registrations are removed by [dispose].
+    _removeTokenUsageListener = _llmService.addTokenUsageListener(
+      (inputTokens, outputTokens, model) {
+        if (_disposed) return;
+        totalTokensUsed += inputTokens + outputTokens;
+      },
+      sessionId: sessionId,
+    );
+    // Out-of-band failover signal (#1140): flips [providerFailoverOccurred]
+    // and notifies the presentation layer so it can render a localized
+    // banner. No notice text enters the streamed/persisted reply.
+    _removeProviderFailoverListener = _llmService.addProviderFailoverListener(
+      (_) => _handleProviderFailover(),
+      sessionId: sessionId,
+    );
+  }
+
+  /// Unregisters this manager's token-usage and failover listeners from the
+  /// shared [LlmService] (#888). Idempotent; a disposed manager no longer
+  /// receives token callbacks or failover signals.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _removeTokenUsageListener?.call();
+    _removeTokenUsageListener = null;
+    _removeProviderFailoverListener?.call();
+    _removeProviderFailoverListener = null;
+  }
+
+  void _handleProviderFailover() {
+    if (_disposed) return;
+    providerFailoverOccurred = true;
+    onProviderFailover?.call();
+  }
+
+  /// Strips the legacy in-stream failover marker from a streamed chunk
+  /// (#1140) and reports the failover out of band. The production
+  /// [LlmService] no longer yields the marker, but hand-written fakes and
+  /// the AgentLoop path may still surface it; either way it must never
+  /// reach the buffer that is yielded to the UI as answer content or
+  /// persisted into conversation history.
+  String _stripFailoverMarker(String chunk) {
+    if (!chunk.contains(llmProviderFailoverMarker)) return chunk;
+    _handleProviderFailover();
+    return chunk.replaceAll(llmProviderFailoverMarker, '');
   }
 
   List<ConversationMessage> get messages => _memory.getHistory();
+
+  /// Import spoken turns without triggering another inference or grading.
+  Future<Result<void>> recordCall(Iterable<({bool student, String text})> turns) async {
+    for (final turn in turns) {
+      final result = turn.student
+          ? await _memory.addUserMessage(turn.text)
+          : await _memory.addAssistantMessage(turn.text);
+      if (result.isFailure) return result;
+    }
+    return Result.success(null);
+  }
   String get capturedExerciseQuestion => _lastExerciseQuestion;
 
   static final Logger _logger = const Logger('ConversationManager');
 
-  static const double _masteryThreshold = 0.7;
+  static const double _masteryThreshold = MasteryThresholds.defaultThreshold;
   static const double _struggleThreshold = 0.3;
   static const double _paceIncrement = 0.15;
 
@@ -400,149 +489,190 @@ class ConversationManager {
       content,
       availableTitles: _availableSyllabi.map((g) => g.subjectTitle).toList(),
     );
-    if (switchResult.matched) {
-      { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-      final l10n = lookupAppLocalizations(Locale(localeName));
-      if (switchResult.syllabusTitle == null) {
-        _currentSyllabusId = null;
-        _currentSyllabusTitle = null;
-        { final memResult = await _memory.addAssistantMessage(l10n.tutorSyllabusSwitchedAll); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-        yield l10n.tutorSyllabusSwitchedAll;
-      } else {
-        final goal = _availableSyllabi.firstWhere(
-          (g) => g.subjectTitle.normalized == switchResult.syllabusTitle!.normalized,
-          orElse: () => SyllabusGoal(subjectId: '', subjectTitle: switchResult.syllabusTitle!),
-        );
-        _currentSyllabusId = goal.subjectId;
-        _currentSyllabusTitle = goal.subjectTitle;
-        final ack = l10n.tutorSyllabusSwitched(goal.subjectTitle);
-        { final memResult = await _memory.addAssistantMessage(ack); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-        yield ack;
-      }
-      return;
-    }
-
-    // Captured before any evaluation below mutates [phase] (#862): a turn
-    // that STARTED in the exercise phase is an exercise ANSWER, so keyword
-    // detection must not run on its text afterwards.
-    final beganInExercisePhase = phase == ConversationPhase.exercise;
+    // Turn markers for #2251. A retry after a failed reply stream re-sends
+    // the same student message; keying idempotence to the turn itself (not
+    // to a caller-supplied flag) keeps the message persisted and the
+    // exercise answer graded exactly once.
+    final previousTurn = _unfinishedTurn;
+    final turn = previousTurn != null && previousTurn.content == content
+        ? previousTurn
+        : _TurnRecord(content, phaseAtTurnStart: phase);
+    _unfinishedTurn = turn;
     // Phase this turn started from. Restored when a stopped/failed exercise
     // REQUEST never captured its question (#1446), so the tutor does not stay
     // in the exercise phase and grade the next chat message as an answer.
-    final phaseAtTurnStart = phase;
+    final phaseAtTurnStart = turn.phaseAtTurnStart;
 
-    { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-
-    // One structured LLM decision for the whole turn: which intents the
-    // student's message expresses. Never substring matching over the text
-    // (AGENTS.md binding rule; architect marker
-    // keyword-intent-conversation-phase). A failed/unavailable decision is
-    // no-match: the message flows on untouched and nothing is guessed.
-    final studentIntent = await _classifyStudentMessage(content);
-    final isUnderstandingSignal =
-        studentIntent.has(ConversationIntent.continueConversation);
-    final isConfusionSignal =
-        studentIntent.has(ConversationIntent.confusion);
-    final isExerciseRequest =
-        studentIntent.has(ConversationIntent.exerciseRequest);
-    // Whether this turn's student message was graded as an exercise answer
-    // (in the exercise phase or via a pending-question re-entry). A confusion
-    // phrase inside an answer must not double-count with its score (#1453).
-    var evaluatedAsAnswer = false;
-
-    if (phase == ConversationPhase.exercise) {
-      evaluatedAsAnswer = true;
-      final result = await _evaluateExerciseResponse(content);
-      await _persistEvaluationResult(result);
-    } else if (phase == ConversationPhase.feedback) {
-      // While an exercise question is still pending, a further student
-      // answer (not a continue/confusion signal, and not a request for a
-      // new exercise) is another exercise answer: evaluate it against the
-      // pending question instead of treating it as plain chat, so every
-      // answer in the exercise block is recorded for lesson-end mastery/SM-2.
-      // The pending question is cleared only when the student signals
-      // understanding/continuation.
-      if (_lastExerciseQuestion.isNotEmpty &&
-          !isUnderstandingSignal &&
-          !isConfusionSignal &&
-          !isExerciseRequest) {
-        _logTransition(
-          phase,
-          ConversationPhase.exercise,
-          'pending exercise question re-entry',
-        );
-        phase = ConversationPhase.exercise;
-        evaluatedAsAnswer = true;
-        final result = await _evaluateExerciseResponse(content);
-        await _persistEvaluationResult(result);
-      } else {
-        if (isUnderstandingSignal && !isConfusionSignal) {
-          _lastExerciseQuestion = '';
-        }
-        if (_consecutiveIncorrect >= 2) {
-          // #1452: a fresh adaptive-review block starts here. Resetting on
-          // entry (not only on the branch's exits) keeps the full exchange
-          // budget even when the previous block was left via an exercise
-          // request / posed-exercise override.
-          _adaptiveReviewExchanges = 0;
-          _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
-          phase = ConversationPhase.adaptiveReview;
+    PaceFeedback? paceFeedback;
+    if (turn.preStreamDone) {
+      // The failed attempt already ran the pre-stream half of this turn:
+      // reusing its outcome avoids a duplicate persisted message, a second
+      // evaluation of the same answer, and double phase/counter updates.
+      paceFeedback = turn.paceFeedback;
+    } else {
+      // #3473: resolve a previous reply whose exercise classification failed
+      // before deciding how this turn is handled, so a confirmed exercise is
+      // captured and this message is graded instead of being treated as chat.
+      await _resolveDeferredTutorReply();
+      // Captured before any evaluation below mutates [phase] (#862): a turn
+      // that STARTED in the exercise phase is an exercise ANSWER, so keyword
+      // detection must not run on its text afterwards.
+      final beganInExercisePhase = phase == ConversationPhase.exercise;
+      if (!turn.messagePersisted) {
+        final memResult = await _memory.addUserMessage(content);
+        if (memResult.isFailure) {
+          _logger.w('Failed to persist message: ${memResult.error}');
         } else {
-          _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
-          phase = ConversationPhase.teaching;
+          turn.messagePersisted = true;
         }
       }
-    } else if (phase == ConversationPhase.adaptiveReview) {
-      _adaptiveReviewExchanges++;
-      // #1451: a pending exercise question answered during adaptive review is
-      // graded exactly like in the feedback branch. Leaving [phase] at
-      // adaptiveReview while evaluating also makes the 'correct in adaptive
-      // review' success branch reachable instead of dead code.
-      if (_lastExerciseQuestion.isNotEmpty &&
-          !isUnderstandingSignal &&
-          !isConfusionSignal &&
-          !isExerciseRequest) {
-        evaluatedAsAnswer = true;
-        final result = await _evaluateExerciseResponse(content);
-        await _persistEvaluationResult(result);
-      } else {
-        if (isUnderstandingSignal) {
-          _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
-          phase = ConversationPhase.teaching;
-          _adaptiveReviewExchanges = 0;
-        } else if (_adaptiveReviewExchanges >= 3) {
-          _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
-          phase = ConversationPhase.teaching;
-          _adaptiveReviewExchanges = 0;
-        }
-        _consecutiveIncorrect = 0;
-        _consecutiveConfusionSignals = 0;
-      }
-    }
 
-    // Detect exercise requests BEFORE building the prompt so that:
-    // (1) the request turn itself streams under the exercise-phase
-    //     prompt, and (2) the capture block below runs with the flag
-    //     already set, storing the generated exercise question (not the
-    //     follow-up teaching reply) in _lastExerciseQuestion.
-    //
-    // Skipped when the turn began in the exercise phase (#862): that turn
-    // was an answer to the pending exercise (already evaluated above), so
-    // a keyword inside the answer text (e.g. "I practiced this before")
-    // must not re-enter the exercise phase or overwrite
-    // [_lastExerciseQuestion] with the tutor's feedback reply. Explicit
-    // exercise requests from teaching/adaptiveReview/feedback turns still
-    // run detection below as before.
-    if (!beganInExercisePhase) {
-      _detectExerciseRequest(studentIntent);
+      // One structured LLM decision for the whole turn: which intents the
+      // student's message expresses. Never substring matching over the text
+      // (AGENTS.md binding rule; architect marker
+      // keyword-intent-conversation-phase). A failed/unavailable decision is
+      // no-match: the message flows on untouched and nothing is guessed.
+      final studentIntent = switchResult.matched
+          ? ConversationIntentDecision({}, syllabusIndex: switchResult.syllabusTitle == null
+              ? -1 : _availableSyllabi.indexWhere((g) => g.subjectTitle == switchResult.syllabusTitle))
+          : await _classifyStudentMessage(content);
+      final target = studentIntent.syllabusIndex;
+      if (!studentIntent.ambiguous && target != null && target >= -1 && target < _availableSyllabi.length) {
+        final l10n = lookupAppLocalizations(Locale(localeName));
+        if (target == -1) {
+          _currentSyllabusId = null;
+          _currentSyllabusTitle = null;
+          { final memResult = await _memory.addAssistantMessage(l10n.tutorSyllabusSwitchedAll); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+          yield l10n.tutorSyllabusSwitchedAll;
+        } else {
+          final goal = _availableSyllabi[target];
+          _currentSyllabusId = goal.subjectId;
+          _currentSyllabusTitle = goal.subjectTitle;
+          final ack = l10n.tutorSyllabusSwitched(goal.subjectTitle);
+          { final memResult = await _memory.addAssistantMessage(ack); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+          yield ack;
+        }
+        _unfinishedTurn = null;
+        return;
+      }
+
+      final isUnderstandingSignal =
+          studentIntent.has(ConversationIntent.continueConversation);
+      final isConfusionSignal =
+          studentIntent.has(ConversationIntent.confusion);
+      final isExerciseRequest =
+          studentIntent.has(ConversationIntent.exerciseRequest);
+      // Whether this turn's student message was graded as an exercise answer
+      // (in the exercise phase or via a pending-question re-entry). A confusion
+      // phrase inside an answer must not double-count with its score (#1453).
+      var evaluatedAsAnswer = false;
+
+      if (phase == ConversationPhase.exercise) {
+        evaluatedAsAnswer = true;
+        if (!turn.answerGraded) {
+          final result = await _evaluateExerciseResponse(content);
+          await _persistEvaluationResult(result);
+          turn.answerGraded = true;
+        }
+      } else if (phase == ConversationPhase.feedback) {
+        // While an exercise question is still pending, a further student
+        // answer (not a continue/confusion signal, and not a request for a
+        // new exercise) is another exercise answer: evaluate it against the
+        // pending question instead of treating it as plain chat, so every
+        // answer in the exercise block is recorded for lesson-end mastery/SM-2.
+        // The pending question is cleared only when the student signals
+        // understanding/continuation.
+        if (_lastExerciseQuestion.isNotEmpty &&
+            !isUnderstandingSignal &&
+            !isConfusionSignal &&
+            !isExerciseRequest) {
+          _logTransition(
+            phase,
+            ConversationPhase.exercise,
+            'pending exercise question re-entry',
+          );
+          phase = ConversationPhase.exercise;
+          evaluatedAsAnswer = true;
+          if (!turn.answerGraded) {
+            final result = await _evaluateExerciseResponse(content);
+            await _persistEvaluationResult(result);
+            turn.answerGraded = true;
+          }
+        } else {
+          if (isUnderstandingSignal && !isConfusionSignal) {
+            _lastExerciseQuestion = '';
+          }
+          if (_consecutiveIncorrect >= 2) {
+            // #1452: a fresh adaptive-review block starts here. Resetting on
+            // entry (not only on the branch's exits) keeps the full exchange
+            // budget even when the previous block was left via an exercise
+            // request / posed-exercise override.
+            _adaptiveReviewExchanges = 0;
+            _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
+            phase = ConversationPhase.adaptiveReview;
+          } else {
+            _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
+            phase = ConversationPhase.teaching;
+          }
+        }
+      } else if (phase == ConversationPhase.adaptiveReview) {
+        _adaptiveReviewExchanges++;
+        // #1451: a pending exercise question answered during adaptive review is
+        // graded exactly like in the feedback branch. Leaving [phase] at
+        // adaptiveReview while evaluating also makes the 'correct in adaptive
+        // review' success branch reachable instead of dead code.
+        if (_lastExerciseQuestion.isNotEmpty &&
+            !isUnderstandingSignal &&
+            !isConfusionSignal &&
+            !isExerciseRequest) {
+          evaluatedAsAnswer = true;
+          if (!turn.answerGraded) {
+            final result = await _evaluateExerciseResponse(content);
+            await _persistEvaluationResult(result);
+            turn.answerGraded = true;
+          }
+        } else {
+          if (isUnderstandingSignal) {
+            _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
+            phase = ConversationPhase.teaching;
+            _adaptiveReviewExchanges = 0;
+          } else if (_adaptiveReviewExchanges >= 3) {
+            _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
+            phase = ConversationPhase.teaching;
+            _adaptiveReviewExchanges = 0;
+          }
+          _consecutiveIncorrect = 0;
+          _consecutiveConfusionSignals = 0;
+        }
+      }
+
+      // Detect exercise requests BEFORE building the prompt so that:
+      // (1) the request turn itself streams under the exercise-phase
+      //     prompt, and (2) the capture block below runs with the flag
+      //     already set, storing the generated exercise question (not the
+      //     follow-up teaching reply) in _lastExerciseQuestion.
+      //
+      // Skipped when the turn began in the exercise phase (#862): that turn
+      // was an answer to the pending exercise (already evaluated above), so
+      // a keyword inside the answer text (e.g. "I practiced this before")
+      // must not re-enter the exercise phase or overwrite
+      // [_lastExerciseQuestion] with the tutor's feedback reply. Explicit
+      // exercise requests from teaching/adaptiveReview/feedback turns still
+      // run detection below as before.
+      if (!beganInExercisePhase) {
+        _detectExerciseRequest(studentIntent);
+      }
+      // #1453: a graded answer already drives the confusion directive through
+      // its score; counting a confusion phrase inside it as well would
+      // double-count the same turn.
+      if (!evaluatedAsAnswer) {
+        _updateConfusionSignal(studentIntent);
+      }
+      paceFeedback = _updatePaceFeedback(studentIntent);
+      turn
+        ..preStreamDone = true
+        ..paceFeedback = paceFeedback;
     }
-    // #1453: a graded answer already drives the confusion directive through
-    // its score; counting a confusion phrase inside it as well would
-    // double-count the same turn.
-    if (!evaluatedAsAnswer) {
-      _updateConfusionSignal(studentIntent);
-    }
-    final paceFeedback = _updatePaceFeedback(studentIntent);
 
     final buffer = StringBuffer();
     var emittedLength = 0;
@@ -577,7 +707,9 @@ class ConversationManager {
     _cancelActiveTurn = iterator.cancel;
     try {
       while (await iterator.moveNext()) {
-        final chunk = iterator.current;
+        // Keep any legacy failover marker out of the streamed/persisted
+        // reply (#1140); failover is reported via _handleProviderFailover.
+        final chunk = _stripFailoverMarker(iterator.current);
         buffer.write(chunk);
         final streamed = buffer.toString();
         if (streamed.length > emittedLength) {
@@ -597,6 +729,7 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Tutor turn failed; partial content preserved', e);
       // #1446: a failed exercise-request turn never captured its question, so
       // return to the phase the turn started from instead of leaving the
       // tutor in exercise phase to grade the next chat message.
@@ -612,6 +745,10 @@ class ConversationManager {
       // it running. Idempotent after a normal completion or a student stop.
       unawaited(iterator.cancel());
     }
+
+    // The reply stream finished (normally or stopped by the student): a
+    // later identical message is a new turn, not a retry of this one.
+    _unfinishedTurn = null;
 
     final stopped = _stopRequested;
     _cancelActiveTurn = null;
@@ -640,20 +777,35 @@ class ConversationManager {
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
       _pendingExerciseQuestionCapture = false;
-    } else if (phase != ConversationPhase.closing &&
-        await _assistantReplyPosesExercise(assistantContent)) {
-      // #1007: the tutor posed an exercise inline during a normal lesson
-      // turn (the student never typed an exercise keyword). Enter the
-      // exercise phase and capture the reply as the pending question so
-      // the student's next message is graded against it — otherwise
-      // exerciseCount/mastery never move in the normal lesson flow.
-      _logTransition(
-        phase,
-        ConversationPhase.exercise,
-        'tutor-posed inline exercise detected in assistant reply',
-      );
-      phase = ConversationPhase.exercise;
-      _lastExerciseQuestion = assistantContent;
+    } else if (phase != ConversationPhase.closing) {
+      final replyIntent = await _classifyAssistantReply(assistantContent);
+      if (!replyIntent.resolved) {
+        // #3473: a failed resolution is not "does not pose an exercise".
+        // Keep the reply for one bounded re-classification on the student's
+        // next turn instead of silently skipping capture and grading.
+        _unclassifiedTutorReply = assistantContent;
+      } else {
+        // A newer, resolved reply supersedes any deferred candidate.
+        _unclassifiedTutorReply = null;
+        if (replyIntent.decision.has(ConversationIntent.posesExercise)) {
+          // #1007: the tutor posed an exercise inline during a normal lesson
+          // turn (the student never typed an exercise keyword). Enter the
+          // exercise phase and capture the reply as the pending question so
+          // the student's next message is graded against it — otherwise
+          // exerciseCount/mastery never move in the normal lesson flow.
+          _logTransition(
+            phase,
+            ConversationPhase.exercise,
+            'tutor-posed inline exercise detected in assistant reply',
+          );
+          phase = ConversationPhase.exercise;
+          _lastExerciseQuestion = assistantContent;
+        }
+      }
+    } else {
+      // Closing has no next student turn to defer to: drop any pending
+      // re-classification instead of reviving it if teaching resumes.
+      _unclassifiedTutorReply = null;
     }
 
     if (enableVoiceOutput) {
@@ -683,6 +835,11 @@ class ConversationManager {
       _logTransition(phase, ConversationPhase.teaching, 'image submitted during greeting');
       phase = ConversationPhase.teaching;
     }
+
+    // #3473: an image is also a student turn - resolve a previous reply whose
+    // exercise classification failed before deciding whether this image is
+    // the answer, so it is graded instead of leaking into a later text turn.
+    await _resolveDeferredTutorReply();
 
     final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
     final imageData = 'data:$mimeType;base64,$base64Image';
@@ -715,14 +872,16 @@ class ConversationManager {
       // spend (Vision Next-Term §0 thesis: students steer where tokens go).
       // 'teaching_image_analysis' maps to LlmTaskType.tutor via
       // LlmTaskType.fromFeature('teaching'), instead of leaking into 'unknown'.
-      await for (final chunk in _cancellableTurn(_turnStream(
+      await for (final rawChunk in _cancellableTurn(_turnStream(
         userMessage: message,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
         imageDataUrl: imageData,
       ))) {
+        // Keep any legacy failover marker out of the persisted reply (#1140).
+        final chunk = _stripFailoverMarker(rawChunk);
         buffer.write(chunk);
-        if (buffer.length > 0) {
+        if (chunk.isNotEmpty) {
           yield chunk;
         }
         if (_stopRequested) break;
@@ -734,8 +893,16 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Image analysis turn failed; partial content preserved', e);
+      // Partial content is already persisted above; the failure itself must
+      // still surface (never complete a failed turn as plain success).
       rethrow;
     }
+
+    // An image turn never creates a turn record (#2251), so it must not
+    // discard a failed text turn's retry marker: it is not that turn and
+    // does not complete it. The marker is replaced by the next text message
+    // and cleared by the next completed text stream.
 
     final stopped = _stopRequested;
     _cancelActiveTurn = null;
@@ -1054,13 +1221,19 @@ class ConversationManager {
     String studentAnswer,
     EvaluationResult result, {
     bool evaluable = true,
+    String? questionText,
   }) {
     _evaluatedExercises.add(EvaluatedExercise(
-      questionText: _lastExerciseQuestion,
+      questionText: questionText ?? _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
       evaluatedAt: _clock.now(),
       evaluable: evaluable,
+      // Capture the scope at answer time: the lesson may switch syllabus
+      // later, and attribution must follow the answer, not the final scope
+      // (#3307).
+      subjectId: effectiveSubjectId,
+      topicId: effectiveTopicId,
     ));
     if (_evaluatedExercises.length > _maxRecordedExercises) {
       _evaluatedExercises.removeRange(
@@ -1100,8 +1273,12 @@ class ConversationManager {
   }
 
   /// Classifies the tutor's latest reply through the structured LLM decision
-  /// ([_intentResolver]); a failure means "does not pose an exercise".
-  Future<ConversationIntentDecision> _classifyTutorReply(String reply) async {
+  /// ([_intentResolver]). The returned [({ConversationIntentDecision decision,
+  /// bool resolved})] keeps a resolver failure distinct from a confident
+  /// no-match (#3473): [resolved] is false on failure or throw and the caller
+  /// must defer rather than assume "no exercise posed".
+  Future<({ConversationIntentDecision decision, bool resolved})>
+  _classifyTutorReply(String reply) async {
     try {
       final result = await _intentResolver.classifyTutorReply(
         reply: reply,
@@ -1109,15 +1286,47 @@ class ConversationManager {
       );
       if (result.isFailure) {
         _logger.w(
-          'Tutor reply intent resolution failed; treating reply as not posing '
-          'an exercise: ${result.error}',
+          'Tutor reply intent resolution failed: ${result.error}',
         );
-        return ConversationIntentDecision.none;
+        return (
+          decision: ConversationIntentDecision.none,
+          resolved: false,
+        );
       }
-      return result.data ?? ConversationIntentDecision.none;
+      return (
+        decision: result.data ?? ConversationIntentDecision.none,
+        resolved: true,
+      );
     } catch (e, st) {
       _logger.w('Tutor reply intent resolution threw', e, st);
-      return ConversationIntentDecision.none;
+      return (
+        decision: ConversationIntentDecision.none,
+        resolved: false,
+      );
+    }
+  }
+
+  /// One bounded re-classification of the previous tutor reply whose exercise
+  /// classification failed (#3473). Runs at the start of the next student turn
+  /// before the turn's phase handling: a confirmed posed exercise is captured
+  /// as the pending question so this turn's message is graded instead of
+  /// silently losing mastery. The stored reply is cleared whatever the outcome
+  /// - never retried more than once, never guessed on a second failure.
+  Future<void> _resolveDeferredTutorReply() async {
+    final reply = _unclassifiedTutorReply;
+    if (reply == null) return;
+    _unclassifiedTutorReply = null;
+    if (phase == ConversationPhase.closing) return;
+    final intent = await _classifyTutorReply(reply);
+    if (!intent.resolved) return;
+    if (intent.decision.has(ConversationIntent.posesExercise)) {
+      _logTransition(
+        phase,
+        ConversationPhase.exercise,
+        'deferred tutor-posed exercise confirmed on next turn',
+      );
+      phase = ConversationPhase.exercise;
+      _lastExerciseQuestion = reply;
     }
   }
 
@@ -1133,17 +1342,25 @@ class ConversationManager {
     }
   }
 
-  /// Whether an assistant reply actually poses an exercise to the student
-  /// (#1007), decided by the LLM tool call: a reply that merely mentions
-  /// practice is not a posed exercise. Detected on the assistant message
-  /// because the tutor prompt asks the model to run planned exercises inline
-  /// during teaching, so in a normal lesson the exercise is posed while the
-  /// phase is teaching/feedback and the student's next answer would otherwise
-  /// never be evaluated.
-  Future<bool> _assistantReplyPosesExercise(String assistantContent) async {
-    if (assistantContent.trim().isEmpty) return false;
-    final decision = await _classifyTutorReply(assistantContent);
-    return decision.has(ConversationIntent.posesExercise);
+  /// Classifies whether an assistant reply actually poses an exercise to the
+  /// student (#1007), decided by the LLM tool call: a reply that merely
+  /// mentions practice is not a posed exercise. Detected on the assistant
+  /// message because the tutor prompt asks the model to run planned exercises
+  /// inline during teaching, so in a normal lesson the exercise is posed while
+  /// the phase is teaching/feedback and the student's next answer would
+  /// otherwise never be evaluated.
+  ///
+  /// An empty reply is a confident no-match. A resolver failure is returned
+  /// with `resolved: false` so the caller defers it (#3473).
+  Future<({ConversationIntentDecision decision, bool resolved})>
+  _classifyAssistantReply(String assistantContent) async {
+    if (assistantContent.trim().isEmpty) {
+      return (
+        decision: ConversationIntentDecision.none,
+        resolved: true,
+      );
+    }
+    return _classifyTutorReply(assistantContent);
   }
 
   /// Tracks free-text confusion signals expressed during a teaching/feedback
@@ -1222,6 +1439,45 @@ class ConversationManager {
     adaptivePace = max(adaptivePace - _paceIncrement, _minPace);
   }
 
+  /// Records an answer submitted from the slides deck as an in-lesson
+  /// exercise.
+  ///
+  /// The slides deck renders the same lesson blocks as the chat, but its
+  /// submissions bypassed the evaluation pipeline: the card showed a verdict
+  /// while no attempt, mastery or session outcome was written (#3775). The
+  /// answer key is local, so the grade is deterministic. [isCorrect] null
+  /// means the answer could not be graded; it is recorded as a non-evaluable
+  /// exercise, exactly like a failed LLM evaluation, so it counts as an
+  /// answer for pacing but never reaches the mastery pipeline.
+  void recordSlideAnswer({
+    required String questionText,
+    required String studentAnswer,
+    required bool? isCorrect,
+  }) {
+    final l10n = lookupAppLocalizations(Locale(localeName));
+    final result = isCorrect == null
+        ? EvaluationResult(score: 0.5, explanation: l10n.slideAnswerUngraded)
+        : EvaluationResult(
+            score: isCorrect ? 1.0 : 0.0,
+            explanation: isCorrect
+                ? l10n.slideAnswerCorrect
+                : l10n.slideAnswerIncorrect,
+          );
+    _recordEvaluatedExercise(
+      studentAnswer,
+      result,
+      evaluable: isCorrect != null,
+      questionText: questionText,
+    );
+    if (isCorrect == null) {
+      exerciseCount++;
+    } else if (isCorrect) {
+      recordCorrectAnswer();
+    } else {
+      recordIncorrectAnswer();
+    }
+  }
+
   double get confidenceRating {
     if (exerciseCount == 0) return _defaultConfidence;
     final raw = correctCount / exerciseCount;
@@ -1284,8 +1540,20 @@ class ConversationManager {
     _logger.i('Phase transition: ${from.name} → ${to.name} ($reason)');
   }
 
-  void clearMessages() {
+  Future<Result<void>> clearMessages() async {
+    final repo = _persistenceRepo;
+    if (repo != null) {
+      final deleteResult = await repo.deleteSessionMessages(sessionId);
+      if (deleteResult.isFailure) {
+        _logger.w(
+          'Failed to delete persisted messages for session $sessionId',
+          deleteResult.error,
+        );
+        return Result.failure(deleteResult.error);
+      }
+    }
     _memory.clear();
+    return Result.success(null);
   }
 
   Future<void> addAssistantMessage(String content) async {
@@ -1295,8 +1563,9 @@ class ConversationManager {
   static Future<String?> _summarizeMessages(
     List<ConversationMessage> messages,
     LlmService llmService,
-    String modelId,
-  ) async {
+    String modelId, {
+    String? sessionId,
+  }) async {
     final convMaps = ConversationMemory.fromConversationMessages(messages);
     if (convMaps.isEmpty) return null;
 
@@ -1312,6 +1581,7 @@ class ConversationManager {
       systemPrompt: 'You compress conversation history into a short summary '
           'that preserves context for an AI tutor. Output 1-3 sentences.',
       feature: 'conversation_memory_compression',
+      sessionId: sessionId,
     );
 
     if (result.isFailure) return null;
@@ -1372,4 +1642,25 @@ String _imageMediaTypeFromBase64(String base64Image) {
     }
   }
   return 'image/jpeg';
+}
+
+/// Idempotence markers for the last started tutor turn (#2251).
+///
+/// A retry after a failed reply stream re-sends the same student message.
+/// That retry is the same turn, not a new one: [messagePersisted] and
+/// [answerGraded] record the side effects already applied and
+/// [preStreamDone] records that the phase/confusion/pace updates were
+/// already run, so none of them is repeated.
+class _TurnRecord {
+  _TurnRecord(this.content, {required this.phaseAtTurnStart});
+
+  final String content;
+
+  /// Phase the turn started from, kept across a retry for the #1446 restore.
+  final ConversationPhase phaseAtTurnStart;
+
+  bool messagePersisted = false;
+  bool answerGraded = false;
+  bool preStreamDone = false;
+  PaceFeedback? paceFeedback;
 }

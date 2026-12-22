@@ -88,6 +88,15 @@ void main() {
       );
     });
 
+    test('a failed active-plan read is a failure, not "no plan" (#3925)',
+        () async {
+      contextRepo.failOnGetActive = true;
+
+      final result = await service.getActivePlanId();
+
+      expect(result.isFailure, isTrue);
+    });
+
     test('getPlans returns all plans for the student', () async {
       await planRepo.savePlan(_samplePlan(
         studentId: 'test-student',
