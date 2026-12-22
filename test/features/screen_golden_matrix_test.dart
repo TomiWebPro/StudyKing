@@ -956,7 +956,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       theme,
       ProviderScope(
         overrides: [
-          localeProvider.overrideWith((ref) => const Locale('en')),
+          localeProvider.overrideWith((ref) => Locale(locale.languageCode)),
           settingsRepositoryProvider.overrideWithValue(
             _FakeSettingsRepository(),
           ),
