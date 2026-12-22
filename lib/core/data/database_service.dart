@@ -33,32 +33,44 @@ class DatabaseService {
     required this.tutorSessionRepository,
   });
 
-  Future<Result<void>> init() async {
+  Future<Result<void>> _stepResult(
+    String name,
+    Future<Result<void>> future,
+  ) async {
     try {
-      // Every repository reports open failures as a Result value; check
-      // each one so a box that never opened is never reported as success.
-      final repositories = <String, Future<Result<void>> Function()>{
-        'TopicRepository': topicRepository.init,
-        'QuestionRepository': questionRepository.init,
-        'AttemptRepository': attemptRepository.init,
-        'LessonRepository': lessonRepository.init,
-        'SessionRepository': sessionRepository.init,
-        'SubjectRepository': subjectRepository.init,
-        'ConversationRepository': conversationRepository.init,
-        'TutorSessionRepository': tutorSessionRepository.init,
-      };
-      for (final entry in repositories.entries) {
-        final result = await entry.value();
-        if (result.isFailure) {
-          _logger.w('${entry.key}.init failed', result.error);
-          return Result.failure(result.error);
-        }
+      final result = await future;
+      if (result.isFailure) {
+        _logger.w('DatabaseService.init.$name failed', result.error);
+        return Result.failure(result.error);
       }
-      _logger.i('All repositories initialized successfully');
       return Result.success(null);
-    } catch (e, st) {
-      _logger.w('DatabaseService.init failed', e, st);
+    } catch (e) {
+      _logger.w('DatabaseService.init.$name failed', e);
       return Result.failure(e.toString());
     }
+  }
+
+
+  Future<Result<void>> init() async {
+    // Stop at the first failure: later repositories must not be
+    // initialized on top of a broken earlier one.
+    var result = await _stepResult('topic', topicRepository.init());
+    if (result.isFailure) return result;
+    result = await _stepResult('question', questionRepository.init());
+    if (result.isFailure) return result;
+    result = await _stepResult('attempt', attemptRepository.init());
+    if (result.isFailure) return result;
+    result = await _stepResult('lesson', lessonRepository.init());
+    if (result.isFailure) return result;
+    result = await _stepResult('session', sessionRepository.init());
+    if (result.isFailure) return result;
+    result = await _stepResult('subject', subjectRepository.init());
+    if (result.isFailure) return result;
+    result = await _stepResult('conversation', conversationRepository.init());
+    if (result.isFailure) return result;
+    result = await _stepResult('tutorSession', tutorSessionRepository.init());
+    if (result.isFailure) return result;
+    _logger.i('All repositories initialized successfully');
+    return Result.success(null);
   }
 }

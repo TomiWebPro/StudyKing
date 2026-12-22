@@ -135,7 +135,11 @@ class SyllabusResolver {
     try {
       final initResult = await _questionRepository.init();
       if (initResult.isFailure) {
-        return Result.failure(initResult.error, errorKind: initResult.errorKind);
+        _logger.w('Failed to initialize question repository', initResult.error);
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopic(initResult.error ?? 'init failed') ??
+              'Failed to get questions for topic: ${initResult.error}',
+        );
       }
       final allQuestionsResult = await _questionRepository.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
@@ -158,7 +162,11 @@ class SyllabusResolver {
     try {
       final initResult = await _questionRepository.init();
       if (initResult.isFailure) {
-        return Result.failure(initResult.error, errorKind: initResult.errorKind);
+        _logger.w('Failed to initialize question repository', initResult.error);
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopics(initResult.error ?? 'init failed') ??
+              'Failed to get questions for topics: ${initResult.error}',
+        );
       }
       final allQuestionsResult = await _questionRepository.getAll();
       final allQuestions = allQuestionsResult.data ?? [];

@@ -178,6 +178,18 @@ Future<void> tapButtonAndSettle(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
+void _announcementTests() {
+  testWidgets('a page change is announced (#3677)', (tester) async {
+    await pumpOnboardingDialogOverHome(tester, const OnboardingDialog());
+    tester.takeAnnouncements();
+
+    await navigateToPage(tester, 1);
+
+    expect(tester.takeAnnouncements().map((a) => a.message),
+        contains(endsWith('Practice')));
+  });
+}
+
 /// Pumps enough frames to complete the PageView scroll animation (300ms).
 Future<void> pumpThroughAnimation(WidgetTester tester) async {
   await tester.pump();
@@ -201,6 +213,8 @@ Future<void> navigateToApiKeyPage(WidgetTester tester) async {
 }
 
 void main() {
+  _announcementTests();
+
   group('OnboardingDialog', () {
     testWidgets('renders first page title', (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
@@ -1260,14 +1274,12 @@ void main() {
     );
 
     testWidgets(
-      'settings-tour reset then back leaves dialog; Skip re-records flag',
+      'showing the tour with a persisted completion keeps it after back',
       (tester) async {
-        // Mirror settings _showOnboardingTour: flags are reset before
-        // the tour is shown again.
+        // Settings opens the tour without resetting the flags (#424):
+        // a cancel-like dismissal must not clear an earned completion.
         await service.markCompleted();
-        final reset = await service.resetOnboarding();
-        expect(reset.isSuccess, isTrue);
-        expect((await service.isOnboardingNeeded()).data, isTrue);
+        expect((await service.isOnboardingNeeded()).data, isFalse);
 
         await pumpOnboardingDialogOverHome(
           tester,
@@ -1280,11 +1292,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.byType(OnboardingDialog), findsOneWidget);
 
-        await tester.tap(find.text('Skip'));
-        await tester.pump();
-        await tester.pumpAndSettle();
-        // Exiting via Skip re-recorded completion, so onboarding
-        // will not be shown again on the next launch.
+        // The persisted completion survives: onboarding is not
+        // re-shown on the next launch.
         expect((await service.isOnboardingNeeded()).data, isFalse);
       },
     );

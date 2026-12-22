@@ -21,9 +21,15 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
     try {
       if (!isOpen) {
         _logger.w('lessonFeedback box not open; attempting lazy open');
-        final openResult = await openBox(HiveBoxNames.lessonFeedback);
-        if (openResult.isFailure) {
-          return openResult;
+        final initResult = await init();
+        if (initResult.isFailure) {
+          _logger.w(
+            'Failed to initialize lessonFeedback box',
+            initResult.error,
+          );
+          return Result.failure(
+            'Failed to save lesson feedback: ${initResult.error}',
+          );
         }
       }
       if (!isOpen) {

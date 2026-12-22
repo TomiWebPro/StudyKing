@@ -89,6 +89,14 @@ LessonFeedbackModel makeFeedback({
   );
 }
 
+class _FailingOpenBoxLessonFeedbackRepository
+    extends LessonFeedbackRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
+}
+
 void main() {
   group('LessonFeedbackRepository (fake)', () {
     late FakeLessonFeedbackRepository repo;
@@ -213,6 +221,13 @@ void main() {
     tearDown(() async {
       await repo.box.close();
       await Hive.deleteBoxFromDisk('lesson_feedback');
+    });
+
+    test('init returns Result.failure when box open fails', () async {
+      final failingRepo = _FailingOpenBoxLessonFeedbackRepository();
+      final result = await failingRepo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to open box'));
     });
 
     test('init opens box and saveFeedback persists', () async {

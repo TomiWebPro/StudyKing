@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/next_up_card.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
@@ -89,6 +92,12 @@ Route<dynamic>? _onGenerateRoute(RouteSettings settings) {
       builder: (_) => const Scaffold(body: Text('Practice Session Page')),
     );
   }
+  if (settings.name == AppRoutes.planner) {
+    return MaterialPageRoute(
+      settings: settings,
+      builder: (_) => const Scaffold(body: Text('Planner Page')),
+    );
+  }
   return null;
 }
 
@@ -107,6 +116,7 @@ Widget _buildTestApp({
   List<SubjectDueCount> dueBreakdown = const [],
   List<MasteryState> weakTopics = const [],
   List<Session> scheduledLessons = const [],
+  Future<DueReviewsData> Function()? dueReviews,
   Map<String, String> topicTitles = const {},
   NavigatorObserver? observer,
 }) {
@@ -124,8 +134,12 @@ Widget _buildTestApp({
         (ref) => _FakePlannerService(scheduledLessons: scheduledLessons),
       ),
       dashboardDueReviewsProvider.overrideWith(
-        (ref, id) async =>
-            DueReviewsData(totalDue: dueCount, subjectBreakdown: dueBreakdown),
+        (ref, id) => dueReviews != null
+            ? dueReviews()
+            : Future.value(DueReviewsData(
+                totalDue: dueCount,
+                subjectBreakdown: dueBreakdown,
+              )),
       ),
     ],
     child: MaterialApp(
@@ -284,6 +298,35 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(observer.pushedRoutes.last.settings.name, AppRoutes.planner);
+    });
+    testWidgets('never flashes All caught up while due reviews load',
+        (tester) async {
+      final gate = Completer<DueReviewsData>();
+      await tester.pumpWidget(_buildTestApp(dueReviews: () => gate.future));
+      await tester.pump();
+
+      expect(find.text('All caught up!'), findsNothing);
+      expect(find.byType(LoadingIndicator), findsOneWidget);
+
+      gate.complete(DueReviewsData(totalDue: 0, subjectBreakdown: const []));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('All caught up!'), findsOneWidget);
+    });
+
+    testWidgets('renders nothing instead of All caught up on due reviews error',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        dueReviews: () async {
+          throw StateError('due reviews failed');
+        },
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.byType(NextUpCard), findsOneWidget);
+      expect(find.text('All caught up!'), findsNothing);
     });
 
     testWidgets('due tile navigates to the only subject owning due reviews', (
@@ -476,5 +519,58 @@ void main() {
         expect(args.topicId, isNull);
       },
     );
+
+    testWidgets('double tap on the lesson tile opens exactly one route',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          scheduledLessons: [_makeSession()],
+          observer: observer,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Two taps before the first frame: the second is dropped by the
+      // shared in-flight guard.
+      await tester.tap(find.text('Algebra 101'));
+      // The tile is disabled while the first push is in flight; the second
+      // tap must miss it instead of starting another route.
+      await tester.tap(find.text('Algebra 101'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(_pushesTo(observer, AppRoutes.planner), hasLength(1));
+    });
+
+    testWidgets('double tap on the reviews tile opens exactly one route',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          dueCount: 3,
+          dueBreakdown: [
+            const SubjectDueCount(
+              subjectId: 's1',
+              subjectName: 'Math',
+              dueCount: 3,
+            ),
+          ],
+          observer: observer,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.text('3 reviews due'));
+      // The tile is disabled while the first push is in flight; the second
+      // tap must miss it instead of starting another route.
+      await tester.tap(find.text('3 reviews due'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(_pushesTo(observer, AppRoutes.practiceSession), hasLength(1));
+    });
   });
 }

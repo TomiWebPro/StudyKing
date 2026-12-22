@@ -14,9 +14,7 @@ class _FakeLessonRepository extends LessonRepository {
   final Map<String, LessonBlock> _blockStorage = {};
 
   @override
-  Future<Result<void>> init() async {
-    return Result.success(null);
-  }
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async {
@@ -603,10 +601,11 @@ void main() {
     });
 
     group('init', () {
-      test('error during init is logged and returned as a failure', () async {
+      test('error during init returns Result.failure instead of throwing', () async {
         final repo = _FailingInitLessonRepository();
         final result = await repo.init();
         expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to open box'));
       });
     });
 
