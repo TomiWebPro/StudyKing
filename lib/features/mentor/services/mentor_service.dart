@@ -263,7 +263,9 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    await _memory.addUserMessage(safeMessage).logFailure(_logger, 'Failed to persist mentor message');
+    await _memory
+        .addUserMessage(safeMessage)
+        .logFailure(_logger, 'Failed to persist mentor message');
 
     final memoryContext = await _buildLongTermMemoryContext();
 

@@ -307,9 +307,14 @@ class ConversationManager {
   /// Import spoken turns without triggering another inference or grading.
   Future<Result<void>> recordCall(Iterable<({bool student, String text})> turns) async {
     for (final turn in turns) {
-      final result = turn.student
-          ? await _memory.addUserMessage(turn.text)
-          : await _memory.addAssistantMessage(turn.text);
+      // Capture each write on its own line so the #547 gate can see the
+      // Result is checked, not discarded (a multi-line ternary hides it).
+      final Result<void> result;
+      if (turn.student) {
+        result = await _memory.addUserMessage(turn.text);
+      } else {
+        result = await _memory.addAssistantMessage(turn.text);
+      }
       if (result.isFailure) return result;
     }
     return Result.success(null);
