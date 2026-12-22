@@ -91,6 +91,16 @@ class MentorWellbeingService {
       });
 
     final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
+    if (todayNudgesResult.isFailure) {
+      // Fail closed (#1347): a failed count read is not an empty day.
+      // Treating it as zero would lift the daily cap and let a storage
+      // error create up to maxPerStudentPerDay nudges.
+      _logger.w(
+        'Failed to read today\'s nudge count; skipping nudge generation',
+        todayNudgesResult.error,
+      );
+      return messages;
+    }
     final todayNudges = todayNudgesResult.data ?? 0;
     final remaining =
         EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
@@ -134,7 +144,7 @@ class MentorWellbeingService {
 
   Future<({EngagementNudgeModel nudge, String message})?> _lateNightCandidate() async {
     final now = DateTime.now();
-    final todayResult = await _sessionRepository.getByDate(now);
+    final todayResult = await _sessionRepository.getByDate(_studentId, now);
     if (!todayResult.isSuccess) return null;
     // Last night's late sessions belong to yesterday's calendar date, so
     // a morning automatic check would never see them if only today's
@@ -144,6 +154,7 @@ class MentorWellbeingService {
     // session exactly on the day bound) is never counted twice.
     var sessions = todayResult.data!;
     final yesterdayResult = await _sessionRepository.getByDate(
+      _studentId,
       now.subtract(const Duration(days: 1)),
     );
     if (yesterdayResult.isSuccess) {
@@ -163,6 +174,9 @@ class MentorWellbeingService {
         .toList();
     if (lateNight.isEmpty) return null;
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeLateNight(lateNight.length);
+    // Late-night study stays typed overwork (#1799): it is an
+    // excess-hours signal like the daily-cap check above, unlike
+    // inactivity, which is planAdjustment at every severity.
     return (
       nudge: EngagementNudgeModel(
         id: 'wellbeing_${_dayKey(DateTime.now())}_$_studentId',
@@ -194,7 +208,18 @@ class MentorWellbeingService {
   }
 
   Future<({EngagementNudgeModel nudge, String message})?> _streakOrInactivityCandidate() async {
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
+    final streakResult = await _getConsecutiveStudyDays();
+    final consecutiveDays = streakResult.data;
+    if (consecutiveDays == null) {
+      // Unknown streak: skip both the milestone nudge and the
+      // inactivity fallback rather than treating the failure as a
+      // 0-day streak (architect-marker: failure-as-empty).
+      _logger.w(
+        'Streak unavailable; skipping streak/inactivity nudge',
+        streakResult.error,
+      );
+      return null;
+    }
     if (_streakMilestones.contains(consecutiveDays)) {
       final msg = lookupAppLocalizations(Locale(_localeName)).nudgeStreakDays(consecutiveDays);
       return (
@@ -224,13 +249,17 @@ class MentorWellbeingService {
     String msg;
     String nudgeType;
     String severity;
+    // The whole inactivity family is planAdjustment (#1799): severity
+    // escalates with days inactive, but the type must not flip to
+    // overwork — that would let the overwork toggle silence
+    // re-engagement nudges and pollute overwork analytics.
     if (daysSince >= 30) {
       msg = l10nCtx.nudgeInactive30d(daysSince);
-      nudgeType = NudgeType.overwork.name;
+      nudgeType = NudgeType.planAdjustment.name;
       severity = NudgeSeverity.high.name;
     } else if (daysSince >= 14) {
       msg = l10nCtx.nudgeInactive14d(daysSince);
-      nudgeType = NudgeType.overwork.name;
+      nudgeType = NudgeType.planAdjustment.name;
       severity = NudgeSeverity.high.name;
     } else if (daysSince >= 7) {
       msg = l10nCtx.nudgeInactive7d(daysSince);
@@ -257,7 +286,7 @@ class MentorWellbeingService {
 
 
   Future<int> _getTodayStudyMinutes() async {
-    final result = await _sessionRepository.getTodayDurationMs();
+    final result = await _sessionRepository.getTodayDurationMs(_studentId);
     return result.isSuccess ? (result.data! ~/ msPerMinute) : 0;
   }
 

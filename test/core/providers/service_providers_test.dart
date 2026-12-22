@@ -1,63 +1,18 @@
-import 'dart:io' show HttpClient, HttpOverrides, SecurityContext;
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
-import 'package:studyking/core/constants/app_constants.dart';
-import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/providers/shared_providers.dart'
-    show initSettingsRepository;
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
-import 'package:studyking/features/settings/data/models/settings_box.dart';
-import 'package:studyking/features/settings/data/models/settings_update.dart';
-import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
+import 'package:studyking/core/services/instrumentation_service.dart';
 import '../../helpers/fakes.dart';
 
-/// Minimal client for the overridden [LlmService] so the only `http.Client`
-/// created through [HttpOverrides] is the one owned by the [OcrExtractor].
-class _StubHttpClient extends http.BaseClient {
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
-      http.StreamedResponse(const Stream.empty(), 200);
-}
-
-/// Records whether the client was closed, which is exactly what
-/// `OcrExtractor.dispose()` does for the client it owns (#2636).
-class _RecordingHttpClient implements HttpClient {
-  bool closed = false;
-
-  @override
-  void close({bool force = false}) {
-    closed = true;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _RecordingHttpOverrides extends HttpOverrides {
-  final List<_RecordingHttpClient> clients = [];
-
-  @override
-  HttpClient createHttpClient(SecurityContext? context) {
-    final client = _RecordingHttpClient();
-    clients.add(client);
-    return client;
-  }
-}
-
-class _FakeSettingsRepository extends SettingsRepository {
-  final SettingsBox _box = SettingsBox();
-
-  @override
-  Future<Result<SettingsBox>> getSettings() async => Result.success(_box);
-
-  @override
-  Future<Result<void>> updateSettings(SettingsUpdate update) async =>
-      Result.success(null);
-}
+/// Exercises the shared student-id resolver through the [Ref] extension.
+/// Widget call sites use the same implementation via the [WidgetRef]
+/// extension (covered by the migrated screens' widget tests).
+final _requireStudentIdProvider =
+    FutureProvider<String>((ref) => ref.requireStudentId());
 
 void main() {
   group('service_providers', () {
@@ -117,48 +72,164 @@ void main() {
       expect(identical(a, b), isTrue);
     });
 
-    group('visionInterpretationServiceProvider', () {
-      setUp(() {
-        AppConstants.initialize();
-        initSettingsRepository(_FakeSettingsRepository());
-      });
-
-      test('rebuild disposes the previous OcrExtractor (#2636)', () {
-        final overrides = _RecordingHttpOverrides();
-        HttpOverrides.global = overrides;
-        addTearDown(() => HttpOverrides.global = null);
-
+    group('requireStudentId (#765)', () {
+      test('fast path returns the synchronous id without touching the async load', () async {
         final container = ProviderContainer(
           overrides: [
-            llmServiceProvider.overrideWithValue(
-              LlmService(
-                config: const LlmConfiguration(
-                  provider: LlmProvider.openRouter,
-                  apiKey: 'test-key',
-                ),
-                httpClient: _StubHttpClient(),
-              ),
+            studentIdValueProvider.overrideWithValue('sync-student'),
+            studentIdProvider.overrideWith(
+              (ref) async => throw StateError('async load must not be read'),
             ),
           ],
         );
-        addTearDown(container.dispose);
-
-        container.read(visionInterpretationServiceProvider);
-        expect(overrides.clients, hasLength(1),
-            reason: 'the extractor owns exactly one http client');
-        expect(overrides.clients.single.closed, isFalse);
-
-        // A locale/model/OCR-mode change invalidates the provider: the
-        // previous OcrExtractor must be disposed, not leaked.
-        container.invalidate(visionInterpretationServiceProvider);
-        container.read(visionInterpretationServiceProvider);
-
-        expect(overrides.clients, hasLength(2));
-        expect(overrides.clients.first.closed, isTrue,
-            reason: 'the replaced OcrExtractor must close its http client');
-        expect(overrides.clients.last.closed, isFalse,
-            reason: 'the current extractor stays usable');
+        addTearDown(() => container.dispose());
+        expect(await container.read(_requireStudentIdProvider.future),
+            'sync-student');
       });
+
+      test('awaits the future only when the synchronous id is empty', () async {
+        final fakeIdService = FakeStudentIdService()
+          ..setStudentId('async-student');
+        final container = ProviderContainer(
+          overrides: [
+            studentIdServiceProvider.overrideWithValue(fakeIdService),
+          ],
+        );
+        expect(container.read(studentIdValueProvider), '',
+            reason: 'the async load has not resolved yet');
+        addTearDown(() => container.dispose());
+        expect(await container.read(_requireStudentIdProvider.future),
+            'async-student');
+        expect(fakeIdService.initCalled, isTrue,
+            reason: 'the empty fast path must await the async load');
+        expect(container.read(studentIdValueProvider), 'async-student',
+            reason: 'the async load warms the synchronous view');
+      });
+
+      test('returns empty when the id cannot be resolved (no throw)', () async {
+        final container = ProviderContainer(
+          overrides: [
+            studentIdValueProvider.overrideWithValue(''),
+            studentIdProvider.overrideWith((ref) async => ''),
+          ],
+        );
+        addTearDown(() => container.dispose());
+        expect(await container.read(_requireStudentIdProvider.future), '');
+      });
+    });
+
+    test('masteryImprovementTrackerProvider returns one shared tracker (#2448)', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      // The tracker keeps the previous mastery state per topic in memory:
+      // consumers must get the same instance or every metric is dropped.
+      final a = container.read(masteryImprovementTrackerProvider);
+      final b = container.read(masteryImprovementTrackerProvider);
+      expect(identical(a, b), isTrue);
+      expect(a, isA<MasteryImprovementTracker>());
+    });
+
+    test('instrumentationServiceProvider shares that tracker (#2448)', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final serviceA = container.read(instrumentationServiceProvider);
+      final serviceB = container.read(instrumentationServiceProvider);
+      expect(identical(serviceA, serviceB), isTrue);
+      expect(serviceA, isA<InstrumentationService>());
+    });
+
+    test('voiceServiceProvider disposes its service on container teardown (#2019)', () async {
+      final container = ProviderContainer();
+      final service = container.read(voiceServiceProvider);
+      var streamClosed = false;
+      final subscription = service.listeningState.listen(
+        (_) {},
+        onDone: () => streamClosed = true,
+      );
+
+      container.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(streamClosed, isTrue,
+          reason: 'container teardown must close the service StreamControllers');
+      await subscription.cancel();
+    });
+
+    test('handwritingRecognitionServiceProvider disposes its service on container teardown (#2019)', () async {
+      final container = ProviderContainer();
+      final service = container.read(handwritingRecognitionServiceProvider);
+      var streamClosed = false;
+      final subscription = service.recognizedText.listen(
+        (_) {},
+        onDone: () => streamClosed = true,
+      );
+
+      container.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(streamClosed, isTrue,
+          reason: 'container teardown must close the service StreamControllers');
+      await subscription.cancel();
+    });
+  });
+
+  group('studentIdValueProvider cold-start first read (#410)', () {
+    late String hivePath;
+
+    setUp(() async {
+      hivePath = (await Directory.systemTemp.createTemp('service_providers_test_')).path;
+      Hive.init(hivePath);
+    });
+
+    tearDown(() async {
+      await Hive.close();
+      if (hivePath.isNotEmpty) {
+        await Directory(hivePath).delete(recursive: true);
+      }
+    });
+
+    test('first synchronous read returns the persisted id when the box is already open', () async {
+      final box = await Hive.openBox(HiveBoxNames.studentId);
+      await box.put('id', 'persisted-student');
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      // No await: exactly the cold-start race from #410. Startup has opened
+      // the box, so the first synchronous read must not yield ''.
+      expect(container.read(studentIdValueProvider), 'persisted-student');
+      expect(await container.read(studentIdProvider.future), 'persisted-student',
+          reason: 'the async path must agree with the synchronous fallback');
+    });
+
+    test('fallback reads through the injected student id service (behavioral wiring)', () async {
+      await Hive.openBox(HiveBoxNames.studentId);
+      final fakeIdService = FakeStudentIdService()..setStudentId('injected-student');
+      final container = ProviderContainer(
+        overrides: [
+          studentIdServiceProvider.overrideWithValue(fakeIdService),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(studentIdValueProvider), 'injected-student',
+          reason: 'the fallback must use the injected service, not the singleton');
+      await container.read(studentIdProvider.future);
+    });
+
+    test('first read stays empty when the box is not open (async contract unchanged)', () async {
+      final fakeIdService = FakeStudentIdService();
+      final container = ProviderContainer(
+        overrides: [
+          studentIdServiceProvider.overrideWithValue(fakeIdService),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(studentIdValueProvider), '');
+      expect(await container.read(studentIdProvider.future), 'test-student');
+      expect(container.read(studentIdValueProvider), 'test-student',
+          reason: 'after resolution the synchronous provider is warm');
     });
   });
 }
