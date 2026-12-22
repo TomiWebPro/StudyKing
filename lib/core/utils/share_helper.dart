@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 import '../../l10n/generated/app_localizations.dart';
@@ -89,7 +90,9 @@ class ShareHelper {
   }) async {
     try {
       final Uint8List bytes = await file.readAsBytes();
-      final name = preferredFileName ?? file.name;
+      // XFile.name splits on the platform separator only, so a Windows path
+      // ending in `dir/file` would keep `dir/` in the offered name.
+      final name = preferredFileName ?? p.basename(file.name);
       final savedPath = await FilePicker.saveFile(
         fileName: name.isEmpty ? 'export' : name,
         bytes: bytes,

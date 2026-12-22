@@ -375,6 +375,31 @@ void main() {
     final masteryRepo = _FakeMasteryGraphRepository(_seedMasteryStates());
 
     testWidgets(
+        'shows an error with retry instead of 0% when the topic read fails',
+        (tester) async {
+      var calls = 0;
+      await tester.pumpWidget(buildApp(
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: goal,
+          topicRepository: _FailingTopicRepository(() => calls++),
+          masteryGraphRepository: masteryRepo,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.textContaining('0%'), findsNothing);
+
+      final before = calls;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(calls, greaterThan(before));
+    });
+
+    testWidgets(
         'counts only this subject\'s mastered topics so progress never exceeds 100%',
         (tester) async {
       await tester.pumpWidget(buildApp(
@@ -517,6 +542,7 @@ void main() {
         width: 375,
       );
 
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expectProgressColor(tester, '33%', progress: 1 / 3);
     });
 
@@ -534,6 +560,7 @@ void main() {
         width: 1200,
       );
 
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expectProgressColor(tester, '33%', progress: 1 / 3);
     });
 
@@ -554,6 +581,7 @@ void main() {
 
       // es percent pattern separates the number and the sign with a
       // non-breaking space.
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expectProgressColor(tester, '33\u00a0%', progress: 1 / 3);
     });
 
@@ -571,6 +599,7 @@ void main() {
           width: 375,
         );
 
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
         expectProgressColor(tester, label, progress: mastered / 10);
       });
     }
@@ -588,6 +617,21 @@ class _FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
       Result.success(_topics.where((t) => t.subjectId == subjectId).toList());
+}
+
+class _FailingTopicRepository extends TopicRepository {
+  _FailingTopicRepository(this.onRead);
+
+  final void Function() onRead;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    onRead();
+    return Result.failure('topics box unavailable');
+  }
 }
 
 class _FakeMasteryGraphRepository extends MasteryGraphRepository {

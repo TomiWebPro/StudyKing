@@ -52,6 +52,20 @@ class PersonalLearningPlan extends HiveObject {
 
   String get id => planId;
 
+  /// The plan's rest days as calendar days (#520/#3372).
+  ///
+  /// Single source for every streak walk that can read the plan: session
+  /// streaks and adherence walks must treat the same planned rest day as
+  /// neutral, otherwise following the plan (studying less on a rest day)
+  /// breaks one streak while the other bridges it. Day identity is the
+  /// calendar date (`DateTime(y, m, d)`), never an elapsed span, so DST
+  /// transition days stay correct.
+  Set<DateTime> get restDays => {
+        for (final day in dailyPlans)
+          if (day.isRestDay)
+            DateTime(day.date.year, day.date.month, day.date.day),
+      };
+
   PersonalLearningPlan copyWith({
     String? studentId,
     DateTime? generatedAt,
@@ -419,6 +433,10 @@ class PlanSummary extends HiveObject {
   @HiveField(6)
   final Map<String, dynamic>? workloadDistribution;
 
+  /// Prefer [PlanSummary.fromDailyPlans] whenever the plan's days are at
+  /// hand: [totalQuestions] and [totalMinutes] must be the fold over them.
+  /// This constructor remains for deserialization and for callers that have
+  /// no day rows.
   PlanSummary({
     required this.totalQuestions,
     required this.totalMinutes,
@@ -428,6 +446,31 @@ class PlanSummary extends HiveObject {
     required this.focusAreas,
     this.workloadDistribution,
   });
+
+  /// Builds a summary whose totals are the fold over [dailyPlans]:
+  /// [totalQuestions] is the sum of the days' `targetQuestions` and
+  /// [totalMinutes] the sum of their `targetMinutes`, the invariant summary
+  /// cards and pace calculations rely on. Content fields describe the plan
+  /// itself and are supplied by the caller.
+  factory PlanSummary.fromDailyPlans(
+    List<DailyPlan> dailyPlans, {
+    int newTopics = 0,
+    int reviewTopics = 0,
+    double estimatedCoverage = 0.0,
+    List<String> focusAreas = const [],
+    Map<String, dynamic>? workloadDistribution,
+  }) {
+    return PlanSummary(
+      totalQuestions:
+          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
+      totalMinutes: dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+      newTopics: newTopics,
+      reviewTopics: reviewTopics,
+      estimatedCoverage: estimatedCoverage,
+      focusAreas: focusAreas,
+      workloadDistribution: workloadDistribution,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'totalQuestions': totalQuestions,

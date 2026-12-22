@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
@@ -5,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import '../data/hive_box_names.dart';
 import '../theme/llm_task_status.dart';
+import '../utils/json_decode.dart';
 import '../utils/logger.dart';
 import 'init_gate.dart';
 export '../theme/llm_task_status.dart';
@@ -94,26 +96,33 @@ class LlmTask {
     'sourceId': sourceId,
   };
 
+  /// Decodes one persisted task through the shared [JsonDecode] policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    status: LlmTaskStatus.values.firstWhere(
-      (s) => s.name == json['status'],
-      orElse: () => LlmTaskStatus.queued,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    status: JsonDecode.toEnum(
+      json['status'],
+      'status',
+      LlmTaskStatus.values,
+      fallback: LlmTaskStatus.queued,
     ),
-    startTime: DateTime.parse(json['startTime'] as String),
-    endTime: json['endTime'] != null ? DateTime.parse(json['endTime'] as String) : null,
-    tokensUsed: (json['tokensUsed'] as num?)?.toInt() ?? 0,
-    estimatedCost: (json['estimatedCost'] as num?)?.toDouble() ?? 0.0,
-    inputTokens: (json['inputTokens'] as num?)?.toInt() ?? 0,
-    outputTokens: (json['outputTokens'] as num?)?.toInt() ?? 0,
-    error: json['error'] as String?,
-    description: json['description'] as String?,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
-    isAggregatedParent: json['isAggregatedParent'] as bool? ?? false,
-    sourceId: json['sourceId'] as String?,
+    startTime: JsonDecode.toDateTime(json['startTime'], 'startTime'),
+    endTime: JsonDecode.nullableDateTime(json['endTime'], 'endTime'),
+    tokensUsed: JsonDecode.toInt(json['tokensUsed'], 'tokensUsed', fallback: 0),
+    estimatedCost: JsonDecode.toDouble(json['estimatedCost'], 'estimatedCost', fallback: 0.0),
+    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens', fallback: 0),
+    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens', fallback: 0),
+    error: JsonDecode.nullableString(json['error'], 'error'),
+    description: JsonDecode.nullableString(json['description'], 'description'),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
+    isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
+    sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
   );
 
   LlmTask copyWith({
@@ -283,6 +292,12 @@ class LlmTaskManager with InitGate {
     return reconciled;
   }
 
+  /// Test seam: injects the backing box directly (a hand-written fake with
+  /// a gated `put`) so a save can be held mid-flight while the live task
+  /// list is mutated, proving the save writes its snapshot (issue #1037).
+  @visibleForTesting
+  set boxForTesting(Box<dynamic> box) => _box = box;
+
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) {
@@ -306,14 +321,15 @@ class LlmTaskManager with InitGate {
     // own save, so writing this snapshot never loses state permanently.
     final snapshot = List<LlmTask>.of(_tasks);
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // tasks or leaves stale ones behind for the next init().
-      await box.clear();
-      for (final task in snapshot) {
-        await box.put(task.id, task.toJson());
-      }
+      // The snapshot above is taken before the first await: createTask/
+      // startTask/completeTask mutate _tasks synchronously while this save is
+      // suspended on a Hive write, and iterating the live list across those
+      // awaits threw ConcurrentModificationError (issue #1037), aborting the
+      // save with a partially written box (issue #2170). The chained
+      // follow-up save still persists the newer state afterwards.
+      await rewriteBox(box, {
+        for (final task in snapshot) task.id: task.toJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist LLM tasks to box', e);
     }
@@ -435,6 +451,9 @@ class LlmTaskManager with InitGate {
       _notify();
       return;
     }
+    // Terminal states are sticky (#170): a late completion must not
+    // rewrite a done/failed row either (cancelled is handled above).
+    if (_isTerminal(task.status)) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.done,
       endTime: DateTime.now(),
@@ -520,6 +539,11 @@ class LlmTaskManager with InitGate {
       _notify();
       return;
     }
+    // A late failure must not overwrite an earlier failure's error (#170).
+    // A done row is deliberately still updatable: the streaming catch
+    // meters the partial usage first (completing the row) and only then
+    // marks the stream failed.
+    if (task.status == LlmTaskStatus.failed) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.failed,
       endTime: DateTime.now(),
@@ -601,8 +625,16 @@ class LlmTaskManager with InitGate {
   /// Retry affordance via [canRetry]) instead of queueing a dead task.
   void Function(LlmTask task)? onRetry;
 
+  /// Which failed tasks the [onRetry] handler can actually re-run. Null means
+  /// all of them.
+  bool Function(LlmTask task)? retryableTask;
+
   /// Whether a [retryTask] handler is registered.
   bool get canRetry => onRetry != null;
+
+  /// Whether Retry would do anything for [task].
+  bool canRetryTask(LlmTask task) =>
+      canRetry && (retryableTask?.call(task) ?? true);
 
   void Function(String feature, String error)? onTaskFailed;
 
