@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -19,18 +21,6 @@ int _calendarDayDiff(DateTime a, DateTime b) {
   final utcB = DateTime.utc(b.year, b.month, b.day);
   return utcA.difference(utcB).inDays;
 }
-
-/// A topic is mastered once its level reaches [MasteryLevel.proficient].
-/// Mastery wins over the weak-accuracy check: level and accuracy are
-/// persisted independently, so restored/legacy rows can satisfy both.
-bool _isMastered(MasteryState m) =>
-    m.masteryLevel.index >= MasteryLevel.proficient.index;
-
-/// A state represents an attempted topic only when it carries an attempt:
-/// a positive attempt count or a real attempt timestamp (read-miss states
-/// use [MasteryState.neverAttempted], #2450).
-bool _isAttempted(MasteryState m) =>
-    m.totalAttempts > 0 || m.lastAttempt.isAfter(MasteryState.neverAttempted);
 
 class MasteryProgressCard extends StatelessWidget {
   final MasterySnapshot? snapshot;
@@ -67,34 +57,28 @@ class MasteryProgressCard extends StatelessWidget {
     final filtered = syllabusMastery != null;
     final masteryStates = syllabusMastery ?? const <MasteryState>[];
 
-    final rawTotalTopics = filtered
+    final totalTopics = filtered
         ? (syllabusTotalTopics ?? masteryStates.length)
         : data.totalTopics;
-    // Counts come from different domains: the total is the syllabus size
-    // while the mastery counts only cover topics with records. Subtracting
-    // them directly counts never-attempted topics as "in progress" and can
-    // render a negative number when a state is both proficient and weak
-    // (#3991). Classify each state once and clamp every displayed count.
-    final int masteredCount;
-    final int weakCount;
-    final int inProgressCount;
-    if (filtered) {
-      masteredCount = masteryStates.where(_isMastered).length;
-      weakCount = masteryStates
-          .where((m) => !_isMastered(m) && m.accuracy < 0.6)
-          .length;
-      inProgressCount = masteryStates
-          .where((m) => _isAttempted(m) && !_isMastered(m))
-          .length;
-    } else {
-      masteredCount = data.masteredTopics;
-      weakCount = data.weakTopics;
-      inProgressCount = data.totalTopics - masteredCount - weakCount;
-    }
-    final totalTopics = rawTotalTopics < 0 ? 0 : rawTotalTopics;
-    final masteredTopics = masteredCount.clamp(0, totalTopics);
-    final weakTopics = weakCount.clamp(0, totalTopics);
-    final inProgressTopics = inProgressCount.clamp(0, totalTopics);
+    bool isMastered(MasteryState m) =>
+        m.masteryLevel.index >= MasteryLevel.proficient.index;
+    bool isWeak(MasteryState m) => m.accuracy < 0.6;
+    final masteredTopics = filtered
+        ? masteryStates.where(isMastered).length
+        : data.masteredTopics;
+    final weakTopics = filtered
+        ? masteryStates.where(isWeak).length
+        : data.weakTopics;
+    // A topic can be both mastered and weak, so count it once: subtracting
+    // the two tiles could go below zero. A syllabus total also includes
+    // never-attempted topics, hence "Remaining" rather than "In Progress".
+    final otherTopics = math.max(
+      0,
+      filtered
+          ? totalTopics -
+              masteryStates.where((m) => isMastered(m) || isWeak(m)).length
+          : data.totalTopics - masteredTopics - weakTopics,
+    );
     final avgAccuracy = filtered
         ? (masteryStates.isNotEmpty
               ? masteryStates.fold<double>(0, (s, m) => s + m.accuracy) /
@@ -214,8 +198,8 @@ class MasteryProgressCard extends StatelessWidget {
             Expanded(
               child: _statColumn(
                 context,
-                '$inProgressTopics',
-                l10n.inProgress,
+                '$otherTopics',
+                filtered ? l10n.remainingTopics : l10n.inProgress,
                 Theme.of(context).colorScheme.tertiary,
               ),
             ),

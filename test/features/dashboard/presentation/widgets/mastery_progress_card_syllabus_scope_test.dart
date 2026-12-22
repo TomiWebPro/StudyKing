@@ -128,12 +128,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Weak Areas'), findsOneWidget);
-      // 1 mastered, 2 weak (accuracy < 0.6), 3 attempted. In progress now
-      // counts only attempted non-mastered topics (2) instead of the old
-      // 50 - 1 - 2 = 47, which claimed the 47 never-attempted topics were in
-      // progress (#3991). The weak stat shows the same 2.
-      expect(find.text('47'), findsNothing);
-      expect(find.text('2'), findsNWidgets(2));
+      // 1 mastered, 2 weak (accuracy < 0.6), 47 neither.
+      expect(find.text('47'), findsOneWidget);
     });
   });
 }

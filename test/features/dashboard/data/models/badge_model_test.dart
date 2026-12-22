@@ -477,7 +477,7 @@ void main() {
       for (final def in BadgeDefinitions.all) {
         expect(def.checkKey, anyOf(
           'totalAttempts', 'accuracy', 'accuracyExact', 'dailyActivity',
-          'totalStudyTimeHours', 'weeklyActivity',
+          'totalStudyTimeHours', 'weeklyActivity', 'activeDaysLast7',
         ));
       }
     });
@@ -490,8 +490,13 @@ void main() {
         gold.isSatisfiedBy({'accuracy': 90, 'accuracyExact': 89.5}),
         isFalse,
       );
-      expect(gold.isSatisfiedBy({'accuracyExact': 90.0}), isTrue);
-      expect(gold.isSatisfiedBy({'accuracyExact': 95.2}), isTrue);
+      expect(gold.isSatisfiedBy({'accuracyExact': 90.0, 'totalAttempts': 20}),
+          isTrue);
+      expect(gold.isSatisfiedBy({'accuracyExact': 95.2, 'totalAttempts': 50}),
+          isTrue);
+      // A perfect score on too few answers does not count (#539).
+      expect(gold.isSatisfiedBy({'accuracyExact': 100.0, 'totalAttempts': 1}),
+          isFalse);
     });
   });
 

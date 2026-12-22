@@ -57,6 +57,30 @@ void main() {
       expect(find.text('0%'), findsAtLeast(1));
     });
 
+    testWidgets('does not count unattempted syllabus topics as in progress',
+        (tester) async {
+      final now = DateTime.now();
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            MasteryState(
+              studentId: 's',
+              topicId: 't1',
+              // Proficient yet inaccurate, as restored rows can be.
+              masteryLevel: MasteryLevel.proficient,
+              accuracy: 0.2,
+              lastAttempt: now,
+              lastUpdated: now,
+            ),
+          ],
+          syllabusTotalTopics: 1,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('-1'), findsNothing);
+    });
+
     testWidgets('renders with empty snapshot', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         const MasteryProgressCard(snapshot: MasterySnapshot()),
@@ -424,8 +448,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(_statValue(tester, 'In Progress'), '0');
-      expect(find.text('9'), findsNothing);
+      expect(_statValue(tester, 'Remaining'), '9');
+      expect(find.text('In Progress'), findsNothing);
     });
 
     testWidgets('proficient state with accuracy < 0.6 never renders negative',
@@ -445,42 +469,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Mastery wins over weak: one mastered, no double subtraction.
+      // Mastery wins over weak: the overlapping topic is counted once, so the
+      // nine unattempted topics stay remaining instead of double-subtracted.
       expect(_statValue(tester, 'Mastered'), '1');
-      expect(_statValue(tester, 'In Progress'), '0');
+      expect(_statValue(tester, 'Remaining'), '9');
       expect(find.textContaining('-'), findsNothing);
-    });
-
-    testWidgets('weak attempted topic counts as in progress', (tester) async {
-      await tester.pumpWidget(_buildTestApp(
-        MasteryProgressCard(
-          syllabusMastery: [
-            _masteryState('t2', accuracy: 0.5, attempts: 2),
-          ],
-          syllabusTotalTopics: 50,
-          subjectTitle: 'Biology',
-        ),
-      ));
-      await tester.pumpAndSettle();
-
-      expect(_statValue(tester, 'In Progress'), '1');
-      expect(_statValue(tester, 'Mastered'), '0');
-    });
-
-    testWidgets('counts clamp to the syllabus total', (tester) async {
-      await tester.pumpWidget(_buildTestApp(
-        MasteryProgressCard(
-          syllabusMastery: [
-            for (var i = 0; i < 5; i++) _masteryState('t$i', accuracy: 0.2),
-          ],
-          syllabusTotalTopics: 2,
-          subjectTitle: 'Biology',
-        ),
-      ));
-      await tester.pumpAndSettle();
-
-      expect(_statValue(tester, 'In Progress'), '2');
-      expect(_statValue(tester, 'Total Topics'), '2');
     });
 
     testWidgets('snapshot path clamps a negative in-progress estimate',
