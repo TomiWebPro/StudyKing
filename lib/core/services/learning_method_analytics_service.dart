@@ -2,6 +2,7 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'dart:math';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -28,12 +29,16 @@ class LearningMethodAnalyticsService {
 
   Box<LearningPreference>? _box;
 
+  /// [box] is a test seam: production callers leave it null and [init] opens
+  /// the Hive box, while unit tests inject a hand-written fake.
+  LearningMethodAnalyticsService({
+    @visibleForTesting Box<LearningPreference>? box,
+  }) : _box = box;
+
   Future<void> init() async {
-    if (!Hive.isBoxOpen(HiveBoxNames.learningPreferences)) {
-      _box = await HiveInitializer.box<LearningPreference>(HiveBoxNames.learningPreferences);
-    } else {
-      _box = Hive.box<LearningPreference>(HiveBoxNames.learningPreferences);
-    }
+    _box ??= Hive.isBoxOpen(HiveBoxNames.learningPreferences)
+        ? Hive.box<LearningPreference>(HiveBoxNames.learningPreferences)
+        : await HiveInitializer.box<LearningPreference>(HiveBoxNames.learningPreferences);
   }
 
   Box<LearningPreference> get _requireBox {

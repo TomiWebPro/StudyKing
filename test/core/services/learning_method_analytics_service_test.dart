@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -283,6 +284,37 @@ void main() {
     });
   });
 
+  group('serialized writes (#3988)', () {
+    test('concurrent recordBlockTypeEngagement calls both survive', () async {
+      final box = _GatedLearningPreferenceBox();
+      final service = LearningMethodAnalyticsService(box: box);
+
+      // Hold the first write between its read and its put, then start a
+      // second record for the same student: unserialized, the second call
+      // reads the same pre-write snapshot and its put drops the first
+      // observation.
+      box.armGate();
+      final first = service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'quiz',
+        quizScore: 1.0,
+      );
+      await box.putStarted.future;
+      final second = service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'quiz',
+        quizScore: 0.0,
+      );
+      box.releaseGate();
+      final results = await Future.wait([first, second]);
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      final pref = (await service.getPreference('stu1')).data!;
+      expect(pref.methodObservationCounts['quiz'], 2);
+      expect(pref.methodEffectivenessScores['quiz'], closeTo(0.5, 1e-9));
+    });
+  });
+
   group('failure paths', () {
     test('getPreference before init returns failure', () async {
       final service = LearningMethodAnalyticsService();
@@ -290,4 +322,45 @@ void main() {
       expect(result.isFailure, isTrue);
     });
   });
+}
+
+/// In-memory [Box] whose next [put] can be held open, so a test can start a
+/// second read-modify-write while the first one is still between get and put.
+class _GatedLearningPreferenceBox implements Box<LearningPreference> {
+  final Map<dynamic, LearningPreference> storage = {};
+  bool _gateArmed = false;
+  Completer<void> _putGate = Completer<void>();
+  final Completer<void> putStarted = Completer<void>();
+
+  void armGate() {
+    _gateArmed = true;
+    _putGate = Completer<void>();
+  }
+
+  void releaseGate() {
+    if (!_putGate.isCompleted) _putGate.complete();
+  }
+
+  @override
+  LearningPreference? get(dynamic key, {LearningPreference? defaultValue}) =>
+      storage[key] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, LearningPreference value) async {
+    if (_gateArmed) {
+      _gateArmed = false;
+      if (!putStarted.isCompleted) putStarted.complete();
+      await _putGate.future;
+    }
+    storage[key] = value;
+  }
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<LearningPreference> get values => storage.values;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
