@@ -137,17 +137,6 @@ class QuestionValidator {
   ValidationStatus statusForReasons(List<String> reasons) =>
       reasons.isEmpty ? ValidationStatus.approved : ValidationStatus.needsReview;
 
-  /// Whether [key] lists several options, each one known and named once. A
-  /// key that is one whole option is matched before this, so commas inside an
-  /// option survive (#3310).
-  static bool _namesOptions(String key, List<String> options) {
-    final picked = MultiAnswerCodec.decode(key);
-    final known = {for (final option in options) option.trim()};
-    return picked.isNotEmpty &&
-        picked.toSet().length == picked.length &&
-        picked.every(known.contains);
-  }
-
   List<String> _answerKeyReasons({
     required QuestionType type,
     required String correctAnswer,
@@ -161,9 +150,7 @@ class QuestionValidator {
         if (options.length < 2) reasons.add('fewer than 2 options');
         if (correctAnswer.normalized.isEmpty) {
           reasons.add('empty correct answer');
-        } else if (!options.contains(correctAnswer) &&
-            !(type == QuestionType.multiChoice &&
-                _namesOptions(correctAnswer, options))) {
+        } else if (!_matchesOptions(type, correctAnswer, options)) {
           reasons.add('correct answer not in options');
         }
         break;
@@ -183,5 +170,23 @@ class QuestionValidator {
         break;
     }
     return reasons;
+  }
+
+  /// Whether the stored key points at real options: a single choice is one
+  /// option text; a multi-choice key is the shared multi-answer encoding
+  /// (',', legacy '||') whose every label must resolve to an option.
+  bool _matchesOptions(
+    QuestionType type,
+    String correctAnswer,
+    List<String> options,
+  ) {
+    if (type != QuestionType.multiChoice) {
+      return options.contains(correctAnswer);
+    }
+    final labels = MultiAnswerCodec.answerSet(correctAnswer);
+    return labels.isNotEmpty &&
+        labels.every(
+          (label) => options.any((option) => option.normalized == label),
+        );
   }
 }

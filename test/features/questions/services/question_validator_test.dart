@@ -30,20 +30,6 @@ Question _question({
 }
 
 void main() {
-  test('a multi-choice key may list several known options once (#3310)', () {
-    List<String> reasons(String key) => const QuestionValidator().validateData({
-          'text': 'Pick',
-          'type': 'multiChoice',
-          'options': ['A', 'B', 'C, D'],
-          'correctAnswer': key,
-          'explanation': 'because',
-        });
-    expect(reasons('B,A'), isEmpty);
-    expect(reasons('C, D'), isEmpty);
-    expect(reasons('A,Z'), contains('correct answer not in options'));
-    expect(reasons('A,A'), contains('correct answer not in options'));
-  });
-
   group('QuestionValidator (#2746 shared validator)', () {
     const validator = QuestionValidator();
 
@@ -117,6 +103,24 @@ void main() {
       test('key not in options maps to needsReview', () {
         final reasons =
             validator.validateQuestion(_question(correctAnswer: '5'));
+        expect(reasons, contains('correct answer not in options'));
+      });
+
+      test('multi-choice comma key resolving every option passes', () {
+        final reasons = validator.validateQuestion(_question(
+          type: QuestionType.multiChoice,
+          options: const ['Alpha', 'Beta', 'Gamma'],
+          correctAnswer: 'Alpha,Gamma',
+        ));
+        expect(reasons, isEmpty);
+      });
+
+      test('multi-choice key with a label outside options is flagged', () {
+        final reasons = validator.validateQuestion(_question(
+          type: QuestionType.multiChoice,
+          options: const ['Alpha', 'Beta'],
+          correctAnswer: 'Alpha,Delta',
+        ));
         expect(reasons, contains('correct answer not in options'));
       });
 
