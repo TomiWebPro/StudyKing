@@ -52,6 +52,14 @@ class ToolCallStreamParser {
   /// Arguments label that must follow the tool name on its own line.
   static const String argumentsMarker = 'ARGUMENTS:';
 
+  /// Whether [text] begins with [marker], or with as much of it as has
+  /// arrived. Models do not always keep the capitals (#3959).
+  static bool _startsLike(String text, String marker) {
+    final length = text.length < marker.length ? text.length : marker.length;
+    return text.substring(0, length).toUpperCase() ==
+        marker.substring(0, length);
+  }
+
   /// Creates a parser.
   ///
   /// [allowInlineJson] enables the legacy inline-JSON fallback at [finish]
@@ -59,10 +67,23 @@ class ToolCallStreamParser {
   /// `{"tool": "name", "arguments": {...}}` (optionally inside a
   /// ```json fence) is reported as a call. Keep it off for streaming, where
   /// inline JSON is ordinary prose (#584).
-  ToolCallStreamParser({this.allowInlineJson = false});
+  ///
+  /// [collectAllCalls] keeps scanning after a call completes instead of
+  /// stopping at the first one, so a single reply carrying several
+  /// sequential calls yields every one of them (#395). The default
+  /// (single-call) behaviour is what streaming needs to execute the first
+  /// call as soon as it is complete.
+  ToolCallStreamParser({
+    this.allowInlineJson = false,
+    this.collectAllCalls = false,
+  });
 
   /// Whether [finish] may interpret the whole reply as an inline-JSON call.
   final bool allowInlineJson;
+
+  /// Whether scanning continues after a complete call to collect every
+  /// sequential call in the reply.
+  final bool collectAllCalls;
 
   final StringBuffer _out = StringBuffer();
   final StringBuffer _toolName = StringBuffer();
@@ -82,15 +103,34 @@ class ToolCallStreamParser {
   int _inlineDelimiter = 0;
 
   ParsedToolCall? _call;
+  final List<ParsedToolCall> _calls = [];
   bool _sawMarker = false;
+  bool _rejectedArguments = false;
 
-  /// The completed call, if the marker grammar produced one.
+  /// The first completed call, if the marker grammar produced one.
   ParsedToolCall? get call => _call;
+
+  /// Every completed call. With [collectAllCalls] this is the full sequence
+  /// found in the reply; otherwise it holds at most the single [call].
+  List<ParsedToolCall> get calls => collectAllCalls
+      ? List.unmodifiable(_calls)
+      : (_call == null
+          ? const <ParsedToolCall>[]
+          : <ParsedToolCall>[_call!]);
 
   /// True when a line-anchored `TOOL_CALL:` marker was seen, even if it never
   /// completed into a call. Callers use this to tell "the model tried to call
   /// a tool" apart from "the model replied with nothing".
   bool get sawMarker => _sawMarker;
+
+  /// True when an `ARGUMENTS:` payload arrived that can never decode, as
+  /// opposed to a call the stream merely cut short.
+  bool get rejectedArguments => _rejectedArguments;
+
+  /// Tool name of a marker that never completed into a call, when it was
+  /// already read. Used only to name the tool in a parse-error observation.
+  String? get pendingToolName =>
+      _toolName.isEmpty ? null : _toolName.toString();
 
   /// Feeds the next chunk of model text and returns the text that is now
   /// safe to surface to the user. Incomplete markers stay withheld.
@@ -106,7 +146,11 @@ class ToolCallStreamParser {
   String finish() {
     _pump(atEnd: true);
     if (allowInlineJson && !_sawMarker && _call == null) {
-      _call = _decodeInlineJsonCall();
+      final inline = _decodeInlineJsonCall();
+      if (inline != null) {
+        _call = inline;
+        _calls.add(inline);
+      }
     }
     return _takeOutput();
   }
@@ -133,9 +177,16 @@ class ToolCallStreamParser {
 
   /// Emits `_buf[_i..end)` and advances the scan position, keeping
   /// [_lineStart] in sync so marker detection stays line-anchored.
+  ///
+  /// Once a line-anchored marker was seen nothing is written any more:
+  /// multi-call mode keeps scanning to collect later calls, but everything
+  /// from the first marker onward is tool-turn material, never user text
+  /// (#395). Suppressing it here keeps the output a contiguous prefix of the
+  /// input for every caller - the streaming loop yields from the raw buffer
+  /// and relies on exactly that invariant.
   void _emitTo(int end) {
     if (end <= _i) return;
-    _out.write(_buf.substring(_i, end));
+    if (!_sawMarker) _out.write(_buf.substring(_i, end));
     final lastNewline = _buf.lastIndexOf('\n', end - 1);
     if (lastNewline >= _i) _lineStart = lastNewline + 1;
     _i = end;
@@ -190,16 +241,14 @@ class ToolCallStreamParser {
       }
       if (indent <= 3) {
         final suffix = _buf.substring(_i + indent);
-        if (suffix.startsWith(toolMarker)) {
+        if (_startsLike(suffix, toolMarker)) {
+          // Partial marker at a line start: hold it. At end of stream it is
+          // dropped rather than surfaced half-written.
+          if (suffix.length < toolMarker.length) return false;
           _sawMarker = true;
           _state = _ParserState.marker;
           _i += indent + toolMarker.length;
           return true;
-        }
-        if (toolMarker.startsWith(suffix)) {
-          // Partial marker at a line start: hold it. At end of stream it is
-          // dropped rather than surfaced half-written.
-          return false;
         }
       }
       // Not a marker line start: the indentation is ordinary text. Leave the
@@ -312,12 +361,12 @@ class ToolCallStreamParser {
       }
       if (indent > 3) continue;
       final suffix = _buf.substring(j + indent);
-      if (suffix.startsWith(argumentsMarker)) {
-        _i = j + indent + argumentsMarker.length;
-        _state = _ParserState.argumentsJson;
-        return true;
-      }
-      if (argumentsMarker.startsWith(suffix)) {
+      if (_startsLike(suffix, argumentsMarker)) {
+        if (suffix.length >= argumentsMarker.length) {
+          _i = j + indent + argumentsMarker.length;
+          _state = _ParserState.argumentsJson;
+          return true;
+        }
         // The label could still complete in a later chunk.
         if (atEnd) _failClosed();
         return false;
@@ -335,6 +384,7 @@ class ToolCallStreamParser {
     }
     if (_i >= _buf.length) return false;
     if (_buf[_i] != '{') {
+      _rejectedArguments = true;
       _failClosed();
       return false;
     }
@@ -344,33 +394,50 @@ class ToolCallStreamParser {
     try {
       final decoded = jsonDecode(payload);
       if (decoded is Map<String, dynamic>) {
-        _call = ParsedToolCall(
+        final completed = ParsedToolCall(
           toolName: _toolName.toString(),
           argumentsJson: payload,
         );
+        _call ??= completed;
+        _calls.add(completed);
+        if (collectAllCalls) {
+          // Keep scanning after a complete call so a reply carrying several
+          // sequential calls yields all of them (#395). The payload is tool
+          // syntax, never user text, so advance past it without emitting.
+          _i = end;
+          _lineStart = _buf.lastIndexOf('\n', _i - 1) + 1;
+          _toolName.clear();
+          _state = _ParserState.text;
+          return true;
+        }
         _state = _ParserState.done;
         return false;
       }
     } catch (e) {
       _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
     }
+    _rejectedArguments = true;
     _failClosed();
     return false;
   }
 
   /// Legacy inline-JSON fallback, attempted only at [finish] when the text
-  /// protocol never started. Behaviour matches the old `_parseResponse`
-  /// fallback: a fenced JSON block wins over the whole reply, and only an
+  /// protocol never started. The whole reply must be the object, bare or in
+  /// one fence: JSON quoted inside prose is an illustration (#1826). Only an
   /// object with a non-empty `tool`/`tool_call` name counts.
   ParsedToolCall? _decodeInlineJsonCall() {
+    final reply = _buf.trim();
+    if (!reply.startsWith('{') && !reply.startsWith('```')) return null;
     try {
-      final jsonMatch =
-          RegExp(r'```(?:json)?\s*(\{.*?\})\s*```', dotAll: true).firstMatch(_buf);
-      final jsonStr = jsonMatch != null ? jsonMatch.group(1)!.trim() : _buf.trim();
-      final decoded = jsonDecode(jsonStr);
+      final fenced =
+          RegExp(r'^```(?:json)?\s*(\{.*\})\s*```$', dotAll: true)
+              .firstMatch(reply);
+      final decoded = jsonDecode(fenced?.group(1) ?? reply);
       if (decoded is Map<String, dynamic>) {
+        // LLM output is untrusted: coerce instead of downcasting, a numeric
+        // or boolean tool name must not throw and abort the turn (#398).
         final toolName =
-            decoded['tool'] as String? ?? decoded['tool_call'] as String? ?? '';
+            decoded['tool']?.toString() ?? decoded['tool_call']?.toString() ?? '';
         final args = decoded['arguments'] ?? decoded['args'] ?? <String, dynamic>{};
         final argsStr = args is String ? args : jsonEncode(args);
         if (toolName.isNotEmpty) {

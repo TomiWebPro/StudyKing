@@ -638,7 +638,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
               children: [
                 const LoadingIndicator(),
                 const SizedBox(height: 16),
-                Text(_reprocessingStage),
+                // Announce each stage change to screen readers (#3861):
+                // reprocessing can take minutes and the stage text is the
+                // only progress feedback on this screen.
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: _reprocessingStage,
+                  child: Text(_reprocessingStage),
+                ),
               ],
             ),
           )
@@ -1192,6 +1201,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 children: [
                   ..._topics.map((t) => ListTile(
                         title: Text(t.title),
+                        selected: t.id == _source?.topicId,
                         trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
                         onTap: () {
                           Navigator.pop(ctx);
@@ -1482,6 +1492,8 @@ class _FigureCard extends StatelessWidget {
                 figure.bytes,
                 width: double.infinity,
                 fit: BoxFit.contain,
+                // The caption below names the figure (#3785).
+                excludeFromSemantics: true,
                 errorBuilder: (context, error, stackTrace) {
                   return Padding(
                     padding: const EdgeInsets.all(16),
