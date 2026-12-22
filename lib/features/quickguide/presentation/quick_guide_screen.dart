@@ -172,6 +172,8 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     setState(() => _messages.add(placeholder));
 
     final buffer = StringBuffer();
+    // What the model itself said, when the stream broke off.
+    String? interruptedAnswer;
     try {
       final llm = _getLlmService();
       if (!_canUseProvider) {
@@ -261,6 +263,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
+      interruptedAnswer = buffer.toString();
       _appendStreamError(buffer, l10n);
     }
 
@@ -289,8 +292,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       if (userResult.isFailure) {
         _logger.w('Failed to persist quick guide message: ${userResult.error}');
       }
-      await _getMemory().addAssistantMessage(buffer.toString()).logFailure(
-          _logger, 'Failed to persist quick guide reply');
+      // The fallback text and the interruption note are interface text,
+      // not tutor turns (#614).
+      final answer = interruptedAnswer ?? buffer.toString();
+      if (answer.isNotEmpty) {
+        await _getMemory()
+            .addAssistantMessage(answer)
+            .logFailure(_logger, 'Failed to persist quick guide reply');
+      }
     }
     _scrollToBottom();
   }

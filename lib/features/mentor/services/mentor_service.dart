@@ -263,9 +263,16 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    await _memory
-        .addUserMessage(safeMessage)
-        .logFailure(_logger, 'Failed to persist mentor message');
+    // A retry of a turn that never got a reply is already stored (#3674).
+    final turns = _memory.getHistory().where((m) => m.role != MessageRole.system);
+    final unanswered = turns.isNotEmpty &&
+        turns.last.role == MessageRole.student &&
+        turns.last.content == safeMessage;
+    if (!unanswered) {
+      await _memory
+          .addUserMessage(safeMessage)
+          .logFailure(_logger, 'Failed to persist mentor message');
+    }
 
     final memoryContext = await _buildLongTermMemoryContext();
 
