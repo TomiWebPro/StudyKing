@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -32,7 +33,7 @@ class _Subjects extends SubjectRepository {
   final response = Completer<Result<List<Subject>>>();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() => response.future;
@@ -56,6 +57,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('');
   }
@@ -63,7 +65,7 @@ class _FakeLlmService extends LlmService {
 
 class _FakeSourceRepo extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async => Result.success(null);
@@ -81,7 +83,7 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeQuestionRepo extends QuestionRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeContentPipeline extends ContentPipeline {
@@ -686,6 +688,25 @@ Widget _buildWidget({
   );
 }
 
+/// Every live-region label currently in the semantics tree, in traversal
+/// order. Used by the #3861 announcement tests.
+List<String> _liveRegionLabels(WidgetTester tester) {
+  final labels = <String>[];
+  void visit(SemanticsNode node) {
+    if (node.getSemanticsData().flagsCollection.isLiveRegion) {
+      labels.add(node.getSemanticsData().label);
+    }
+    node.visitChildren((child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  visit(tester.binding.renderViews.first.owner!.semanticsOwner!
+      .rootSemanticsNode!);
+  return labels;
+}
+
 void main() {
   Future<void> enterTextInLastField(WidgetTester tester, String text) async {
     final fields = find.byType(TextField);
@@ -1280,6 +1301,106 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      testWidgets(
+          'announces each pipeline stage once via a live region, never the '
+          'elapsed time (#3861)', (tester) async {
+        final handle = tester.ensureSemantics();
+        final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+        final pipeline = _StagedProgressPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        List<String> stageLabels() => _liveRegionLabels(tester)
+            .where((label) => label.startsWith('Stage '))
+            .toList();
+
+        final announced = <String>[];
+        for (var i = 0; i < pipeline.gates.length; i++) {
+          await tester.pump();
+          final stages = stageLabels();
+          expect(stages, hasLength(1),
+              reason: 'exactly one stage live region at stage $i');
+          if (announced.isEmpty || stages.single != announced.last) {
+            announced.add(stages.single);
+          }
+          // The elapsed-time line is visible but outside every live region.
+          // (A real Stopwatch cannot advance in a widget test, so the
+          // elapsed-changes-only case is covered by the IngestionProgressCard
+          // test, which drives elapsedSeconds directly.)
+          final elapsedText = tester
+              .widget<Text>(find.textContaining('elapsed').first)
+              .data!;
+          expect(
+              _liveRegionLabels(tester)
+                  .where((label) => label.contains(elapsedText)),
+              isEmpty,
+              reason: 'elapsed seconds must never be part of a live region');
+          if (i < pipeline.gates.length - 1) {
+            pipeline.gates[i].complete();
+          }
+        }
+
+        expect(announced, hasLength(pipeline.gates.length),
+            reason: 'one distinct announcement per stage, no repeats');
+        expect(announced[0], contains('Validating questions'));
+        expect(announced[1], contains('Generating lesson'));
+        expect(announced[2], contains('Generating flashcards'));
+        expect(announced[3], contains('Complete'));
+
+        pipeline.gates.last.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(
+            _liveRegionLabels(tester)
+                .where((label) => label.contains(l10n.uploaded)),
+            hasLength(1),
+            reason: 'the final success band is announced exactly once');
+        handle.dispose();
+      });
+
+      testWidgets('announces the final error band once via a live region (#3861)',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+        final pipeline = _FailingPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(
+            _liveRegionLabels(tester)
+                .where((label) => label.contains(l10n.errorOccurred)),
+            hasLength(1),
+            reason: 'the final error band is announced exactly once');
+        handle.dispose();
       });
     });
 
