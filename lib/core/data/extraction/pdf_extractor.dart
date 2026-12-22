@@ -150,6 +150,7 @@ class PdfExtractor {
         );
         return Result.failure(
           'file_too_large: PDF file exceeds the $maxFileBytes-byte limit',
+          errorKind: ResultErrorKind.unreadableFile,
         );
       }
       final bytes = await file.readAsBytes();
@@ -172,6 +173,7 @@ class PdfExtractor {
       );
       return Result.failure(
         'file_too_large: PDF file exceeds the $maxFileBytes-byte limit',
+        errorKind: ResultErrorKind.unreadableFile,
       );
     }
     if (bytes.isEmpty) {
