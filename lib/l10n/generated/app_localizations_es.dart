@@ -619,6 +619,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noReviewsScheduled => 'No hay repasos programados.';
 
   @override
+  String noDueQuestionsForTopic(String topic) {
+    return 'No hay preguntas pendientes para $topic.';
+  }
+
+  @override
+  String get practiceWholeSubject => 'Practicar toda la asignatura';
+
+  @override
   String dueQuestionsCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
