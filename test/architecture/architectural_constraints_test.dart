@@ -937,9 +937,13 @@ void main() {
       // false))` (completedResult.isFailure returns at :54-57) and
       // tutor_service.dart `Result.success(result.data)` (inside
       // `if (result.isSuccess && result.data != null)` at :1438-1440).
-      // Re-measure after merging master and justify each raise: never raise
-      // it for an unguarded site.
-      const libBaseline = 57;
+      // Raised to the measured post-merge count (62) on the merge with
+      // master d4ba1d45: a master-only worktree at d4ba1d45 measures 62 with
+      // this same rule too (identical per-file output), so this PR adds no
+      // counted site of its own - all 5 new sites are master's growth since
+      // 1c65f086. Re-measure after merging master and justify each raise:
+      // never raise it for an unguarded site.
+      const libBaseline = 62;
 
       test('no new Result.success(... .data) masked failures', () {
         final violations = <String>[];
