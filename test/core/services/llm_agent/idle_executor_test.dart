@@ -2115,6 +2115,54 @@ void main() {
       await restored.persistenceComplete;
     });
 
+    // Issue #1037: a save must write the snapshot taken before its first
+    // await. Mutating the live queue (cancel) while a put is gated
+    // mid-save used to throw ConcurrentModificationError and leave the
+    // box partially written; the snapshot save writes every entry, and the
+    // chained follow-up save then persists the mutated queue.
+    test('mutation during an in-flight save cannot abort the save', () async {
+      final fakeBox = _GatedFakeBox();
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      executor.boxForTesting = fakeBox;
+
+      await executor.enqueue('task A', () async {});
+      await executor.enqueue('task B', () async {});
+      await executor.enqueue('task C', () async {});
+      await executor.persistenceComplete;
+      final ids = executor.queue.map((t) => t.id).toList();
+      expect(ids, hasLength(3));
+
+      fakeBox.ops.clear();
+      fakeBox.armGate();
+      // Trigger a save without mutating the queue, then wait until the
+      // save is suspended inside its first put.
+      executor.removeTasksWhere((_) => false);
+      await fakeBox.putStarted.future.timeout(const Duration(seconds: 5));
+
+      // Mutate the live queue mid-save: cancel task B. This also chains a
+      // follow-up save, which must run only after the in-flight save.
+      expect(executor.cancelQueuedTask(ids[1]), isTrue);
+      fakeBox.releaseGate();
+      await executor.persistenceComplete;
+
+      // First save segment (up to the follow-up save's clear) must contain
+      // a put for every snapshot entry — the mutation did not abort it.
+      final secondClear = fakeBox.ops.indexOf('clear', 1);
+      final firstSegment = secondClear == -1
+          ? fakeBox.ops
+          : fakeBox.ops.sublist(0, secondClear);
+      for (final id in ids) {
+        expect(firstSegment, contains('put:$id'),
+            reason: 'in-flight save must write snapshot entry $id');
+      }
+      // Final persisted state reflects the follow-up save: A and C only.
+      expect(fakeBox.storage.keys, containsAll(<String>[ids[0], ids[2]]));
+      expect(fakeBox.storage.keys, isNot(contains(ids[1])));
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
     test(
         'completed task is persisted and not treated as pending after '
         'restore', () async {
@@ -2273,6 +2321,56 @@ void main() {
             .isCompleted,
         isTrue,
       );
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'listener registered before init is notified of restored tasks '
+        '(#1928)', () async {
+      // A task persisted by a previous process.
+      final seeded = IdleTask(
+        id: 'idle_9_1000',
+        description: 'restored portal task',
+        createdAt: DateTime(2024, 1, 1),
+        requiresHeavy: true,
+        taskType: 'pdf_ingestion',
+        feature: 'pdf_ingestion',
+        jobId: 'portal_job',
+      );
+      await Hive.box(HiveBoxNames.idleTasks)
+          .put(seeded.id, seeded.toPersistJson());
+
+      final executor = IdleExecutor(
+        // Defer so no execution notification can mask the restore one.
+        shouldDeferForQuietHours: (_) => true,
+      );
+      var notifications = 0;
+      // Registered BEFORE the box opens/restores, exactly like the prep
+      // portal does against the provider's fire-and-forget init().
+      executor.addListener(() => notifications++);
+
+      await executor.init();
+
+      expect(executor.queue.any((t) => t.id == seeded.id), isTrue);
+      expect(notifications, greaterThanOrEqualTo(1),
+          reason: 'restored tasks must reach listeners registered before init');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('init does not notify when nothing was restored (#1928)', () async {
+      final executor = IdleExecutor();
+      var notifications = 0;
+      executor.addListener(() => notifications++);
+
+      await executor.init();
+
+      expect(executor.queue, isEmpty);
+      expect(notifications, 0,
+          reason: 'an empty restore must not re-render portal listeners');
 
       executor.dispose();
       await executor.persistenceComplete;
@@ -3739,6 +3837,114 @@ void main() {
       executor.dispose();
     });
   });
+
+  group('IdleExecutor gate/reconstructor exception containment (#1931)', () {
+    test(
+        'a throwing reconstructor does not escape and leaves the executor '
+        'usable', () async {
+      var defer = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      var ran = false;
+      await executor.enqueue('restored job', () async {
+        ran = true;
+      });
+      executor.queue.first.taskFn = null;
+      executor.addTaskReconstructor(
+        (_) => throw StateError('hive lookup failed'),
+      );
+
+      defer = false;
+      // Must complete normally instead of surfacing the reconstructor error
+      // as an unhandled async error from the fire-and-forget entry point.
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.first.isCompleted, isFalse,
+          reason: 'a throwing reconstructor must leave the task queued');
+      expect(executor.hasPendingTasks, isTrue);
+
+      // Still usable: a working reconstructor resumes the same task.
+      executor.addTaskReconstructor((_) => () async {
+            ran = true;
+            return Result.success(null);
+          });
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a throwing gate does not escape and leaves the task queued',
+        () async {
+      var gateThrows = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) {
+          if (gateThrows) throw StateError('clock unavailable');
+          return false;
+        },
+      );
+
+      var ran = false;
+      // enqueue fires _tryExecuteNext: before the fix the gate exception
+      // escaped as an unhandled async error.
+      await executor.enqueue('gated job', () async {
+        ran = true;
+      });
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.single.isCompleted, isFalse,
+          reason: 'a throwing gate must leave the task queued');
+
+      gateThrows = false;
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.single.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a throwing budget predicate does not escape and leaves the task queued',
+        () async {
+      final budget = MutableFakePrepBudgetService(meter: LlmUsageMeter())
+        ..throwOnCanSpend = true;
+      final executor = IdleExecutor(prepBudgetService: budget);
+
+      var ran = false;
+      await executor.enqueuePrepTool(
+        'pdf prep over budget',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 8000,
+        estimatedOutputTokens: 2000,
+      );
+      await executor.processNext();
+
+      expect(ran, isFalse);
+      expect(executor.queue.single.isCompleted, isFalse,
+          reason: 'a throwing budget predicate must leave the task queued');
+
+      budget.throwOnCanSpend = false;
+      budget.canSpendValue = true;
+      await executor.processNext();
+
+      expect(ran, isTrue);
+      expect(executor.queue.single.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+  });
 }
 
 /// Hand-written, mutable fake [SystemMonitorService] for deterministic testing
@@ -3794,6 +4000,10 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
   bool canSpendValue;
   int remainingForValue;
 
+  /// When true, [canSpend] throws - simulates an unavailable budget predicate
+  /// so the executor's exception containment (#1931) can be exercised.
+  bool throwOnCanSpend = false;
+
   MutableFakePrepBudgetService({
     this.canSpendValue = true,
     this.remainingForValue = 0,
@@ -3801,7 +4011,10 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
   });
 
   @override
-  bool canSpend(PrepCategory category, int tokens) => canSpendValue;
+  bool canSpend(PrepCategory category, int tokens) {
+    if (throwOnCanSpend) throw StateError('budget predicate unavailable');
+    return canSpendValue;
+  }
 
   @override
   int remainingFor(PrepCategory category) => remainingForValue;
@@ -3978,3 +4191,53 @@ class _NeverAllowBudget extends PrepBudgetService {
 final alwaysAllowBudget = _AlwaysAllowBudget();
 final neverAllowBudget = _NeverAllowBudget();
 
+
+/// Hand-written fake Hive box whose first `put` after [armGate] blocks
+/// until [releaseGate], letting a test mutate the live queue deterministically
+/// while a save is in flight (issue #1037). Records every operation in [ops]
+/// so the test can assert exactly what the in-flight save wrote.
+class _GatedFakeBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> storage = {};
+  final List<String> ops = [];
+
+  bool _gateArmed = false;
+  Completer<void> _putGate = Completer<void>();
+  final Completer<void> putStarted = Completer<void>();
+
+  void armGate() {
+    _gateArmed = true;
+    _putGate = Completer<void>();
+  }
+
+  void releaseGate() {
+    if (!_putGate.isCompleted) _putGate.complete();
+  }
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<dynamic> get values => storage.values;
+
+  @override
+  Future<int> clear() async {
+    ops.add('clear');
+    final count = storage.length;
+    storage.clear();
+    return count;
+  }
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    ops.add('put:$key');
+    if (_gateArmed) {
+      _gateArmed = false;
+      if (!putStarted.isCompleted) putStarted.complete();
+      await _putGate.future;
+    }
+    storage[key] = value;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
