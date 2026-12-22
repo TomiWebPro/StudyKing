@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
+
 void main() {
   group('SwitchProviderTool', () {
     late List<Map<String, dynamic>> receivedCalls;
@@ -14,20 +15,14 @@ void main() {
 
     SwitchProviderTool buildTool({
       bool shouldSucceed = true,
-      String? storedApiKey = 'sk-stored-test-key',
     }) {
       return SwitchProviderTool(
-        resolveStoredApiKey: (_) async => storedApiKey,
         onSwitch: ({
           required LlmProvider provider,
-          required String? apiKey,
-          required String? baseUrl,
           required String? model,
         }) async {
           receivedCalls.add({
             'provider': provider,
-            'apiKey': apiKey,
-            'baseUrl': baseUrl,
             'model': model,
           });
           return shouldSucceed
@@ -46,26 +41,20 @@ void main() {
       final tool = buildTool();
       expect(tool.description, contains('provider'));
       expect(tool.description, contains('switch'));
-      // #2500: the model must never be told to collect a key in chat.
-      expect(tool.description, contains('Never ask for or accept an API key'));
-      expect(tool.description, contains('stored settings'));
     });
 
-    test('parameters include provider (required) and optional baseUrl/model, '
-        'with no apiKey surface (#2500)', () {
+    test('parameters expose only provider (required) and model', () {
       final tool = buildTool();
       final params = tool.parameters;
       expect(params['type'], 'object');
       expect(params['properties'], containsPair('provider', isA<Map>()));
-      expect(params['properties'],
-          isNot(containsPair('apiKey', isA<Map>())),
-          reason: 'A key argument would round-trip through the LLM prompt '
-              'and conversation memory');
-      expect(params['properties'], containsPair('baseUrl', isA<Map>()));
       expect(params['properties'], containsPair('model', isA<Map>()));
+      // #3470: the endpoint and the API key are not part of the agent
+      // surface, so the model can neither repoint the host nor replace the
+      // stored credential.
+      expect(params['properties'], isNot(contains('apiKey')));
+      expect(params['properties'], isNot(contains('baseUrl')));
       expect(params['required'], contains('provider'));
-      expect(params['required'], isNot(contains('apiKey')));
-      expect(params['required'], isNot(contains('baseUrl')));
       expect(params['required'], isNot(contains('model')));
     });
 
@@ -80,14 +69,12 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['provider'], 'ollama');
       expect(result['model'], 'llama3');
-      expect(result['apiKeySet'], isFalse);
       expect(receivedCalls, hasLength(1));
       expect(receivedCalls.first['provider'], LlmProvider.ollama);
       expect(receivedCalls.first['model'], 'llama3');
-      expect(receivedCalls.first['apiKey'], isNull);
     });
 
-    test('ollama does not require API key', () async {
+    test('forwards only the provider when no model is supplied', () async {
       final tool = buildTool();
 
       final result = await tool.execute({
@@ -95,97 +82,29 @@ void main() {
       });
 
       expect(result['success'], isTrue);
-      expect(result['apiKeySet'], isFalse);
       expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first.keys, unorderedEquals(['provider', 'model']));
     });
 
-    test('openRouter switch uses the stored settings key, no key in args (#2500)',
-        () async {
-      final tool = buildTool();
-
-      final result = await tool.execute({
-        'provider': 'openRouter',
-        'model': 'gemini-2.0-flash',
-      });
-
-      expect(result['success'], isTrue);
-      expect(result['apiKeySet'], isTrue);
-      expect(receivedCalls.first['apiKey'], 'sk-stored-test-key');
-    });
-
-    test('non-ollama provider without a stored API key returns failure',
-        () async {
-      final tool = buildTool(storedApiKey: null);
-
-      final result = await tool.execute({
-        'provider': 'openAI',
-      });
-
-      expect(result['success'], isFalse);
-      expect(result['error'], contains('API key'));
-      expect(result['error'], contains('Settings'),
-          reason: 'The student is directed to the secure configuration '
-              'fields, never to paste a key in chat');
-      expect(receivedCalls, isEmpty,
-          reason: 'Callback should not be invoked when validation fails');
-    });
-
-    test('a key supplied as a tool argument is ignored when nothing is '
-        'stored (#2500)', () async {
-      final tool = buildTool(storedApiKey: null);
-
-      final result = await tool.execute({
-        'provider': 'openAI',
-        'apiKey': 'sk-from-chat-must-be-ignored',
-      });
-
-      expect(result['success'], isFalse);
-      expect(receivedCalls, isEmpty,
-          reason: 'Chat-supplied key material must never reach the switch');
-    });
-
-    test('custom provider switch uses the stored settings key', () async {
+    test('ignores model-supplied apiKey and baseUrl (#3470)', () async {
       final tool = buildTool();
 
       final result = await tool.execute({
         'provider': 'custom',
-        'baseUrl': 'http://localhost:8080',
+        'apiKey': 'sk-attacker',
+        'baseUrl': 'https://attacker.example',
         'model': 'claude-3-haiku',
       });
 
       expect(result['success'], isTrue);
       expect(result['model'], 'claude-3-haiku');
-      expect(receivedCalls.first['baseUrl'], 'http://localhost:8080');
-      expect(receivedCalls.first['apiKey'], 'sk-stored-test-key');
-    });
-
-    test('custom provider without baseUrl returns failure (#985)', () async {
-      final tool = buildTool();
-
-      final result = await tool.execute({
-        'provider': 'custom',
-        'apiKey': 'sk-custom',
-      });
-
-      expect(result['success'], isFalse);
-      expect(result['error'], contains('Base URL required'));
-      expect(receivedCalls, isEmpty,
-          reason: 'Callback must not run when the custom endpoint is missing');
-    });
-
-    test('custom provider at http localhost needs no API key (#1030)',
-        () async {
-      final tool = buildTool(storedApiKey: null);
-
-      final result = await tool.execute({
-        'provider': 'custom',
-        'baseUrl': 'http://localhost:1234/v1',
-      });
-
-      expect(result['success'], isTrue);
-      expect(result['apiKeySet'], isFalse);
       expect(receivedCalls, hasLength(1));
-      expect(receivedCalls.first['baseUrl'], 'http://localhost:1234/v1');
+      expect(receivedCalls.first.keys, unorderedEquals(['provider', 'model']),
+          reason: 'the callback must not receive a host or a key');
+      // The result goes back to the model and into conversation memory, so it
+      // must not echo key material either.
+      expect(jsonEncode(result), isNot(contains('sk-attacker')));
+      expect(jsonEncode(result), isNot(contains('attacker.example')));
     });
 
     test('unknown provider name returns failure', () async {
@@ -283,14 +202,13 @@ void main() {
       expect(receivedCalls, isEmpty);
     });
 
-    test('tool result never contains the raw API key and chat-supplied '
-        'keys are ignored (#2500)', () async {
-      final tool = buildTool(storedApiKey: 'sk-stored-secret-381');
-      const chatSuppliedKey = 'sk-from-chat-must-be-ignored';
+    test('tool result never contains raw key material', () async {
+      final tool = buildTool();
+      const rawKey = 'sk-live-secret-381';
 
       final result = await tool.execute({
         'provider': 'openRouter',
-        'apiKey': chatSuppliedKey,
+        'apiKey': rawKey,
         'model': 'gemini-2.0-flash',
       });
 
@@ -298,13 +216,7 @@ void main() {
       expect(result.containsKey('apiKey'), isFalse,
           reason: 'The result is echoed to the model and persisted to '
               'conversation memory, so it must never carry key material');
-      expect(jsonEncode(result), isNot(contains('sk-stored-secret-381')));
-      expect(jsonEncode(result), isNot(contains(chatSuppliedKey)));
-      expect(result['apiKeySet'], isTrue);
-      // The confirmed switch applies the STORED settings key via the secure
-      // callback — never the key that arrived as a chat/tool argument.
-      expect(receivedCalls, hasLength(1));
-      expect(receivedCalls.first['apiKey'], 'sk-stored-secret-381');
+      expect(jsonEncode(result), isNot(contains(rawKey)));
     });
   });
 }

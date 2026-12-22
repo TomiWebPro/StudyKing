@@ -201,10 +201,7 @@ class PlanAdherenceOrchestrator {
           planResult.error,
         );
       }
-      final restDays = <DateTime>{
-        for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
-          if (day.isRestDay) day.date.dateOnly,
-      };
+      final restDays = plan?.restDays ?? const <DateTime>{};
 
       final planId = await _resolveActivePlanId(studentId);
       final lowDaysResult = await _lowDaysForPlan(

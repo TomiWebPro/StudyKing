@@ -201,7 +201,8 @@ void main() {
       }
     });
 
-    test('handles API error response', () async {      final dir = Directory.systemTemp.createTempSync('whisper_error_test_');
+    test('handles API error response', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_error_test_');
       try {
         final file = File('${dir.path}/test.mp3');
         await file.writeAsBytes([0xFF, 0xFB, 0x90]);
