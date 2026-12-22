@@ -1260,6 +1260,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                   divisions: _questionCount,
                   activeColor: color,
                   onChanged: (v) => onChanged(v.round()),
+                ),
+              ),
             ),
           ),
           SizedBox(
