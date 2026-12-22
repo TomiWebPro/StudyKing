@@ -1600,6 +1600,55 @@ void main() {
           dir.deleteSync(recursive: true);
         }
       });
+
+      test('rejects an oversized file before reading it (#1514)', () async {
+        final dir = Directory.systemTemp.createTempSync('pdf_too_large_');
+        try {
+          final file = File('${dir.path}/huge.pdf')..createSync();
+          // Sparse: logical size above the cap without writing 50 MB.
+          final raf = file.openSync(mode: FileMode.write);
+          raf.truncateSync(PdfExtractor.maxFileBytes + 1);
+          raf.closeSync();
+
+          final result = await extractor.extractFromFile(file.path);
+          expect(result.isFailure, isTrue);
+          expect(
+            result.fold((_) => '', (e) => e),
+            contains('file_too_large'),
+          );
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
+      test('rejects oversized in-memory bytes (#1514)', () async {
+        final result = await extractor.extractFromBytes(
+          Uint8List(PdfExtractor.maxFileBytes + 1),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('file_too_large'));
+      });
+
+      test('skips a decoded image above the size ceiling (#1514)', () async {
+        // A tiny compressed stream that inflates past the decoded-image
+        // ceiling: the image is dropped, page text still extracts.
+        final bomb = const ZLibEncoder().encode(
+          Uint8List(PdfExtractor.maxDecodedImageBytes + 1),
+        );
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: bomb,
+            imageDictExtra: '/Filter /FlateDecode',
+            width: 2,
+            height: 2,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloImageText'));
+        expect(data.images, isEmpty);
+      });
     });
   });
 
