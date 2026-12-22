@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -1027,6 +1024,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No reviews scheduled.'**
   String get noReviewsScheduled;
+
+  /// Empty state when topic-scoped spaced-repetition practice has no due questions in the topic; the pool is not widened unless the student chooses the whole-subject action
+  ///
+  /// In en, this message translates to:
+  /// **'No due questions for {topic}.'**
+  String noDueQuestionsForTopic(String topic);
+
+  /// Action offered when a topic-scoped practice session has no due questions, explicitly widening the session to the whole subject
+  ///
+  /// In en, this message translates to:
+  /// **'Practice whole subject'**
+  String get practiceWholeSubject;
 
   /// Badge showing number of due questions
   ///
@@ -3730,6 +3739,12 @@ abstract class AppLocalizations {
   /// **'An error occurred. Please try again.'**
   String get errorOccurred;
 
+  /// Label for syllabus topics that are neither mastered nor weak
+  ///
+  /// In en, this message translates to:
+  /// **'Remaining'**
+  String get remainingTopics;
+
   /// Status label for in-progress items
   ///
   /// In en, this message translates to:
@@ -4965,6 +4980,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{title} - Due {deadline}'**
   String milestoneOfWithDeadline(String title, String deadline);
+
+  /// No description provided for @toggleSlideControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Show or hide slide controls'**
+  String get toggleSlideControls;
+
+  /// No description provided for @noQuestionsMatchFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'No questions match your filters'**
+  String get noQuestionsMatchFilters;
+
+  /// No description provided for @voiceListeningFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to start listening'**
+  String get voiceListeningFailed;
+
+  /// No description provided for @weakTopicAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Weak topic reminders'**
+  String get weakTopicAlerts;
+
+  /// No description provided for @weakTopicAlertsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges about topics where your mastery is low.'**
+  String get weakTopicAlertsDescription;
+
+  /// No description provided for @milestoneStatusOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get milestoneStatusOverdue;
+
+  /// No description provided for @milestoneStatusUpcoming.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming'**
+  String get milestoneStatusUpcoming;
 
   /// Toggle to enable notifications
   ///
@@ -10763,6 +10820,12 @@ abstract class AppLocalizations {
   /// **'Response interrupted. Please try again.'**
   String get responseInterrupted;
 
+  /// Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)
+  ///
+  /// In en, this message translates to:
+  /// **'The primary AI provider failed, so this reply came from a backup provider.'**
+  String get providerFailoverNotice;
+
   /// Expandable section title in onboarding asking what an API key is
   ///
   /// In en, this message translates to:
@@ -11668,6 +11731,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Topic extraction from the syllabus failed; no topics were created.'**
   String get pipelineErrorSyllabusTopicExtractionFailed;
+
+  /// Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run
+  ///
+  /// In en, this message translates to:
+  /// **'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.'**
+  String get pipelineErrorSyllabusTopicExtractionSkipped;
+
+  /// Content pipeline warning: the topic suggestion call failed or returned no usable topic names
+  ///
+  /// In en, this message translates to:
+  /// **'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'**
+  String get pipelineErrorTopicSuggestionFailed;
 
   /// Button label while a cancelled upload waits for its run to end
   ///
