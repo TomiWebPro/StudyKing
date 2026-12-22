@@ -671,7 +671,6 @@ void main() {
       expect(find.text('Mechanics'), findsOneWidget);
       expect(find.text('Failed to load topics'), findsNothing);
     });
-    });
 
     // #945: the topic picker must scroll on a short screen instead of
     // overflowing as an unscrollable Column.

@@ -1206,9 +1206,9 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     trailing: (_source?.topicId.isEmpty ?? false)
                         ? const Icon(Icons.check)
                         : null,
-                    onTap: () {
+                    onTap: () async {
                       Navigator.pop(ctx);
-                      _updateTopic('');
+                      await _updateTopic('');
                     },
                   ),
                   ..._topics.map((t) => ListTile(

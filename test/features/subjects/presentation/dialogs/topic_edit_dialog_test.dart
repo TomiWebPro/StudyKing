@@ -309,8 +309,10 @@ void main() {
       expect(result!.sortOrder, 3);
     });
 
-    // #2477: editing a topic must not reset its persisted child list.
-    testWidgets('edit mode preserves childTopicIds on save', (tester) async {
+    // #2477: the dialog edits fields only - the hierarchy mirror is
+    // derived from parentId by TopicRepository.saveWithHierarchy, never
+    // persisted from UI code (architect: denormalized-topic-hierarchy).
+    testWidgets('edit mode never writes the child mirror', (tester) async {
       Topic? result;
       final existingTopic = Topic(
         id: 't-3',
@@ -349,7 +351,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(result, isNotNull);
-      expect(result!.childTopicIds, ['t-4', 't-5']);
+      expect(result!.childTopicIds, isEmpty);
     });
 
     testWidgets('parent topic dropdown selection sets parentId on save',

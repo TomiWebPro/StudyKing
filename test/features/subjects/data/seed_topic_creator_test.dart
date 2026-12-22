@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/atomic_box_batch.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
 
@@ -18,6 +19,10 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   AtomicBoxTarget get atomicTarget => _FakeTopicBoxTarget(this);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async =>
+      Result.success(storage.values.toList());
 }
 
 class _FakeTopicBoxTarget implements AtomicBoxTarget {

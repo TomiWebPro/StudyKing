@@ -62,6 +62,16 @@ class _FakeTopicRepository extends TopicRepository {
   }
 
   @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    if (throwOnCreate) throw Exception('Create failed');
+    if (createReturnsFailure) return Result.failure('write failed');
+    for (final topic in topics) {
+      _storage[topic.id] = topic;
+    }
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
     if (throwOnGetBySubject) return Result.failure('Get failed');
     return Result.success(

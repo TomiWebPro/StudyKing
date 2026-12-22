@@ -121,10 +121,6 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
       syllabusText: _syllabusController.text.trim(),
       parentId: _parentId.isNotEmpty ? _parentId : null,
       sortOrder: _sortOrder,
-      // #2477: the child list is maintained by the topic hierarchy logic,
-      // not this dialog. Carry the persisted value over so a plain edit
-      // never resets it to the default empty list.
-      childTopicIds: widget.topic?.childTopicIds ?? const [],
     );
   }
 

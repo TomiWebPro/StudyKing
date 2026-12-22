@@ -16,8 +16,10 @@ import 'curriculum_seed_data.dart';
 /// rename or locale switch must not re-duplicate the tree.
 ///
 /// The whole tree is built in memory first and persisted through
-/// [TopicRepository.putAllAtomically], so a failure at any record leaves
-/// the topics box exactly as it was before the call.
+/// [TopicRepository.saveAllWithHierarchy], so a failure at any record
+/// leaves the topics box exactly as it was before the call, and the
+/// `childTopicIds` mirror is derived from the `parentId` links instead of
+/// being hand-maintained here.
 ///
 /// Because ids are positional, editing or reordering a seed entry changes
 /// the ids of the entries after it: their records are overwritten under
@@ -61,7 +63,7 @@ Future<Result<List<String>>> createSeedTopics(
 
   if (topics.isEmpty) return Result.success(const <String>[]);
 
-  final written = await topicRepo.putAllAtomically(topics);
+  final written = await topicRepo.saveAllWithHierarchy(topics);
   if (written.isFailure) {
     return Result.failure(
       'Failed to seed topics for subject "$subjectId": ${written.error}',
