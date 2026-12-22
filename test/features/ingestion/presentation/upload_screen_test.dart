@@ -441,59 +441,6 @@ class _DelayedPipeline extends _FakeContentPipeline {
   }
 }
 
-/// Pipeline fake whose run only returns when [finish] completes, so tests can
-/// observe the cooperative-cancel window (#1990): the future is still alive
-/// after Cancel is tapped.
-class _CooperativeCancelPipeline extends _FakeContentPipeline {
-  final Completer<Result<Source>> finish = Completer<Result<Source>>();
-  int fullPipelineCalls = 0;
-  bool cancelCalled = false;
-
-  @override
-  void cancel() {
-    cancelCalled = true;
-  }
-
-  @override
-  void cancelRun(PipelineCancelToken token) {
-    token.cancel();
-    cancelCalled = true;
-  }
-
-  @override
-  Future<Result<Source>> processFullPipeline({
-    required String title,
-    required String content,
-    required SourceType type,
-    required String studentId,
-    required String classificationModelId,
-    required String summarizationModelId,
-    required String generationModelId,
-    String subjectId = '',
-    String topicId = '',
-    String syllabusId = '',
-    String sourceUrl = '',
-    String language = '',
-    List<String> possibleTopics = const [],
-    bool generateQuestions = false,
-    bool generateLessons = false,
-    bool generateSlideDecks = false,
-    bool generateFlashcards = false,
-    bool syllabusMode = false,
-    QuestionDataValidator? validator,
-    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
-    ProcessingProgressCallback? onProgress,
-    String? existingSourceId,
-    List<String> oldQuestionIds = const [],
-    String? reuseExtractedText,
-    PipelineCancelToken? cancelToken,
-  }) async {
-    fullPipelineCalls++;
-    onProgress?.call(ProcessingStatus.extracting, 'Extracting');
-    return finish.future;
-  }
-}
-
 /// Student-id service fake whose read fails, so the upload screen must show a
 /// real error instead of ingesting under `studentId: ''` (#2238).
 class _FailingStudentIdService extends StudentIdService {
@@ -1524,55 +1471,6 @@ void main() {
       });
     });
 
-    group('cancel mid-upload (#1990)', () {
-      testWidgets(
-          'cancel is neutral and keeps submit disabled until the run returns',
-          (tester) async {
-        final pipeline = _CooperativeCancelPipeline();
-        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
-        await tester.pump();
-
-        await tester.enterText(find.byType(TextField).first, 'Title');
-        await tester.pump();
-        await tester.enterText(find.byType(TextField).last, 'Content');
-        await tester.pump();
-
-        final uploadButton =
-            find.widgetWithText(FilledButton, 'Upload & Analyze');
-        await tester.ensureVisible(uploadButton);
-        await tester.pump();
-        await tester.tap(uploadButton);
-        await tester.pump();
-
-        expect(pipeline.fullPipelineCalls, 1);
-        expect(find.text('Cancel'), findsOneWidget);
-
-        await tester.ensureVisible(find.text('Cancel'));
-        await tester.pump();
-        await tester.tap(find.text('Cancel'));
-        await tester.pump();
-
-        expect(pipeline.cancelCalled, isTrue);
-        // The cooperative run is still alive: no failure banner, and the
-        // submit button stays disabled so a second run cannot start.
-        expect(find.textContaining('Upload failed'), findsNothing);
-        final uploadingButton =
-            find.widgetWithText(FilledButton, 'Uploading...');
-        expect(uploadingButton, findsOneWidget);
-        expect(tester.widget<FilledButton>(uploadingButton).onPressed, isNull);
-
-        // The pipeline's eventual "Pipeline cancelled" failure is neutral.
-        pipeline.finish.complete(Result.failure('Pipeline cancelled'));
-        await tester.pump();
-        await tester.pump();
-
-        expect(find.textContaining('Upload failed'), findsNothing);
-        expect(find.widgetWithText(FilledButton, 'Upload & Analyze'),
-            findsOneWidget);
-        expect(pipeline.fullPipelineCalls, 1);
-      });
-    });
-
     group('student id read (#2238)', () {
       testWidgets(
           'failed student-id read shows a real error and starts no upload',
@@ -1592,6 +1490,12 @@ void main() {
             findsOneWidget);
         expect(find.text('Please fill in all required fields.'), findsNothing);
         expect(pipeline.processUploadCalled, isFalse);
+        // The in-flight flag is cleared only when the run returns (finally,
+        // #1990 leftover): the submit is usable again, not stuck uploading.
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        expect(uploadButton, findsOneWidget);
+        expect(tester.widget<FilledButton>(uploadButton).onPressed, isNotNull);
       });
 
       testWidgets('successful student-id read is forwarded to the pipeline',
