@@ -12,7 +12,6 @@ import 'package:studyking/features/quickguide/presentation/quick_guide_screen.da
 import 'package:studyking/features/quickguide/presentation/widgets/message_list_widget.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import '../../../helpers/navigator_observer_helper.dart';
 import 'shared_screen_test_helpers.dart';
 
 /// Hand-written fake whose [chatStream] errors only after [errorDelay],
@@ -91,6 +90,7 @@ class _SummarizerLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     chatModelIds.add(modelId);
     return Result.success('Earlier topics: fractions and decimals.');
@@ -454,21 +454,26 @@ void main() {
       expect(find.text('Mentor Screen'), findsOneWidget);
     });
 
-    testWidgets('AI Tutor navigation card tap pushes route',
+    testWidgets('AI Tutor card tap opens the tutor-needs-subject dialog',
         (tester) async {
-      final observer = TestNavigatorObserver();
       await tester.pumpWidget(buildTestApp(
         screen: const QuickGuideScreen(showModeNavigation: true),
-        observer: observer,
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.tap(find.text('AI Tutor'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
-      expect(observer.pushedRoutes, isNotEmpty);
-      tester.takeException();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.text('Please create a subject and study plan first before '
+            'using the AI Tutor. The tutor needs a topic context to '
+            'provide effective lessons.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets(
@@ -720,9 +725,12 @@ void main() {
       );
     });
 
-    testWidgets('empty API key uses fallback without calling LLM stream',
+    testWidgets('empty API key shows key-required message without calling LLM stream',
         (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
+      // The fake would throw if chatStream were reached: a regression that
+      // drops the empty-key branch surfaces as the fallback answer instead
+      // of the key-required message.
+      final llm = FakeLlmService(apiKey: '')..shouldThrow = true;
       await tester.pumpWidget(buildTestApp(
         screen: QuickGuideScreen(
           llmService: llm,
@@ -738,10 +746,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(llm.streamConsumed, isFalse);
+      expect(llm.chatStreamCalls, 0);
+      expect(find.textContaining('needs an API key'), findsOneWidget);
       expect(
         find.textContaining('That\'s an interesting question'),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
@@ -1421,6 +1430,7 @@ void main() {
 
       await tester.pumpWidget(Container());
       await tester.pump();
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('can be created without localization context then removed',
@@ -1433,6 +1443,7 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -1440,7 +1451,7 @@ void main() {
     testWidgets('mounted check prevents setState after dispose',
         (tester) async {
       final llm = FakeLlmService();
-      llm.chunks.add('Response');
+      llm.chunks.addAll(['First', 'Second', 'Third']);
       llm.chunkDelay = const Duration(milliseconds: 50);
 
       await tester.pumpWidget(buildTestApp(
@@ -1454,12 +1465,30 @@ void main() {
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
+      expect(llm.chatStreamCalls, 1);
+      // First chunk arrives; two more are still in flight.
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.text('First'), findsOneWidget);
 
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.pump(const Duration(milliseconds: 100));
+      // Dispose the screen while the stream is still delivering.
+      await tester.pumpWidget(const SizedBox.shrink());
 
-      expect(llm.streamConsumed, isTrue);
+      // _sendMessage catches the setState-after-dispose error, so
+      // takeException cannot see it - only the log line proves the mounted
+      // guard ran. Capture debugPrint while the remaining chunks land.
+      final logged = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logged.add(message);
+      };
+      await tester.pump(const Duration(milliseconds: 200));
+      debugPrint = originalDebugPrint;
+
+      expect(
+        logged.where((m) => m.contains('setState') || m.contains('dispose')),
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -1940,7 +1969,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(llm2.capturedMemory, isNotNull);
+      // The State is reused across the re-pump, so capturedMemory is the
+      // same instance the refresh cleared: neither the earlier user
+      // message nor its answer may remain in it.
+      final contents =
+          llm2.capturedMemory!.messages.map((m) => m.content).toList();
+      expect(contents.first, 'Message after clear');
+      expect(contents, isNot(contains('Hello')));
+      expect(contents, isNot(contains('Response')));
     });
 
     testWidgets(
@@ -2123,7 +2159,7 @@ void main() {
   });
 
   group('QuickGuideScreen - fallback response is locale-independent', () {
-    Future<void> expectGeneralFallback(
+    Future<String> expectGeneralFallback(
         WidgetTester tester, String prompt) async {
       final llm = FakeLlmService()..shouldThrow = true;
       await tester.pumpWidget(buildTestApp(
@@ -2151,28 +2187,46 @@ void main() {
           findsNothing);
       expect(find.textContaining('I can help with questions'), findsNothing);
       expect(find.textContaining('happy to help with math'), findsNothing);
+      return tester
+          .widget<Text>(find.textContaining('That\'s an interesting question'))
+          .data!;
     }
 
     testWidgets('explicit intent gets the general fallback', (tester) async {
-      await expectGeneralFallback(tester, 'Explain photosynthesis');
+      expect(
+        await expectGeneralFallback(tester, 'Explain photosynthesis'),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
 
     testWidgets('mention-only gets the general fallback', (tester) async {
-      await expectGeneralFallback(tester, 'The quiz in chapter 3 was hard');
+      expect(
+        await expectGeneralFallback(tester, 'The quiz in chapter 3 was hard'),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
 
     testWidgets('negation gets the general fallback', (tester) async {
-      await expectGeneralFallback(
-          tester, "I don't need math help, just a summary");
+      expect(
+        await expectGeneralFallback(
+            tester, "I don't need math help, just a summary"),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
 
     testWidgets('ambiguous prompt gets the general fallback', (tester) async {
-      await expectGeneralFallback(tester, 'Explain or quiz me?');
+      expect(
+        await expectGeneralFallback(tester, 'Explain or quiz me?'),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
 
     testWidgets('Spanish prompt gets the same general fallback',
         (tester) async {
-      await expectGeneralFallback(tester, 'Explica la fotosíntesis');
+      expect(
+        await expectGeneralFallback(tester, 'Explica la fotosíntesis'),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
   });
 

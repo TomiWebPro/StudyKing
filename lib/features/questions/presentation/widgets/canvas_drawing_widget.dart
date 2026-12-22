@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../../../../core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -72,13 +73,13 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
 
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
+  bool _userPickedColor = false;
   double _currentStrokeWidth = 3.0;
   CanvasInputMode _currentInputMode = CanvasInputMode.draw;
 
   HandwritingRecognitionService? _recognitionService;
 
   static const List<Color> _presetColors = [
-    Colors.black,
     Colors.red,
     Colors.blue,
     Colors.green,
@@ -114,6 +115,17 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
         });
       }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The canvas paints colorScheme.surface, so the default ink must be the
+    // matching onSurface colour: a fixed black stroke is invisible on the
+    // dark-theme canvas (1.21:1 contrast).
+    if (!_userPickedColor) {
+      _currentColor = Theme.of(context).colorScheme.onSurface;
+    }
   }
 
   @override
@@ -404,7 +416,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: _presetColors.map((color) => Padding(
+                children: _swatchColors(Theme.of(context).colorScheme).map((color) => Padding(
                   padding: const EdgeInsetsDirectional.only(end: 4),
                   child: _buildColorButton(color),
                 )).toList(),
@@ -455,12 +467,24 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
     );
   }
 
+  /// The default ink first, then every preset that stays visible on the
+  /// canvas background (>= 3:1, the WCAG non-text minimum).
+  List<Color> _swatchColors(ColorScheme scheme) {
+    return [
+      scheme.onSurface,
+      ...ColorUtils.contrastingPalette(_presetColors, scheme.surface),
+    ];
+  }
+
   Widget _buildColorButton(Color color) {
     final isSelected = _currentColor == color;
     return Semantics(
       button: true,
       child: GestureDetector(
-        onTap: () => setState(() => _currentColor = color),
+        onTap: () => setState(() {
+          _userPickedColor = true;
+          _currentColor = color;
+        }),
         child: Container(
           width: 28,
           height: 28,

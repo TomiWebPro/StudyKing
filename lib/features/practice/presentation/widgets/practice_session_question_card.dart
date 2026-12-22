@@ -421,6 +421,9 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
 
   void _emit() {
     if (_applyingExternalAnswer) return;
+    // A graded answer is read-only: neither the text field nor the symbol
+    // toolbar may change the answer that was submitted (#2454).
+    if (widget.isSubmitted) return;
     final text = _controller.text;
     widget.onAnswerSelected(text.trim().isEmpty ? null : text);
   }
@@ -437,7 +440,7 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
           isSolution: false,
         ),
         const SizedBox(height: 12),
-        MathInputToolbar(controller: _controller),
+        MathInputToolbar(controller: _controller, enabled: !widget.isSubmitted),
         const SizedBox(height: 8),
         Semantics(
           textField: true,

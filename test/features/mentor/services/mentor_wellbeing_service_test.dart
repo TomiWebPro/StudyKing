@@ -19,6 +19,7 @@ class _FakeSessionRepo extends SessionRepository {
   int _todayDurationMs = 0;
   int? _consecutiveDays;
   bool _failConsecutiveDays = false;
+  Set<DateTime> lastRestDays = const {};
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
@@ -36,12 +37,15 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(_todayDurationMs);
 
   @override
-  Future<Result<int>> getConsecutiveStudyDays() async {
+  Future<Result<int>> getConsecutiveStudyDays({
+    Set<DateTime> restDays = const {},
+  }) async {
+    lastRestDays = restDays;
     if (_failConsecutiveDays) {
       return Result.failure('simulated streak read failure');
     }
     if (_consecutiveDays != null) return Result.success(_consecutiveDays!);
-    return super.getConsecutiveStudyDays();
+    return super.getConsecutiveStudyDays(restDays: restDays);
   }
 }
 
@@ -129,6 +133,7 @@ MentorWellbeingService _createService({
   MasteryGraphService? masteryService,
   String localeName = 'en',
   String studentId = 'test-student',
+  Future<Result<Set<DateTime>>> Function()? restDaysLoader,
 }) {
   return MentorWellbeingService(
     sessionRepository: sessionRepository ?? _FakeSessionRepo(),
@@ -136,6 +141,7 @@ MentorWellbeingService _createService({
     masteryService: masteryService ?? _FakeMasteryGraphService(),
     localeName: localeName,
     studentId: studentId,
+    restDaysLoader: restDaysLoader,
   );
 }
 
@@ -162,6 +168,32 @@ void main() {
         final service = _createService();
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isEmpty);
+      });
+
+      test('streak nudge forwards the plan rest days (#3958)', () async {
+        final sessionRepo = _FakeSessionRepo()..setConsecutiveDays(7);
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          restDaysLoader: () async =>
+              Result.success({DateTime(2026, 3, 20)}),
+        );
+
+        await service.checkWellbeingAndGenerateNudges();
+
+        expect(sessionRepo.lastRestDays, {DateTime(2026, 3, 20)});
+      });
+
+      test('a failed rest-day read falls back to no rest days (#3958)',
+          () async {
+        final sessionRepo = _FakeSessionRepo()..setConsecutiveDays(3);
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          restDaysLoader: () async => Result.failure('plan boom'),
+        );
+
+        await service.checkWellbeingAndGenerateNudges();
+
+        expect(sessionRepo.lastRestDays, isEmpty);
       });
 
       test('creates overwork nudge when daily cap exceeded', () async {
