@@ -105,8 +105,14 @@ void main() {
   );
 
   group('visualMatrix text-scale sweep', () {
-    Widget probe(Locale locale, ThemeMode mode, double scale) =>
-        SizedBox(width: 20 * scale, height: 20);
+    Widget probe(Locale locale, ThemeMode mode, double scale) => Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 20 * scale,
+            height: 20,
+            child: const ColoredBox(color: Color(0xFF336699)),
+          ),
+        );
 
     testWidgets('asserts 1.0x but exports no _x1.0_ duplicate', (tester) async {
       final exported = <String>[];
