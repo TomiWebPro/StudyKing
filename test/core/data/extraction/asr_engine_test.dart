@@ -489,7 +489,7 @@ void main() {
     /// timeout and asserts the timeout is surfaced. The file read is real
     /// I/O, so its continuation is queued as a microtask in the fake zone:
     /// pump real time, then flush.
-    Future<void> expectTimeoutResult(
+    Future<TranscriptionResult> driveTimeoutResult(
       WhisperApiAsrEngine engine,
       String filePath,
       bool Function() reached,
@@ -505,11 +505,7 @@ void main() {
       }
       expect(reached(), isTrue);
       async.elapse(Timeouts.asrRequest + Timeouts.second);
-      final result = await future.timeout(const Duration(seconds: 5));
-      expect(result.text, '');
-      expect(result.extractionMethod, 'whisper_timeout');
-      expect(result.failure?.code, TranscriptionErrorCode.asrException);
-      expect(result.failure?.technicalDetail, contains('timed out'));
+      return future.timeout(const Duration(seconds: 5));
     }
 
     test('times out when the Whisper endpoint never responds', () async {
@@ -531,15 +527,25 @@ void main() {
           httpClient: mockClient,
         );
 
-        await expectTimeoutResult(engine, file.path, () => sendCalled);
+        final result = await driveTimeoutResult(
+          engine,
+          file.path,
+          () => sendCalled,
+        );
         engine.dispose();
+        expect(result.text, '');
+        expect(result.extractionMethod, 'whisper_timeout');
+        expect(result.failure?.code, TranscriptionErrorCode.asrException);
+        expect(result.failure?.technicalDetail, contains('timed out'));
       } finally {
         dir.deleteSync(recursive: true);
       }
     });
 
     test('times out when the response stream stalls', () async {
-      final dir = Directory.systemTemp.createTempSync('whisper_stream_timeout_test_');
+      final dir = Directory.systemTemp.createTempSync(
+        'whisper_stream_timeout_test_',
+      );
       final controller = StreamController<List<int>>();
       try {
         final file = File('${dir.path}/test.mp3');
@@ -559,8 +565,16 @@ void main() {
           httpClient: mockClient,
         );
 
-        await expectTimeoutResult(engine, file.path, () => streamRequested);
+        final result = await driveTimeoutResult(
+          engine,
+          file.path,
+          () => streamRequested,
+        );
         engine.dispose();
+        expect(result.text, '');
+        expect(result.extractionMethod, 'whisper_timeout');
+        expect(result.failure?.code, TranscriptionErrorCode.asrException);
+        expect(result.failure?.technicalDetail, contains('timed out'));
       } finally {
         await controller.close();
         dir.deleteSync(recursive: true);
