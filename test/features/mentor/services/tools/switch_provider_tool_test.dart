@@ -159,6 +159,35 @@ void main() {
       expect(receivedCalls.first['apiKey'], 'sk-stored-test-key');
     });
 
+    test('custom provider without baseUrl returns failure (#985)', () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'provider': 'custom',
+        'apiKey': 'sk-custom',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Base URL required'));
+      expect(receivedCalls, isEmpty,
+          reason: 'Callback must not run when the custom endpoint is missing');
+    });
+
+    test('custom provider at http localhost needs no API key (#1030)',
+        () async {
+      final tool = buildTool(storedApiKey: null);
+
+      final result = await tool.execute({
+        'provider': 'custom',
+        'baseUrl': 'http://localhost:1234/v1',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['apiKeySet'], isFalse);
+      expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first['baseUrl'], 'http://localhost:1234/v1');
+    });
+
     test('unknown provider name returns failure', () async {
       final tool = buildTool();
 

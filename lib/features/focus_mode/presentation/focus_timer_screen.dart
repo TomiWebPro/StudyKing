@@ -16,6 +16,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsProvid
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
@@ -1973,13 +1974,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         ),
       );
     }
-    return DropdownButtonFormField<String>(
-      initialValue: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
-      decoration: InputDecoration(
-        labelText: l10n.selectSubjectLabel,
-        border: const OutlineInputBorder(),
-        isDense: true,
-      ),
+    final dropdown = safeDropdown<String>(
       items: [
         DropdownMenuItem(
           value: '',
@@ -1990,6 +1985,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           child: Text(s.name),
         )),
       ],
+      current: _selectedSubjectId,
+      fallback: '',
+    );
+    return DropdownButtonFormField<String>(
+      initialValue: dropdown.value,
+      decoration: InputDecoration(
+        labelText: l10n.selectSubjectLabel,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+      items: dropdown.items,
       onChanged: (v) => setState(() => _selectedSubjectId = v ?? ''),
     );
   }

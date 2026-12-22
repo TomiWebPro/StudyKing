@@ -31,7 +31,10 @@ void main() {
         if (await blocker.exists()) await blocker.delete();
       });
       final originalPath = (Hive as dynamic).homePath as String?;
-      Hive.init('${blocker.path}/unopenable');
+      // The path is isolated under systemTemp (the blocker file lives there);
+      // only the last segment makes it unopenable.
+      final unopenablePath = '${blocker.path}/unopenable';
+      Hive.init(unopenablePath);
       addTearDown(() => Hive.init(originalPath));
 
       final manager = LlmTaskManager();

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1128,28 +1129,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       initialTime: initial,
       helpText: l10n.dailyReminderTimeHelp,
     );
-    if (picked != null) {
-      final saved = await _persistSettings(
-        SettingsUpdate(dailyReminderHour: picked.hour, dailyReminderMinute: picked.minute),
-        l10n,
+    if (picked == null) return;
+    final saved = await _persistSettings(
+      SettingsUpdate(dailyReminderHour: picked.hour, dailyReminderMinute: picked.minute),
+      l10n,
+    );
+    // A failed settings write already shows an error and must never arm
+    // the alarm at a time the persisted settings do not have (#2016).
+    if (!saved || !mounted) return;
+
+    final notifService = ref.read(notificationServiceProvider);
+    notifService.setAppLocalizations(l10n);
+    final initResult = await notifService.init();
+    if (initResult.isFailure) {
+      _logger.w('Failed to initialise notifications for daily reminder', initResult.error);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
       );
-      if (!saved) return;
-      // The reminder-time tile is only offered while daily reminders
-      // are enabled, but re-check the persisted setting so an alarm can
-      // never be registered while the feature is switched off.
-      if (!ref.read(settingsProvider).dailyReminderEnabled) return;
-      final notifService = ref.read(notificationServiceProvider);
-      notifService.setAppLocalizations(l10n);
-      await notifService.init();
-      final reminderResult = await notifService.showDailyReminder(
-        id: NotificationIds.dailyReminder,
-        title: l10n.dailyReminderNotificationTitle,
-        body: l10n.dailyReminderNotificationBody,
-        remindAt: picked,
-      );
-      if (reminderResult.isFailure) {
-        debugPrint('Failed to schedule daily reminder: ${reminderResult.error}');
+      return;
+    }
+
+    // The reminder-time tile is only offered while daily reminders
+    // are enabled, but re-check the persisted setting so an alarm can
+    // never be registered while the feature is switched off.
+    if (!mounted) return;
+    if (!ref.read(settingsProvider).dailyReminderEnabled) {
+      final cancelResult = await notifService.cancelNotification(NotificationIds.dailyReminder);
+      if (cancelResult.isFailure) {
+        _logger.w('Failed to cancel daily reminder', cancelResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
       }
+      return;
+    }
+
+    final reminderResult = await notifService.showDailyReminder(
+      id: NotificationIds.dailyReminder,
+      title: l10n.dailyReminderNotificationTitle,
+      body: l10n.dailyReminderNotificationBody,
+      remindAt: picked,
+    );
+    if (reminderResult.isFailure) {
+      _logger.w('Failed to schedule daily reminder', reminderResult.error);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
     }
   }
 
@@ -2980,6 +3008,16 @@ class _QuietHoursSection extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final hasQuietHours =
         budget.quietHoursStart != null && budget.quietHoursEnd != null;
+    final startHour = safeDropdown<int>(
+      items: _hourItems,
+      current: budget.quietHoursStart,
+      fallback: (budget.quietHoursStart ?? 0).clamp(0, 23).toInt(),
+    );
+    final endHour = safeDropdown<int>(
+      items: _hourItems,
+      current: budget.quietHoursEnd,
+      fallback: (budget.quietHoursEnd ?? 0).clamp(0, 23).toInt(),
+    );
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -3008,8 +3046,8 @@ class _QuietHoursSection extends ConsumerWidget {
                         border: const OutlineInputBorder(),
                       ),
                       child: DropdownButton<int>(
-                        value: budget.quietHoursStart,
-                        items: _hourItems,
+                        value: startHour.value,
+                        items: startHour.items,
                         onChanged: enabled
                             ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
                             : null,
@@ -3026,8 +3064,8 @@ class _QuietHoursSection extends ConsumerWidget {
                         border: const OutlineInputBorder(),
                       ),
                       child: DropdownButton<int>(
-                        value: budget.quietHoursEnd,
-                        items: _hourItems,
+                        value: endHour.value,
+                        items: endHour.items,
                         onChanged: enabled
                             ? (v) =>
                                 onQuietHoursChanged(budget.quietHoursStart, v)

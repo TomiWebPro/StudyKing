@@ -55,7 +55,6 @@ class SwitchProviderTool extends AgentTool {
       'Switch the active AI provider (openRouter, ollama, openAI, custom) '
       'and optionally update the base URL and model. Use this only '
       'after the student explicitly confirms they want to switch providers. '
-      'after the student explicitly confirms they want to switch providers. '
       'Never ask for or accept an API key in chat: the key is read from the '
       'secure stored settings (Settings API configuration). Ollama is local '
       'and does not require an API key. '
@@ -116,20 +115,39 @@ class SwitchProviderTool extends AgentTool {
     final baseUrl = args['baseUrl'] as String?;
     final model = args['model'] as String?;
 
+    // A custom provider without a base URL has nowhere safe to send its
+    // key: reject before the callback so no other host is ever paired
+    // with the custom credential (#985).
+    if (provider == LlmProvider.custom &&
+        (baseUrl == null || baseUrl.trim().isEmpty)) {
+      _logger.w('Provider switch to custom rejected: base URL required');
+      return {
+        'success': false,
+        'error': 'Base URL required for custom provider',
+        'provider': providerName,
+      };
+    }
+
     // args['apiKey'] is deliberately never read (#2500): a key supplied as a
     // tool argument has already travelled through the chat prompt to the
     // current provider and into conversation memory. The only key source is
     // the secure stored settings via [resolveStoredApiKey].
-    // One capability rule from LlmConfiguration: keyless local providers
-    // (Ollama) need no API key; every other provider needs a non-empty one.
+    // One capability rule from LlmConfiguration: Ollama, or a custom provider
+    // at a loopback/LAN endpoint, runs keyless (#1030); every other provider
+    // needs a non-empty API key.
     String? apiKey;
-    if (LlmConfiguration.requiresApiKeyFor(provider)) {
+    if (provider != LlmProvider.ollama) {
       try {
         apiKey = await resolveStoredApiKey?.call(provider);
       } catch (e) {
         _logger.w('Stored API key lookup failed for $providerName', e);
         apiKey = null;
       }
+    }
+    // One capability rule from LlmConfiguration: Ollama, or a custom provider
+    // at a loopback/LAN endpoint, runs keyless (#1030); every other provider
+    // needs a non-empty API key.
+    if (!LlmConfiguration.isKeylessEndpoint(provider, baseUrl)) {
       if (apiKey == null || apiKey.normalized.isEmpty) {
         _logger.w('Provider switch to $providerName rejected: '
             'no stored API key');
