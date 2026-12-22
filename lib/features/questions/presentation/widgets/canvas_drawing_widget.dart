@@ -18,6 +18,10 @@ class CanvasDrawingWidget extends StatefulWidget {
   final CanvasInputMode? inputMode;
   final ValueChanged<CanvasInputMode>? onInputModeChanged;
   final String? initialDrawing;
+
+  /// Locks every input (drawing, tools, save) once the question is graded,
+  /// so the visible answer can never diverge from the graded one.
+  final bool isSubmitted;
   final bool largeTouchTargets;
   final bool showTools;
   final bool showColorPicker;
@@ -37,6 +41,7 @@ class CanvasDrawingWidget extends StatefulWidget {
     this.inputMode,
     this.onInputModeChanged,
     this.initialDrawing,
+    this.isSubmitted = false,
     this.largeTouchTargets = false,
     this.showTools = false,
     this.showColorPicker = false,
@@ -59,6 +64,11 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   bool? _saveSucceeded;
   String _recognizedText = '';
   double _recognitionConfidence = 0.0;
+
+  /// Raster answer restored from [CanvasDrawingWidget.initialDrawing] when it
+  /// holds a base64 PNG rather than stroke JSON. Shown read-only because a
+  /// raster cannot be turned back into editable strokes.
+  Uint8List? _restoredImage;
 
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
@@ -119,7 +129,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (widget.showInputModeSelector)
+        if (widget.showInputModeSelector && !widget.isSubmitted)
           _buildInputModeSelector(l10n),
         if (widget.instruction != null)
           Semantics(
@@ -129,7 +139,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
               child: Text(widget.instruction!, style: const TextStyle(fontSize: 14)),
             ),
           ),
-        if (widget.showTools || widget.showColorPicker || widget.showStrokeWidth)
+        if (!widget.isSubmitted &&
+            (widget.showTools || widget.showColorPicker || widget.showStrokeWidth))
           _buildToolbar(l10n),
         Semantics(
           container: true,
@@ -137,13 +148,20 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
           hint: l10n.drawYourAnswer,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onPanStart: _handlePanStart,
-            onPanUpdate: _handlePanUpdate,
-            onPanEnd: _handlePanEnd,
+            onPanStart: widget.isSubmitted ? null : _handlePanStart,
+            onPanUpdate: widget.isSubmitted ? null : _handlePanUpdate,
+            onPanEnd: widget.isSubmitted ? null : _handlePanEnd,
             child: SizedBox(
               width: double.infinity,
               height: (MediaQuery.sizeOf(context).height * 0.4).clamp(200.0, 500.0),
-              child: Stack(
+              child: _restoredImage != null
+                  ? Image.memory(
+                      _restoredImage!,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                      semanticLabel: l10n.drawingCanvas,
+                    )
+                  : Stack(
                 children: [
                   // Only the painting layers are captured when the drawing is
                   // saved: the buttons, hints and recognition overlay above are
@@ -241,11 +259,11 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _buildIconButton(icon: Icons.undo, onTap: _handleUndo, label: l10n.undoLastStroke),
+                        _buildIconButton(icon: Icons.undo, onTap: widget.isSubmitted ? null : _handleUndo, label: l10n.undoLastStroke),
                         const SizedBox(width: 8),
-                        _buildIconButton(icon: Icons.redo, onTap: _handleRedo, label: l10n.redoLastStroke),
+                        _buildIconButton(icon: Icons.redo, onTap: widget.isSubmitted ? null : _handleRedo, label: l10n.redoLastStroke),
                         const SizedBox(width: 8),
-                        _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
+                        _buildIconButton(icon: Icons.delete_outline, onTap: widget.isSubmitted ? null : _handleClear, label: l10n.clearAllDrawings),
                       ],
                     ),
                   ),
@@ -286,7 +304,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
           children: [
             Expanded(
               child: ElevatedButton(
-                onPressed: (isEmpty || _isSaving) ? null : _handleSave,
+                onPressed: (isEmpty || _isSaving || widget.isSubmitted) ? null : _handleSave,
                 child: _isSaving
                     ? ResponsiveUtils.loaderInTouchTarget(size: 16)
                     : Text(_effectiveInputMode == CanvasInputMode.draw
@@ -469,7 +487,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
     );
   }
 
-  Widget _buildIconButton({required IconData icon, required VoidCallback onTap, String? label}) {
+  Widget _buildIconButton({required IconData icon, required VoidCallback? onTap, String? label}) {
     final effectivePadding = widget.largeTouchTargets
         ? (ResponsiveUtils.minTouchTarget - 20) / 2
         : ResponsiveUtils.minTouchTarget * 0.3;
@@ -577,6 +595,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   }
 
   Future<void> _handleSave() async {
+    if (widget.isSubmitted) return;
     setState(() {
       _isSaving = true;
       _saveSucceeded = null;
@@ -670,7 +689,32 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
         _strokes.addAll(loadedStrokes);
       }
     } catch (e) {
+      // Not stroke JSON: _handleSave in draw mode persists a base64 PNG, so
+      // restore that as a read-only image instead of dropping the answer.
+      final imageBytes = _decodePngPayload(raw);
+      if (imageBytes != null) {
+        _restoredImage = imageBytes;
+        return;
+      }
       _logger.w('Invalid initial drawing payload', e);
+    }
+  }
+
+  /// Decodes [raw] as base64 and returns the bytes only when they are a PNG
+  /// (the format this widget persists). Anything else (recognized text, a
+  /// truncated payload) is rejected so it is never rendered as an image.
+  Uint8List? _decodePngPayload(String raw) {
+    try {
+      final bytes = base64Decode(raw);
+      const pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+      if (bytes.length < pngSignature.length) return null;
+      for (var i = 0; i < pngSignature.length; i++) {
+        if (bytes[i] != pngSignature[i]) return null;
+      }
+      return bytes;
+    } catch (e) {
+      _logger.w('Initial drawing is neither stroke JSON nor a PNG payload', e);
+      return null;
     }
   }
 }
