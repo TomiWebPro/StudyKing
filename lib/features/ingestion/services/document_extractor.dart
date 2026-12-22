@@ -2476,8 +2476,14 @@ class DocumentExtractor {
       // item among them; obfuscated fonts and other non-spine resources are
       // ignored so a merely font-obfuscated EPUB still extracts.
       final encryptedPaths = <String>{};
-      final encryptionXml =
-          readFileContent(archive, 'META-INF/encryption.xml');
+      final encryptionXmlBytes =
+          readFileBytes(archive, 'META-INF/encryption.xml');
+      final encryptionXml = encryptionXmlBytes == null
+          ? ''
+          : _decodeEpubContent(
+              encryptionXmlBytes,
+              path: 'META-INF/encryption.xml',
+            );
       if (encryptionXml.isNotEmpty) {
         try {
           final encryption = XmlDocument.parse(encryptionXml);

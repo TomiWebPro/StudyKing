@@ -547,7 +547,6 @@ void main() {
         expect(lessonResult.error, contains('LLM API error'));
         expect(lessonResult.data, isNull);
       });
-      });
     });
 
     group('validationStatus', () {

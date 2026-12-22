@@ -599,6 +599,11 @@ void main() {
         'lib/features/teaching/services/conversation_manager.dart': 2,
         // Rethrow / Future.error after rolling back a failed lesson start.
         'lib/features/teaching/services/tutor_service.dart': 2,
+        // #2227: _extractEpub throws _EpubEncryptedException from private
+        // helpers when a spine item is DRM-encrypted, and rethrows it past
+        // the partial-success catch; its only caller _extractFromZip catches
+        // it and converts it to an explicit ExtractionResult failure.
+        'lib/features/ingestion/services/document_extractor.dart': 2,
       };
 
       test('no raw throw in service and repository files', () {

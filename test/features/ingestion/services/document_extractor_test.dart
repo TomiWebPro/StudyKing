@@ -2779,10 +2779,12 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        final outcome = await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.document,
         );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
       } finally {
         await dir.delete(recursive: true);
       }
