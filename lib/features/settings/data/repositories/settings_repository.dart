@@ -298,6 +298,7 @@ class SettingsRepository {
         planAdjustmentNotificationsEnabled:
             box.get('planAdjustmentNotificationsEnabled', defaultValue: true),
         weeklyDigestEnabled: box.get('weeklyDigestEnabled', defaultValue: true),
+        weakTopicsEnabled: box.get('weakTopicsEnabled', defaultValue: true),
         breakDurationSeconds: box.get('breakDurationSeconds', defaultValue: SettingsBox.defaultBreakDurationSeconds),
         dailyReminderHour: box.get('dailyReminderHour', defaultValue: SettingsBox.defaultDailyReminderHour),
         dailyReminderMinute: box.get('dailyReminderMinute', defaultValue: 0),
@@ -358,6 +359,7 @@ class SettingsRepository {
           firstFocusVisit: update.firstFocusVisit,
           dailyReminderEnabled: update.dailyReminderEnabled,
           ocrMode: update.ocrMode,
+          weakTopicsEnabled: update.weakTopicsEnabled,
         );
 
         // Write the settings record first and the API keys afterwards (#1489):

@@ -3031,6 +3031,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'Ninguna pregunta coincide con los filtros';
 
   @override
+  String get weakTopicAlerts => 'Recordatorios de temas débiles';
+
+  @override
+  String get weakTopicAlertsDescription =>
+      'Avisos sobre los temas que menos dominas.';
+
+  @override
   String get milestoneStatusOverdue => 'Atrasado';
 
   @override

@@ -461,6 +461,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
                   },
                 ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.trending_down),
+                  title: Text(l10n.weakTopicAlerts),
+                  subtitle: Text(l10n.weakTopicAlertsDescription),
+                  value: settings.weakTopicsEnabled,
+                  onChanged: (value) async {
+                    await _persistSettings(
+                        SettingsUpdate(weakTopicsEnabled: value), l10n);
+                  },
+                ),
                 _tile(
                   l10n.mentorCheckinFrequency,
                   _getMentorCheckinFrequencyLabel(l10n),

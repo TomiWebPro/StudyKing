@@ -367,7 +367,7 @@ void main() {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await pumpWithSettings(tester, locale: locale);
-        tester.view.physicalSize = const Size(375, 3500);
+        tester.view.physicalSize = const Size(375, 3700);
         addTearDown(tester.view.resetPhysicalSize);
         await tester.pump();
 

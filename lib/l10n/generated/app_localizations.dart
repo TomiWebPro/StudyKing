@@ -4982,6 +4982,18 @@ abstract class AppLocalizations {
   /// **'No questions match your filters'**
   String get noQuestionsMatchFilters;
 
+  /// No description provided for @weakTopicAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Weak topic reminders'**
+  String get weakTopicAlerts;
+
+  /// No description provided for @weakTopicAlertsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges about topics where your mastery is low.'**
+  String get weakTopicAlertsDescription;
+
   /// No description provided for @milestoneStatusOverdue.
   ///
   /// In en, this message translates to:

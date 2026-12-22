@@ -2996,6 +2996,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noQuestionsMatchFilters => 'No questions match your filters';
 
   @override
+  String get weakTopicAlerts => 'Weak topic reminders';
+
+  @override
+  String get weakTopicAlertsDescription =>
+      'Nudges about topics where your mastery is low.';
+
+  @override
   String get milestoneStatusOverdue => 'Overdue';
 
   @override

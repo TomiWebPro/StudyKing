@@ -3769,6 +3769,8 @@
   "milestoneOfWithDeadline": "{title} - Vence {deadline}",
   "toggleSlideControls": "Mostrar u ocultar los controles de las diapositivas",
   "noQuestionsMatchFilters": "Ninguna pregunta coincide con los filtros",
+  "weakTopicAlerts": "Recordatorios de temas débiles",
+  "weakTopicAlertsDescription": "Avisos sobre los temas que menos dominas.",
   "milestoneStatusOverdue": "Atrasado",
   "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {

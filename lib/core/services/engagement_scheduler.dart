@@ -905,6 +905,7 @@ class EngagementScheduler {
       'planAdjustment' => s.planAdjustmentNotificationsEnabled,
       'lessonReminder' => s.lessonNotificationsEnabled,
       'weeklyDigest' => s.weeklyDigestEnabled,
+      'weakTopics' => s.weakTopicsEnabled,
       _ => true,
     };
   }
