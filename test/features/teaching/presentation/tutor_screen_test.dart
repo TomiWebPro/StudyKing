@@ -34,6 +34,10 @@ import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgent
 import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart' show studyCapGuardProvider;
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
+import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -194,6 +198,54 @@ class _MidStreamFailureLlmService extends LlmService {
       await _beforeFailure;
     }
     throw Exception('Connection refused');
+  }
+}
+
+/// LLM whose stream still surfaces the legacy failover marker (#1140)
+/// before the backup's answer, to prove the screen shows the localized
+/// banner out of band and the marker never reaches a chat bubble or the
+/// persisted history.
+class _FailoverMarkerLlmService extends LlmService {
+  _FailoverMarkerLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async* {
+    yield llmProviderFailoverMarker;
+    yield 'Backup tutor reply';
   }
 }
 
@@ -776,12 +828,35 @@ class _CountingFeedbackRepository extends LessonFeedbackRepository {
   }
 }
 
+/// The repository is never touched: every cap method is overridden.
+class _StubTimerService extends StudyTimerService {
+  _StubTimerService() : super(repository: SessionRepository());
+}
+
+class _FakeCapGuard extends StudyCapGuard {
+  _FakeCapGuard({Result<StudyCapStartDecision>? start})
+      : startResult = start ?? Result.success(StudyCapStartDecision.disabled),
+        super(timerService: _StubTimerService());
+
+  final Result<StudyCapStartDecision> startResult;
+  int startChecks = 0;
+
+  @override
+  Future<Result<StudyCapStartDecision>> checkBeforeStart({
+    int additionalMinutes = 0,
+  }) async {
+    startChecks++;
+    return startResult;
+  }
+}
+
 Widget _wrapApp(
   Widget child, {
   TestNavigatorObserver? navigatorObserver,
   Locale? locale,
   double textScale = 1,
   List<Override> extraOverrides = const [],
+  StudyCapGuard? capGuard,
 }) {
   return ProviderScope(
     overrides: [
@@ -790,6 +865,7 @@ Widget _wrapApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
+      studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
       ...extraOverrides,
     ],
     child: MaterialApp(
@@ -859,6 +935,68 @@ void main() {
         );
       }
     }
+
+    testWidgets('an exhausted daily cap warns before the lesson starts', (tester) async {
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        capGuard: guard,
+      ));
+      // The cap dialog leaves the tutor's loading indicator animating, so
+      // settle only for bounded frames instead of pumpAndSettle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text(l10n.dailyCapWarningTitle), findsOneWidget);
+      expect(guard.startChecks, 1);
+      expect(find.textContaining('Mock tutor response'), findsNothing,
+          reason: 'the lesson must not start while the cap dialog is up');
+    });
+
+    testWidgets('declining the cap warning leaves the tutor screen', (tester) async {
+      final observer = TestNavigatorObserver();
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        navigatorObserver: observer,
+        capGuard: guard,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(l10n.cancel),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(observer.poppedRoutes, isNotEmpty,
+          reason: 'declining the cap must not keep the lesson open');
+      expect(find.byType(TutorScreen), findsNothing);
+    });
 
     testWidgets('empty conversation action focuses the composer', (tester) async {
       final focus = FocusNode();
@@ -1172,6 +1310,42 @@ void main() {
       expect(find.text('Hello tutor'), findsOneWidget);
     });
 
+    testWidgets(
+        'provider failover shows localized banner and keeps marker out of '
+        'chat and history (#1140)', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final tutorService = _FakeTutorService(
+        llmService: _FailoverMarkerLlmService(),
+      );
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Localized out-of-band banner is visible...
+      expect(find.text(l10n.providerFailoverNotice), findsOneWidget);
+      // ...the backup answer renders as the tutor reply...
+      expect(find.text('Backup tutor reply'), findsOneWidget);
+      // ...and the English control marker appears in no Text widget.
+      final markerInUi = find.byWidgetPredicate(
+        (w) => w is Text && (w.data ?? '').contains('Primary provider failed'),
+      );
+      expect(markerInUi, findsNothing);
+      // Persisted history is clean too.
+      final persisted = tutorService.lastManager!.messages
+          .map((m) => m.content)
+          .join();
+      expect(persisted, isNot(contains('Primary provider failed')));
+      expect(persisted, contains('Backup tutor reply'));
+    });
+
     testWidgets('displays tutor reply progressively while streaming', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
@@ -1263,6 +1437,47 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(find.text('partial tutor reply'), findsOneWidget);
       expect(find.textContaining('now complete'), findsOneWidget);
+    });
+
+    testWidgets('ending the lesson stops a reply still streaming (#3474)',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: _SlowStreamLlmService()),
+        ),
+      ));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      await tester.enterText(find.byType(TextField), 'Explain this');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      // Past the point where the stream would have sent its second chunk.
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      expect(find.byIcon(Icons.stop_rounded), findsNothing);
+      // Only the greeting was ever completed.
+      expect(
+        find.textContaining('now complete', skipOffstage: false),
+        findsOneWidget,
+      );
     });
 
     testWidgets('end lesson button shows confirmation then summary dialog', (tester) async {

@@ -31,6 +31,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
 
   LlmTaskService? _taskService;
   final Set<String> _notifiedFailedTaskIds = {};
+
+  /// When this screen was mounted. The portal replays the whole persisted task
+  /// history on every notification (and the box load notifies after the first
+  /// build, #1040), so a failed task is only announced when its failure is
+  /// newer than this screen - a transition the student witnessed, not history
+  /// (#3990).
+  final DateTime _mountedAt = DateTime.now();
   bool _inDidChangeDependencies = false;
   String? _selectedTaskType;
   String? _selectedSessionId;
@@ -39,6 +46,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   void initState() {
     super.initState();
     _taskService = ref.read(llmTaskServiceProvider);
+    // Seed from the failures already in the history: only failures that
+    // transition while this screen is open should notify (#3990).
+    _notifiedFailedTaskIds.addAll(
+      _taskService!.getAllTasks()
+          .where((t) => t.status == LlmTaskStatus.failed)
+          .map((t) => t.id),
+    );
     _taskService!.addListener(_onTasksChanged);
   }
 
@@ -65,6 +79,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     for (final task in taskService.getAllTasks()) {
       if (task.status == LlmTaskStatus.failed &&
           task.error != null &&
+          (task.endTime?.isAfter(_mountedAt) ?? false) &&
           _notifiedFailedTaskIds.add(task.id)) {
         if (_inDidChangeDependencies) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -77,7 +92,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 duration: Timeouts.animationMedium,
                 // No retry handler registered means a retry could not re-run
                 // the work, so the action is hidden (#2127).
-                action: taskService.canRetry
+                action: taskService.canRetryTask(task)
                     ? SnackBarAction(
                         label: l10n.retry,
                         onPressed: () => taskService.retryTask(task.id),
@@ -91,7 +106,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
             SnackBar(
               content: Text(l10n.aiTaskFailedNotification(task.feature)),
               duration: Timeouts.animationMedium,
-              action: taskService.canRetry
+              action: taskService.canRetryTask(task)
                   ? SnackBarAction(
                       label: l10n.retry,
                       onPressed: () => taskService.retryTask(task.id),
@@ -872,8 +887,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     int remaining,
   ) {
     final cap = budget.caps[category] ?? 0;
-    final spentRatio = cap > 0 ? (spent / cap).clamp(0.0, 1.0) : 0.0;
-    final color = spent >= cap
+    // Tokens reserved by running jobs are already gone from [remaining], so
+    // the bar counts them too (#3850).
+    final used = spent > cap - remaining ? spent : cap - remaining;
+    final spentRatio = cap > 0 ? (used / cap).clamp(0.0, 1.0) : 0.0;
+    final color = cap > 0 && used >= cap
         ? Theme.of(context).colorScheme.error
         : Theme.of(context).colorScheme.primary;
 
@@ -1101,7 +1119,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   ),
                 ),
               ),
-            if (task.status == LlmTaskStatus.failed && taskManager.canRetry)
+            if (task.status == LlmTaskStatus.failed &&
+                taskManager.canRetryTask(task))
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(
