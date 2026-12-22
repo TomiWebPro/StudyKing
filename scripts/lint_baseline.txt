@@ -14,7 +14,6 @@ lib/core/errors/handlers.dart 1
 lib/core/providers/app_providers.dart 2
 lib/core/providers/idle_executor_providers.dart 1
 lib/core/providers/prep_budget_providers.dart 1
-lib/core/providers/shared_providers.dart 1
 lib/core/services/engagement_scheduler.dart 2
 lib/core/services/handwriting_recognition_service.dart 2
 lib/core/services/llm_agent/idle_executor.dart 2
