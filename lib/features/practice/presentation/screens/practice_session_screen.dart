@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/source_filter_chip.dart';
@@ -1399,6 +1400,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
   }
 
+  /// Announces a voice-capture state change once to screen readers (#4099).
+  void _announce(String message) {
+    if (!mounted) return;
+    unawaited(SemanticsService.sendAnnouncement(
+      View.of(context),
+      message,
+      Directionality.of(context),
+    ));
+  }
+
   Future<void> _useVoiceInput() async {
     final voiceService = ref.read(voiceServiceProvider);
 
@@ -1412,6 +1423,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     if (voiceService.isListening) {
       final preview = _voiceTranscriptionPreview;
       _cancelVoiceCapture();
+      _announce(AppLocalizations.of(context)!.recordingComplete);
       if (preview != null && preview.isNotEmpty && !_isSubmitted) {
         _onAnswerSelected(preview);
       }
@@ -1444,6 +1456,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       );
       return;
     }
+
+    _announce(l10n.stopRecording);
 
     _voiceSubscription?.cancel();
     _voiceSubscription = voiceService.transcribedText.listen((text) {
@@ -1654,19 +1668,27 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                                       Consumer(
                                         builder: (_, ref, __) {
                                           final vs = ref.watch(voiceServiceProvider);
-                                          return Semantics(
-                                            label: vs.isAvailable ? l10n.voiceInput : l10n.voiceInputNotAvailable,
-                                            button: true,
-                                            child: IconButton(
-                                              icon: Icon(
-                                                vs.isListening ? Icons.mic : Icons.mic_none,
-                                                color: vs.isListening
-                                                    ? Theme.of(context).colorScheme.error
-                                                    : vs.isAvailable ? null : Theme.of(context).colorScheme.onSurfaceVariant,
-                                              ),
-                                              tooltip: vs.isAvailable ? l10n.voiceInput : l10n.voiceInputNotAvailable,
-                                              onPressed: vs.isAvailable && !_isSubmitting ? _useVoiceInput : null,
-                                            ),
+                                          return StreamBuilder<bool>(
+                                            stream: vs.listeningState,
+                                            initialData: vs.isListening,
+                                            builder: (context, snapshot) {
+                                              final isListening = snapshot.data ?? vs.isListening;
+                                              final label = isListening
+                                                  ? l10n.stopRecording
+                                                  : vs.isAvailable
+                                                      ? l10n.voiceInput
+                                                      : l10n.voiceInputNotAvailable;
+                                              return IconButton(
+                                                icon: Icon(
+                                                  isListening ? Icons.mic : Icons.mic_none,
+                                                  color: isListening
+                                                      ? Theme.of(context).colorScheme.error
+                                                      : vs.isAvailable ? null : Theme.of(context).colorScheme.onSurfaceVariant,
+                                                ),
+                                                tooltip: label,
+                                                onPressed: vs.isAvailable && !_isSubmitting ? _useVoiceInput : null,
+                                              );
+                                            },
                                           );
                                         },
                                       ),
