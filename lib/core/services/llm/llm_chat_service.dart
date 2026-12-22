@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../core/constants/app_constants.dart';
@@ -124,13 +125,23 @@ class LlmConfiguration {
   static bool isKeylessProvider(LlmProvider provider) =>
       provider == LlmProvider.ollama;
 
+  /// Whether [provider] at [baseUrl] can run without an API key: Ollama,
+  /// or a custom provider pointed at a loopback/LAN/mDNS endpoint
+  /// (LM Studio, vLLM, llama.cpp typically run keyless locally) (#1030).
+  static bool isKeylessEndpoint(LlmProvider provider, String? baseUrl) =>
+      isKeylessProvider(provider) ||
+      (provider == LlmProvider.custom &&
+          baseUrl != null &&
+          isLoopbackOrLanEndpoint(baseUrl));
+
   /// Whether [provider] needs an API key before it can be used.
   static bool requiresApiKeyFor(LlmProvider provider) =>
       !isKeylessProvider(provider);
 
-  /// Whether the active provider needs an API key (false for keyless
-  /// local providers such as Ollama).
-  bool get requiresApiKey => requiresApiKeyFor(provider);
+  /// Whether the active provider at its endpoint needs an API key (false
+  /// for keyless local providers such as Ollama or a loopback/LAN custom
+  /// server).
+  bool get requiresApiKey => !isKeylessEndpoint(provider, baseUrl);
 
   /// Why this configuration cannot be used for a call, or null when it
   /// can.
@@ -157,6 +168,12 @@ class LlmConfiguration {
       backupProvider != null &&
       (!requiresApiKeyFor(backupProvider!) ||
           backupApiKey?.isNotEmpty == true);
+
+  /// Custom providers have no safe default host: with an empty base URL
+  /// there is nowhere safe to send the key, so callers must fail closed
+  /// instead of substituting another provider's endpoint (#985).
+  bool get isCustomWithoutBaseUrl =>
+      provider == LlmProvider.custom && baseUrl.trim().isEmpty;
 
   LlmConfiguration copyWithBackup({
     LlmProvider? backupProvider,
@@ -518,9 +535,17 @@ class LlmService {
   }
 
   String _baseUrl(String defaultUrl) {
-    final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
-    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
-      throw const FormatException('Insecure or invalid provider endpoint');
+    // Fail closed: a custom provider without a base URL must never fall
+    // back to another provider's host (e.g. OpenAI), which would send the
+    // custom provider's key to that host (#985). Backup services built
+    // from a custom backup config hit the same guard via their config.
+    final url = config.isCustomWithoutBaseUrl
+        ? ''
+        : (config.baseUrl.isEmpty ? defaultUrl : config.baseUrl);
+    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama,localService:config.provider==LlmProvider.custom)){
+      throw FormatException(config.isCustomWithoutBaseUrl
+          ? 'Base URL required for custom provider'
+          : 'Insecure or invalid provider endpoint');
     }
     return url.replaceFirst(RegExp(r'/+$'),'');
   }
@@ -836,6 +861,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
     required Stream<LlmStreamEvent> Function({
       required String message,
       required String modelId,
@@ -925,6 +951,7 @@ class LlmService {
               taskType: taskType,
               sessionId: sessionId,
               imageDataUrl: imageDataUrl,
+              cacheable: cacheable,
             );
             return;
           }
@@ -957,6 +984,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     final resolvedModelId = _resolvedBackupModelId(modelId);
     if (resolvedModelId.isEmpty) {
@@ -980,7 +1008,10 @@ class LlmService {
       httpClient: _httpClient,
       taskManager: _taskManager,
       usageMeter: _usageMeter,
-      cache: _cache,
+      // Non-cacheable turns must not reach the shared Hive box through the
+      // backup either: the backup is a full LlmService with its own cache
+      // logic, so it gets neither the cache nor a cacheable turn (#2749).
+      cache: cacheable ? _cache : null,
       retryConfig: _retryConfig,
     );
     // Propagate the per-session token-usage callback so fallback calls are
@@ -1001,6 +1032,7 @@ class LlmService {
       taskType: taskType,
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
+      cacheable: cacheable,
     );
   }
 
@@ -1020,6 +1052,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
     required Future<Result<String>> Function({
       required String message,
       required String modelId,
@@ -1133,7 +1166,10 @@ class LlmService {
             httpClient: _httpClient,
             taskManager: _taskManager,
             usageMeter: _usageMeter,
-            cache: _cache,
+            // Same #2749 boundary as _streamBackup: a non-cacheable turn
+            // never gets a cache on the backup service, so both chat and
+            // chatWithImage failover paths stay out of the Hive box.
+            cache: cacheable ? _cache : null,
             retryConfig: _retryConfig,
           );
           // Propagate the per-session token-usage callback for the fallback call.
@@ -1161,6 +1197,7 @@ class LlmService {
             feature: '$feature (fallback)',
             taskType: taskType,
             sessionId: sessionId,
+            cacheable: cacheable,
           );
         }
         // No backup — return the failure.
@@ -1179,6 +1216,11 @@ class LlmService {
     }
   }
 
+  /// [cacheable] is the structured "this turn may execute tools" signal from
+  /// the caller: the agent loop passes false, so tool-call turns are never
+  /// served from or written to the transport cache regardless of how the
+  /// reply spells a call (#2749). Text-shape guards in the cache stay as
+  /// defense-in-depth, never as the mechanism.
   Future<Result<String>> chat({
     required String message,
     required String modelId,
@@ -1189,6 +1231,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) {
     return _chat(
       message: message,
@@ -1200,6 +1243,7 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
+      cacheable: cacheable,
     );
   }
 
@@ -1247,6 +1291,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     // One capability decision on the configuration: keyless local
     // providers (Ollama) need no API key, cloud providers do, and a custom
@@ -1282,7 +1327,13 @@ class LlmService {
 
     // Retry must re-evaluate uncertain or malformed grades. The transport
     // cache cannot tell a usable verdict from a review-only response.
-    final cache = feature == 'evaluation' || feature == 'teaching_evaluation' ? null : _cache;
+    // Agent turns are never cached either: the reply may execute tools, so
+    // neither a stored reply nor a replayed legacy entry is safe (#2749).
+    final cache = !cacheable ||
+            feature == 'evaluation' ||
+            feature == 'teaching_evaluation'
+        ? null
+        : _cache;
     final cached = cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit for feature=$feature, model=$modelId');
@@ -1300,6 +1351,7 @@ class LlmService {
       taskType: taskType,
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
+      cacheable: cacheable,
       onFallback: () => usedBackup = true,
       primaryCall:
           ({
@@ -1372,7 +1424,16 @@ class LlmService {
     // attribute the backup's answer to the primary model.
     // Empty answers are never cached (#580): they would be replayed as the
     // canonical reply for the feature TTL.
-    if (result.isSuccess && !usedBackup && (result.data?.isNotEmpty ?? false)) {
+    // Never cache tool-call turns / secret-shaped responses (e.g. a
+    // switch_provider API key in TOOL_CALL arguments): the agent loop
+    // redacts recorded copies only after this point, so caching here would
+    // persist the raw key in the Hive response cache. LlmResponseCache.set
+    // refuses such values too; this guard keeps the skip explicit at the
+    // service layer per #2749.
+    if (result.isSuccess &&
+        !usedBackup &&
+        (result.data?.isNotEmpty ?? false) &&
+        isSafeToCacheLlmResponse(result.data!)) {
       final ttl = cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
       cache?.set(
         modelId,
@@ -1408,6 +1469,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     // Mirrors chat(): the same capability decision from the configuration.
     // The reason travels as a typed event; localizing it is the UI's job
@@ -1428,7 +1490,10 @@ class LlmService {
         systemPrompt ?? defaultSystemPromptForLocale(localeName);
 
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
-    final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
+    // Same #2749 boundary as chat(): an agent turn may execute tools, so it
+    // neither reads nor writes the transport cache.
+    final cache = cacheable ? _cache : null;
+    final cached = cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
       yield LlmStreamContent(cached);
@@ -1449,6 +1514,7 @@ class LlmService {
       taskType: taskType,
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
+      cacheable: cacheable,
       onFallback: () => usedBackup = true,
       primaryStream:
           ({
@@ -1529,13 +1595,20 @@ class LlmService {
     }
     // Cache only complete answers: empty (#580) and length-truncated
     // (#1410) ones would be replayed as the canonical reply for the TTL.
-    if (fullContent.isNotEmpty && !usedBackup && finishReason != 'length') {
-      final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
-      _cache?.set(
+    // Same #2749 guard as chat(): skip caching tool-call turns and
+    // secret-shaped responses so a raw switch_provider key is never
+    // persisted verbatim (streaming accumulates the full raw response).
+    final response = fullContent.toString();
+    if (fullContent.isNotEmpty &&
+        !usedBackup &&
+        finishReason != 'length' &&
+        isSafeToCacheLlmResponse(response)) {
+      final ttl = cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
+      cache?.set(
         modelId,
         effectiveSystemPrompt,
         cacheMessage,
-        fullContent.toString(),
+        response,
         ttl: ttl,
       );
     }
@@ -1557,6 +1630,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) {
     return chatStreamEvents(
       message: message,
@@ -1569,6 +1643,7 @@ class LlmService {
       taskType: taskType,
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
+      cacheable: cacheable,
     ).map((event) => switch (event) {
           LlmStreamContent(:final text) => text,
           // This view has no typed channel, so it localizes the setup
@@ -2245,7 +2320,8 @@ class LlmService {
               Uri.parse('$url/chat/completions'),
               headers: {
                 'Content-Type': 'application/json',
-                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+                if (config.apiKey.isNotEmpty)
+        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
                 'HTTP-Referer': BuildConfig.appName,
               },
               body: jsonEncode({'model': modelId, 'messages': messages}),
@@ -2372,6 +2448,7 @@ class LlmService {
       final request = http.Request('POST', Uri.parse('$url/chat/completions'));
       request.headers.addAll({
         'Content-Type': 'application/json',
+        if (config.apiKey.isNotEmpty)
         'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
         'HTTP-Referer': BuildConfig.appName,
       });
@@ -2965,7 +3042,11 @@ class LlmService {
               Uri.parse('$baseUrl/chat/completions'),
               headers: {
                 'Content-Type': 'application/json',
-                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+                // Keyless local custom endpoints need no Authorization
+                // header (#1030); cloud providers always carry a key here.
+                if (config.apiKey.isNotEmpty)
+                  if (config.apiKey.isNotEmpty)
+        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
               },
               body: jsonEncode({'model': modelId, 'messages': messages}),
             )
@@ -3091,6 +3172,7 @@ class LlmService {
       );
       request.headers.addAll({
         'Content-Type': 'application/json',
+        if (config.apiKey.isNotEmpty)
         'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
       });
       request.body = jsonEncode({

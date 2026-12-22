@@ -71,6 +71,25 @@ class _TestSubjectsNotifier extends SubjectsRepositoryNotifier {
   }
 }
 
+/// Subjects provider whose repository init stays pending until the
+/// test completes [completer] — models the first Focus visit racing
+/// `SubjectRepository.init()` (#853).
+class _DelayedSubjectsNotifier extends SubjectsRepositoryNotifier {
+  final Completer<SubjectRepository> completer;
+  _DelayedSubjectsNotifier(this.completer);
+
+  @override
+  Future<SubjectRepository> build() => completer.future;
+}
+
+/// Subjects provider whose repository init always fails (#853).
+class _FailingSubjectsNotifier extends SubjectsRepositoryNotifier {
+  @override
+  Future<SubjectRepository> build() async {
+    throw Exception('SubjectRepository init failed');
+  }
+}
+
 // ── Fake SpacedRepetitionService ────────────────────────────────────
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
@@ -431,6 +450,7 @@ MasteryState _makeWeakState({required String topicId}) {
 Widget _buildApp({
   required Widget child,
   required SubjectRepository subjectRepo,
+  SubjectsRepositoryNotifier? subjectsNotifier,
   SubjectsRepositoryNotifier Function()? subjectsNotifierFactory,
   SpacedRepetitionService? srService,
   MasteryGraphService? masteryGraphService,
@@ -447,7 +467,7 @@ Widget _buildApp({
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
       studyTimerServiceProvider.overrideWithValue(timerService ?? _FakeStudyTimerService()),
       subjectsRepositoryProvider.overrideWith(
-          subjectsNotifierFactory ?? () => _TestSubjectsNotifier(subjectRepo)),
+          subjectsNotifierFactory ?? () => subjectsNotifier ?? _TestSubjectsNotifier(subjectRepo)),
       spacedRepetitionServiceProvider.overrideWithValue(srService ?? _FakeSpacedRepetitionService([])),
       questionRepositoryProvider.overrideWithValue(questionRepo ?? _FakeQuestionRepository([])),
       if (focusPracticeService != null)
@@ -1222,6 +1242,66 @@ void main() {
 
       expect(timerService.currentSession?.subjectId, 's2');
       expect(timerService.currentSession?.topicId, isNull);
+    });
+  });
+
+  group('FocusTimerScreen - subjects init race & student id (#853, #855)', () {
+    testWidgets('#853 subjects load on first Focus visit once repository init completes', (tester) async {
+      final completer = Completer<SubjectRepository>();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        subjectsNotifier: _DelayedSubjectsNotifier(completer),
+      ));
+      // Repository still initializing: subjects are not there yet.
+      expect(find.text('Mathematics'), findsNothing);
+
+      completer.complete(_FakeSubjectRepository([
+        Subject(id: 's1', name: 'Mathematics'),
+      ]));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Mathematics'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets('#853 repository init failure shows error/retry, not the empty state', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        subjectsNotifier: _FailingSubjectsNotifier(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets('#855 focus session is started with the current student id', (tester) async {
+      final timerService = _FakeStudyTimerService();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: timerService,
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(timerService.currentSession, isNotNull);
+      expect(timerService.currentSession!.studentId, 'test-student');
+      expect(timerService.currentSession!.studentId, isNotEmpty);
     });
   });
 

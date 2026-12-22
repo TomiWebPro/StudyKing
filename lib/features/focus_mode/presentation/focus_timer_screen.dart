@@ -16,6 +16,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsProvid
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
@@ -214,14 +215,21 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   Future<void> _loadSubjects() async {
     try {
       // The subjects notifier awaits SubjectRepository.init() in build(),
-      // so the first read is AsyncLoading. Reading valueOrNull here would
-      // silently return and never reload once it resolves (#1701): await
-      // the provider future so a pending build is waited on and an
-      // AsyncError surfaces as the error state instead of "no subjects".
+      // so the first read is AsyncLoading. A one-shot `valueOrNull` read
+      // would silently give up and never reload once it resolves
+      // (#1701/#853), leaving the keep-alive hub on the empty state for
+      // the whole session: await the provider future so a pending build
+      // is waited on and an AsyncError surfaces as the error state
+      // instead of "no subjects" (retry card via `_subjectsError`).
+      if (ref.read(subjectsRepositoryProvider).hasError) {
+        // Retrying an errored provider rethrows its cached error;
+        // invalidate so build (and repository init) runs again.
+        ref.invalidate(subjectsRepositoryProvider);
+      }
       final subjectRepo = await ref.read(subjectsRepositoryProvider.future);
       final result = await subjectRepo.getAll();
       if (result.isFailure) {
-        _logger.w('Failed to load subjects: ${result.error}');
+        _logger.w('Failed to load subjects', result.error);
         if (mounted) {
           setState(() => _subjectsError = true);
         }
@@ -1966,13 +1974,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         ),
       );
     }
-    return DropdownButtonFormField<String>(
-      initialValue: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
-      decoration: InputDecoration(
-        labelText: l10n.selectSubjectLabel,
-        border: const OutlineInputBorder(),
-        isDense: true,
-      ),
+    final dropdown = safeDropdown<String>(
       items: [
         DropdownMenuItem(
           value: '',
@@ -1983,6 +1985,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           child: Text(s.name),
         )),
       ],
+      current: _selectedSubjectId,
+      fallback: '',
+    );
+    return DropdownButtonFormField<String>(
+      initialValue: dropdown.value,
+      decoration: InputDecoration(
+        labelText: l10n.selectSubjectLabel,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+      items: dropdown.items,
       onChanged: (v) => setState(() => _selectedSubjectId = v ?? ''),
     );
   }
