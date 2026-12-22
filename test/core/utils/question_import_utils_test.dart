@@ -292,7 +292,9 @@ void main() {
         topicId: 'topic_1',
         options: ['A', 'B'],
         markscheme: Markscheme(correctAnswer: 'A'),
-        nextReview: DateTime(2026, 6, 1),
+        // UTC so the assertion is timezone-independent: master exports
+        // timestamps as explicit UTC (Z) and DateTime.parse returns UTC.
+        nextReview: DateTime.utc(2026, 6, 1),
         srDataJson: srDataJson,
         createdAt: DateTime(2026, 1, 1),
         updatedAt: DateTime(2026, 5, 20),
@@ -307,7 +309,7 @@ void main() {
       expect(result.isSuccess, true);
       final imported = result.data!.questions.single;
       expect(imported.srDataJson, srDataJson);
-      expect(imported.nextReview, DateTime(2026, 6, 1));
+      expect(imported.nextReview, DateTime.utc(2026, 6, 1));
 
       await file.delete();
     });
