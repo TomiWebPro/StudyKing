@@ -29,6 +29,8 @@ import 'package:studyking/features/teaching/providers/teaching_providers.dart'
     show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
 import '../services/conversation_manager.dart';
 import '../services/conversation_phase.dart';
 import '../services/tutor_service.dart';
@@ -140,6 +142,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
 
+  /// Whether the current lesson's LLM calls failed over to the backup
+  /// provider (#1140). Driven out of band by the manager's failover
+  /// callback so the notice is a localized banner, never tutor text.
+  bool _providerFailoverOccurred = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -213,6 +220,24 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
     }
 
+    if (!mounted) return;
+    // The Daily Study Cap also covers tutor lessons (#3945): a lesson is
+    // real study time, so it must not bypass the overwork guard. Declining
+    // leaves the lesson, mirroring the prerequisite decline above.
+    // A booked lesson already counts its planned minutes in the cap read,
+    // so only an ad-hoc lesson adds its duration on top.
+    final booked = widget.scheduledSessionId != null;
+    final capAllowsStart = await enforceStudyCapBeforeStart(
+      context,
+      guard: ref.read(studyCapGuardProvider),
+      additionalMinutes: booked ? 0 : _plannedDurationMinutes,
+      plannedMinutes: _plannedDurationMinutes,
+    );
+    if (!capAllowsStart) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      return;
+    }
     if (mounted) await _startLesson();
   }
 
@@ -263,6 +288,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         openedLessonId: widget.lessonId,
         localeName: l10n.localeName,
       );
+      if (startResult.isFailure || startResult.data == null) {
+        _logger.w(
+            'Failed to initialize tutor conversation', startResult.error);
+        if (mounted) {
+          setState(() {
+            _initError = true;
+          });
+        }
+        return;
+      }
+      final manager = startResult.data!;
 
       if (!mounted || _cancelRequested) {
         // The route was left (Cancel/back) while startLesson was still in
@@ -278,14 +314,6 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
         return;
       }
-      if (startResult.isFailure) {
-        _logger.w('Failed to start tutor lesson: ${startResult.error}');
-        setState(() {
-          _initError = true;
-        });
-        return;
-      }
-      final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
@@ -309,6 +337,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _manager!.enableVoiceOutput = _voiceOutputEnabled;
           _manager!.reduceMotion =
               settings.reduceMotion || MediaQuery.disableAnimationsOf(context);
+          // Failover arrives out of band from the LLM service (#1140):
+          // show the localized banner instead of any notice text in the
+          // tutor's reply bubble.
+          _manager!.onProviderFailover = () {
+            if (mounted) setState(() => _providerFailoverOccurred = true);
+          };
           _displayMessages = List.of(manager.messages);
           _isInitialized = true;
           _initError = false;
@@ -1297,6 +1331,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 if (isEnding && _isInitialized && _manager != null)
                   _buildTimeEndedBanner(l10n),
                 if (_retryMessage != null) _buildRetryBanner(l10n),
+                if (_providerFailoverOccurred)
+                  _buildProviderFailoverBanner(l10n),
                 if (_throttleWasActive)
                   Semantics(
                     liveRegion: true,
@@ -1528,6 +1564,47 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             label: Text(l10n.cancel),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Localized out-of-band failover banner (#1140): rendered in the
+  /// presentation layer so the English control text never becomes part of
+  /// the tutor's persisted reply.
+  Widget _buildProviderFailoverBanner(AppLocalizations l10n) {
+    final cs = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      label: l10n.providerFailoverNotice,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        color: cs.tertiaryContainer,
+        child: Row(
+          children: [
+            Icon(
+              Icons.swap_horiz,
+              size: AppIconSize.inline,
+              color: cs.onTertiaryContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.providerFailoverNotice,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onTertiaryContainer),
+              ),
+            ),
+            IconButton(
+              onPressed: () =>
+                  setState(() => _providerFailoverOccurred = false),
+              icon: const Icon(Icons.close, size: AppIconSize.inline),
+              color: cs.onTertiaryContainer,
+              tooltip: l10n.cancel,
+            ),
+          ],
+        ),
       ),
     );
   }

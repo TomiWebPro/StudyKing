@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -644,7 +644,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(lesson)),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -669,7 +669,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -693,7 +693,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => throw Exception('gen failed')),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('gen failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -720,7 +720,7 @@ void main() {
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           agentCalled = true;
-          return null;
+          return Result.failure('generation failed');
         }),
       );
 
@@ -751,7 +751,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(lesson)),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -780,7 +780,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -804,7 +804,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService(
-          (s, t, tt, l, f) async => throw Exception('gen failed'),
+          (s, t, tt, l, f) async => Result.failure('gen failed'),
         ),
       );
       final result = await svcWithAgent.scheduleLesson(
@@ -836,7 +836,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(lesson)),
       );
       // Accepting a pending schedule re-validates its topic before booking.
       topicRepo.addTopic(Topic(
@@ -907,7 +907,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           generationCalls++;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -945,7 +945,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           recordedFeature = f;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -974,7 +974,7 @@ void main() {
         sessionRepo: repo,
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
         idleExecutor: executor,
       );
 
@@ -1004,7 +1004,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           called = true;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -1027,7 +1027,7 @@ void main() {
         sessionRepo: repo,
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => buildLesson()),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(buildLesson())),
         idleExecutor: executor,
       );
 
@@ -1067,7 +1067,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           recordedFeature = f;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
       );
 
@@ -1387,7 +1387,10 @@ void main() {
     });
 
     test('completes when no missed lessons', () async {
-      await service.dismissAllMissed();
+      final result = await service.dismissAllMissed();
+      expect(result.isSuccess, isTrue);
+      // Nothing was scheduled, so nothing was cancelled or written.
+      expect((await sessionRepo.getAll()).data, isEmpty);
     });
 
     test('returns failure (not success) when the missed read fails', () async {
@@ -1739,6 +1742,123 @@ void main() {
       expect(notifService.scheduled, isEmpty);
     });
   });
+  group('student-scoped session queries (#1732)', () {
+    Session seeded(
+      String id,
+      String studentId,
+      DateTime startTime, {
+      int minutes = 60,
+      bool completed = false,
+    }) {
+      return Session(
+        id: id,
+        studentId: studentId,
+        subjectId: 'sub_physics',
+        topicId: 'topic-$id',
+        startTime: startTime,
+        plannedDurationMinutes: minutes,
+        completed: completed,
+        type: SessionType.tutoring,
+        status: completed ? SessionStatus.completed : SessionStatus.planned,
+        tutorMetadata: TutorMetadata(topicTitle: id),
+      );
+    }
+
+    test('scheduled lessons only include the current student', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+          'own-1', seeded('own-1', 'test-student', now.add(const Duration(hours: 1))));
+      await sessionRepo.save(
+          'other-1', seeded('other-1', 'other-student', now.add(const Duration(hours: 2))));
+
+      final lessons = (await service.getScheduledLessons()).data!;
+      expect(lessons.map((s) => s.id), ['own-1']);
+    });
+
+    test('missed lessons only include the current student', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+          'own-missed', seeded('own-missed', 'test-student', now.subtract(const Duration(hours: 3))));
+      await sessionRepo.save(
+          'other-missed', seeded('other-missed', 'other-student', now.subtract(const Duration(hours: 4))));
+
+      final missed = (await service.getMissedLessons()).data!;
+      expect(missed.map((s) => s.id), ['own-missed']);
+    });
+
+    test('dismissAllMissed never completes another student lesson', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+          'own-missed', seeded('own-missed', 'test-student', now.subtract(const Duration(hours: 3))));
+      await sessionRepo.save(
+          'other-missed', seeded('other-missed', 'other-student', now.subtract(const Duration(hours: 3))));
+
+      final result = await service.dismissAllMissed();
+      expect(result.isSuccess, isTrue);
+      // Master semantics (#2288): a dismissed lesson is cancelled with
+      // completed:false, never completed:true.
+      final own = (await sessionRepo.get('own-missed')).data!;
+      expect(own.status, SessionStatus.cancelled);
+      expect(own.completed, isFalse);
+      final other = (await sessionRepo.get('other-missed')).data!;
+      expect(other.status, SessionStatus.planned);
+      expect(other.completed, isFalse);
+    });
+
+    test('scheduling conflict ignores another student sessions', () async {
+      final now = DateTime.now();
+      final start = now.add(const Duration(hours: 1));
+      await sessionRepo.save(
+          'other-1', seeded('other-1', 'other-student', start));
+
+      final conflict = await service.hasSchedulingConflict(
+        startTime: start.add(const Duration(minutes: 30)),
+        durationMinutes: 30,
+      );
+      expect(conflict.data, isFalse);
+
+      await sessionRepo.save(
+          'own-1', seeded('own-1', 'test-student', start));
+      final ownConflict = await service.hasSchedulingConflict(
+        startTime: start.add(const Duration(minutes: 30)),
+        durationMinutes: 30,
+      );
+      expect(ownConflict.data, isTrue);
+    });
+
+    test('daily cap ignores another student planned minutes', () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final dayStart = DateTime(day.year, day.month, day.day, 9);
+      await sessionRepo.save(
+        'other-booked',
+        seeded('other-booked', 'other-student', dayStart, minutes: 40),
+      );
+
+      final capped = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        dailyCapMinutesProvider: () => 60,
+      );
+
+      // 40min already booked for the OTHER student must not block a
+      // 30min booking under this student's 60min cap.
+      final result = await capped.scheduleLesson(
+        topicId: 'topic-own',
+        topicTitle: 'Own Topic',
+        subjectId: 'sub_physics',
+        scheduledTime: dayStart.add(const Duration(hours: 2)),
+        durationMinutes: 30,
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+    });
+  });
+
 
   group('schedule/reschedule conflict gate (#2287)', () {
     DateTime futureSlot(int hour) {
