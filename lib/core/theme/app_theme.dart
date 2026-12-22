@@ -102,6 +102,42 @@ class _FocusRingSide extends WidgetStateProperty<BorderSide?> {
   int get hashCode => Object.hash(ringColor, idle);
 }
 
+/// Resolves navigation destination label colors across widget states so the
+/// user-scaled [TextTheme.labelSmall] keeps Material 3's foreground colors
+/// instead of falling back to the inherited [ColorScheme.onSurface].
+class _NavigationLabelTextStyle extends WidgetStateProperty<TextStyle?> {
+  _NavigationLabelTextStyle({
+    required this.base,
+    required this.colorScheme,
+  });
+
+  final TextStyle? base;
+  final ColorScheme colorScheme;
+
+  @override
+  TextStyle? resolve(Set<WidgetState> states) {
+    if (states.contains(WidgetState.disabled)) {
+      return base?.copyWith(
+        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+    }
+    if (states.contains(WidgetState.selected)) {
+      return base?.copyWith(color: colorScheme.onSurface);
+    }
+    return base?.copyWith(color: colorScheme.onSurfaceVariant);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NavigationLabelTextStyle &&
+          base == other.base &&
+          colorScheme == other.colorScheme;
+
+  @override
+  int get hashCode => Object.hash(base, colorScheme);
+}
+
 class AppTheme {
   static TextTheme createTextTheme(double fontSize) {
     return TextTheme(
@@ -482,12 +518,14 @@ class AppTheme {
         backgroundColor: nestedSurface(colorScheme),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        indicatorShape: AppRadius.roundedSm,
         height: largeTouchTargets ? 88 : null,
         elevation: 2,
         surfaceTintColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        labelTextStyle: WidgetStatePropertyAll(
-          createTextTheme(fontSize).labelSmall,
+        labelTextStyle: _NavigationLabelTextStyle(
+          base: createTextTheme(fontSize).labelSmall,
+          colorScheme: colorScheme,
         ),
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
@@ -507,6 +545,7 @@ class AppTheme {
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
+        indicatorShape: AppRadius.roundedSm,
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
             ? colorScheme.secondaryContainer
