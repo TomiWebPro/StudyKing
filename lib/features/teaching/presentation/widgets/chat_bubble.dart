@@ -124,7 +124,7 @@ class ChatBubble extends StatelessWidget {
                     color: isStudent
                         ? colors.surfaceContainerHighest
                         : colors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(AppRadius.mark),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                   child: body,
                 ),
