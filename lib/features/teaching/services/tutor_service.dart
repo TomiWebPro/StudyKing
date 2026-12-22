@@ -1360,6 +1360,9 @@ class TutorService {
   }
 
   void _resetState() {
+    // Unregister the ended lesson's session-scoped LLM listeners (#888) so
+    // a disposed manager no longer receives token-usage callbacks.
+    _currentManager?.dispose();
     _currentManager = null;
     _scheduledSessionId = null;
     _currentLessonId = null;
@@ -1876,6 +1879,8 @@ class TutorService {
       }
     }
 
+    // Unregister the cancelled lesson's session-scoped LLM listeners (#888).
+    _currentManager?.dispose();
     _resetState();
     return Result.success(null);
   }

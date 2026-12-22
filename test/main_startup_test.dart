@@ -73,6 +73,46 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('retry after a failure re-runs startup', (tester) async {
+      var calls = 0;
+      final never = Completer<Result<void>>();
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          startupTimeout: const Duration(milliseconds: 50),
+          initializer: () {
+            calls++;
+            if (calls == 1) {
+              return Future.value(Result<void>.failure('first failure'));
+            }
+            return never.future;
+          },
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(app.startupState, app.AppStartupState.failed);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+
+      // Retry returns to the splash and launches a second run instead of
+      // staying on the error screen.
+      expect(find.byType(app.StartupErrorScreen), findsNothing);
+      expect(find.byType(SplashScreen), findsOneWidget);
+      expect(calls, 2);
+
+      // Let the second run time out so its timer is not left pending.
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(app.startupState, app.AppStartupState.failed);
+
+      never.complete(Result<void>.success(null));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('throwing startup reaches the error state', (tester) async {      await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
