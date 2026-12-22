@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/mastery_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -26,6 +27,30 @@ void main() {
 
       expect(find.text('0'), findsAtLeast(1));
       expect(find.text('0%'), findsAtLeast(1));
+    });
+
+    testWidgets('does not count unattempted syllabus topics as in progress',
+        (tester) async {
+      final now = DateTime.now();
+      await tester.pumpWidget(_buildTestApp(
+        MasteryProgressCard(
+          syllabusMastery: [
+            MasteryState(
+              studentId: 's',
+              topicId: 't1',
+              // Proficient yet inaccurate, as restored rows can be.
+              masteryLevel: MasteryLevel.proficient,
+              accuracy: 0.2,
+              lastAttempt: now,
+              lastUpdated: now,
+            ),
+          ],
+          syllabusTotalTopics: 1,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('-1'), findsNothing);
     });
 
     testWidgets('renders with empty snapshot', (tester) async {

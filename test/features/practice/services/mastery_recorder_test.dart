@@ -96,17 +96,21 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
 }
 
 class _FakeAttemptRepository extends AttemptRepository {
-  final List<StudentAttempt> attempts = [];
+  /// Mirrors the real repository: attempts are stored by id with `put`
+  /// semantics, so a duplicate id overwrites the earlier attempt.
+  final Map<String, StudentAttempt> storage = {};
+
+  List<StudentAttempt> get attempts => storage.values.toList();
 
   @override
   Future<Result<void>> create(StudentAttempt attempt) async {
-    attempts.add(attempt);
+    storage[attempt.id] = attempt;
     return Result.success(null);
   }
 
   @override
   Future<Result<void>> delete(String key) async {
-    attempts.removeWhere((a) => a.id == key);
+    storage.remove(key);
     return Result.success(null);
   }
 
@@ -117,11 +121,16 @@ class _FakeAttemptRepository extends AttemptRepository {
 class _FakeQuestionRepository extends QuestionRepository {
   final Map<String, Question> _questions = {};
 
+  /// When non-null, [get] returns this failure instead of a value.
+  String? getFailure;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Question?>> get(String id) async {
+    final failure = getFailure;
+    if (failure != null) return Result.failure(failure);
     return Result.success(_questions[id]);
   }
 
@@ -167,6 +176,46 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+    });
+
+    test('recordAttempt reports Question_not_found only for a successful null read',
+        () async {
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'missing',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'test answer',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Question_not_found: missing'));
+    });
+
+    test('recordAttempt propagates a question read failure unchanged',
+        () async {
+      fakeQuestionRepo.getFailure = 'HiveError: box is closed';
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'test answer',
+      );
+
+      expect(result.isFailure, isTrue);
+      // The storage error must survive instead of being reported as a
+      // permanently missing question.
+      expect(result.error, contains('HiveError: box is closed'));
+      expect(result.error, isNot(contains('Question_not_found')));
+      expect(fakeAttemptRepo.attempts, isEmpty);
     });
 
     test('recordAttempt coordinates all three systems', () async {
@@ -287,6 +336,58 @@ void main() {
       expect(
         realEngine.variantGroupNextReview([reloaded]),
         now.add(const Duration(days: 1)),
+      );
+    });
+
+    test(
+        'two attempts for the same question in the same millisecond are both persisted',
+        () async {
+      final question = Question(
+        id: 'q-collide',
+        text: 'Test?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub1',
+        topicId: 't1',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      await fakeQuestionRepo.save('q-collide', question);
+      final timestamp = DateTime(2026, 1, 1, 12, 0, 0, 500);
+
+      final first = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q-collide',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 1000,
+        confidence: 4,
+        userAnswer: 'first',
+        timestamp: timestamp,
+      );
+      final second = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q-collide',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: false,
+        timeSpentMs: 2000,
+        confidence: 2,
+        userAnswer: 'second',
+        timestamp: timestamp,
+      );
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      expect(
+        fakeAttemptRepo.attempts,
+        hasLength(2),
+        reason: 'same-millisecond attempts must not overwrite each other',
+      );
+      expect(
+        fakeAttemptRepo.attempts.map((a) => a.id).toSet(),
+        hasLength(2),
+        reason: 'each attempt must have its own identity',
       );
     });
   });
@@ -968,6 +1069,110 @@ void main() {
       expect(sharedTopicRepo.store['s1_t1']!.totalAttempts, 1);
     });
   });
+
+  group('MasteryRecorder - variant family concept mastery (#2100)', () {
+    late _SharedQuestionMasteryRepo qmsRepo;
+    late _SharedTopicMasteryRepo topicRepo;
+    late _FakeQuestionRepo2 questionRepo;
+    late _FakeAttemptRepo2 attemptRepo;
+    late MasteryRecorder recorder;
+
+    Question familyQuestion(String id, DateTime createdAt) => Question(
+          id: id,
+          text: 'Variant $id?',
+          type: QuestionType.singleChoice,
+          subjectId: 'sub1',
+          topicId: 't1',
+          variantGroupId: 'g1',
+          createdAt: createdAt,
+          updatedAt: createdAt,
+        );
+
+    setUp(() {
+      qmsRepo = _SharedQuestionMasteryRepo();
+      topicRepo = _SharedTopicMasteryRepo();
+      questionRepo = _FakeQuestionRepo2();
+      attemptRepo = _FakeAttemptRepo2();
+      recorder = MasteryRecorder(
+        masteryGraphService: MasteryGraphService(
+          masteryStateRepo: topicRepo,
+          questionMasteryRepo: qmsRepo,
+        ),
+        srEngine: SpacedRepetitionEngine(),
+        attemptRepo: attemptRepo,
+        questionRepo: questionRepo,
+      );
+    });
+
+    Future<void> seedFamily() async {
+      await questionRepo.save(
+          'base', familyQuestion('base', DateTime(2026, 1, 1)));
+      await questionRepo.save('v1', familyQuestion('v1', DateTime(2026, 1, 2)));
+      await questionRepo.save('v2', familyQuestion('v2', DateTime(2026, 1, 3)));
+    }
+
+    Future<Result<void>> answer(String questionId) => recorder.recordAttempt(
+          studentId: 's1',
+          questionId: questionId,
+          subjectId: 'sub1',
+          topicId: 't1',
+          isCorrect: true,
+          timeSpentMs: 5000,
+          confidence: 4,
+          userAnswer: 'answer',
+          timestamp: DateTime(2026, 1, 10),
+        );
+
+    test('mastering all variants marks the concept mastered on the base question',
+        () async {
+      await seedFamily();
+      // The base was only ever answered wrong; the variants were passed.
+      qmsRepo.store['s1_base'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'base',
+        incorrectCount: 2,
+        lastAttempt: DateTime(2026, 1, 5),
+      );
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+      qmsRepo.store['s1_v2'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v2',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+
+      final result = await answer('v2');
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      final base = qmsRepo.store['s1_base']!;
+      expect(base.masteryLevel, greaterThan(0.0));
+      expect(base.reviewUrgency, 0.0);
+    });
+
+    test('a partially attempted family stays unmastered', () async {
+      await seedFamily();
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+
+      final result = await answer('v1');
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      // Only one distinct variant demonstrated: the base is never marked.
+      expect(qmsRepo.store['s1_base'], isNull);
+    });
+  });
 }
 
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
@@ -1017,6 +1222,7 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
 class _FakeMasteryGraphSvc extends MasteryGraphService {
   bool shouldFail = false;
   bool? lastIsCorrect;
+  String? lastQuestionId;
   DateTime? lastSm2NextReview;
   DateTime? lastNow;
 
@@ -1036,6 +1242,7 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     DateTime? now,
   }) async {
     lastIsCorrect = isCorrect;
+    lastQuestionId = questionId;
     lastSm2NextReview = sm2NextReview;
     lastNow = now;
     if (shouldFail) return Result.failure('Mastery graph failure');
@@ -1145,6 +1352,13 @@ class _FakeQuestionRepo2 extends QuestionRepository {
   Future<Result<List<Question>>> getAll() async => Result.success([]);
 
   @override
+  Future<Result<List<Question>>> getByVariantGroupId(String groupId) async {
+    return Result.success(
+      _questions.values.where((q) => q.variantGroupId == groupId).toList(),
+    );
+  }
+
+  @override
   Future<Result<Question?>> get(String id) async {
     return Result.success(_questions[id]);
   }
@@ -1194,6 +1408,15 @@ class _SharedQuestionMasteryRepo extends QuestionMasteryStateRepository {
     if (shouldFailUpdate) return Result.failure('QM update failed');
     store['${state.studentId}_${state.questionId}'] = state;
     return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<QuestionMasteryState>>> getAllForStudent(
+    String studentId,
+  ) async {
+    return Result.success(
+      store.values.where((s) => s.studentId == studentId).toList(),
+    );
   }
 }
 

@@ -26,6 +26,91 @@ class AppTouchTargetsExtension extends ThemeExtension<AppTouchTargetsExtension> 
       largeTouchTargets: t < 0.5 ? largeTouchTargets : other.largeTouchTargets,
     );
   }
+
+  // Value equality keeps ThemeData comparable: without it every rebuilt theme
+  // is unequal, so theme dependents rebuild and the theme animation restarts
+  // even when no setting changed (#2527).
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppTouchTargetsExtension &&
+          other.largeTouchTargets == largeTouchTargets;
+
+  @override
+  int get hashCode => largeTouchTargets.hashCode;
+}
+
+/// Resolves chip label colors across widget states so setting a custom
+/// [ChipThemeData.labelStyle] in [AppTheme] does not drop Material 3's
+/// foreground colors and fall back to white text.
+class _ChipLabelColor extends WidgetStateColor {
+  _ChipLabelColor({
+    required this.defaultColor,
+    required this.selectedColor,
+    required this.disabledColor,
+  }) : super(defaultColor.toARGB32());
+
+  final Color defaultColor;
+  final Color selectedColor;
+  final Color disabledColor;
+
+  @override
+  Color resolve(Set<WidgetState> states) {
+    if (states.contains(WidgetState.disabled)) {
+      return disabledColor;
+    }
+    if (states.contains(WidgetState.selected)) {
+      return selectedColor;
+    }
+    return defaultColor;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ChipLabelColor &&
+          defaultColor == other.defaultColor &&
+          selectedColor == other.selectedColor &&
+          disabledColor == other.disabledColor;
+
+  @override
+  int get hashCode => Object.hash(defaultColor, selectedColor, disabledColor);
+}
+
+/// Resolves navigation destination label colors across widget states so the
+/// user-scaled [TextTheme.labelSmall] keeps Material 3's foreground colors
+/// instead of falling back to the inherited [ColorScheme.onSurface].
+class _NavigationLabelTextStyle extends WidgetStateProperty<TextStyle?> {
+  _NavigationLabelTextStyle({
+    required this.base,
+    required this.colorScheme,
+  });
+
+  final TextStyle? base;
+  final ColorScheme colorScheme;
+
+  @override
+  TextStyle? resolve(Set<WidgetState> states) {
+    if (states.contains(WidgetState.disabled)) {
+      return base?.copyWith(
+        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+    }
+    if (states.contains(WidgetState.selected)) {
+      return base?.copyWith(color: colorScheme.onSurface);
+    }
+    return base?.copyWith(color: colorScheme.onSurfaceVariant);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NavigationLabelTextStyle &&
+          base == other.base &&
+          colorScheme == other.colorScheme;
+
+  @override
+  int get hashCode => Object.hash(base, colorScheme);
 }
 
 class AppTheme {
@@ -111,6 +196,14 @@ class AppTheme {
 
   static const double _largeTargetMin = 56;
   static const double _defaultTargetMin = 48;
+
+  // RoundSliderOverlayShape has no ==/hashCode, so a fresh instance per
+  // _baseTheme call makes otherwise identical ThemeData unequal. Shared
+  // const instances keep SliderThemeData value-equal (#2527).
+  static const RoundSliderOverlayShape _defaultSliderOverlayShape =
+      RoundSliderOverlayShape(overlayRadius: 24);
+  static const RoundSliderOverlayShape _largeSliderOverlayShape =
+      RoundSliderOverlayShape(overlayRadius: 28);
 
   static TextStyle? kpiStyle(BuildContext context, {Color? color}) {
     final theme = Theme.of(context);
@@ -211,38 +304,41 @@ class AppTheme {
           side: WidgetStatePropertyAll(
             BorderSide(color: colorScheme.outlineVariant),
           ),
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.disabled)
-                ? null
-                : states.contains(WidgetState.selected)
-                ? colorScheme.onPrimary
-                : colorScheme.onSurfaceVariant,
+          foregroundColor: WidgetStateProperty<Color?>.fromMap(
+            <WidgetStatesConstraint, Color?>{
+              WidgetState.disabled: null,
+              WidgetState.selected: colorScheme.onPrimary,
+              WidgetState.any: colorScheme.onSurfaceVariant,
+            },
           ),
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? colorScheme.primary
-                : null,
+          backgroundColor: WidgetStateProperty<Color?>.fromMap(
+            <WidgetStatesConstraint, Color?>{
+              // Disabled overrides the selected fill: a disabled selected
+              // segment must not keep primary behind a dimmed label.
+              WidgetState.disabled: null,
+              WidgetState.selected: colorScheme.primary,
+            },
           ),
         ),
       ),
       switchTheme: SwitchThemeData(
         materialTapTargetSize: MaterialTapTargetSize.padded,
-        trackColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.disabled)
-              ? null
-              : states.contains(WidgetState.selected)
-              ? colorScheme.primary
-              : colorScheme.outline,
+        trackColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.disabled: null,
+            WidgetState.selected: colorScheme.primary,
+            WidgetState.any: colorScheme.outline,
+          },
         ),
-        thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.disabled)
-              ? null
-              : states.contains(WidgetState.selected)
-              ? colorScheme.onPrimary
-              // Off-state thumb must stay >=3:1 against the outline track
-              // (#852); onSurfaceVariant was only ~1.7:1 (light) / ~1.5:1
-              // (dark). The surface color clears 4:1 in both themes.
-              : colorScheme.surface,
+        thumbColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.disabled: null,
+            WidgetState.selected: colorScheme.onPrimary,
+            // Off-state thumb must stay >=3:1 against the outline track
+            // (#852); onSurfaceVariant was only ~1.7:1 (light) / ~1.5:1
+            // (dark). The surface color clears 4:1 in both themes.
+            WidgetState.any: colorScheme.surface,
+          },
         ),
       ),
       checkboxTheme: CheckboxThemeData(
@@ -250,12 +346,11 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.xs),
         ),
-        fillColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) &&
-                  !states.contains(WidgetState.disabled)
-              ? colorScheme.primary
-              : null,
+        fillColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.selected & ~WidgetState.disabled:
+                colorScheme.primary,
+          },
         ),
         checkColor: WidgetStatePropertyAll(colorScheme.onPrimary),
         side: BorderSide(color: colorScheme.outline, width: 2),
@@ -267,15 +362,26 @@ class AppTheme {
         // (2 * overlayRadius), so the radius must stay at the 48dp
         // Material touch target (56dp with large touch targets) even
         // though the visual thumb remains 8dp (#995).
-        overlayShape: RoundSliderOverlayShape(
-          overlayRadius: largeTouchTargets ? 28 : 24,
-        ),
+        overlayShape: largeTouchTargets
+            ? _largeSliderOverlayShape
+            : _defaultSliderOverlayShape,
         activeTrackColor: colorScheme.primary,
-        inactiveTrackColor: colorScheme.outlineVariant,
+        // outlineVariant is ~1.4:1 (light) / ~2.3:1 (dark) against the
+        // surface; outline reaches >= 3:1 in every theme variant (#1073).
+        inactiveTrackColor: colorScheme.outline,
       ),
       chipTheme: ChipThemeData(
         shape: AppRadius.roundedSm,
-        labelStyle: createTextTheme(fontSize).labelSmall,
+        // Setting labelStyle overrides Material 3 chip defaults, so include
+        // a state-aware color rather than leaving color null (which causes
+        // Flutter's DefaultTextStyle inside RawChip to paint white text).
+        labelStyle: createTextTheme(fontSize).labelSmall?.copyWith(
+          color: _ChipLabelColor(
+            defaultColor: colorScheme.onSurfaceVariant,
+            selectedColor: colorScheme.onSecondaryContainer,
+            disabledColor: colorScheme.onSurface,
+          ),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         labelPadding: EdgeInsets.symmetric(
           horizontal: 8,
@@ -366,12 +472,14 @@ class AppTheme {
         backgroundColor: nestedSurface(colorScheme),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        indicatorShape: AppRadius.roundedSm,
         height: largeTouchTargets ? 88 : null,
         elevation: 2,
         surfaceTintColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        labelTextStyle: WidgetStatePropertyAll(
-          createTextTheme(fontSize).labelSmall,
+        labelTextStyle: _NavigationLabelTextStyle(
+          base: createTextTheme(fontSize).labelSmall,
+          colorScheme: colorScheme,
         ),
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
@@ -379,15 +487,19 @@ class AppTheme {
             : colorScheme.primary,
         iconTheme: highContrast
             ? null
-            : WidgetStateProperty.resolveWith(
-                (states) => IconThemeData(
-                  color: states.contains(WidgetState.selected)
-                      ? colorScheme.onPrimary
-                      : colorScheme.onSurfaceVariant,
-                ),
+            : WidgetStateProperty<IconThemeData?>.fromMap(
+                <WidgetStatesConstraint, IconThemeData?>{
+                  WidgetState.selected: IconThemeData(
+                    color: colorScheme.onPrimary,
+                  ),
+                  WidgetState.any: IconThemeData(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                },
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
+        indicatorShape: AppRadius.roundedSm,
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
             ? colorScheme.secondaryContainer
@@ -548,10 +660,25 @@ class AppTheme {
     double fontSize = 16,
     bool largeTouchTargets = false,
   }) {
+    // High contrast pins the surface family instead of trusting the
+    // fromSeed(contrastLevel: 1.0) harmonics: the seeded containers regressed
+    // text contrast below the default themes (dark onSurface on the card was
+    // 9.37:1 vs 15.80:1 default), and an accessibility mode must never lower
+    // contrast (#258). The rest of the scheme still comes from the seed;
+    // non-text separation keeps the 1px card border and 2px dividers.
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF00665D),
       brightness: Brightness.light,
       contrastLevel: 1.0,
+    ).copyWith(
+      surface: const Color(0xFFFFFFFF),
+      onSurface: const Color(0xFF000000),
+      onSurfaceVariant: const Color(0xFF1A1A1A),
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: const Color(0xFFFCFDFD),
+      surfaceContainer: const Color(0xFFF9FBFB),
+      surfaceContainerHigh: const Color(0xFFF6F9F8),
+      surfaceContainerHighest: const Color(0xFFF3F7F6),
     );
     final base = _baseTheme(
       highContrast: true,
@@ -633,8 +760,14 @@ class AppTheme {
   static Color masteryColor(double value, BuildContext context) =>
       progressColor(value, context);
 
+  /// Maps a plan-priority value to a color on the urgency ramp.
+  ///
+  /// Priorities are on a 0–10 scale where higher means more important
+  /// (see `TopicDependencyModel.calculatePriority` and
+  /// `PlannedTopic.priority`); values outside that range are clamped.
+  /// 0 is the calmest tone, 10 the most urgent.
   static Color priorityColor(double priority, BuildContext context) =>
-      urgencyColor((priority - 1) / 2, context);
+      urgencyColor((priority / 10).clamp(0.0, 1.0), context);
 
   static Color badgeColor(BuildContext context) {
     return Theme.of(context).colorScheme.primary;
@@ -668,7 +801,7 @@ class AppTheme {
   static Color statusColor(LlmTaskStatus status, BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return switch (status) {
-      LlmTaskStatus.running => cs.primary,
+      LlmTaskStatus.running => cs.secondary,
       LlmTaskStatus.done => cs.primary,
       LlmTaskStatus.failed => cs.error,
       LlmTaskStatus.cancelled => cs.tertiary,
@@ -680,10 +813,20 @@ class AppTheme {
     double fontSize = 16,
     bool largeTouchTargets = false,
   }) {
+    // Mirror of the light pin (#258): near-black surfaces, near-white text.
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF70DACA),
       brightness: Brightness.dark,
       contrastLevel: 1.0,
+    ).copyWith(
+      surface: const Color(0xFF000000),
+      onSurface: const Color(0xFFFFFFFF),
+      onSurfaceVariant: const Color(0xFFF2F2F2),
+      surfaceContainerLowest: const Color(0xFF000000),
+      surfaceContainerLow: const Color(0xFF030505),
+      surfaceContainer: const Color(0xFF060909),
+      surfaceContainerHigh: const Color(0xFF090D0D),
+      surfaceContainerHighest: const Color(0xFF0C1111),
     );
     final base = _baseTheme(
       highContrast: true,

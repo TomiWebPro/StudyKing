@@ -1,3 +1,5 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -81,6 +83,9 @@ Widget _buildTestAppWithRoutes(
         AppRoutes.dashboard: (_) => const Scaffold(
               body: Center(child: Text('Dashboard')),
             ),
+        AppRoutes.apiConfig: (_) => const Scaffold(
+              body: Center(child: Text('API Config')),
+            ),
       },
     ),
   );
@@ -156,11 +161,12 @@ Future<void> pumpOnboardingDialogOverHome(
 }
 
 /// Navigates to a specific page index by tapping the Next button
-/// [targetPage] times. Uses the FilledButton (locale-agnostic) rather than
-/// the localized "Next" label.
+/// [targetPage] times. Targets the footer action (the last FilledButton in
+/// the dialog) rather than the localized "Next" label, so page-level
+/// FilledButtons (e.g. the API-key page's Configure Now) are never tapped.
 Future<void> navigateToPage(WidgetTester tester, int targetPage) async {
   for (int i = 0; i < targetPage; i++) {
-    await tester.tap(find.byType(FilledButton).first);
+    await tester.tap(find.byType(FilledButton).last);
     await pumpThroughAnimation(tester);
   }
 }
@@ -170,6 +176,18 @@ Future<void> tapButtonAndSettle(WidgetTester tester, String text) async {
   await tester.tap(find.text(text));
   await tester.pump();
   await tester.pumpAndSettle();
+}
+
+void _announcementTests() {
+  testWidgets('a page change is announced (#3677)', (tester) async {
+    await pumpOnboardingDialogOverHome(tester, const OnboardingDialog());
+    tester.takeAnnouncements();
+
+    await navigateToPage(tester, 1);
+
+    expect(tester.takeAnnouncements().map((a) => a.message),
+        contains(endsWith('Practice')));
+  });
 }
 
 /// Pumps enough frames to complete the PageView scroll animation (300ms).
@@ -195,11 +213,32 @@ Future<void> navigateToApiKeyPage(WidgetTester tester) async {
 }
 
 void main() {
+  _announcementTests();
+
   group('OnboardingDialog', () {
     testWidgets('renders first page title', (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
       await tester.pump();
       expect(find.text('Subjects'), findsOneWidget);
+    });
+
+    testWidgets('dont-show-again checkbox is a single checkbox node',
+        (tester) async {
+      final semanticsHandle = tester.ensureSemantics();
+
+      await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+
+      final data = tester
+          .getSemantics(find.byType(CheckboxListTile))
+          .getSemanticsData();
+      expect(data.label, "Don't show again");
+      expect(data.flagsCollection.isChecked, CheckedState.isFalse);
+      // CheckboxListTile already represents itself: no wrapping node may
+      // add a button role or a second copy of the label.
+      expect(data.flagsCollection.isButton, isFalse);
+
+      semanticsHandle.dispose();
     });
 
     testWidgets('renders first page description', (tester) async {
@@ -467,6 +506,37 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets(
+      'API key page Configure Now opens the API configuration',
+      (tester) async {
+        final observer = TestNavigatorObserver();
+        await tester.pumpWidget(
+          _buildTestAppWithRoutes(const OnboardingDialog(), observer: observer),
+        );
+        await tester.pump();
+        await navigateToApiKeyPage(tester);
+        // The PageView's scroll activity must settle; while it is
+        // settling the page is wrapped in IgnorePointer and not tappable.
+        await tester.pumpAndSettle();
+        observer.reset();
+
+        await tester.tap(find.text('Configure Now'));
+        await tester.pumpAndSettle();
+
+        final routeNames =
+            observer.pushedRoutes.map((r) => r.settings.name).toList();
+        expect(routeNames, contains(AppRoutes.apiConfig));
+        expect(find.text('API Config'), findsOneWidget);
+
+        // Returning from configuration keeps the onboarding dialog and
+        // its Skip action available.
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        expect(find.text('Skip'), findsOneWidget);
+      },
+    );
 
     testWidgets('error during onboarding shows snackbar', (tester) async {
       final svc = _ThrowingOnboardingService();
@@ -948,6 +1018,44 @@ void main() {
       expect(find.text('Configure Now'), findsOneWidget);
       expect(find.text('Dismiss'), findsOneWidget);
     });
+    testWidgets(
+      'actions do not overflow at 320dp with Spanish labels',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var overflow = false;
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null && message.contains('overflowed')) {
+            overflow = true;
+          }
+          original(message, wrapWidth: wrapWidth);
+        };
+        try {
+          await tester.pumpWidget(MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('es'),
+            home: Scaffold(
+              body: ApiKeyBanner(onDismiss: () {}, onDontShowAgain: () {}),
+            ),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+        } finally {
+          debugPrint = original;
+        }
+
+        expect(overflow, isFalse,
+            reason: 'the action row must wrap instead of overflowing');
+        expect(find.text('Configurar ahora'), findsOneWidget);
+        expect(find.text('No mostrar de nuevo'), findsOneWidget);
+        expect(find.text('Descartar'), findsOneWidget);
+      },
+    );
   });
 
   group('LocalDataNotice', () {
@@ -1166,14 +1274,12 @@ void main() {
     );
 
     testWidgets(
-      'settings-tour reset then back leaves dialog; Skip re-records flag',
+      'showing the tour with a persisted completion keeps it after back',
       (tester) async {
-        // Mirror settings _showOnboardingTour: flags are reset before
-        // the tour is shown again.
+        // Settings opens the tour without resetting the flags (#424):
+        // a cancel-like dismissal must not clear an earned completion.
         await service.markCompleted();
-        final reset = await service.resetOnboarding();
-        expect(reset.isSuccess, isTrue);
-        expect((await service.isOnboardingNeeded()).data, isTrue);
+        expect((await service.isOnboardingNeeded()).data, isFalse);
 
         await pumpOnboardingDialogOverHome(
           tester,
@@ -1186,35 +1292,103 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.byType(OnboardingDialog), findsOneWidget);
 
-        await tester.tap(find.text('Skip'));
-        await tester.pump();
-        await tester.pumpAndSettle();
-        // Exiting via Skip re-recorded completion, so onboarding
-        // will not be shown again on the next launch.
+        // The persisted completion survives: onboarding is not
+        // re-shown on the next launch.
         expect((await service.isOnboardingNeeded()).data, isFalse);
       },
     );
+  });
+
+  group('page transition honours reduce motion (#2496)', () {
+    Widget buildApp({
+      bool reduceMotion = false,
+      bool disableAnimations = false,
+    }) {
+      return ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => _FakeSettingsController(reduceMotion: reduceMotion),
+          ),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: disableAnimations,
+            ),
+            child: child!,
+          ),
+          home: const Scaffold(body: OnboardingDialog()),
+        ),
+      );
+    }
+
+    PageController pageController(WidgetTester tester) =>
+        tester.widget<PageView>(find.byType(PageView)).controller!;
+
+    Future<void> tapNext(WidgetTester tester) async {
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+    }
+
+    testWidgets(
+      'OS disableAnimations jumps to the next page without animating',
+      (tester) async {
+        await tester.pumpWidget(buildApp(disableAnimations: true));
+        await tester.pumpAndSettle();
+
+        await tapNext(tester);
+
+        expect(pageController(tester).page, 1.0);
+      },
+    );
+
+    testWidgets(
+      'in-app reduceMotion setting jumps to the next page without animating',
+      (tester) async {
+        await tester.pumpWidget(buildApp(reduceMotion: true));
+        await tester.pumpAndSettle();
+
+        await tapNext(tester);
+
+        expect(pageController(tester).page, 1.0);
+      },
+    );
+
+    testWidgets('default motion animates the page transition', (tester) async {
+      await tester.pumpWidget(buildApp());
+      await tester.pumpAndSettle();
+
+      await tapNext(tester);
+
+      // One frame in, the 300 ms animation is still in flight.
+      expect(pageController(tester).page, lessThan(1.0));
+      await tester.pumpAndSettle();
+      expect(pageController(tester).page, 1.0);
+    });
   });
 }
 
 class _SlowInMemoryStorage extends InMemoryOnboardingStorage {
   @override
-  Future<void> setBool(String key, bool value) async {
+  Future<Result<void>> setBool(String key, bool value) async {
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    await super.setBool(key, value);
+    return super.setBool(key, value);
   }
 }
 
 /// Storage whose writes always fail (reads report "not stored").
 class _FailingOnboardingStorage implements OnboardingStorage {
   @override
-  Future<bool> getBool(String key, {bool defaultValue = false}) async {
-    return defaultValue;
+  Future<Result<bool>> getBool(String key, {bool defaultValue = false}) async {
+    return Result.success(defaultValue);
   }
 
   @override
-  Future<void> setBool(String key, bool value) async {
-    throw Exception('Storage write failure');
+  Future<Result<void>> setBool(String key, bool value) async {
+    return Result.failure('Storage write failure');
   }
 }
 
