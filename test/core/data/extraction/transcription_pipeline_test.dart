@@ -244,6 +244,43 @@ void main() {
       pipeline.dispose();
     });
 
+    // #1101: with a configured ASR engine the caption-less YouTube outcome is
+    // distinct from the generic no-captions failure, and the engine is never
+    // invoked on a YouTube URL (its audio stream is not fetched here).
+    test('caption-less YouTube with a configured ASR engine is distinct',
+        () async {
+      final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+      var asrCalls = 0;
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: 'should not run',
+              extractionMethod: 'whisper_api',
+            );
+          },
+        ),
+      );
+
+      final result = await _ok(pipeline.transcribe(
+        rawContent: 'https://youtube.com/watch?v=abc123',
+      ));
+
+      expect(result.text, '');
+      expect(result.extractionMethod, 'youtube_captions_required');
+      expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
+      expect(asrCalls, 0);
+      pipeline.dispose();
+    });
+
     test('routes mixed-case YouTube URLs to the transcript path', () async {
       final mockClient = _MockHttpClient((_) async => http.Response('', 404));
       final extractor = TranscriptionExtractor(

@@ -178,9 +178,18 @@ class TranscriptionPipeline {
       );
     }
 
-    // The extractor already reports the honest typed failure
-    // (`youtubeNoCaptions` / `youtubeFetchFailed`), so return it as-is
-    // instead of re-running ASR or inventing a second message (#1101).
+    // A configured ASR engine cannot transcribe a YouTube URL here (the
+    // audio stream is not fetched), so return the distinct
+    // captions-required outcome instead of the generic no-captions failure
+    // (#1101). Without an engine, keep the extractor's honest typed failure
+    // (`youtubeNoCaptions` / `youtubeFetchFailed`).
+    if (_asrEngine?.isAvailable == true) {
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'youtube_captions_required',
+        failure: TranscriptionFailure(TranscriptionErrorCode.youtubeNoCaptions),
+      );
+    }
     return transcriptResult;
   }
 

@@ -1344,6 +1344,21 @@ class DocumentExtractor {
     }
 
     if (result.isError) {
+      // The pipeline marks a caption-less YouTube video as
+      // `youtube_captions_required` when an ASR engine is configured: the
+      // engine cannot fetch the YouTube audio stream here, so explain that
+      // instead of the generic no-captions failure (#1101).
+      if (result.extractionMethod == 'youtube_captions_required') {
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'youtube_captions_required',
+          errorMessage: 'No YouTube transcript was available. An ASR engine '
+              'is configured, but the YouTube audio stream cannot be fetched '
+              'for ASR transcription. Upload captions, a transcript, or the '
+              'audio file.',
+          durationSeconds: result.durationSeconds,
+        );
+      }
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
@@ -1365,9 +1380,10 @@ class DocumentExtractor {
         );
       }
       // Only claim no ASR engine is configured when that is actually true
-      // (#1101): the pipeline returns `youtube_captions_required` as an
-      // error result for a configured-but-unable ASR path, so reaching
-      // here means a non-error empty result.
+      // (#1101). Caption-less videos with a configured engine arrive as the
+      // typed `youtube_captions_required` failure handled above; a non-error
+      // empty result here must still not claim ASR is missing when it is
+      // available.
       final asrAvailable = _asrEngine?.isAvailable ?? false;
       return ExtractionResult(
         text: '',

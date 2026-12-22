@@ -1250,10 +1250,18 @@ void main() {
       expect(result.errorMessage, isNot(contains('no offline ASR')));
     });
 
-    test('YouTube missing transcript does not claim ASR is missing when '
-        'ASR is configured (#1101)', () async {
+    test('YouTube captions-required failure explains the configured ASR '
+        'engine instead of claiming it is missing (#1101)', () async {
+      // The pipeline returns this exact typed failure for a caption-less
+      // YouTube video when an ASR engine is configured.
       final extractor = buildExtractorWithTranscription(
-        const TranscriptionResult(text: '', extractionMethod: 'fake_transcription'),
+        const TranscriptionResult(
+          text: '',
+          extractionMethod: 'youtube_captions_required',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.youtubeNoCaptions,
+          ),
+        ),
         asrEngine: FakeAsrEngine(available: true),
       );
 
@@ -1263,7 +1271,7 @@ void main() {
       )).data!;
 
       expect(result.isError, isTrue);
-      expect(result.extractionMethod, 'youtube_transcript_missing');
+      expect(result.extractionMethod, 'youtube_captions_required');
       expect(result.errorMessage, contains('ASR engine is configured'));
       expect(result.errorMessage, isNot(contains('no offline ASR')));
     });
