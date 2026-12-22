@@ -72,10 +72,19 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<List<Session>>> getByStudent(String studentId) async {
-    return Result.capture(() async {
-      final all = box.values.toList();
-      return all.where((s) => s.studentId == studentId).toList();
-    }, context: 'getByStudent');
+    // Implemented on top of the virtual [getAll] (sorted newest-first)
+    // so hand-written fakes that only override `getAll` keep serving
+    // student-scoped reads honestly instead of hitting an unopened box.
+    // The real [getAll] captures box errors into a failure Result, and
+    // a throwing override propagates to the caller's catch — matching
+    // the previous direct-`getAll` callers' failure semantics.
+    final allResult = await getAll();
+    if (allResult.isFailure) return allResult;
+    return Result.success(
+      (allResult.data ?? const <Session>[])
+          .where((s) => s.studentId == studentId)
+          .toList(),
+    );
   }
 
   /// Subject-scoped: a subject id belongs to exactly one profile's subject,
@@ -351,19 +360,25 @@ class SessionRepository extends Repository<Session> {
   /// (architect-marker: failure-as-empty): consumers must show an
   /// error/unknown state instead of telling the student their streak
   /// is zero.
-  Future<Result<int>> getConsecutiveStudyDays() async {
-    final allResult = await getAll();
-    if (allResult.isFailure) {
-      return Result.failure(allResult.error ?? 'Session read failed');
-    }
-    // Canonical streak semantics (#351): today-or-yesterday anchor
-    // and real-study qualifying days live in study_streak.dart;
-    // cancelled / zero-duration sessions do not qualify.
-    return Result.success(
-      currentStreakLength(
-        qualifyingStudyDays(allResult.data!),
-        _clock.now(),
-      ),
+  ///
+  /// [restDays] are the active plan's planned rest days (see
+  /// [PersonalLearningPlan.restDays]): they are neutral in the walk, so
+  /// a rest day without study neither breaks nor extends the run
+  /// (#3958). Callers that cannot read the plan keep the default empty
+  /// set - a failed plan read must fall back to today's behaviour, never
+  /// to a zeroed streak.
+  Future<Result<int>> getConsecutiveStudyDays({
+    Set<DateTime> restDays = const {},
+  }) async {
+    // Canonical streak semantics (#351/#979): today-or-yesterday
+    // anchor and real-study qualifying days live in study_streak.dart,
+    // and a failed session read propagates as Result.failure via
+    // currentStreakLengthFromSessionsResult — never a successful 0.
+    // Cancelled / zero-duration sessions do not qualify.
+    return currentStreakLengthFromSessionsResult(
+      await getAll(),
+      _clock.now(),
+      restDays: restDays,
     );
   }
 }
