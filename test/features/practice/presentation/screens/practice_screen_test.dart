@@ -32,6 +32,9 @@ import 'package:studyking/features/questions/providers/question_providers.dart' 
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'dart:io';
@@ -383,6 +386,42 @@ class _FakeStudentIdService extends StudentIdService {
   Future<Result<void>> init() async => Result.success(null);
 }
 
+/// In-memory stand-in for the Hive-backed plan store: the practice screen
+/// reads the active plan's rest days for the streak walk (#3958).
+class _FakePlanRepository extends PlanRepository {
+  PersonalLearningPlan? plan;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
+      Result.success(plan);
+}
+
+/// A one-day plan whose only day is a planned rest day.
+PersonalLearningPlan _planWithRestDay(DateTime restDay) {
+  final days = [
+    DailyPlan(
+      date: restDay,
+      dayNumber: 1,
+      priorityTopics: const [],
+      reviewQuestionIds: const [],
+      stretchGoalQuestionIds: const [],
+      targetQuestions: 0,
+      targetMinutes: 0,
+      isRestDay: true,
+    ),
+  ];
+  return PersonalLearningPlan(
+    studentId: 'test-student-id',
+    generatedAt: restDay,
+    dailyPlans: days,
+    summary: PlanSummary.fromDailyPlans(days),
+    recommendations: const [],
+  );
+}
+
 class _FailingSubjectRepo extends SubjectRepository {
   @override
   Future<Result<List<Subject>>> getAll() async => Result.failure('Load failed');
@@ -419,7 +458,7 @@ class _FakeSourceRepository extends SourceRepository {
   _FakeSourceRepository(this._sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success(_sources);
@@ -456,6 +495,7 @@ Widget _buildTestApp({
   Locale? locale,
   TextScaler? textScaler,
   SessionRepository? sessionRepo,
+  PlanRepository? planRepo,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
   final effectiveSrService = srService ?? _FakeSpacedRepetitionService(dueCounts);
@@ -485,6 +525,7 @@ Widget _buildTestApp({
       if (scorer != null) readinessScorerProvider.overrideWithValue(scorer),
       masteryGraphServiceProvider.overrideWithValue(masteryService ?? _FakeMasteryGraphService()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? _FakeSessionRepository()),
+      planRepositoryProvider.overrideWithValue(planRepo ?? _FakePlanRepository()),
       studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
     ],
@@ -2433,6 +2474,43 @@ void main() {
           }
         });
       }
+
+      testWidgets('streak bridges a planned rest day (#3958)', (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        final now = DateTime.now();
+        final restDay = DateTime(now.year, now.month, now.day - 1);
+        final studyDay = DateTime(now.year, now.month, now.day - 2);
+        final planRepo = _FakePlanRepository()
+          ..plan = _planWithRestDay(restDay);
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjectRepo: _FakeSubjectRepository(box),
+            planRepo: planRepo,
+            sessionRepo: _FakeSessionRepository([
+              Session(
+                id: 'study-before-rest',
+                studentId: 'test-student-id',
+                startTime: studyDay.add(const Duration(hours: 9)),
+                actualDurationMs: 10 * 60 * 1000,
+                completed: true,
+              ),
+            ]),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Without the rest day the walk would see yesterday missing and
+        // report 0; the planned rest day keeps the run before it.
+        expect(
+          find.ancestor(
+            of: find.text('1 day'),
+            matching: find.byType(MetricCard),
+          ),
+          findsOneWidget,
+        );
+      });
 
       testWidgets('KPI content stays centered and overflow-free at 2.0x text',
           (tester) async {
