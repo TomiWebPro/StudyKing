@@ -1,12 +1,20 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 void main() {
   group('Logger', () {
     late Logger logger;
+    late List<String> logs;
 
     setUp(() {
       logger = const Logger('TestTag');
+      logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
     });
 
     test('has correct tag', () {
@@ -41,6 +49,29 @@ void main() {
       expect(Logger.shouldLog(LogLevel.info), isTrue);
     });
 
+    // #208: info is diagnostic chatter and must not print outside debug
+    // builds (debugPrint does) unless verbose logging was explicitly enabled.
+    test('info is suppressed outside debug mode unless verbose', () {
+      Logger.setVerbose(false);
+      Logger.setDebugMode(false);
+      addTearDown(() {
+        Logger.setDebugMode(kDebugMode);
+        Logger.setVerbose(false);
+      });
+
+      expect(Logger.shouldLog(LogLevel.info), isFalse);
+      expect(Logger.shouldLog(LogLevel.warn), isTrue);
+      expect(Logger.shouldLog(LogLevel.error), isTrue);
+
+      logger.i('hidden in release');
+      expect(logs, isEmpty);
+
+      Logger.setVerbose(true);
+      expect(Logger.shouldLog(LogLevel.info), isTrue);
+      logger.i('visible when verbose');
+      expect(logs.single, contains('visible when verbose'));
+    });
+
     test('log methods do not throw', () {
       Logger.setVerbose(false);
       logger.d('debug message');
@@ -55,6 +86,107 @@ void main() {
       Logger.setVerbose(true);
       logger.d('debug message');
       logger.i('info message');
+    });
+
+    // #1283: a caught exception logged as `logger.w('msg', e)` must not lose
+    // the stack trace just because the caller did not pass one.
+    test('warn with error but no stack falls back to the current stack', () {
+      logger.w('warn with error', Exception('boom'));
+
+      expect(logs, hasLength(1));
+      expect(logs.single, contains('Error: Exception: boom'));
+      expect(logs.single, contains('Stack:'));
+    });
+
+    test('error with an explicit stack keeps that stack', () {
+      final trace = StackTrace.fromString('explicit-trace-marker');
+
+      logger.e('error with stack', Exception('boom'), trace);
+
+      expect(logs, hasLength(1));
+      expect(logs.single, contains('Error: Exception: boom'));
+      expect(logs.single, contains('Stack: explicit-trace-marker'));
+    });
+
+    test('logging without an error does not print a stack', () {
+      logger.w('plain warning');
+
+      expect(logs, hasLength(1));
+      expect(logs.single, isNot(contains('Stack:')));
+    });
+  });
+
+  // #1182: one structured redactor at the Logger boundary. Every level must
+  // scrub API key material before it reaches debugPrint, whatever shape the
+  // payload has (nested JSON, escaped quotes, single quotes, query string).
+  group('secret redaction at the Logger boundary (#1182)', () {
+    const rawKey = 'sk-live-SENTINEL-0123456789abcdef';
+    const redacted = '[REDACTED]';
+
+    late Logger logger;
+    late List<String> logs;
+
+    setUp(() {
+      logger = const Logger('RedactionTest');
+      logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+      Logger.setVerbose(true);
+      addTearDown(() => Logger.setVerbose(false));
+    });
+
+    void logAllLevels(String payload) {
+      logger.d(payload);
+      logger.i(payload);
+      logger.w(payload);
+      logger.e(payload);
+    }
+
+    test('nested JSON API keys are redacted at every level', () {
+      logAllLevels('{"request":{"headers":{"API_KEY":"$rawKey"}},"model":"m1"}');
+
+      expect(logs, hasLength(4));
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+      expect(logs.join('\n'), contains(redacted));
+      expect(logs.join('\n'), contains('m1'));
+    });
+
+    test('escaped quotes in JSON and in plain text are fully redacted', () {
+      logAllLevels('{"apiKey":"ab\\"cd$rawKey"}');
+      logAllLevels('prefix "apiKey": "ab\\"cd$rawKey" suffix');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+      expect(logs.join('\n'), isNot(contains('cd$rawKey')));
+    });
+
+    test('single-quoted and query-string forms are redacted', () {
+      logAllLevels("{'api_key': '$rawKey'}");
+      logAllLevels('GET https://example.test/v1?api_key=$rawKey&model=m1');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('case variants are redacted', () {
+      logAllLevels('{"Api-Key":"$rawKey"}');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('a malformed JSON payload with key material does not recurse', () {
+      // Trailing comma: jsonDecode throws, so the redactor logs a debug line
+      // from inside redaction. The boundary must not re-enter itself.
+      logger.d('{"apiKey": "$rawKey",}');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('messages without key-like tokens are logged unchanged', () {
+      logger.i('hello world');
+
+      expect(logs.single, endsWith('hello world'));
     });
   });
 }
