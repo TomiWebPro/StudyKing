@@ -15,6 +15,10 @@ class FakeLlmService extends LlmService {
   bool shouldThrow = false;
   final List<String> chunks = [];
   bool streamConsumed = false;
+  /// Number of times [chatStream] was entered. Unlike [streamConsumed]
+  /// (set only when the fake stream completes) this distinguishes
+  /// "never called" from "called and threw".
+  int chatStreamCalls = 0;
   Duration chunkDelay = Duration.zero;
   String? capturedSystemPrompt;
   String? capturedModelId;
@@ -49,6 +53,7 @@ class FakeLlmService extends LlmService {
     String? imageDataUrl,
     bool cacheable = true,
   }) async* {
+    chatStreamCalls++;
     if (shouldThrow) throw Exception('Simulated LLM error');
     capturedSystemPrompt = systemPrompt;
     capturedModelId = modelId;
