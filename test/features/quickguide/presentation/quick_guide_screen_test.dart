@@ -91,6 +91,7 @@ class _SummarizerLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     chatModelIds.add(modelId);
     return Result.success('Earlier topics: fractions and decimals.');
