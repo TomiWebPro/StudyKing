@@ -4,6 +4,14 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 
+/// Serves fixed tasks, so timestamps can be chosen instead of measured.
+class _FixedTaskManager extends LlmTaskManager {
+  _FixedTaskManager(this.tasks);
+
+  @override
+  final List<LlmTask> tasks;
+}
+
 void main() {
   group('LlmTaskService', () {
     late LlmTaskManager manager;
@@ -387,6 +395,46 @@ void main() {
         expect(localService.totalTokenUsage, 400);
         expect(localService.totalEstimatedCost, closeTo(0.001, 1e-9));
       });
+      // Windows clocks are coarse enough to stamp a parent and its only
+      // child with identical times; both used to be dropped from the totals.
+      for (final (shape, flagged, attributed) in [
+        ('flagged', true, false),
+        ('attributed', false, true),
+        ('legacy unflagged', false, false),
+      ]) {
+        for (final parentFirst in [true, false]) {
+          test('$shape parent and only child sharing one clock tick count once '
+              '(${parentFirst ? 'parent' : 'child'} listed first)', () {
+            final tick = DateTime(2026, 1, 15, 12);
+            LlmTask task(String id, {bool parent = false, String? sessionId}) =>
+                LlmTask(
+                  id: id,
+                  feature: 'mentor',
+                  modelId: 'm1',
+                  status: LlmTaskStatus.done,
+                  startTime: tick,
+                  endTime: tick,
+                  tokensUsed: 400,
+                  estimatedCost: 0.001,
+                  isAggregatedParent: parent,
+                  sessionId: sessionId,
+                );
+            final parent = task('parent', parent: flagged);
+            final child = task(
+              'child',
+              sessionId: attributed ? 'parent' : null,
+            );
+            final fixed = LlmTaskService(
+              manager: _FixedTaskManager(
+                parentFirst ? [parent, child] : [child, parent],
+              ),
+            );
+
+            expect(fixed.totalTokenUsage, 400);
+            expect(fixed.totalEstimatedCost, closeTo(0.001, 1e-9));
+          });
+        }
+      }
     });
 
     group('filtered queries', () {

@@ -68,63 +68,69 @@ class LlmTaskService {
       for (final t in tasks)
         if (t.isAggregatedParent && t.sessionId != null) t.sessionId!,
     };
-    return tasks.where((t) {
-      final parentId = t.parentTaskId;
-      if (parentId != null && explicitParentIds.contains(parentId)) {
-        return false; // owned by a live parent
+    final excluded = <String>{
+      for (final t in tasks)
+        if ((t.parentTaskId != null &&
+                explicitParentIds.contains(t.parentTaskId)) ||
+            (!t.isAggregatedParent &&
+                t.sessionId != null &&
+                aggregatedSessions.contains(t.sessionId)))
+          t.id,
+    };
+    // Legacy parents (persisted before parent links and the aggregated flag
+    // existed) are recognised by the heuristic: their unlinked children are
+    // counted instead of the parent, so they are not excluded twice.
+    //
+    // The attribution pass runs first, like master's ordered set build, and
+    // the window pass never counts an already-excluded task as another
+    // parent's child: a coarse clock (Windows) can stamp a parent and its
+    // only child with the same start time, and each would otherwise look
+    // like the other's parent and both would drop out of the totals.
+    for (final task in tasks) {
+      if (excluded.contains(task.id) || explicitParentIds.contains(task.id)) {
+        continue;
       }
-      if (!t.isAggregatedParent &&
-          t.sessionId != null &&
-          aggregatedSessions.contains(t.sessionId)) {
-        return false; // settled into the aggregated parent of its session
+      final attributed = tasks.where(
+        (t) => t.id != task.id && t.sessionId == task.id,
+      );
+      if (attributed.isNotEmpty && _isSumOf(task, attributed)) {
+        excluded.add(task.id);
       }
-      // Legacy parents (persisted before parent links existed) are still
-      // recognised by the heuristic: their unlinked children are counted
-      // instead of the parent, so they are not excluded twice.
-      if (!explicitParentIds.contains(t.id) &&
-          _isLegacyAggregatedParent(t, tasks)) {
-        return false;
+    }
+    for (final task in tasks) {
+      if (excluded.contains(task.id) || explicitParentIds.contains(task.id)) {
+        continue;
       }
-      return true;
-    }).toList();
+      final end = task.endTime;
+      if (end == null) continue;
+      final inWindow = tasks.where(
+        (t) =>
+            t.id != task.id &&
+            !excluded.contains(t.id) &&
+            !t.startTime.isBefore(task.startTime) &&
+            !t.startTime.isAfter(end),
+      );
+      if (inWindow.isNotEmpty && _isSumOf(task, inWindow)) {
+        excluded.add(task.id);
+      }
+    }
+    return tasks.where((t) => !excluded.contains(t.id)).toList();
   }
 
-  /// Heuristic for parents persisted before the [LlmTask.isAggregatedParent]
-  /// flag existed: an idle parent's children carry `sessionId == parent.id`
-  /// (the prep attribution stamp), and an agent parent's children were
-  /// created inside its start..end window. Both are recognised only when
-  /// the children's tokens and cost sum exactly to the parent's, so
-  /// genuine leaf tasks (completed sequentially, empty window) are never
-  /// excluded.
-  static bool _isLegacyAggregatedParent(LlmTask task, List<LlmTask> tasks) {
-    if (task.tokensUsed <= 0 && task.estimatedCost <= 0) return false;
-    final end = task.endTime;
-    if (end == null) return false;
-
-    bool sumsMatch(Iterable<LlmTask> children) {
-      var tokens = 0;
-      var cost = 0.0;
-      for (final child in children) {
-        tokens += child.tokensUsed;
-        cost += child.estimatedCost;
-      }
-      return tokens == task.tokensUsed &&
-          tokens > 0 &&
-          (cost - task.estimatedCost).abs() < 1e-9;
+  /// Whether completed [task] carries exactly the summed spend of
+  /// [candidates], ignoring [task] itself.
+  static bool _isSumOf(LlmTask task, Iterable<LlmTask> candidates) {
+    if (task.endTime == null) return false;
+    var tokens = 0;
+    var cost = 0.0;
+    for (final child in candidates) {
+      if (child.id == task.id) continue;
+      tokens += child.tokensUsed;
+      cost += child.estimatedCost;
     }
-
-    final attributed = tasks.where(
-      (t) => t.id != task.id && t.sessionId == task.id,
-    );
-    if (attributed.isNotEmpty && sumsMatch(attributed)) return true;
-
-    final inWindow = tasks.where(
-      (t) =>
-          t.id != task.id &&
-          !t.startTime.isBefore(task.startTime) &&
-          !t.startTime.isAfter(end),
-    );
-    return inWindow.isNotEmpty && sumsMatch(inWindow);
+    return tokens > 0 &&
+        tokens == task.tokensUsed &&
+        (cost - task.estimatedCost).abs() < 1e-9;
   }
 
   int get totalTokenUsage =>
@@ -194,6 +200,9 @@ class LlmTaskService {
   /// Whether a retry handler is registered. When false, Retry could not
   /// re-run the work, so the portal hides the affordance (#2127).
   bool get canRetry => _manager.canRetry;
+
+  /// Whether Retry would do anything for [task].
+  bool canRetryTask(LlmTask task) => _manager.canRetryTask(task);
 
   void addListener(VoidCallback listener) => _manager.addListener(listener);
 
