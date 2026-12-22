@@ -436,6 +436,7 @@ class AppTheme {
         backgroundColor: nestedSurface(colorScheme),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        indicatorShape: AppRadius.roundedSm,
         height: largeTouchTargets ? 88 : null,
         elevation: 2,
         surfaceTintColor: Colors.transparent,
@@ -461,6 +462,7 @@ class AppTheme {
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
+        indicatorShape: AppRadius.roundedSm,
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
             ? colorScheme.secondaryContainer
