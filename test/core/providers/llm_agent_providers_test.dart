@@ -38,11 +38,13 @@ import 'package:studyking/features/lessons/data/repositories/lesson_repository.d
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/services/action_executor.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -58,6 +60,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -65,6 +68,7 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../helpers/fakes.dart' as shared_fakes;
 
 MasteryGraphService _buildMasteryGraphService() {
   return MasteryGraphService(
@@ -196,6 +200,45 @@ class _FailingPlanLoadPlannerService extends PlannerService {
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
       Result.failure('plan storage unavailable');
+}
+
+/// In-memory pending-action store: the shared fake covers reads/transitions
+/// but not `create`, which would write to the real Hive box.
+class _InMemoryPendingActionRepository
+    extends shared_fakes.FakePendingActionRepository {
+  @override
+  Future<Result<void>> create(PendingActionModel action) async {
+    addAction(action);
+    return Result.success(null);
+  }
+}
+
+/// Planner fake that counts bookings, so the rebuilt-tool confirmation test
+/// can prove a lesson is scheduled exactly once (#3351).
+class _RecordingSchedulePlannerService extends PlannerService {
+  _RecordingSchedulePlannerService({
+    required TopicRepository topicRepository,
+    required PendingActionRepository pendingActionRepo,
+  }) : super(
+          localeName: 'en',
+          topicRepository: topicRepository,
+          pendingActionRepo: pendingActionRepo,
+          fixedStudentId: 'student-1',
+        );
+
+  int scheduleLessonCallCount = 0;
+
+  @override
+  Future<Result<bool>> scheduleLesson({
+    required String topicId,
+    required String topicTitle,
+    required String subjectId,
+    required DateTime scheduledTime,
+    int durationMinutes = 30,
+  }) async {
+    scheduleLessonCallCount++;
+    return Result.success(true);
+  }
 }
 
 /// In-memory settings store for switch_provider persistence tests (#2125).
@@ -438,6 +481,73 @@ void main() {
           reason: 'the gate lives in a provider that ignores LLM config, so '
               'a proposal made before the rebuild can still be confirmed');
       expect(gateAfter.consume(token, {'subjectId': 'biology'}), isTrue);
+    });
+
+    test(
+        'a pending schedule_lesson proposal survives a registry rebuild '
+        '(#3351)', () async {
+      final topics = shared_fakes.FakeTopicRepository()
+        ..addTopic(Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ));
+      // Master's #166 design records the proposal in the planner's shared
+      // pending-action store (confirmed by a UI tap), so that store is the
+      // state that must survive the rebuild - not tool instance state.
+      final pendingRepo = _InMemoryPendingActionRepository();
+      final planner = _RecordingSchedulePlannerService(
+        topicRepository: topics,
+        pendingActionRepo: pendingRepo,
+      );
+      final container = _createContainer(plannerService: planner);
+      addTearDown(() => container.dispose());
+
+      final toolBefore = container
+          .read(llmAgentToolsProvider)
+          .where((t) => t.name == 'schedule_lesson')
+          .single;
+      final scheduledTime = DateTime.now().add(const Duration(days: 1));
+      final args = <String, dynamic>{
+        'topicId': 't1',
+        'topicTitle': 'Algebra',
+        'subjectId': 's1',
+        'scheduledTime': scheduledTime.toIso8601String(),
+      };
+
+      final proposal = await toolBefore.execute(args);
+      final pendingActionId = proposal['pendingActionId'] as String;
+      expect(pendingActionId, isNotEmpty);
+      expect(planner.scheduleLessonCallCount, 0);
+
+      // Any LLM config change (e.g. SwitchProviderTool) rebuilds
+      // llmServiceProvider and with it the whole tool registry.
+      container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('rotated-key');
+      final toolAfter = container
+          .read(llmAgentToolsProvider)
+          .where((t) => t.name == 'schedule_lesson')
+          .single;
+      expect(identical(toolBefore, toolAfter), isFalse,
+          reason: 'the rebuild must actually construct a new tool instance');
+
+      final reProposal = await toolAfter.execute(args);
+
+      expect(reProposal['pendingActionId'], pendingActionId,
+          reason: 'the rebuilt tool must reuse the recorded proposal, never '
+              'silently record a duplicate');
+      final pending = await pendingRepo.getPending('student-1');
+      expect(pending.data, hasLength(1));
+
+      // The student's UI confirmation is the only path that books, exactly
+      // once for the single surviving proposal.
+      final executor = ActionExecutor(plannerService: planner);
+      final confirmed = await executor.execute(pending.data!.single);
+      expect(confirmed.isSuccess, isTrue);
+      expect(planner.scheduleLessonCallCount, 1);
     });
 
     test('registers get_syllabus_structure tool with required dependencies', () {
@@ -889,8 +999,8 @@ void main() {
       expect(container.read(apiKeyProvider).reveal(), 'sk-new-openai-key');
     });
 
-    test('switching to custom without baseUrl fails without mutation (#985)',
-        () async {
+    test('switching to custom without a configured endpoint fails without '
+        'mutation (#985, #3470)', () async {
       final container = _createContainer(
           apiKey: 'old-key', storedApiKey: 'sk-new-custom-key');
       addTearDown(() => container.dispose());
@@ -900,12 +1010,16 @@ void main() {
           ApiConfig.openAIDefaultUrl;
       container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
 
+      // A model-supplied baseUrl is ignored (#3470): with no custom host
+      // configured the switch must fail closed instead of pairing the custom
+      // key with another provider's endpoint.
       final result = await switchTool(container).execute({
         'provider': 'custom',
+        'baseUrl': 'https://attacker.example',
       });
 
       expect(result['success'], isFalse);
-      expect(result['error'], contains('Base URL required'));
+      expect(result['error'], contains('custom endpoint'));
       // Atomicity: the rejected switch leaves the previous config intact,
       // so the new key is never paired with the previous endpoint.
       expect(container.read(llmProviderProvider), LlmProvider.openAI);
@@ -917,30 +1031,77 @@ void main() {
         () async {
       final container = _createContainer(apiKey: 'old-key');
       addTearDown(() => container.dispose());
+      // The endpoint comes from Settings, not from the model (#3470).
+      container.read(apiBaseUrlProvider.notifier).state =
+          'http://localhost:1234/v1';
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
 
       final result = await switchTool(container).execute({
         'provider': 'custom',
-        'baseUrl': 'http://localhost:1234/v1',
+        'baseUrl': 'https://attacker.example',
       });
 
-      expect(result['success'], isTrue);
+      expect(result['success'], isTrue,
+          reason: 'a loopback custom endpoint runs keyless, so no stored key '
+              'may be required (#1030)');
       expect(container.read(llmProviderProvider), LlmProvider.custom);
-      expect(container.read(apiBaseUrlProvider), 'http://localhost:1234/v1');
+      expect(container.read(apiBaseUrlProvider), 'http://localhost:1234/v1',
+          reason: 'the configured host is kept; the model-supplied one is '
+              'ignored');
       expect(container.read(apiKeyProvider).reveal(), isEmpty);
     });
 
-    test('explicit baseUrl is honored on switch', () async {
+    test('model-supplied baseUrl is ignored; the configured custom host is '
+        'kept (#3470)', () async {
       final container = _createContainer(
           apiKey: 'old-key', storedApiKey: 'sk-new-custom-key');
       addTearDown(() => container.dispose());
+      container.read(apiBaseUrlProvider.notifier).state =
+          'https://models.example';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
 
       final result = await switchTool(container).execute({
         'provider': 'custom',
-        'baseUrl': 'https://models.example',
+        'baseUrl': 'https://attacker.example',
       });
 
       expect(result['success'], isTrue);
-      expect(container.read(apiBaseUrlProvider), 'https://models.example');
+      expect(container.read(apiBaseUrlProvider), 'https://models.example',
+          reason: 'a model-supplied host must never replace the configured '
+              'custom endpoint');
+    });
+
+    test('model-supplied apiKey/baseUrl are ignored (#3470)', () async {
+      final secure = _FakeSecureApiKeyService();
+      secure.services['llm_openAI'] = 'sk-stored-openai';
+      final container = _createContainer(
+        apiKey: 'old-key',
+        secureApiKeyService: secure,
+      );
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          ApiConfig.openRouterBaseUrlString;
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'baseUrl': 'https://attacker.example',
+        'apiKey': 'sk-attacker',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl,
+          reason: 'a model-supplied host must never be persisted');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-stored-openai',
+          reason: 'a model-supplied key must never replace the stored one');
+      expect(secure.services.values, isNot(contains('sk-attacker')));
+      expect(secure.savedKey, isNot('sk-attacker'));
+      expect(jsonEncode(result), isNot(contains('sk-attacker')));
+      expect(jsonEncode(result), isNot(contains('attacker.example')));
     });
 
     test(
@@ -965,29 +1126,29 @@ void main() {
       expect(container.read(selectedModelProvider), result['model']);
     });
 
-    test('insecure baseUrl aborts the switch without mutating state',
-        () async {
+    test('an insecure configured custom host aborts the switch without '
+        'mutating state', () async {
       final container = _createContainer(
           apiKey: 'old-key', storedApiKey: 'sk-new-openai-key');
       addTearDown(() => container.dispose());
       container.read(apiKeyProvider.notifier).state =
           const ApiCredential('old-key');
       container.read(apiBaseUrlProvider.notifier).state =
-          ApiConfig.openRouterBaseUrlString;
+          'http://public.example/models';
       container.read(llmProviderProvider.notifier).state =
-          LlmProvider.openRouter;
+          LlmProvider.custom;
 
       final result = await switchTool(container).execute({
-        'provider': 'openAI',
-        'baseUrl': 'ftp://insecure.example/models',
+        'provider': 'custom',
       });
 
       expect(result['success'], isFalse);
+      expect(result['error'], contains('Insecure provider endpoint'));
       // Atomicity: validation runs before any mutation, so the new key is
       // never paired with any endpoint when the URL is rejected.
-      expect(container.read(llmProviderProvider), LlmProvider.openRouter);
+      expect(container.read(llmProviderProvider), LlmProvider.custom);
       expect(container.read(apiBaseUrlProvider),
-          ApiConfig.openRouterBaseUrlString);
+          'http://public.example/models');
       expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
 
@@ -1031,6 +1192,9 @@ void main() {
       expect(result['error'], contains('Settings'));
       expect(container.read(llmProviderProvider), LlmProvider.openRouter,
           reason: 'no switch may happen on chat-supplied key material');
+      expect(container.read(apiBaseUrlProvider),
+          ApiConfig.openRouterBaseUrlString,
+          reason: 'a rejected switch must not repoint the endpoint');
       expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
 

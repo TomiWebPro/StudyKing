@@ -56,54 +56,58 @@ class LlmTaskService {
         .toList();
   }
 
-  static Set<String> _aggregatedParentIds(List<LlmTask> tasks) {
-    final ids = <String>{};
-    for (final task in tasks) {
-      if (task.isAggregatedParent || _isLegacyAggregatedParent(task, tasks)) {
-        ids.add(task.id);
-      }
-    }
-    return ids;
-  }
-
-  /// Heuristic for parents persisted before the [LlmTask.isAggregatedParent]
-  /// flag existed: an idle parent's children carry `attributionId == parent.id`
+  /// Ids of flagged parents plus parents persisted before the
+  /// [LlmTask.isAggregatedParent] flag existed. The latter are recognised by
+  /// a heuristic: an idle parent's children carry `attributionId == parent.id`
   /// (the prep attribution stamp; pre-#2171 records still store it in
   /// `sessionId`), and an agent parent's children were created inside its
   /// start..end window. Both are recognised only when the children's tokens
   /// and cost sum exactly to the parent's, so genuine leaf tasks (completed
   /// sequentially, empty window) are never excluded.
-  static bool _isLegacyAggregatedParent(LlmTask task, List<LlmTask> tasks) {
-    if (task.tokensUsed <= 0 && task.estimatedCost <= 0) return false;
-    final end = task.endTime;
-    if (end == null) return false;
-
-    bool sumsMatch(Iterable<LlmTask> children) {
-      var tokens = 0;
-      var cost = 0.0;
-      for (final child in children) {
-        tokens += child.tokensUsed;
-        cost += child.estimatedCost;
-      }
-      return tokens == task.tokensUsed &&
-          tokens > 0 &&
-          (cost - task.estimatedCost).abs() < 1e-9;
+  ///
+  /// The window check runs last and never counts a known parent as a child.
+  /// A coarse clock (Windows) can stamp a parent and its only child with the
+  /// same start time; each would then look like the other's parent and both
+  /// would drop out of the totals.
+  static Set<String> _aggregatedParentIds(List<LlmTask> tasks) {
+    final ids = <String>{
+      for (final task in tasks)
+        if (task.isAggregatedParent || _isSumOf(task, _childrenOf(task, tasks)))
+          task.id,
+    };
+    for (final task in tasks) {
+      final end = task.endTime;
+      if (end == null || ids.contains(task.id)) continue;
+      final inWindow = tasks.where(
+        (t) =>
+            !ids.contains(t.id) &&
+            !t.startTime.isBefore(task.startTime) &&
+            !t.startTime.isAfter(end),
+      );
+      if (_isSumOf(task, inWindow)) ids.add(task.id);
     }
+    return ids;
+  }
 
-    final attributed = tasks.where(
-      (t) =>
-          t.id != task.id &&
-          (t.attributionId == task.id || t.sessionId == task.id),
-    );
-    if (attributed.isNotEmpty && sumsMatch(attributed)) return true;
+  /// Children of [task] by prep attribution: [LlmTask.attributionId] since
+  /// #2171, `sessionId` for records persisted before it.
+  static Iterable<LlmTask> _childrenOf(LlmTask task, List<LlmTask> tasks) =>
+      tasks.where((t) => t.attributionId == task.id || t.sessionId == task.id);
 
-    final inWindow = tasks.where(
-      (t) =>
-          t.id != task.id &&
-          !t.startTime.isBefore(task.startTime) &&
-          !t.startTime.isAfter(end),
-    );
-    return inWindow.isNotEmpty && sumsMatch(inWindow);
+  /// Whether completed [task] carries exactly the summed spend of
+  /// [candidates], ignoring [task] itself.
+  static bool _isSumOf(LlmTask task, Iterable<LlmTask> candidates) {
+    if (task.endTime == null) return false;
+    var tokens = 0;
+    var cost = 0.0;
+    for (final child in candidates) {
+      if (child.id == task.id) continue;
+      tokens += child.tokensUsed;
+      cost += child.estimatedCost;
+    }
+    return tokens > 0 &&
+        tokens == task.tokensUsed &&
+        (cost - task.estimatedCost).abs() < 1e-9;
   }
 
   int get totalTokenUsage =>
@@ -176,6 +180,9 @@ class LlmTaskService {
   /// Whether a retry handler is registered. When false, Retry could not
   /// re-run the work, so the portal hides the affordance (#2127).
   bool get canRetry => _manager.canRetry;
+
+  /// Whether Retry would do anything for [task].
+  bool canRetryTask(LlmTask task) => _manager.canRetryTask(task);
 
   void addListener(VoidCallback listener) => _manager.addListener(listener);
 
