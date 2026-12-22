@@ -71,7 +71,6 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
-import 'package:studyking/features/planner/data/repositories/advisor_suggestions_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -628,7 +627,6 @@ void main() {
       await SessionRepository().init();
       await PlanAdherenceRepository().init();
       await RoadmapRepository().init();
-      await AdvisorSuggestionsRepository().init();
       await PendingActionRepository().init();
       await StudentAvailabilityRepository().init();
       await ConversationRepository().init();
