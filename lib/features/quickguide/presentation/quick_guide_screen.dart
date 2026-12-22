@@ -6,7 +6,6 @@ import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -172,6 +171,8 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     setState(() => _messages.add(placeholder));
 
     final buffer = StringBuffer();
+    // What the model itself said, when the stream broke off.
+    String? interruptedAnswer;
     try {
       final llm = _getLlmService();
       if (!_canUseProvider) {
@@ -261,7 +262,8 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
-      _appendStreamError(buffer, text, l10n);
+      interruptedAnswer = buffer.toString();
+      _appendStreamError(buffer, l10n);
     }
 
     var persisted = false;
@@ -289,7 +291,10 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       if (userResult.isFailure) {
         _logger.w('Failed to persist quick guide message: ${userResult.error}');
       }
-      await _getMemory().addAssistantMessage(buffer.toString());
+      // The fallback text and the interruption note are interface text,
+      // not tutor turns (#614).
+      final answer = interruptedAnswer ?? buffer.toString();
+      if (answer.isNotEmpty) await _getMemory().addAssistantMessage(answer);
     }
     _scrollToBottom();
   }
@@ -298,20 +303,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   /// [buffer]: keep the partial answer instead of silently concatenating the
   /// canned fallback onto it; only use the fallback when nothing arrived
   /// (#2528).
-  void _appendStreamError(StringBuffer buffer, String text, AppLocalizations l10n) {
+  void _appendStreamError(StringBuffer buffer, AppLocalizations l10n) {
     if (buffer.isEmpty) {
-      buffer.write(_fallbackResponse(text, l10n));
+      // One localized general fallback: intent is never guessed from
+      // keywords in the user text (#2015).
+      buffer.write(l10n.fallbackGeneralResponse);
     } else {
       buffer.write('\n\n${l10n.responseInterrupted}');
     }
-  }
-
-  String _fallbackResponse(String text, AppLocalizations l10n) {
-    final lower = text.normalized;
-    if (lower.contains('explain')) return l10n.fallbackExplainResponse;
-    if (lower.contains('quiz') || lower.contains('question')) return l10n.fallbackQuizResponse;
-    if (lower.contains('math') || lower.contains('calculate')) return l10n.fallbackMathResponse;
-    return l10n.fallbackGeneralResponse;
   }
 
   static Future<String?> _summarizeMessages(
@@ -336,7 +335,12 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       feature: 'conversation_memory_compression',
     );
 
-    if (result.isFailure) return null;
+    if (result.isFailure) {
+      // Without this log the compression failure is invisible and the
+      // memory silently degrades to dropping the oldest messages.
+      _logger.w('Conversation summarization failed: ${result.error}');
+      return null;
+    }
     return result.data;
   }
 
@@ -487,27 +491,28 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
           child: Column(
           children: [
-            if (!_canUseProvider)
-              _buildApiKeyBanner(l10n, theme),
-            if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
-              const ModeNavigationWidget(),
+            // Everything above the input scrolls with the message list:
+            // on short viewports (landscape phone, 2x text scale) the
+            // fixed children used to overflow the Column (#1613).
             Expanded(
               child: MessageListWidget(
                 messages: _messages,
                 scrollController: _scrollController,
                 reduceMotion: reduceMotion,
+                header: _buildScrollableHeader(l10n, theme),
+                footer: _showSuggestions && !_hasInteracted
+                    ? Padding(
+                        padding: EdgeInsets.only(
+                          bottom: MediaQuery.paddingOf(context).bottom + 8,
+                        ),
+                        child: SuggestedPromptsWidget(
+                          prompts: _suggestedPrompts,
+                          onSelectPrompt: _selectPrompt,
+                        ),
+                      )
+                    : null,
               ),
             ),
-            if (_showSuggestions && !_hasInteracted)
-              Padding(
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.paddingOf(context).bottom + 8,
-                ),
-                child: SuggestedPromptsWidget(
-                  prompts: _suggestedPrompts,
-                  onSelectPrompt: _selectPrompt,
-                ),
-              ),
             ConversationInput(
               controller: _textController,
               focusNode: _inputFocusNode,
@@ -526,21 +531,41 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     );
   }
 
+  /// API-key banner and mode navigation, rendered as the message list
+  /// header so they scroll (and can be scrolled past) instead of taking
+  /// fixed height from the Column.
+  Widget? _buildScrollableHeader(AppLocalizations l10n, ThemeData theme) {
+    final showBanner = !_canUseProvider;
+    final showModeNav =
+        _showSuggestions && !_hasInteracted && widget.showModeNavigation;
+    if (!showBanner && !showModeNav) return null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showBanner) _buildApiKeyBanner(l10n, theme),
+        if (showModeNav) const ModeNavigationWidget(),
+      ],
+    );
+  }
+
   Widget _buildApiKeyBanner(AppLocalizations l10n, ThemeData theme) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       color: theme.colorScheme.errorContainer.withValues(alpha: 0.3),
-      child: Row(
+      // Wrap, not Row: at 2x text scale the "configure" button alone is
+      // wider than a phone viewport, so it must be able to move to its
+      // own run instead of overflowing (#1613).
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
         children: [
           Icon(Icons.key, color: theme.colorScheme.error, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              l10n.apiKeyRequired,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
-              ),
+          Text(
+            l10n.apiKeyRequired,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
             ),
           ),
           TextButton(

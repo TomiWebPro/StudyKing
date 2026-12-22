@@ -7,6 +7,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/empty_dashboard_checklist.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/text_dimming.dart';
 
 Widget _buildTestApp(Widget child, {NavigatorObserver? observer}) {
   return ProviderScope(
@@ -179,7 +180,9 @@ void main() {
       expect(find.text('2 / 4'), findsOneWidget);
     });
 
-    testWidgets('shows celebration when all items completed', (tester) async {
+    testWidgets('does not celebrate when already complete at mount', (tester) async {
+      // Restart guard: a completed checklist at first build shows the plain
+      // (fully checked) card, never the celebration.
       final progress = ChecklistProgress(
         hasSubjects: true,
         hasSources: true,
@@ -187,42 +190,56 @@ void main() {
         hasScheduledLessons: true,
       );
       await tester.pumpWidget(_buildTestApp(EmptyDashboardChecklist(progress: progress)));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.celebration), findsNothing);
+      expect(find.text('Great job setting up!'), findsNothing);
+      expect(find.text('Getting Started'), findsOneWidget);
+    });
+
+    testWidgets('celebrates when the checklist transitions to complete', (tester) async {
+      await tester.pumpWidget(_buildTestApp(const EmptyDashboardChecklist()));
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(_buildTestApp(const EmptyDashboardChecklist(
+        progress: ChecklistProgress(
+          hasSubjects: true,
+          hasSources: true,
+          hasPracticeSessions: true,
+          hasScheduledLessons: true,
+        ),
+      )));
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.celebration), findsOneWidget);
       expect(find.text('Great job setting up!'), findsOneWidget);
-    });
-
-    testWidgets('celebration shows suggested actions', (tester) async {
-      final progress = ChecklistProgress(
-        hasSubjects: true,
-        hasSources: true,
-        hasPracticeSessions: true,
-        hasScheduledLessons: true,
-      );
-      await tester.pumpWidget(_buildTestApp(EmptyDashboardChecklist(progress: progress)));
-      await tester.pumpAndSettle();
-
       expect(find.text('Suggested next actions'), findsOneWidget);
     });
 
-    testWidgets('celebration can be dismissed with Get Started', (tester) async {
-      final progress = ChecklistProgress(
-        hasSubjects: true,
-        hasSources: true,
-        hasPracticeSessions: true,
-        hasScheduledLessons: true,
-      );
-      await tester.pumpWidget(_buildTestApp(EmptyDashboardChecklist(progress: progress)));
+    testWidgets('Get Started dismisses the celebration and notifies the host',
+        (tester) async {
+      var dismissed = 0;
+      await tester.pumpWidget(_buildTestApp(const EmptyDashboardChecklist()));
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(_buildTestApp(EmptyDashboardChecklist(
+        progress: ChecklistProgress(
+          hasSubjects: true,
+          hasSources: true,
+          hasPracticeSessions: true,
+          hasScheduledLessons: true,
+        ),
+        onCelebrationDismissed: () => dismissed++,
+      )));
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.celebration), findsOneWidget);
-      expect(find.text('Get Started'), findsOneWidget);
 
       await tester.tap(find.text('Get Started'));
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.celebration), findsNothing);
+      expect(dismissed, 1);
     });
 
     testWidgets('first incomplete item is highlighted', (tester) async {
@@ -240,6 +257,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('0 / 4'), findsNothing);
+    });
+
+    testWidgets('completed items keep their text at AA contrast instead of dimming it',
+        (tester) async {
+      final progress = ChecklistProgress(
+        hasSubjects: true,
+        hasSources: true,
+        hasPracticeSessions: true,
+        hasScheduledLessons: true,
+      );
+      await tester.pumpWidget(
+        _buildTestApp(EmptyDashboardChecklist(progress: progress)),
+      );
+      await tester.pumpAndSettle();
+
+      expectNoDimmedText(tester);
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
     });
 
     testWidgets('step 1 opens subject creation', (tester) async {

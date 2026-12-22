@@ -520,7 +520,49 @@ class ExportSection extends ConsumerWidget {
         if (proceed != true || !context.mounted) return;
       }
 
+      // Unreadable individual records are contained, but the user must know
+      // before sharing a backup that silently misses them (#3326).
+      final unreadableRecords = snapshot.data!.unreadableRecords;
+      if (unreadableRecords.isNotEmpty) {
+        final records = unreadableRecords.entries
+            .map((entry) => '${entry.key}: ${entry.value.join(', ')}')
+            .join('; ');
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupUnreadableRecordsWarning(records)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !context.mounted) return;
+      }
+
       final result = await backupService.exportAllData(boxData: boxData);
+      if (result.isFailure) {
+        if (context.mounted) {
+          _logger.w('Dashboard backup export failed', result.error);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.backupExportFailedWithError(
+                  result.error ?? l10n.somethingWentWrong,
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
       if (result.isSuccess && context.mounted) {
         final filePath = result.data!;
         final fileSize = await XFile(filePath).length();

@@ -11,7 +11,6 @@ const double lowAdherenceThreshold = 0.5;
 /// workload redistribution, low-today feedback, low-day tallies).
 const double criticalAdherenceThreshold = 0.3;
 
-const double defaultMasteryThreshold = 0.8;
 const double masteryLowAccuracy = 0.6;
 const double masteryHighAccuracy = 0.9;
 const int masteryStreakConsistency = 3;

@@ -1,4 +1,19 @@
 {
+  "lessonByCall": "Lesson by call",
+  "callConsent": "Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.",
+  "liveMute": "Mute",
+  "liveUnmute": "Unmute",
+  "liveMuted": "Muted · Call time is still billed.",
+  "liveVoice": "Live voice",
+  "liveUnavailable": "Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.",
+  "liveConsent": "Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.",
+  "liveConnecting": "Connecting microphone…",
+  "liveActive": "Microphone on · Speak whenever you’re ready.",
+  "liveFailed": "Live voice stopped. Check microphone permissions, connection and API limits.",
+  "liveDenied": "Check your API key and model access.",
+  "liveEnd": "End call",
+  "liveEnded": "Call ended",
+  "liveBusy": "Stop recording before starting live voice.",
   "lessonsLoadFailed": "Could not load lessons.",
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
@@ -464,6 +479,10 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
+  "selectSyllabusToPracticeWeakAreas": "Select a syllabus to practice all your weak areas together.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
+  },
   "noQuestionsAvailable": "No Questions Available",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"
@@ -488,6 +507,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Drawing or image answer",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Your Answer ({count} characters)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",
@@ -500,6 +523,10 @@
   "submitAnswer": "Submit Answer",
   "@submitAnswer": {
     "description": "Button label to submit answer"
+  },
+  "gradingAnswer": "Grading your answer…",
+  "@gradingAnswer": {
+    "description": "Announced while a submitted answer is being graded"
   },
   "correctFeedback": "Correct!",
   "@correctFeedback": {
@@ -631,6 +658,19 @@
   "noReviewsScheduled": "No reviews scheduled.",
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
+  },
+  "noDueQuestionsForTopic": "No due questions for {topic}.",
+  "@noDueQuestionsForTopic": {
+    "description": "Empty state when topic-scoped spaced-repetition practice has no due questions in the topic; the pool is not widened unless the student chooses the whole-subject action",
+    "placeholders": {
+      "topic": {
+        "type": "String"
+      }
+    }
+  },
+  "practiceWholeSubject": "Practice whole subject",
+  "@practiceWholeSubject": {
+    "description": "Action offered when a topic-scoped practice session has no due questions, explicitly widening the session to the whole subject"
   },
   "dueQuestionsCount": "{count,plural,=1{1 due} other{{count} due}}",
   "@dueQuestionsCount": {
@@ -1165,6 +1205,15 @@
   "importNothingRestored": "Nothing was restored: every selected record was skipped.",
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "importRestoredWithMigrationError": "Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.",
+  "@importRestoredWithMigrationError": {
+    "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
   },
   "clearStudyDataFailed": "Could not clear study data: {error}",
   "@clearStudyDataFailed": {
@@ -2007,6 +2056,14 @@
   "@apiKeyCannotBeEmpty": {
     "description": "Error message when API key is empty"
   },
+  "customProviderBaseUrlRequired": "Base URL is required for a custom provider.",
+  "@customProviderBaseUrlRequired": {
+    "description": "Error when saving a custom provider without a base URL"
+  },
+  "customBackupProviderBaseUrlRequired": "Base URL is required for a custom backup provider.",
+  "@customBackupProviderBaseUrlRequired": {
+    "description": "Error when saving a custom backup provider without a base URL"
+  },
   "apiKeysSavedSuccessfully": "API keys saved successfully",
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"
@@ -2201,6 +2258,14 @@
   "@thisWeek": {
     "description": "Label for current week activity stat"
   },
+  "lowAdherenceDays": "Low Days",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "7-Day Trend",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
+  },
   "totalTopics": "Total Topics",
   "@totalTopics": {
     "description": "Label for total topics stat"
@@ -2208,6 +2273,18 @@
   "mastered": "Mastered",
   "@mastered": {
     "description": "Label for mastered count"
+  },
+  "masteredOfTotal": "Mastered {mastered} / {total}",
+  "@masteredOfTotal": {
+    "description": "Mastered topics out of the total; both counts are preformatted for the locale",
+    "placeholders": {
+      "mastered": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
   },
   "topics": "Topics",
   "@topics": {
@@ -2354,6 +2431,15 @@
     "placeholders": {
       "error": {
         "type": "String"
+      }
+    }
+  },
+  "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
+  "@selectedFilesCount": {
+    "description": "Number of files picked for upload",
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   },
@@ -2693,6 +2779,10 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
+  "remainingTopics": "Remaining",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
+  },
   "inProgress": "In Progress",
   "@inProgress": {
     "description": "Status label for in-progress items"
@@ -2998,18 +3088,6 @@
   "semanticsMessageInput": "Message input for Quick Guide",
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
-  },
-  "fallbackExplainResponse": "Sure! I can help explain concepts. What topic would you like me to explain?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "I can help with questions! Ask away and I'll do my best.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "I'd be happy to help with math! What specific problem or topic would you like to work on?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
   },
   "fallbackGeneralResponse": "That's an interesting question! Let me help you understand it better.",
   "@fallbackGeneralResponse": {
@@ -3732,6 +3810,13 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Due {deadline}",
+  "toggleSlideControls": "Show or hide slide controls",
+  "noQuestionsMatchFilters": "No questions match your filters",
+  "voiceListeningFailed": "Failed to start listening",
+  "weakTopicAlerts": "Weak topic reminders",
+  "weakTopicAlertsDescription": "Nudges about topics where your mastery is low.",
+  "milestoneStatusOverdue": "Overdue",
+  "milestoneStatusUpcoming": "Upcoming",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {
@@ -4045,6 +4130,35 @@
   "resume": "Resume",
   "@resume": {
     "description": "Button label to resume a paused timer"
+  },
+  "resumeSessionTitle": "Resume session?",
+  "@resumeSessionTitle": {
+    "description": "Title of the dialog offering to resume an interrupted practice or exam session"
+  },
+  "resumeSessionBody": "You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?",
+  "@resumeSessionBody": {
+    "description": "Body of the dialog offering to resume an interrupted session",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "examDraftExpiredTitle": "Exam draft expired",
+  "@examDraftExpiredTitle": {
+    "description": "Title of the dialog shown when an interrupted exam draft is older than the exam time limit"
+  },
+  "examDraftExpiredBody": "This unfinished exam is older than its {minutes}-minute time limit, so it cannot be resumed. {answered} of {total} questions were answered. View the result, or discard the draft?",
+  "@examDraftExpiredBody": {
+    "description": "Body of the dialog shown when an interrupted exam draft has expired",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "viewResults": "View results",
+  "@viewResults": {
+    "description": "Button label to open the result report of an expired exam draft"
   },
   "pause": "Pause",
   "@pause": {
@@ -6291,6 +6405,15 @@
       }
     }
   },
+  "backupUnreadableRecordsWarning": "These records could not be read and will be missing from this backup: {records}. Export anyway?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
+        "type": "String"
+      }
+    }
+  },
   "invalidBackupFileWithError": "Invalid backup file: {error}",
   "@invalidBackupFileWithError": {
     "description": "Error message when backup file format is invalid with details",
@@ -8507,6 +8630,10 @@
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
     },
+    "providerFailoverNotice": "The primary AI provider failed, so this reply came from a backup provider.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
+    },
     "whatIsApiKey": "What is an API key?",
     "@whatIsApiKey": {
       "description": "Expandable section title in onboarding asking what an API key is"
@@ -9069,9 +9196,30 @@
   "@fullScreenTooltip": {
     "description": "Tooltip for entering the fullscreen slide presentation"
   },
+  "slideAnswerCorrect": "Correct answer from the slide deck",
+  "@slideAnswerCorrect": {
+    "description": "Explanation stored for a correct quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerIncorrect": "Incorrect answer from the slide deck",
+  "@slideAnswerIncorrect": {
+    "description": "Explanation stored for an incorrect quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerUngraded": "The slide answer could not be graded",
+  "@slideAnswerUngraded": {
+    "description": "Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded"
+  },
   "slideGridTooltip": "Slide grid",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
+  },
+  "slideThumbnailLabel": "Slide {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "subjectAlreadyInPlan": "Subject already in plan",
   "@subjectAlreadyInPlan": {
@@ -9139,6 +9287,14 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorEncryptedFile": "This document is password-protected or encrypted, so its content cannot be read.",
+  "@pipelineErrorEncryptedFile": {
+    "description": "Content pipeline error: encrypted source file"
+  },
+  "pipelineErrorNoTextFound": "No readable text was found in this file. It may be a scanned or image-only document.",
+  "@pipelineErrorNoTextFound": {
+    "description": "Content pipeline error: file has no extractable text"
+  },
   "pipelineErrorDuplicate": "This content was already uploaded. It was not uploaded again.",
   "@pipelineErrorDuplicate": {
     "description": "Content pipeline error: duplicate upload with no known title"
@@ -9159,6 +9315,14 @@
   "pipelineErrorSyllabusTopicExtractionFailed": "Topic extraction from the syllabus failed; no topics were created.",
   "@pipelineErrorSyllabusTopicExtractionFailed": {
     "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
+  },
+  "pipelineErrorSyllabusTopicExtractionSkipped": "Syllabus topics were not extracted because no subject is selected; questions may be unlinked.",
+  "@pipelineErrorSyllabusTopicExtractionSkipped": {
+    "description": "Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run"
+  },
+  "pipelineErrorTopicSuggestionFailed": "No topics exist for this subject and none could be proposed from the content; questions may be unlinked.",
+  "@pipelineErrorTopicSuggestionFailed": {
+    "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
   },
   "cancelling": "Cancelling...",
   "@cancelling": {
@@ -9265,6 +9429,15 @@
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
   },
   "prepQueuedSectionTitle": "Queued preparation",
   "@prepQueuedSectionTitle": {
@@ -9498,6 +9671,26 @@
       "provider": { "type": "String" }
     }
   },
+  "providerLabelCustom": "Custom",
+  "@providerLabelCustom": {
+    "description": "Provider picker label for a user-defined endpoint"
+  },
+  "localProviderNoKeyHint": "Not required for local Ollama",
+  "@localProviderNoKeyHint": {
+    "description": "API key field hint for the local Ollama provider"
+  },
+  "apiKeyHintCustom": "your-api-key",
+  "@apiKeyHintCustom": {
+    "description": "API key field hint for a custom provider"
+  },
+  "openAiKeyDescription": "Sent to OpenAI. Get your key from https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "Explains where the OpenAI API key is sent and where to get it"
+  },
+  "customEndpointKeyDescription": "Sent as a Bearer token to your custom endpoint.",
+  "@customEndpointKeyDescription": {
+    "description": "Explains how the API key is sent to a custom endpoint"
+  },
   "refreshModels": "Refresh available models",
   "@refreshModels": {
     "description": "Tooltip for reloading the model list from the provider"
@@ -9529,6 +9722,14 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
+  },
+  "questionTextRequired": "Question text is required",
+  "@questionTextRequired": {
+    "description": "Validation message shown when a question is saved with an empty stem"
+  },
+  "optionCannotBeEmpty": "Option cannot be empty",
+  "@optionCannotBeEmpty": {
+    "description": "Validation message shown on a blank choice option when saving a question"
   },
   "transcriptionUnavailable": "Transcription is not available. Configure a speech-recognition or AI model in Settings.",
   "@transcriptionUnavailable": {
@@ -9621,5 +9822,43 @@
   "restoreBackup": "Restore backup",
   "@restoreBackup": {
     "description": "Action label that opens the backup import"
-  }
+  },
+  "reorderTopic": "Reorder topic",
+  "@reorderTopic": {
+    "description": "Screen-reader label for the drag handle that reorders topics"
+  },
+  "moveTopicUp": "Move up",
+  "@moveTopicUp": {
+    "description": "Menu action that moves a topic one position up"
+  },
+  "moveTopicDown": "Move down",
+  "@moveTopicDown": {
+    "description": "Menu action that moves a topic one position down"
+  },
+  "insertMathSymbol": "Insert {name}",
+  "@insertMathSymbol": {
+    "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mathSymbolPower": "power",
+  "mathSymbolSubscript": "subscript",
+  "mathSymbolSquareRoot": "square root",
+  "mathSymbolPi": "pi",
+  "mathSymbolTheta": "theta",
+  "mathSymbolAlpha": "alpha",
+  "mathSymbolBeta": "beta",
+  "mathSymbolInfinity": "infinity",
+  "mathSymbolSum": "sum",
+  "mathSymbolIntegral": "integral",
+  "mathSymbolFraction": "fraction",
+  "mathSymbolPlusMinus": "plus-minus",
+  "mathSymbolTimes": "times",
+  "mathSymbolRightArrow": "right arrow",
+  "mathSymbolGreaterOrEqual": "greater than or equal",
+  "mathSymbolLessOrEqual": "less than or equal",
+  "mathSymbolNotEqual": "not equal"
 }
