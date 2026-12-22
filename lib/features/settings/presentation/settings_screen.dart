@@ -37,7 +37,6 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
-import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
@@ -2384,8 +2383,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Future<void> _showOnboardingTour(BuildContext context) async {
-    await ref.read(onboardingServiceProvider).resetOnboarding();
-    if (!context.mounted) return;
+    // Do not reset the persisted flags first: dismissing the tour
+    // (back/Escape is vetoed by the dialog's PopScope, but a failed
+    // write or a future cancel path must also be safe) would otherwise
+    // silently clear a completion the student already earned and
+    // re-show onboarding on the next launch (#424). The dialog's own
+    // Skip/Get Started actions re-record the flags when used.
     // Onboarding pops with `true` on completion, returning here to
     // Settings instead of pushing a Dashboard route.
     await showDialog<bool>(
