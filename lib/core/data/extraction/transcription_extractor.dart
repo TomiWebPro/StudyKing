@@ -8,6 +8,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/http_body_decoding.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -437,9 +438,10 @@ class TranscriptionExtractor {
             )
             .timeout(httpTimeout);
 
-        if (response.statusCode == 200 && response.body.isNotEmpty) {
-          final body = response.body;
+        if (response.statusCode == 200) {
+          final body = decodeHttpResponseBody(response);
           final trimmed = body.trim();
+          if (body.isEmpty) continue;
 
           if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
             // The body is JSON: either a transcript payload or an error
@@ -495,7 +497,7 @@ class TranscriptionExtractor {
           .timeout(httpTimeout);
 
       if (response.statusCode == 200) {
-        final body = response.body;
+        final body = decodeHttpResponseBody(response);
         final titleMatch =
             RegExp(r'<title>(.+?)</title>').firstMatch(body);
         final descMatch = RegExp(

@@ -179,6 +179,18 @@ Future<void> tapButtonAndSettle(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
+void _announcementTests() {
+  testWidgets('a page change is announced (#3677)', (tester) async {
+    await pumpOnboardingDialogOverHome(tester, const OnboardingDialog());
+    tester.takeAnnouncements();
+
+    await navigateToPage(tester, 1);
+
+    expect(tester.takeAnnouncements().map((a) => a.message),
+        contains(endsWith('Practice')));
+  });
+}
+
 /// Pumps enough frames to complete the PageView scroll animation (300ms).
 Future<void> pumpThroughAnimation(WidgetTester tester) async {
   await tester.pump();
@@ -202,6 +214,8 @@ Future<void> navigateToApiKeyPage(WidgetTester tester) async {
 }
 
 void main() {
+  _announcementTests();
+
   group('OnboardingDialog', () {
     testWidgets('renders first page title', (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
