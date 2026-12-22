@@ -1,3 +1,4 @@
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
 
 class GradientContainer extends StatelessWidget {
@@ -10,7 +11,7 @@ class GradientContainer extends StatelessWidget {
     super.key,
     required this.accent,
     required this.child,
-    this.borderRadius = 12,
+    this.borderRadius = AppRadius.md,
     this.padding,
   });
 
