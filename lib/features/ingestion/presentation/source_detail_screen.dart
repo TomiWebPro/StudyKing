@@ -638,7 +638,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
               children: [
                 const LoadingIndicator(),
                 const SizedBox(height: 16),
-                Text(_reprocessingStage),
+                // Announce each stage change to screen readers (#3861):
+                // reprocessing can take minutes and the stage text is the
+                // only progress feedback on this screen.
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: _reprocessingStage,
+                  child: Text(_reprocessingStage),
+                ),
               ],
             ),
           )
@@ -1192,6 +1201,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 children: [
                   ..._topics.map((t) => ListTile(
                         title: Text(t.title),
+                        selected: t.id == _source?.topicId,
                         trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
                         onTap: () {
                           Navigator.pop(ctx);

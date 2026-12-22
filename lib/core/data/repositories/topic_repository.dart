@@ -120,24 +120,26 @@ class TopicRepository extends Repository<Topic> {
     Map<String, List<String>> dependencies,
   ) async {
     return Result.captureSync(() {
+      final requested = <String>{...topicIds};
       final inDegree = <String, int>{};
       final adj = <String, List<String>>{};
 
-      for (final id in topicIds) {
+      for (final id in requested) {
         inDegree[id] = 0;
         adj[id] = [];
       }
 
       for (final entry in dependencies.entries) {
-        final prereqs = entry.value;
-        for (final prereq in prereqs) {
-          adj.putIfAbsent(prereq, () => []).add(entry.key);
+        if (!requested.contains(entry.key)) continue;
+        for (final prereq in entry.value) {
+          if (!requested.contains(prereq)) continue;
+          adj[prereq]!.add(entry.key);
           inDegree[entry.key] = (inDegree[entry.key] ?? 0) + 1;
         }
       }
 
       final queue = <String>[];
-      for (final id in topicIds) {
+      for (final id in requested) {
         if ((inDegree[id] ?? 0) == 0) {
           queue.add(id);
         }
@@ -164,7 +166,9 @@ class TopicRepository extends Repository<Topic> {
     Map<String, List<String>> dependencies,
   ) async {
     return Result.captureSync(() {
-      final visited = <String>{};
+      // Seed with the start topic so a dependency cycle back to it does not
+      // report the start topic as its own downstream.
+      final visited = <String>{topicId};
       final downstream = <String>[];
 
       void dfs(String current) {

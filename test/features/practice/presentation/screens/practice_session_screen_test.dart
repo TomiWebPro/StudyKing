@@ -57,7 +57,7 @@ class _RecordingQuestionRepository extends QuestionRepository {
   _RecordingQuestionRepository(this.result);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
@@ -1990,6 +1990,75 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('SR Q1'), findsOneWidget);
+        });
+
+        testWidgets('lesson-blocks SR practice only contains the lesson topic',
+            (tester) async {
+          final questions = [
+            question(
+              id: 'q1',
+              text: 'Lesson topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+              topicId: 'topic-a',
+            ),
+            question(
+              id: 'q2',
+              text: 'Other topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'b',
+              topicId: 'topic-b',
+            ),
+          ];
+          final srService = _SrServiceWithData(questions);
+
+          await tester.pumpWidget(sessionApp(
+            result: Result.success(questions),
+            isSpacedRepetition: true,
+            topicId: 'topic-a',
+            srService: srService,
+          ));
+          await tester.tap(find.text('Open Session'));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Lesson topic Q'), findsOneWidget);
+          expect(find.text('Other topic Q'), findsNothing);
+        });
+
+        testWidgets(
+            'does not widen the pool when the topic has no due questions; whole-subject is explicit',
+            (tester) async {
+          final questions = [
+            question(
+              id: 'q2',
+              text: 'Other topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'b',
+              topicId: 'topic-b',
+            ),
+          ];
+          final srService = _SrServiceWithData(questions);
+
+          await tester.pumpWidget(sessionApp(
+            result: Result.success(questions),
+            isSpacedRepetition: true,
+            topicId: 'topic-a',
+            srService: srService,
+          ));
+          await tester.tap(find.text('Open Session'));
+          await tester.pumpAndSettle();
+
+          // Nothing from another topic is served silently: the empty state
+          // names the topic (no topics loaded in this harness, so the id is
+          // the label) and the pool stays scoped.
+          expect(find.text(_l10n.noDueQuestionsForTopic('topic-a')),
+              findsOneWidget);
+          expect(find.text('Other topic Q'), findsNothing);
+
+          // Only the explicit action broadens the scope.
+          await tester.tap(find.text(_l10n.practiceWholeSubject));
+          await tester.pumpAndSettle();
+          expect(find.text('Other topic Q'), findsOneWidget);
         });
 
         testWidgets('shows no questions dialog when SR returns empty', (tester) async {
