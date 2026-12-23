@@ -341,6 +341,22 @@ class ContentPipeline {
   String userFriendlyError(dynamic error) =>
       userFriendlyErrorMessage(error, _l10n);
 
+  /// Like [userFriendlyError], but returns null when the error has no
+  /// known user-facing mapping (#1991), so the caller can show its own
+  /// generic message instead of echoing raw internal ids or exception text.
+  String? userFriendlyErrorOrNull(dynamic error) {
+    final msg = error.toString();
+    // Duplicate uploads keep their specific, localized message.
+    if (msg.startsWith('DUPLICATE:')) {
+      return userFriendlyErrorMessage(error, _l10n);
+    }
+    final kind = classifyResultError(error);
+    if (kind == ResultErrorKind.network || kind == ResultErrorKind.unknown) {
+      return null;
+    }
+    return userFriendlyErrorMessage(error, _l10n);
+  }
+
   /// Maps a raw pipeline error to a student-readable, localized message.
   ///
   /// Static so UI that holds only a raw job error (e.g. the bulk job tile)
