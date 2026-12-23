@@ -58,12 +58,12 @@ class LlmTaskService {
 
   /// Ids of flagged parents plus parents persisted before the
   /// [LlmTask.isAggregatedParent] flag existed. The latter are recognised by
-  /// a heuristic: an idle parent's children carry `sessionId == parent.id`
-  /// (the prep attribution stamp), and an agent parent's children were
-  /// created inside its start..end window. Both are recognised only when
-  /// the children's tokens and cost sum exactly to the parent's, so
-  /// genuine leaf tasks (completed sequentially, empty window) are never
-  /// excluded.
+  /// a heuristic: an idle parent's children carry `attributionId == parent.id`
+  /// (the prep attribution stamp; pre-#2171 records still store it in
+  /// `sessionId`), and an agent parent's children were created inside its
+  /// start..end window. Both are recognised only when the children's tokens
+  /// and cost sum exactly to the parent's, so genuine leaf tasks (completed
+  /// sequentially, empty window) are never excluded.
   ///
   /// The window check runs last and never counts a known parent as a child.
   /// A coarse clock (Windows) can stamp a parent and its only child with the
@@ -72,8 +72,7 @@ class LlmTaskService {
   static Set<String> _aggregatedParentIds(List<LlmTask> tasks) {
     final ids = <String>{
       for (final task in tasks)
-        if (task.isAggregatedParent ||
-            _isSumOf(task, tasks.where((t) => t.sessionId == task.id)))
+        if (task.isAggregatedParent || _isSumOf(task, _childrenOf(task, tasks)))
           task.id,
     };
     for (final task in tasks) {
@@ -89,6 +88,11 @@ class LlmTaskService {
     }
     return ids;
   }
+
+  /// Children of [task] by prep attribution: [LlmTask.attributionId] since
+  /// #2171, `sessionId` for records persisted before it.
+  static Iterable<LlmTask> _childrenOf(LlmTask task, List<LlmTask> tasks) =>
+      tasks.where((t) => t.attributionId == task.id || t.sessionId == task.id);
 
   /// Whether completed [task] carries exactly the summed spend of
   /// [candidates], ignoring [task] itself.

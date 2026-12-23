@@ -8,6 +8,7 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -371,6 +372,26 @@ void main() {
       expect(find.text('first'), findsOneWidget);
     });
 
+    testWidgets('filtered list keeps reverse order without index errors (#2007)',
+        (tester) async {
+      manager.createTask(feature: 'mentor-a', modelId: 'm', taskType: 'mentor');
+      manager.createTask(feature: 'tutor-b', modelId: 'm', taskType: 'tutor');
+      manager.createTask(feature: 'mentor-c', modelId: 'm', taskType: 'mentor');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(DropdownMenu<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('mentor').last);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('mentor-c'), findsOneWidget);
+      expect(find.text('mentor-a'), findsOneWidget);
+      expect(find.text('tutor-b'), findsNothing);
+    });
+
     // =====================
     // STATUS ICONS & LABELS
     // =====================
@@ -578,14 +599,29 @@ void main() {
     // =====================
     // TIME DISPLAY
     // =====================
-    testWidgets('displays start time with "Started" label', (tester) async {
+    testWidgets('queued task shows "Queued at" instead of "Started" (#2005)',
+        (tester) async {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
       manager.createTask(feature: 'chat', modelId: 'gpt-4');
       await tester.pump();
 
+      // startTime is stamped at creation; a never-run task must not claim it
+      // started.
+      expect(find.textContaining('Started'), findsNothing);
+      expect(find.textContaining('Queued at'), findsOneWidget);
+    });
+
+    testWidgets('running task shows "Started" label', (tester) async {
+      final id = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(id);
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
       expect(find.textContaining('Started'), findsOneWidget);
+      expect(find.textContaining('Queued at'), findsNothing);
     });
 
     testWidgets('displays end time when task is completed', (tester) async {
@@ -899,6 +935,23 @@ void main() {
 
       expect(find.text('Total Cost'), findsOneWidget);
       expect(find.text('Total Tokens'), findsOneWidget);
+    });
+
+    testWidgets(
+        'summary total keeps sub-cent precision consistent with the task card (#2009)',
+        (tester) async {
+      final id = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(id);
+      manager.completeTask(id, tokensUsed: 500, estimatedCost: 0.002);
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      expect(find.text('Total Cost'), findsOneWidget);
+      // One on the task card, one in the summary: a sub-cent spend must not
+      // round to zero in the total, and both must use the same precision.
+      final expected = formatCurrency(0.002, 'en');
+      expect(find.text(expected), findsNWidgets(2));
     });
 
     testWidgets('token usage meter displays done and failed counts',
@@ -1706,6 +1759,44 @@ void main() {
 
       // No active count Chip (task is done) — no session pill either.
       expect(find.byType(Chip), findsNothing);
+    });
+
+    testWidgets(
+        'internal prep attribution ids never appear as session entries or chips (#2171)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1200, 2000);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      manager.createTask(
+          feature: 'teaching', modelId: 'gpt-4', sessionId: 'tutor_1700000000000');
+      manager.createTask(
+          feature: 'prep', modelId: 'background', sessionId: 'task_17_1699999999999');
+      manager.createTask(
+          feature: 'prep', modelId: 'background', sessionId: 'idle_42');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pumpAndSettle();
+
+      // Task-card chips never render internal ids.
+      expect(find.text('task_17_1699999999999'), findsNothing);
+      expect(find.text('idle_42'), findsNothing);
+      expect(find.text('tutor_1700000000000'), findsWidgets);
+
+      // The session dropdown lists only the real teaching session.
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('tutor_1700000000000'), findsWidgets);
+      expect(find.text('task_17_1699999999999'), findsNothing);
+      expect(find.text('idle_42'), findsNothing);
+      expect(find.text('All sessions'), findsWidgets);
+
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
     });
 
     testWidgets('combined taskType and session filters work together',

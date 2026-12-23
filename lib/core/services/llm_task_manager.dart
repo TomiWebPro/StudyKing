@@ -40,7 +40,17 @@ class LlmTask {
   /// to, or `null` when not attributable to a specific lesson. Lets the student
   /// filter the task list to a single lesson's token spend
   /// (Vision Next-Term §0 steerability / §4.4).
+  ///
+  /// Reserved for real teaching sessions: prep-run correlation ids live in
+  /// [attributionId] instead (issue #2171).
   final String? sessionId;
+
+  /// Correlation id of the off-period prep run that created this task, when
+  /// it was created inside one (issues #575/#2171). Stamped from the ambient
+  /// [prepAttributionKey] zone value so [IdleExecutor] can aggregate only its
+  /// own children's spend. This is an internal aggregation key, never a
+  /// teaching session: the portal must not display or filter on it.
+  final String? attributionId;
 
   /// Whether this task is an aggregated parent (agent turn / idle prep run)
   /// whose [tokensUsed]/[estimatedCost] are the sum of its per-call child
@@ -73,9 +83,16 @@ class LlmTask {
     this.cancelCompleter,
     this.taskType,
     this.sessionId,
+    this.attributionId,
     this.isAggregatedParent = false,
     this.sourceId,
   });
+
+  /// Teaching session id that is safe to show/filter on, or `null` when
+  /// [sessionId] is absent or holds an internal prep-attribution id persisted
+  /// before [attributionId] existed (issue #2171).
+  String? get teachingSessionId =>
+      isPrepAttributionId(sessionId) ? null : sessionId;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -92,6 +109,7 @@ class LlmTask {
     'description': description,
     'taskType': taskType,
     'sessionId': sessionId,
+    'attributionId': attributionId,
     'isAggregatedParent': isAggregatedParent,
     'sourceId': sourceId,
   };
@@ -101,29 +119,42 @@ class LlmTask {
   /// Throws [JsonDecodeException] (a [FormatException]) with the offending
   /// field name on corrupt data; `_loadFromBox` catches it per entry so one
   /// bad record never aborts the rest of the restore.
-  factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
-    id: JsonDecode.requireString(json['id'], 'id'),
-    feature: JsonDecode.requireString(json['feature'], 'feature'),
-    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
-    status: JsonDecode.toEnum(
-      json['status'],
-      'status',
-      LlmTaskStatus.values,
-      fallback: LlmTaskStatus.queued,
-    ),
-    startTime: JsonDecode.toDateTime(json['startTime'], 'startTime'),
-    endTime: JsonDecode.nullableDateTime(json['endTime'], 'endTime'),
-    tokensUsed: JsonDecode.toInt(json['tokensUsed'], 'tokensUsed', fallback: 0),
-    estimatedCost: JsonDecode.toDouble(json['estimatedCost'], 'estimatedCost', fallback: 0.0),
-    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens', fallback: 0),
-    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens', fallback: 0),
-    error: JsonDecode.nullableString(json['error'], 'error'),
-    description: JsonDecode.nullableString(json['description'], 'description'),
-    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
-    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
-    isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
-    sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
-  );
+  factory LlmTask.fromJson(Map<String, dynamic> json) {
+    final rawSessionId =
+        JsonDecode.nullableString(json['sessionId'], 'sessionId');
+    // Pre-#2171 records stored the prep attribution key (the parent task id
+    // or `idle_<id>`) in sessionId. Move it to the dedicated field on load so
+    // the portal never lists internal ids as teaching sessions.
+    final attributionId =
+        JsonDecode.nullableString(json['attributionId'], 'attributionId') ??
+            (isPrepAttributionId(rawSessionId) ? rawSessionId : null);
+    return LlmTask(
+      id: JsonDecode.requireString(json['id'], 'id'),
+      feature: JsonDecode.requireString(json['feature'], 'feature'),
+      modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+      status: JsonDecode.toEnum(
+        json['status'],
+        'status',
+        LlmTaskStatus.values,
+        fallback: LlmTaskStatus.queued,
+      ),
+      startTime: JsonDecode.toDateTime(json['startTime'], 'startTime'),
+      endTime: JsonDecode.nullableDateTime(json['endTime'], 'endTime'),
+      tokensUsed: JsonDecode.toInt(json['tokensUsed'], 'tokensUsed', fallback: 0),
+      estimatedCost: JsonDecode.toDouble(json['estimatedCost'], 'estimatedCost', fallback: 0.0),
+      inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens', fallback: 0),
+      outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens', fallback: 0),
+      error: JsonDecode.nullableString(json['error'], 'error'),
+      description: JsonDecode.nullableString(json['description'], 'description'),
+      taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+      sessionId: attributionId != null && attributionId == rawSessionId
+          ? null
+          : rawSessionId,
+      attributionId: attributionId,
+      isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
+      sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
+    );
+  }
 
   LlmTask copyWith({
     String? id,
@@ -141,6 +172,7 @@ class LlmTask {
     Completer<void>? cancelCompleter,
     String? taskType,
     String? sessionId,
+    String? attributionId,
     bool? isAggregatedParent,
     String? sourceId,
   }) {
@@ -160,17 +192,28 @@ class LlmTask {
       cancelCompleter: cancelCompleter ?? this.cancelCompleter,
       taskType: taskType ?? this.taskType,
       sessionId: sessionId ?? this.sessionId,
+      attributionId: attributionId ?? this.attributionId,
       isAggregatedParent: isAggregatedParent ?? this.isAggregatedParent,
       sourceId: sourceId ?? this.sourceId,
     );
   }
 }
 
+/// Whether [id] has the shape of an internal prep-attribution id: a parent
+/// [LlmTask] id (`task_<counter>_<epoch>`) or the `idle_<id>` fallback stamped
+/// by `IdleExecutor` when no parent task exists. Teaching session ids are
+/// `tutor_<epoch>` or UUIDs, so they never match. Used only to keep
+/// pre-#2171 persisted data from surfacing internal ids in the task portal.
+bool isPrepAttributionId(String? id) =>
+    id != null && (id.startsWith('task_') || id.startsWith('idle_'));
+
 /// Zone key under which [IdleExecutor] publishes the in-flight prep run's
 /// attribution id while the prep closure executes (issue #575).
-/// [LlmTaskManager.createTask] stamps it as the default `sessionId` on child
-/// tasks created without an explicit one, so the executor can aggregate only
-/// its own children's tokens instead of every task created mid-run.
+/// [LlmTaskManager.createTask] stamps it as the default
+/// [LlmTask.attributionId] on child tasks created without an explicit teaching
+/// session, so the executor can aggregate only its own children's tokens
+/// instead of every task created mid-run (issue #2171 keeps it out of
+/// [LlmTask.sessionId]).
 const Symbol prepAttributionKey = #studykingPrepAttribution;
 
 class LlmTaskManager with InitGate {
@@ -363,6 +406,12 @@ class LlmTaskManager with InitGate {
     String? sourceId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
+    // Prep-run correlation (#575/#2171): a task created inside an idle-prep
+    // run without an explicit teaching session inherits the run's attribution
+    // id in the dedicated [LlmTask.attributionId] field, never in sessionId
+    // (which stays reserved for real TutorSession ids). Callers with an
+    // explicit sessionId (e.g. foreground lesson turns) are never re-stamped.
+    final ambientAttribution = Zone.current[prepAttributionKey] as String?;
     _tasks.add(LlmTask(
       id: id,
       feature: feature,
@@ -371,12 +420,8 @@ class LlmTaskManager with InitGate {
       description: description,
       taskType: taskType,
       sourceId: sourceId,
-      // Default to the ambient prep attribution id when the caller passes
-      // none: per-call tasks created inside an idle-prep run inherit the
-      // run's id so the executor can tell its own children apart from
-      // concurrent foreground work (issue #575). Callers with an explicit
-      // sessionId (e.g. foreground lesson turns) are never re-stamped.
-      sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
+      sessionId: sessionId,
+      attributionId: sessionId == null ? ambientAttribution : null,
     ));
     _pruneTasksOverCap();
     _persist();

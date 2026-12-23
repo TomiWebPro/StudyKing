@@ -2559,6 +2559,15 @@
       }
     }
   },
+  "queuedAtLabel": "Queued at {time}",
+  "@queuedAtLabel": {
+    "description": "Label showing when a queued task was created (it has not started yet)",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "endedLabel": "Ended: {time}",
   "@endedLabel": {
     "description": "Label showing end time",
@@ -9480,6 +9489,15 @@
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetLoadError": "Couldn't load your preparation budget: {error}",
+  "@prepBudgetLoadError": {
+    "description": "Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
   },
   "prepBudgetBarDetail": "{cost} · {remaining} tokens remaining",
   "@prepBudgetBarDetail": {

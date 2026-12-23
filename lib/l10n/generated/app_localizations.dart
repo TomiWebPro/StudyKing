@@ -78,7 +78,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +87,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -3492,6 +3495,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Started: {time}'**
   String startedLabel(String time);
+
+  /// Label showing when a queued task was created (it has not started yet)
+  ///
+  /// In en, this message translates to:
+  /// **'Queued at {time}'**
+  String queuedAtLabel(String time);
 
   /// Label showing end time
   ///
@@ -12007,6 +12016,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
+
+  /// Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your preparation budget: {error}'**
+  String prepBudgetLoadError(String error);
 
   /// Per-category estimated cost and remaining tokens shown under a preparation budget bar
   ///

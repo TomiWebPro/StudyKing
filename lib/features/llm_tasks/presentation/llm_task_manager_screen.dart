@@ -309,10 +309,16 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       result = result.where((t) => t.taskType == _selectedTaskType).toList();
     }
     if (_selectedSessionId != null) {
-      // Tasks without a sessionId are always shown (see the
-      // _SessionFilterDropdown doc contract); only tasks that carry a
-      // sessionId are constrained by the selected session.
-      result = result.where((t) => t.sessionId == null || t.sessionId == _selectedSessionId).toList();
+      // Tasks without a teaching session are always shown (see the
+      // _SessionFilterDropdown doc contract); only tasks that carry one are
+      // constrained by the selected session. teachingSessionId is null for
+      // internal prep-attribution ids too (#2171), so they are never treated
+      // as teaching sessions.
+      result = result
+          .where((t) =>
+              t.teachingSessionId == null ||
+              t.teachingSessionId == _selectedSessionId)
+          .toList();
     }
     return result;
   }
@@ -444,6 +450,10 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     // children; folding every task here would double-count agent turns and
     // prep runs.
     final totalTokens = taskService.totalTokenUsage;
+    // #2009: the summary uses the same 2-4 fraction-digit currency policy as
+    // the per-task cards. LLM costs are routinely sub-cent, so rounding the
+    // total to cents showed "$0.00" above cards showing "$0.0020" - zero
+    // spend while tasks show real spend.
     final totalCost = taskService.totalEstimatedCost;
     final completedTasks = tasks.where((t) => t.status == LlmTaskStatus.done).length;
     final failedTasks = tasks.where((t) => t.status == LlmTaskStatus.failed).length;
@@ -481,7 +491,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 SizedBox(
                   width: (MediaQuery.sizeOf(context).width -
                       ResponsiveUtils.cardPadding(context).horizontal - 32) / 2,
-                  child: _buildUsageStat(context, l10n.totalCost, formatCurrency(totalCost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 2)),
+                  child: _buildUsageStat(context, l10n.totalCost, formatCurrency(totalCost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 4)),
                 ),
                 SizedBox(
                   width: (MediaQuery.sizeOf(context).width -
@@ -500,7 +510,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               children: [
                 Expanded(child: _buildUsageStat(context, l10n.totalTokens, _formatTokens(totalTokens, l10n.localeName))),
                 const SizedBox(width: 16),
-                Expanded(child: _buildUsageStat(context, l10n.totalCost, formatCurrency(totalCost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 2))),
+                Expanded(child: _buildUsageStat(context, l10n.totalCost, formatCurrency(totalCost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 4))),
                 const SizedBox(width: 16),
                 Expanded(child: _buildUsageStat(context, l10n.done, '$completedTasks')),
                 const SizedBox(width: 16),
@@ -837,6 +847,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   ) {
     final budget = service.budget;
     final spending = service.spendingByCategory();
+    // #2402: a failed persisted-budget load leaves the fail-closed deny-all
+    // budget in place, so `budget.enabled == false` alone is indistinguishable
+    // from the student switching prep off. The load error takes precedence:
+    // show it with a retry instead of the "off" message.
+    final loadError = ref.watch(prepBudgetLoadErrorProvider);
     final costs = service.costByCategory();
     final cs = Theme.of(context).colorScheme;
 
@@ -858,12 +873,33 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                     ),
               ),
               const Spacer(),
-              if (!budget.enabled)
+              if (loadError != null)
+                Icon(Icons.error_outline, size: 16, color: cs.error)
+              else if (!budget.enabled)
                 Icon(Icons.pause, size: 16, color: cs.onSurfaceVariant),
             ],
           ),
           const SizedBox(height: 12),
-          if (!budget.enabled) ...[
+          if (loadError != null) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.prepBudgetLoadError(loadError),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: cs.error,
+                        ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => ref
+                      .read(prepBudgetSettingsProvider.notifier)
+                      .reload(),
+                  child: Text(l10n.retry),
+                ),
+              ],
+            ),
+          ] else if (!budget.enabled) ...[
             Text(
               l10n.prepBudgetDisabled,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -1037,12 +1073,16 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                             color: Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         ),
-                      if (task.sessionId != null)
+                      // #2171: sessionId is reserved for real teaching
+                      // sessions. Internal prep-attribution ids persisted
+                      // before the split are hidden by teachingSessionId so
+                      // they never render as a session chip.
+                      if (task.teachingSessionId != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
                           child: Chip(
                             label: Text(
-                              task.sessionId!,
+                              task.teachingSessionId!,
                               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                                 color: cs.secondary,
                               ),
@@ -1082,7 +1122,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               children: [
                 Icon(Icons.access_time, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 const SizedBox(width: 4),
-                Text(l10n.startedLabel(_formatTime(task.startTime)),
+                // #2005: startTime is stamped when the task is created, so a
+                // queued task that never ran must not claim a start time.
+                Text(
+                    task.status == LlmTaskStatus.queued
+                        ? l10n.queuedAtLabel(_formatTime(task.startTime))
+                        : l10n.startedLabel(_formatTime(task.startTime)),
                     style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
@@ -1272,11 +1317,14 @@ String _taskTypeFilterLabel(String taskType, AppLocalizations l10n) {
 }
 
 /// Dropdown to filter the task list by teaching session ID.
-/// Shows "All sessions" plus one entry per distinct `sessionId` present in
-/// [allTasks]. Tasks without a sessionId are always shown regardless of the
-/// selected session filter — only tasks that *do* carry a sessionId are
-/// constrained, mirroring the per-session attribution criterion in
-/// Vision Next-Term §0 / §4.4.
+/// Shows "All sessions" plus one entry per distinct teaching session present
+/// in [allTasks]. Internal prep-attribution ids (`task_*`/`idle_*` persisted in
+/// `sessionId` before #2171) are excluded via [LlmTask.teachingSessionId] so
+/// implementation ids are never presented as teaching sessions.
+/// Tasks without a sessionId are always shown regardless of the selected
+/// session filter — only tasks that *do* carry a sessionId are constrained,
+/// mirroring the per-session attribution criterion in Vision Next-Term §0 /
+/// §4.4.
 class _SessionFilterDropdown extends StatelessWidget {
   final String? sessionId;
   final void Function(String?) onChanged;
@@ -1292,8 +1340,8 @@ class _SessionFilterDropdown extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final distinctSessions = allTasks
-        .where((t) => t.sessionId != null)
-        .map((t) => t.sessionId!)
+        .map((t) => t.teachingSessionId)
+        .whereType<String>()
         .toSet()
         .toList()
       ..sort();

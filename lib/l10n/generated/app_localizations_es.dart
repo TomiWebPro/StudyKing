@@ -2078,6 +2078,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return 'En cola desde $time';
+  }
+
+  @override
   String endedLabel(String time) {
     return 'Finalizado: $time';
   }
@@ -7516,6 +7521,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas';
+
+  @override
+  String prepBudgetLoadError(String error) {
+    return 'No se pudo cargar tu presupuesto de preparación: $error';
+  }
 
   @override
   String prepBudgetBarDetail(String cost, String remaining) {

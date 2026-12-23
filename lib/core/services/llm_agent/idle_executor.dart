@@ -1110,10 +1110,11 @@ class IdleExecutor with InitGate {
 
       // Ownership correlation (issue #575): the prep closure runs inside a zone
       // carrying [attributionId], which LlmTaskManager.createTask stamps as the
-      // default sessionId on every child task created without an explicit one.
-      // Foreground tutor/mentor calls carry their own sessionId, so the
-      // aggregation below matches only this run's children — concurrent work is
-      // never charged to the prep task or its budget category.
+      // default [LlmTask.attributionId] on every child task created without an
+      // explicit teaching session. Foreground tutor/mentor calls carry their own
+      // sessionId, so the aggregation below matches only this run's children -
+      // concurrent work is never charged to the prep task or its budget
+      // category (issue #2171 keeps this internal key out of sessionId).
       final attributionId = taskId.isNotEmpty ? taskId : 'idle_${next.id}';
 
       _logger.d('Executing idle task: ${next.description}');
@@ -1150,7 +1151,7 @@ class IdleExecutor with InitGate {
       next.error = null;
       next.isCompleted = true;
       // Aggregate tokens from this run's OWN per-call LLM tasks — matched by
-      // the attribution sessionId above — onto the parent idle task, so the
+      // the attribution id above — onto the parent idle task, so the
       // task-manager portal surfaces real per-task token spend (vision
       // Next-Term §4.2 token transparency) without sweeping in concurrent
       // foreground work that merely overlapped the run (issue #575).
@@ -1161,7 +1162,7 @@ class IdleExecutor with InitGate {
       final childTaskIds = <String>[];
       if (manager != null) {
         for (final t in manager.tasks) {
-          if (t.id == taskId || t.sessionId != attributionId) continue;
+          if (t.id == taskId || t.attributionId != attributionId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
           childInputTokens += t.inputTokens;

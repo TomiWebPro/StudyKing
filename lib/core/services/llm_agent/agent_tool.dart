@@ -370,10 +370,13 @@ abstract class PrepTool extends AgentTool {
     String taskId,
     Set<String> preRunIds,
   ) {
-    String? sessionId;
+    // The run's correlation id: the idle executor stamps it as the parent's
+    // attributionId (issue #2171 moved it out of sessionId); fall back to
+    // sessionId for parents created before that split.
+    String? attributionId;
     for (final task in taskManager.tasks) {
       if (task.id == taskId) {
-        sessionId = task.sessionId;
+        attributionId = task.attributionId ?? task.sessionId;
         break;
       }
     }
@@ -385,9 +388,12 @@ abstract class PrepTool extends AgentTool {
     for (final task in taskManager.tasks) {
       if (task.id == taskId || preRunIds.contains(task.id)) continue;
       // Only this run's own children when the executor stamped an
-      // attribution id; direct invocations have no session and keep the
+      // attribution id; direct invocations have none and keep the
       // window-based sum (documented tradeoff in #405).
-      if (sessionId != null && task.sessionId != sessionId) continue;
+      if (attributionId != null &&
+          (task.attributionId ?? task.sessionId) != attributionId) {
+        continue;
+      }
       tokens += task.tokensUsed;
       input += task.inputTokens;
       output += task.outputTokens;
