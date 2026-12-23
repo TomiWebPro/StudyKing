@@ -437,6 +437,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           ? (currentResult.isNotEmpty ? currentResult.last.userAnswer : null)
           : draft.pendingAnswers[current.id];
       _isSubmitted = alreadySubmitted;
+      _isCorrect = alreadySubmitted &&
+          currentResult.isNotEmpty &&
+          currentResult.last.isCorrect;
       _isFeedbackVisible = alreadySubmitted;
       _isSubmitting = false;
       _isFinishingExam = false;
@@ -713,6 +716,24 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
     setState(() => _isCorrect = isCorrect);
+    // Checkpoint before the mastery commit (#3860): if the process dies in
+    // between, resuming loses at most this attempt instead of asking again
+    // and counting it twice.
+    final result = ExamQuestionResult(
+      question: question,
+      userAnswer: answerForHistory(question, userAnswer),
+      isCorrect: isCorrect,
+      timeSpentMs: timeSpentMs,
+      wasSkipped: false,
+    );
+    _results.add(result);
+    await _persistExamDraft();
+    // Nothing was committed, so take the checkpoint back.
+    Future<void> discardCheckpoint() {
+      _results.remove(result);
+      return _persistExamDraft();
+    }
+
     Result<void> recordResult;
     try {
       recordResult = await _masteryRecorder.recordAttempt(
@@ -727,6 +748,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       );
     } catch (e) {
       _logger.w('Failed to record mastery attempt', e);
+      await discardCheckpoint();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
@@ -734,6 +756,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       setState(() => _isSubmitting = false);
       return;
     }
+
+    if (recordResult.isFailure) await discardCheckpoint();
 
     // The mastery write performs several sequential repository
     // writes, so the screen may be disposed (parent pop, routed
@@ -754,19 +778,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
 
-    _results.add(ExamQuestionResult(
-      question: question,
-      userAnswer: answerForHistory(question, userAnswer),
-      isCorrect: isCorrect,
-      timeSpentMs: timeSpentMs,
-      wasSkipped: false,
-    ));
-
     setState(() {
       _isSubmitted = true;
       _isFeedbackVisible = true;
       _isSubmitting = false;
     });
+    // Again, now that the draft no longer lists this answer as pending.
     unawaited(_persistExamDraft());
   }
 
@@ -1290,7 +1307,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           ),
           Expanded(
             child: Slider(
-              value: value.toDouble(),
+              // Defensive clamp: a difficulty count must never exceed the
+              // selected question count or the Slider(value > max) assert
+              // fires. The question-count selector clamps the state too.
+              value: value.clamp(0, _questionCount).toDouble(),
               min: 0,
               max: _questionCount.toDouble(),
               divisions: _questionCount,
@@ -1300,7 +1320,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           ),
           SizedBox(
             width: 32,
-            child: Text(formatDecimal(value.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+            child: Text(formatDecimal(value.clamp(0, _questionCount).toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.emphasis)),
           ),
         ],
@@ -1324,6 +1344,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
             onSelected: (_) => {
               setState(() {
                 _questionCount = c;
+                // Clamp difficulty counts so none exceeds the new total;
+                // otherwise the sliders build with value > max and crash.
+                _easyCount = _easyCount.clamp(0, c);
+                _mediumCount = _mediumCount.clamp(0, c);
+                _hardCount = _hardCount.clamp(0, c);
                 _isReloadingQuestions = true;
               }),
               _loadQuestions(),

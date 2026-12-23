@@ -2223,6 +2223,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorOccurred => 'An error occurred. Please try again.';
 
   @override
+  String get remainingTopics => 'Remaining';
+
+  @override
   String get inProgress => 'In Progress';
 
   @override
@@ -3005,6 +3008,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String milestoneOfWithDeadline(String title, String deadline) {
     return '$title - Due $deadline';
   }
+
+  @override
+  String get toggleSlideControls => 'Show or hide slide controls';
+
+  @override
+  String get noQuestionsMatchFilters => 'No questions match your filters';
+
+  @override
+  String get voiceListeningFailed => 'Failed to start listening';
+
+  @override
+  String get weakTopicAlerts => 'Weak topic reminders';
+
+  @override
+  String get weakTopicAlertsDescription =>
+      'Nudges about topics where your mastery is low.';
+
+  @override
+  String get milestoneStatusOverdue => 'Overdue';
+
+  @override
+  String get milestoneStatusUpcoming => 'Upcoming';
 
   @override
   String get enableNotifications => 'Enable Notifications';
@@ -7212,6 +7237,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Topic extraction from the syllabus failed; no topics were created.';
 
   @override
+  String get pipelineErrorSyllabusTopicExtractionSkipped =>
+      'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.';
+
+  @override
+  String get pipelineErrorTopicSuggestionFailed =>
+      'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.';
+
+  @override
   String get cancelling => 'Cancelling...';
 
   @override
@@ -7374,6 +7407,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backgroundQueue => 'Background Queue';
+
+  @override
+  String get bulkQueuePersistenceWarning =>
+      'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.';
 
   @override
   String get noBackgroundJobs => 'No background jobs in progress';
