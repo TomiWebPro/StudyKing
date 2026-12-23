@@ -26,6 +26,31 @@ class _FakeHttpClient extends http.BaseClient {
   }
 }
 
+/// Fake client whose body streams past any sane byte ceiling and records
+/// whether the reader cancelled it (#3764).
+class _OversizeStreamHttpClient extends http.BaseClient {
+  static const int chunkSize = 1024 * 1024;
+  static const int chunkCount = 20;
+  bool cancelled = false;
+  int deliveredChunks = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Stream<List<int>> body() async* {
+      try {
+        for (var i = 0; i < chunkCount; i++) {
+          deliveredChunks++;
+          yield List<int>.filled(chunkSize, 0x20);
+        }
+      } finally {
+        cancelled = true;
+      }
+    }
+
+    return http.StreamedResponse(body(), 200);
+  }
+}
+
 void main() {
   group('AiModel', () {
     group('constructor', () {
@@ -61,6 +86,23 @@ void main() {
         expect(model.provider, 'Ollama');
         expect(model.contextLength, isNull);
         expect(model.pricing, isNull);
+      });
+
+      test('chat model is chat capable', () {
+        final model = AiModel.fromOllama({'name': 'llama3.2:latest'});
+        expect(model.isChatCapable, isTrue);
+      });
+
+      test('flags embedding families as non-chat (#2580)', () {
+        for (final id in [
+          'nomic-embed-text:latest',
+          'mxbai-embed-large',
+          'all-minilm:l6-v2',
+          'bge-m3:latest',
+        ]) {
+          final model = AiModel.fromOllama({'name': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
       });
 
       test('handles missing name field', () {
@@ -102,6 +144,25 @@ void main() {
         expect(model.id, 'unknown');
         expect(model.name, 'unknown');
         expect(model.provider, 'OpenAI');
+      });
+
+      test('chat model is chat capable', () {
+        expect(AiModel.fromOpenAI({'id': 'gpt-4o'}).isChatCapable, isTrue);
+      });
+
+      test('flags embedding, tts, whisper, image and moderation models as non-chat (#2580)', () {
+        for (final id in [
+          'text-embedding-3-small',
+          'text-embedding-ada-002',
+          'tts-1-hd',
+          'whisper-1',
+          'dall-e-3',
+          'omni-moderation-latest',
+          'text-moderation-latest',
+        ]) {
+          final model = AiModel.fromOpenAI({'id': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
       });
     });
 
@@ -282,6 +343,21 @@ void main() {
         expect(model.contextLength, isNull);
         expect(model.pricing, isNull);
       });
+
+      test('chat model is chat capable', () {
+        final model = AiModel.fromOpenRouter({'id': 'anthropic/claude-3', 'name': 'Claude 3'});
+        expect(model.isChatCapable, isTrue);
+      });
+
+      test('flags embedding models as non-chat (#2580)', () {
+        for (final id in [
+          'openai/text-embedding-3-small',
+          'nomic-ai/nomic-embed-text-v1.5',
+        ]) {
+          final model = AiModel.fromOpenRouter({'id': id, 'name': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
+      });
     });
 
     group('fromId', () {
@@ -424,6 +500,38 @@ void main() {
         expect(result.error, contains('404'));
       });
 
+      // #3692: the endpoint guard validates only the first URL, so a redirect
+      // from the provider must never be followed to an unvalidated host.
+      test('a provider redirect is surfaced, not followed (#3692)', () async {
+        final client = _FakeHttpClient();
+        final attempted = <http.Request>[];
+        client.handler = (request) async {
+          attempted.add(request);
+          if (request.followRedirects) {
+            // Emulate package:http/IOClient following the 302.
+            attempted.add(
+              http.Request('GET', Uri.parse('http://127.0.0.1:8080/admin')),
+            );
+          }
+          return http.Response(
+            '',
+            302,
+            headers: {'location': 'http://127.0.0.1:8080/admin'},
+          );
+        };
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(
+          attempted,
+          hasLength(1),
+          reason: 'exactly one request, to the validated provider host',
+        );
+        expect(attempted.single.url.host, isNot('127.0.0.1'));
+      });
+
       test('returns empty success for a verified-empty 200', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response(jsonEncode({'data': []}), 200);
@@ -452,6 +560,19 @@ void main() {
         final result = await service.fetchAvailableModels();
         expect(result.isFailure, isTrue);
         expect(result.errorKind, ResultErrorKind.malformedResponse);
+      });
+
+      test('rejects a body past the byte ceiling', () async {
+        final client = _OversizeStreamHttpClient();
+
+        final service =
+            ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.responseTooLarge);
+        expect(client.deliveredChunks, lessThan(_OversizeStreamHttpClient.chunkCount));
+        expect(client.cancelled, isTrue);
       });
 
       test('returns failure on network error', () async {
@@ -662,6 +783,38 @@ void main() {
         final result = await service.fetchAvailableModels();
         expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
+      });
+
+      test('flags embedding models in the listing (#2580)', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+              jsonEncode({
+                'data': [
+                  {'id': 'gpt-4o'},
+                  {'id': 'text-embedding-3-small'},
+                ],
+              }),
+              200,
+            );
+
+        final service = ModelListingService(
+          apiKey: 'test_key',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(
+          result.data!.firstWhere((m) => m.id == 'gpt-4o').isChatCapable,
+          isTrue,
+        );
+        expect(
+          result.data!
+              .firstWhere((m) => m.id == 'text-embedding-3-small')
+              .isChatCapable,
+          isFalse,
+          reason: 'embedding models must never be offered as the chat model',
+        );
       });
     });
 
