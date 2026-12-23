@@ -234,6 +234,7 @@ void main() {
           taskRan = true;
         },
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -253,6 +254,7 @@ void main() {
           taskRan = true;
         },
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -444,6 +446,7 @@ void main() {
         },
         // requiresHeavy defaults to false — light jobs skip deferral.
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -466,6 +469,7 @@ void main() {
         },
         requiresHeavy: true,
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -522,6 +526,7 @@ void main() {
         feature: 'lesson_prep',
         taskType: 'lesson_prep',
       );
+      await pumpEventQueue();
 
       expect(toolRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -541,6 +546,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       // A hard failure is terminal: the task is done-with-error so the next
       // poll does not re-select it and re-spend tokens (issue #383).
@@ -562,6 +568,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(runs, 1);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -591,6 +598,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(runs, 1);
       expect(executor.queue.first.isCompleted, isFalse,
@@ -621,6 +629,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(runs, 1);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -681,6 +690,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(manager.tasks, isNotEmpty);
       expect(manager.tasks.any((t) => t.feature == 'pdf_ingestion'), isTrue);
@@ -734,6 +744,7 @@ void main() {
         feature: 'mastery_refresh',
         taskType: 'background',
       );
+      await pumpEventQueue();
 
       // Light tasks proceed even under CPU pressure.
       expect(toolRan, isTrue);
@@ -765,6 +776,9 @@ void main() {
         feature: 'background',
         taskType: 'background',
       );
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the LlmTask it produced.
+      await pumpEventQueue();
 
       final failed = manager.tasks.single;
       expect(failed.status, LlmTaskStatus.failed);
@@ -856,6 +870,7 @@ void main() {
         taskType: 'pdf_ingestion',
         subjectId: 'biology',
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -884,6 +899,7 @@ void main() {
         feature: 'background',
         taskType: 'background',
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -937,6 +953,7 @@ void main() {
         taskType: 'lesson_prep',
         subjectId: 'chemistry',
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -977,6 +994,7 @@ void main() {
         feature: 'lesson_prep',
         taskType: 'lesson_prep',
       );
+      await pumpEventQueue();
 
       // The parent idle task is the one with modelId 'background'.
       final parentTask = manager.tasks.firstWhere((t) => t.modelId == 'background');
@@ -1013,6 +1031,7 @@ void main() {
         feature: 'question_variants',
         taskType: 'question_variants',
       );
+      await pumpEventQueue();
 
       final parentTask = manager.tasks.firstWhere((t) => t.modelId == 'background');
       expect(parentTask.tokensUsed, 1200);
@@ -1037,6 +1056,7 @@ void main() {
         feature: 'mastery_refresh',
         taskType: 'background',
       );
+      await pumpEventQueue();
 
       final parentTask = manager.tasks.firstWhere((t) => t.modelId == 'background');
       expect(parentTask.status, LlmTaskStatus.done);
@@ -1132,6 +1152,7 @@ void main() {
         estimatedInputTokens: 8000,
         estimatedOutputTokens: 2000,
       );
+      await pumpEventQueue();
 
       // Budget has room → task runs and completes.
       expect(taskRan, isTrue);
@@ -1186,6 +1207,7 @@ void main() {
         estimatedInputTokens: 5000,
         estimatedOutputTokens: 3000,
       );
+      await pumpEventQueue();
 
       expect(qvRan, isTrue, reason: 'Question-variant task must run when its category has budget');
       expect(manager.tasks.any((t) => t.taskType == 'question_variants'), isTrue);
@@ -1204,6 +1226,7 @@ void main() {
         estimatedInputTokens: 10000,
         estimatedOutputTokens: 2000,
       );
+      await pumpEventQueue();
 
       // PDF task deferred; not created on LlmTaskManager, not failed.
       expect(pdfRan, isFalse, reason: 'PDF task must defer when cap exhausted');
@@ -1256,6 +1279,7 @@ void main() {
         taskType: 'pdf_ingestion',
         // No estimatedInputTokens/estimatedOutputTokens — defaults to 0.
       );
+      await pumpEventQueue();
 
       expect(taskRan, isTrue, reason: 'Zero-estimate task must bypass the budget gate');
       expect(executor.queue.first.isCompleted, isTrue);
@@ -2328,6 +2352,76 @@ void main() {
       await executor.persistenceComplete;
     });
 
+    test('enqueue reports a failure Result when the box write throws',
+        () async {
+      // Issue #1643: a queued task that could not be persisted must not look
+      // like a success to the caller - it is lost on the next restart.
+      final box = _ThrowingPutBox();
+      final executor = IdleExecutor()..attachBox(box);
+
+      final result = await executor.enqueue('unpersisted task', () async {});
+
+      expect(result.isFailure, isTrue,
+          reason: 'the caller must learn that the task was not persisted');
+      expect(result.error, contains('Failed to persist'));
+      expect(box.putAttempts, greaterThanOrEqualTo(1),
+          reason: 'the save must actually have attempted the write');
+      expect(executor.queue, hasLength(1),
+          reason: 'the task still runs in-process despite the failed save');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('enqueuePrepTool reports a failure Result when the box write throws',
+        () async {
+      final box = _ThrowingPutBox();
+      final executor = IdleExecutor()..attachBox(box);
+
+      final result = await executor.enqueuePrepTool(
+        'unpersisted prep task',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to persist'));
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('rapid enqueues coalesce into ordered saves persisting every task',
+        () async {
+      final executor = IdleExecutor(
+        // Defer so the tasks stay queued while the saves run.
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      // Fire both without awaiting in between: the saves must serialise and
+      // the last one must persist the full queue, not just the last task.
+      final first = executor.enqueue('first queued task', () async {});
+      final second = executor.enqueue('second queued task', () async {});
+      final results = await Future.wait([first, second]);
+      await executor.persistenceComplete;
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      final persisted = Hive.box(HiveBoxNames.idleTasks);
+      expect(persisted.length, equals(2),
+          reason: 'coalesced saves must keep both rapid enqueues');
+      expect(
+        persisted.values
+            .map((entry) => (entry as Map)['description'])
+            .toSet(),
+        equals({'first queued task', 'second queued task'}),
+      );
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
     test(
         'listener registered before init is notified of restored tasks '
         '(#1928)', () async {
@@ -2590,6 +2684,7 @@ void main() {
       await executor.enqueue('prep task', () async {
         taskRan = true;
       });
+      await pumpEventQueue();
 
       expect(taskRan, isFalse);
       expect(executor.queue.length, 1);
@@ -2600,6 +2695,7 @@ void main() {
       await executor2.enqueue('prep task recovered', () async {
         taskRan = true;
       });
+      await pumpEventQueue();
       expect(taskRan, isTrue);
       expect(executor2.queue.first.isCompleted, isTrue);
       expect(executor2.queue.first.deferredReason, isNull);
@@ -2659,6 +2755,7 @@ void main() {
         taskType: 'lesson_prep',
         subjectId: 'chemistry',
       );
+      await pumpEventQueue();
 
       expect(toolRan, isFalse);
       expect(executor.queue.first.deferredReason, PrepDeferralReason.subjectDisabled);
@@ -2677,6 +2774,7 @@ void main() {
         taskType: 'lesson_prep',
         subjectId: 'chemistry',
       );
+      await pumpEventQueue();
 
       expect(toolRan, isTrue);
       expect(executor2.queue.last.isCompleted, isTrue);
@@ -2760,6 +2858,7 @@ void main() {
       await executor.enqueue('light maintenance', () async {
         taskRan = true;
       });
+      await pumpEventQueue();
 
       expect(taskRan, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
@@ -2827,6 +2926,9 @@ void main() {
         taskType: 'pdf_ingestion',
         subjectId: 'biology',
       );
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the queue's completed flags.
+      await pumpEventQueue();
 
       expect(blockedRan, isFalse,
           reason: 'disabled-subject head must not run');
@@ -2944,6 +3046,9 @@ void main() {
       await executor.enqueue('light cleanup', () async {
         lightRan = true;
       });
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the queue's completed flags.
+      await pumpEventQueue();
 
       expect(heavyRan, isFalse);
       expect(lightRan, isTrue,
@@ -3278,6 +3383,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       final parent = manager.tasks.firstWhere(
         (t) => t.modelId == 'background',
@@ -3336,6 +3442,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       final parent = manager.tasks.firstWhere(
         (t) => t.modelId == 'background',
@@ -3658,6 +3765,15 @@ class _GatedFakeBox implements Box<dynamic> {
   final Map<dynamic, dynamic> storage = {};
   final List<String> ops = [];
 
+  @override
+  Iterable<dynamic> get keys => storage.keys;
+
+  @override
+  Future<void> delete(dynamic key) async {
+    storage.remove(key);
+  }
+
+
   bool _gateArmed = false;
   Completer<void> _putGate = Completer<void>();
   final Completer<void> putStarted = Completer<void>();
@@ -3741,4 +3857,25 @@ class _MeteringPrepTool extends PrepTool {
 
   @override
   Future<void> execute(Map<String, dynamic> args) async {}
+}
+
+/// Hand-written [Box] whose writes always fail, so persistence-failure paths
+/// can be exercised without corrupting real Hive storage (issue #1643).
+class _ThrowingPutBox implements Box<dynamic> {
+  int putAttempts = 0;
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Future<int> clear() async => 0;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    putAttempts++;
+    throw HiveError('simulated disk failure');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

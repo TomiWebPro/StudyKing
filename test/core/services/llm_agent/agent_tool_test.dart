@@ -103,6 +103,52 @@ void main() {
     });
   });
 
+  group('AgentTool.stringArg', () {
+    test('returns the string unchanged', () {
+      expect(AgentTool.stringArg({'subjectId': 's1'}, 'subjectId'), 's1');
+    });
+
+    test('accepts a number for an id (LLM emits 42 for "42")', () {
+      expect(AgentTool.stringArg({'subjectId': 42}, 'subjectId'), '42');
+      expect(AgentTool.stringArg({'subjectId': 4.5}, 'subjectId'), '4.5');
+    });
+
+    test('returns null when absent or of an unexpected type', () {
+      expect(AgentTool.stringArg({}, 'subjectId'), isNull);
+      expect(AgentTool.stringArg({'subjectId': null}, 'subjectId'), isNull);
+      expect(AgentTool.stringArg({'subjectId': true}, 'subjectId'), isNull);
+      expect(AgentTool.stringArg({'subjectId': ['s1']}, 'subjectId'), isNull);
+      expect(
+        AgentTool.stringArg({'subjectId': {'a': 1}}, 'subjectId'),
+        isNull,
+      );
+    });
+  });
+
+  group('AgentTool.boolArg', () {
+    test('returns a bool unchanged', () {
+      expect(AgentTool.boolArg({'enabled': true}, 'enabled'), isTrue);
+      expect(AgentTool.boolArg({'enabled': false}, 'enabled'), isFalse);
+    });
+
+    test('accepts "true"/"false" strings (case-insensitive, trimmed)', () {
+      expect(AgentTool.boolArg({'enabled': 'true'}, 'enabled'), isTrue);
+      expect(AgentTool.boolArg({'enabled': ' False '}, 'enabled'), isFalse);
+      expect(AgentTool.boolArg({'enabled': 'TRUE'}, 'enabled'), isTrue);
+    });
+
+    test('accepts 0/1 numbers', () {
+      expect(AgentTool.boolArg({'enabled': 1}, 'enabled'), isTrue);
+      expect(AgentTool.boolArg({'enabled': 0}, 'enabled'), isFalse);
+    });
+
+    test('returns null when absent or unparseable', () {
+      expect(AgentTool.boolArg({}, 'enabled'), isNull);
+      expect(AgentTool.boolArg({'enabled': null}, 'enabled'), isNull);
+      expect(AgentTool.boolArg({'enabled': 'yes'}, 'enabled'), isNull);
+      expect(AgentTool.boolArg({'enabled': ['true']}, 'enabled'), isNull);
+    });
+  });
   group('AgentTool.boundedIntArg', () {
     int bounded(Map<String, dynamic> args) => AgentTool.boundedIntArg(
           args,
