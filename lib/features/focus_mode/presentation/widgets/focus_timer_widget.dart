@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -40,7 +42,13 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
 
   int get totalSeconds => widget.plannedDurationMinutes * 60;
   int get remainingSeconds => (totalSeconds - widget.elapsedSeconds).clamp(0, totalSeconds);
-  double get progress => totalSeconds > 0 ? widget.elapsedSeconds / totalSeconds : 0.0;
+  // elapsedSeconds can legitimately exceed the planned duration (background
+  // reconciliation adds the whole background gap, #1601; a tick can jump past
+  // the planned second after suspension). CircularProgressIndicator asserts
+  // 0..1, so the ring must be clamped even though the raw ratio is > 1.
+  double get progress => totalSeconds > 0
+      ? (widget.elapsedSeconds / totalSeconds).clamp(0.0, 1.0)
+      : 0.0;
 
   @override
   void initState() {
@@ -85,6 +93,15 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
     }
   }
 
+  /// Label for the standalone live region. It changes only on pause/complete
+  /// transitions (and is empty while running), so a per-second rebuild never
+  /// re-announces the countdown (#1376).
+  String _liveAnnouncement(AppLocalizations l10n, bool isComplete) {
+    if (widget.isPaused) return l10n.timerPaused;
+    if (isComplete) return l10n.timerDone;
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -93,6 +110,7 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
     final remaining = remainingSeconds;
     final isComplete = widget.isActive && remaining <= 0;
     final progressColor = AppTheme.progressColor(progress, context);
+    final archive = R99Style.maybeOf(context);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -108,7 +126,8 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                 animation: _pulseController,
                 builder: (context, child) {
                   final disableAnimations = MediaQuery.disableAnimationsOf(context) || widget.reduceMotion;
-                  if (widget.isPaused || disableAnimations) {
+                  // The marks of the dial already move with the time.
+                  if (widget.isPaused || disableAnimations || archive != null) {
                     return child!;
                   }
                   final ringOpacity = _pulseController.value * 0.15;
@@ -140,56 +159,82 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    SizedBox(
-                      width: size,
-                      height: size,
-                      child: CircularProgressIndicator(
-                        value: progress,
-                        strokeWidth: 12,
-                        backgroundColor: cs.surfaceContainerHighest,
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          isComplete ? cs.primary : progressColor,
+                    // The ring is visual only: its progressBar node would
+                    // duplicate the time information (#1376).
+                    ExcludeSemantics(
+                      child: SizedBox(
+                        width: size,
+                        height: size,
+                        child: archive != null
+                            ? R99CountRing(
+                                style: archive,
+                                progress: progress,
+                                color: archive.accentText,
+                              )
+                            : CircularProgressIndicator(
+                          value: progress,
+                          strokeWidth: 12,
+                          backgroundColor: cs.surfaceContainerHighest,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            isComplete ? cs.primary : progressColor,
+                          ),
                         ),
                       ),
                     ),
+                    // The countdown is readable on demand but NOT a live
+                    // region: it changes every tick and would be announced
+                    // nonstop (#1376).
                     Semantics(
-                      liveRegion: true,
                       label: widget.isPaused
                           ? '${l10n.timerPaused}, ${formatTimer(Duration(seconds: remaining), l10n: l10n)}'
                           : isComplete
                               ? '${l10n.timerDone}, ${formatTimer(Duration(seconds: remaining), l10n: l10n)}'
                               : '${l10n.timerRemaining}, ${formatTimer(Duration(seconds: remaining), l10n: l10n)}',
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              formatTimer(Duration(seconds: remaining), l10n: l10n),
-                              style: theme.textTheme.displaySmall?.copyWith(
-                                fontWeight: AppWeight.emphasis,
-                                color: isComplete ? cs.primary : null,
+                      child: ExcludeSemantics(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                formatTimer(Duration(seconds: remaining), l10n: l10n),
+                                style: archive != null
+                                    ? R99Figure.valueStyle(
+                                        context,
+                                        archive,
+                                      ).apply(fontSizeFactor: 1.6)
+                                    : theme.textTheme.displaySmall?.copyWith(
+                                  fontWeight: AppWeight.emphasis,
+                                  color: isComplete ? cs.primary : null,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            widget.isPaused
-                                ? l10n.timerPaused
-                                : isComplete
-                                    ? l10n.timerDone
-                                    : l10n.timerRemaining,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: widget.isPaused
-                                  ? cs.tertiary
+                            const SizedBox(height: 4),
+                            Text(
+                              widget.isPaused
+                                  ? l10n.timerPaused
                                   : isComplete
-                                      ? cs.primary
-                                      : cs.onSurfaceVariant,
-                              fontWeight: AppWeight.title,
+                                      ? l10n.timerDone
+                                      : l10n.timerRemaining,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: widget.isPaused
+                                    ? cs.tertiary
+                                    : isComplete
+                                        ? cs.primary
+                                        : cs.onSurfaceVariant,
+                                fontWeight: AppWeight.title,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                    ),
+                    // Announcements only on pause/complete transitions: the
+                    // label stays put while the countdown ticks (#1376).
+                    Semantics(
+                      liveRegion: true,
+                      label: _liveAnnouncement(l10n, isComplete),
+                      child: const SizedBox.expand(),
                     ),
                   ],
                 ),
@@ -263,6 +308,19 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
               onPressed: widget.onComplete,
               icon: const Icon(Icons.check_circle_outline),
               label: Text(l10n.markComplete),
+            )
+          else if (archive != null)
+            // Its place stays, so that what lies below does not jump.
+            Visibility(
+              visible: false,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: TextButton.icon(
+                onPressed: null,
+                icon: const Icon(Icons.check_circle_outline),
+                label: Text(l10n.markComplete),
+              ),
             ),
         ],
       ],

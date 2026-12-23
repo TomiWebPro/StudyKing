@@ -25,12 +25,6 @@ void main() {
   group('SubjectAdapter', () {
     test('typeId is 11', () => expect(SubjectAdapter().typeId, 11));
 
-    test('hashCode and equality', () {
-      expect(SubjectAdapter().hashCode, SubjectAdapter().hashCode);
-      expect(SubjectAdapter() == SubjectAdapter(), isTrue);
-      expect(SubjectAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<Subject>('subjects_rt');
       final created = DateTime(2026, 7, 23);

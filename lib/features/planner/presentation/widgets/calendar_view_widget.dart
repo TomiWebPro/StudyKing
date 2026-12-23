@@ -55,50 +55,76 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
     final startWeekday = firstDay.weekday - 1;
 
     final rows = (startWeekday + lastDay.day + 6) ~/ 7;
+    // Both date-keyed collections are identical for every day cell and only
+    // change when the plan/roadmaps change, so they are built once here
+    // instead of once per rendered cell (up to 31x per build).
+    final milestoneDates = _getMilestoneDates();
+    final dailyPlansByDate = _dailyPlansByDate();
     return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: ResponsiveUtils.formMaxWidth,
-        ),
-        child: Column(
-          children: [
-            _buildMonthHeader(theme, l10n),
-            const SizedBox(height: 8),
-            _buildDayHeaders(theme, l10n),
-            const SizedBox(height: 4),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, bounds) {
-                  final cellWidth = bounds.maxWidth / 7;
-                  final preferred = ResponsiveUtils.breakpointOf(context).isXs
-                      ? cellWidth / .85
-                      : math.min(cellWidth, bounds.maxHeight / rows);
-                  final minimum =
-                      MediaQuery.textScalerOf(context).scale(32) + 16;
-                  return GridView.builder(
-                    padding: EdgeInsets.zero,
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 7,
-                      mainAxisExtent: math.max(preferred, minimum),
-                    ),
-                    itemCount: startWeekday + lastDay.day,
-                    itemBuilder: (context, index) {
-                      if (index < startWeekday) {
-                        return const SizedBox.shrink();
-                      }
-                      final day = index - startWeekday + 1;
-                      final date = DateTime(
-                        _currentMonth.year,
-                        _currentMonth.month,
-                        day,
-                      );
-                      return _buildDayCell(context, theme, l10n, date, day);
-                    },
-                  );
-                },
+      // The calendar is the only planner surface without the screen gutter
+      // (#233). Applied around the 840dp column so desktop stays exactly on
+      // the form column (x=180..1020 at 1200px, 120dp cells) while phones
+      // pull in to the 12dp gutter (50.1dp cells at 375px). Horizontal only:
+      // the grid's height contract (mainAxisExtent from bounds.maxHeight)
+      // is unchanged.
+      child: Padding(
+        padding: ResponsiveUtils.screenPadding(context)
+            .copyWith(top: 0, bottom: 0),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: ResponsiveUtils.formMaxWidth,
+          ),
+          child: Column(
+            children: [
+              _buildMonthHeader(theme, l10n),
+              const SizedBox(height: 8),
+              _buildDayHeaders(theme, l10n),
+              const SizedBox(height: 4),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    // Seven columns cannot each be 48dp wide below 336dp: on
+                    // the narrowest phones the whole cell is the tap target,
+                    // a knowing exception to the 48dp minimum (#4039).
+                    final cellWidth = bounds.maxWidth / 7;
+                    final preferred = ResponsiveUtils.breakpointOf(context).isXs
+                        ? cellWidth / .85
+                        : math.min(cellWidth, bounds.maxHeight / rows);
+                    final minimum =
+                        MediaQuery.textScalerOf(context).scale(32) + 16;
+                    return GridView.builder(
+                      padding: EdgeInsets.zero,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 7,
+                        mainAxisExtent: math.max(preferred, minimum),
+                      ),
+                      itemCount: startWeekday + lastDay.day,
+                      itemBuilder: (context, index) {
+                        if (index < startWeekday) {
+                          return const SizedBox.shrink();
+                        }
+                        final day = index - startWeekday + 1;
+                        final date = DateTime(
+                          _currentMonth.year,
+                          _currentMonth.month,
+                          day,
+                        );
+                        return _buildDayCell(
+                          context,
+                          theme,
+                          l10n,
+                          date,
+                          day,
+                          milestoneDates,
+                          dailyPlansByDate,
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -125,10 +151,17 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
             },
           ),
         ),
-        Semantics(
-          header: true,
-          label: monthLabel,
-          child: Text(monthLabel, style: theme.textTheme.titleMedium),
+        // The gutter (#233) narrows the header on phones; at large text
+        // scales the label must shrink instead of overflowing the row.
+        Flexible(
+          child: Semantics(
+            header: true,
+            label: monthLabel,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(monthLabel, style: theme.textTheme.titleMedium),
+            ),
+          ),
         ),
         Semantics(
           button: true,
@@ -209,23 +242,32 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
     return dates;
   }
 
+  /// Keyed by calendar day: `DailyPlan.date` may carry a time of day, and
+  /// the first plan for a day wins (same as the previous per-cell
+  /// `where(...).firstOrNull` scan).
+  Map<DateTime, DailyPlan> _dailyPlansByDate() {
+    final byDate = <DateTime, DailyPlan>{};
+    for (final p in widget.plan.dailyPlans) {
+      byDate.putIfAbsent(p.date.dateOnly, () => p);
+    }
+    return byDate;
+  }
+
   Widget _buildDayCell(
     BuildContext context,
     ThemeData theme,
     AppLocalizations l10n,
     DateTime date,
     int day,
+    Set<DateTime> milestoneDates,
+    Map<DateTime, DailyPlan> dailyPlansByDate,
   ) {
     final now = widget.asOf ?? SystemClock().now();
     final today = now.dateOnly;
     final isToday = date == today;
-    final milestoneDates = _getMilestoneDates();
     final hasMilestone = milestoneDates.contains(date);
 
-    final dailyPlan = widget.plan.dailyPlans.where((p) {
-      final d = p.date.dateOnly;
-      return d == date;
-    }).firstOrNull;
+    final dailyPlan = dailyPlansByDate[date];
 
     final isRestDay = dailyPlan?.isRestDay ?? false;
     final hasTopics = (dailyPlan?.priorityTopics.length ?? 0) > 0;
@@ -250,7 +292,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                 );
               }
             : null,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
         child: Container(
           margin: const EdgeInsets.all(2),
           decoration: BoxDecoration(
@@ -263,7 +305,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                 : hasTopics
                 ? theme.colorScheme.primary.withValues(alpha: 0.08)
                 : null,
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
             border: isToday
                 ? Border.all(color: theme.colorScheme.primary, width: 2)
                 : null,

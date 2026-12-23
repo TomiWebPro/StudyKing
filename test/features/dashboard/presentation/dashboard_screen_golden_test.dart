@@ -68,6 +68,7 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart'
     show sessionRepositoryProvider;
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
@@ -297,7 +298,7 @@ class FakeSessionRepository extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     return Result.success([]);
   }
 }
@@ -342,8 +343,12 @@ class _FakeDashboardQuestionRepo extends QuestionRepository {
 class _FakeReadinessScorer extends ReadinessScorer {
   _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async =>
-      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async =>
+      Result.success(
+        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+      );
 }
 
 class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
@@ -416,7 +421,7 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
 /// query sources.
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
@@ -452,10 +457,14 @@ class FakeFocusSessionRepository extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<FocusSession>>> getAll() async => Result.success([]);
+  Future<Result<PartialResult<List<FocusSession>>>> getAll() async =>
+      Result.success(const PartialResult([]));
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async => Result.success(null);
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async =>
+      Result.success(const PartialResult(null));
 }
 
 /// Fake LearningMethodAnalyticsService that returns empty insights,
@@ -477,11 +486,16 @@ class FakeLearningMethodAnalyticsService
 /// access in LessonsNeedingReviewCard.
 class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getAll() async =>
       Result.success([]);
+}
+
+class _FakeGoldenSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
 }
 
 class _SettingsGoldenPage extends StatefulWidget {
@@ -513,7 +527,7 @@ class _SettingsGoldenPageState extends State<_SettingsGoldenPage> {
 /// hand-written fakes (no Hive I/O) so the full dashboard renders its populated
 /// state deterministically. Each matrix cell gets a fresh tree with the correct
 /// locale/theme.
-Widget _buildDashboardApp({
+Widget buildDashboardGolden({
   required Locale locale,
   required ThemeMode theme,
   double textScale = 1.0,
@@ -529,12 +543,12 @@ Widget _buildDashboardApp({
             ? AppTheme.highContrastDarkTheme()
             : AppTheme.highContrastLightTheme())
       : (dark
-            ? AppTheme.darkTheme(largeTouchTargets: large)
-            : AppTheme.lightTheme(largeTouchTargets: large));
+            ? goldenTheme(theme, largeTouchTargets: large)
+            : goldenTheme(theme, largeTouchTargets: large));
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeGoldenSettingsRepository()),
       ),
       dashboardInitProvider.overrideWith(
         (ref) => loading ? Completer<void>().future : Future.value(),
@@ -637,26 +651,10 @@ Widget _buildDashboardApp({
       ),
       subjectListProvider.overrideWith((ref) async => <Subject>[]),
     ],
-    child: MaterialApp(
-      debugShowCheckedModeBanner: false,
-      locale: locale,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      theme: themeData,
-      darkTheme: themeData,
-      themeMode: theme,
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(
-          textScaler: TextScaler.linear(textScale),
-          boldText: variant == 'boldText',
-        ),
-        child: child!,
-      ),
+    child: screenGoldenApp(
       // DashboardScreen does not own a Scaffold; wrap it so AppBar/Tooltip
       // overlays and scroll physics behave as in production.
-      initialRoute: variant == 'settings' ? '/settings' : '/',
-      routes: {'/settings': (_) => const _SettingsGoldenPage()},
-      home: shell
+      shell
           ? StudyKingShell(
               selectedIndex: 0,
               onSelected: (_) {},
@@ -670,6 +668,13 @@ Widget _buildDashboardApp({
                     )
                   : DashboardScreen(studentId: studentId),
             ),
+      locale: locale,
+      theme: theme,
+      textScale: textScale,
+      themeData: themeData,
+      boldText: variant == 'boldText',
+      routes: {'/settings': (_) => const _SettingsGoldenPage()},
+      initialRoute: variant == 'settings' ? '/settings' : null,
     ),
   );
 }
@@ -678,7 +683,7 @@ Widget buildDashboardLoadingGolden(
   Locale locale,
   ThemeMode theme,
   double scale,
-) => _buildDashboardApp(
+) => buildDashboardGolden(
   locale: locale,
   theme: theme,
   textScale: scale,
@@ -694,7 +699,7 @@ void main() {
   );
   visualMatrix(
     'app_shell',
-    (locale, mode, scale) => _buildDashboardApp(
+    (locale, mode, scale) => buildDashboardGolden(
       locale: locale,
       theme: mode,
       textScale: scale,
@@ -711,7 +716,7 @@ void main() {
   ]) {
     visualMatrix(
       'app_shell_$variant',
-      (locale, mode, scale) => _buildDashboardApp(
+      (locale, mode, scale) => buildDashboardGolden(
         locale: locale,
         theme: mode,
         textScale: scale,
@@ -726,7 +731,7 @@ void main() {
   visualMatrix(
     'dashboard_screen',
     (locale, mode, scale) =>
-        _buildDashboardApp(locale: locale, theme: mode, textScale: scale),
+        buildDashboardGolden(locale: locale, theme: mode, textScale: scale),
     sizes: const [
       phone,
       landscape,

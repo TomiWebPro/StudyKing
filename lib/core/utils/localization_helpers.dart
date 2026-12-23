@@ -76,7 +76,8 @@ String dataFailureMessage(DataFailure failure, AppLocalizations l10n) {
     DataFailureCode.storageMigrationFailed =>
       l10n.dataFailureStorage,
     DataFailureCode.duplicateNudge ||
-    DataFailureCode.adherenceReadFailed =>
+    DataFailureCode.adherenceReadFailed ||
+    DataFailureCode.parentTopicNotFound =>
       l10n.dataFailureInvalidData,
     DataFailureCode.nudgeDailyCapReached =>
       l10n.dataFailureNudgeCap(failure.params['cap'] as int? ?? 0),

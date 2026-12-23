@@ -61,7 +61,10 @@ class ProgressOverlayWidget extends StatelessWidget {
     ThemeData theme,
     AppLocalizations l10n,
   ) {
-    final progressColor = AppTheme.progressColor(data.todayProgress, context);
+    // The bar can only represent 0–100%, so the badge shows the same capped
+    // value as the bar instead of the raw (up to 150%) over-achievement.
+    final todayProgress = data.todayProgress.clamp(0.0, 1.0);
+    final progressColor = AppTheme.progressColor(todayProgress, context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -87,7 +90,7 @@ class ProgressOverlayWidget extends StatelessWidget {
             ),
             StatusBadge(
               label: formatPercentWhole(
-                data.todayProgress * 100,
+                todayProgress * 100,
                 l10n.localeName,
               ),
               emphasis: true,
@@ -97,14 +100,22 @@ class ProgressOverlayWidget extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(AppRadius.xs),
-          child: LinearProgressIndicator(
-            value: data.todayProgress.clamp(0.0, 1.0),
-            minHeight: AppTheme.regularProgressHeight,
+        // The pale track needs an edge to be seen at 0% (#248).
+        DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: Border.all(color: theme.colorScheme.outline),
             borderRadius: AppTheme.progressRadius,
-            backgroundColor: theme.colorScheme.surfaceContainerHighest,
-            valueColor: AlwaysStoppedAnimation(progressColor),
+          ),
+          child: ClipRRect(
+            borderRadius: AppRadius.circularXs,
+            child: LinearProgressIndicator(
+              value: todayProgress,
+              minHeight: AppTheme.regularProgressHeight,
+              borderRadius: AppTheme.progressRadius,
+              backgroundColor: theme.colorScheme.surfaceContainerHighest,
+              valueColor: AlwaysStoppedAnimation(progressColor),
+            ),
           ),
         ),
       ],
@@ -138,12 +149,16 @@ class ProgressOverlayWidget extends StatelessWidget {
     final weekday = DateFormat.E(l10n.localeName);
     final fullWeekday = DateFormat.EEEE(l10n.localeName);
 
+    // The pale "planned" fill is told apart by its outline (#248).
     Widget bar(int minutes, Color color) => Flexible(
       child: Container(
         width: 12,
         height: 60 * minutes.clamp(0, peak) / peak,
         decoration: BoxDecoration(
           color: color,
+          border: minutes > 0
+              ? Border.all(color: theme.colorScheme.primary)
+              : null,
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(AppRadius.mark),
           ),
@@ -216,7 +231,14 @@ class ProgressOverlayWidget extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(width: 8, height: 8, color: color),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: color,
+                        border: Border.all(color: theme.colorScheme.primary),
+                      ),
+                    ),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(label, style: theme.textTheme.labelSmall),

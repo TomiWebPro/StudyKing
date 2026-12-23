@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,8 @@ import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/storage_key.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/features/sessions/services/session_migration_service.dart';
 
 void main() {
   group('DatabaseMigration', () {
@@ -35,9 +38,35 @@ void main() {
     test('future schema is never downgraded', () async {
       final box = await Hive.openBox<int>('db_version');
       await box.put('version', 99);
-      await expectLater(DatabaseMigration.runMigrations(), throwsStateError);
+      await expectLater(
+        DatabaseMigration.runMigrations(),
+        throwsA(isA<UnsupportedDatabaseVersionException>()),
+      );
       expect(box.get('version'), 99);
     });
+
+    test(
+      'downgrade exception carries a user-facing explanation (#2417)',
+      () async {
+        final box = await Hive.openBox<int>('db_version');
+        final stored = DatabaseMigration.currentVersionNum + 1;
+        await box.put('version', stored);
+
+        try {
+          await DatabaseMigration.runMigrations();
+          fail('expected UnsupportedDatabaseVersionException');
+        } on UnsupportedDatabaseVersionException catch (e) {
+          expect(e.storedVersion, stored);
+          expect(e.supportedVersion, DatabaseMigration.currentVersionNum);
+          expect(e.message, contains('newer version of StudyKing'));
+          expect(e.message, contains('Downgrading is not supported'));
+          expect(e.message, contains('data has not been changed'));
+        }
+
+        // The newer database must be left untouched, never rewritten.
+        expect(box.get('version'), stored);
+      },
+    );
 
     test('runMigrations is idempotent', () async {
       await DatabaseMigration.runMigrations();
@@ -66,6 +95,157 @@ void main() {
       expect(mastery.get(migratedKey)!.topicId, 'topic1');
       expect(mastery.get(migratedKey)!.studentId, 'stu1');
     });
+
+    test(
+      'resumeSessionMigrationAfterRestore migrates legacy rows once',
+      () async {
+        HiveInitializer.registerAdapters();
+        final versions = await Hive.openBox<int>(
+          DatabaseMigration.versionBoxName,
+        );
+        await versions.put('version', DatabaseMigration.currentVersionNum);
+        await versions.put(SessionMigrationService.flag, 1);
+        final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        final typed = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await legacy.put(
+          's1',
+          jsonEncode({
+            'id': 's1',
+            'startTime': '2025-01-01T10:00:00.000Z',
+            'plannedDurationMinutes': 25,
+          }),
+        );
+
+        final first =
+            await DatabaseMigration.resumeSessionMigrationAfterRestore();
+        expect(first.isSuccess, isTrue);
+        expect(typed.get('s1'), isA<Session>());
+        expect(legacy.containsKey('s1'), isFalse);
+
+        // Running it again must not duplicate or lose anything.
+        final second =
+            await DatabaseMigration.resumeSessionMigrationAfterRestore();
+        expect(second.isSuccess, isTrue);
+        expect(typed.length, 1);
+        expect(versions.get('version'), DatabaseMigration.currentVersionNum);
+      },
+    );
+
+    test(
+      'resumeSessionMigrationAfterRestore is a no-op without the version box',
+      () async {
+        final result =
+            await DatabaseMigration.resumeSessionMigrationAfterRestore();
+
+        expect(result.isSuccess, isTrue);
+      },
+    );
+
+    // #3456: a restore commits its writes, then the post-restore drain clears
+    // the migration flag before migrating. If that drain fails or the app is
+    // killed in between, `version` stays at currentVersionNum, so the step
+    // loop never re-runs step 2 and the restored legacy rows would stay
+    // invisible to SessionRepository forever.
+    test(
+      'runMigrations drains legacy rows stranded after a failed drain',
+      () async {
+        HiveInitializer.registerAdapters();
+        final versions = await Hive.openBox<int>(
+          DatabaseMigration.versionBoxName,
+        );
+        await versions.put('version', DatabaseMigration.currentVersionNum);
+        final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final focus = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        final typed = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await legacy.put(
+          's1',
+          jsonEncode({
+            'id': 's1',
+            'startTime': '2025-01-01T10:00:00.000Z',
+            'plannedDurationMinutes': 25,
+          }),
+        );
+        await focus.put(
+          'f1',
+          jsonEncode({
+            'id': 'f1',
+            'startTime': '2025-01-02T10:00:00.000Z',
+            'durationMinutes': 30,
+          }),
+        );
+        // The flag was cleared by the drain and the drain did not complete.
+        expect(versions.get(SessionMigrationService.flag), isNull);
+
+        await DatabaseMigration.runMigrations();
+
+        expect(typed.get('s1'), isA<Session>());
+        expect(typed.get('f1'), isA<Session>());
+        expect(legacy.containsKey('s1'), isFalse);
+        expect(focus.containsKey('f1'), isFalse);
+        expect(versions.get(SessionMigrationService.flag), 1);
+        expect(versions.get('version'), DatabaseMigration.currentVersionNum);
+      },
+    );
+
+    test('HiveInitializer.initialize drains stranded legacy rows', () async {
+      HiveInitializer.registerAdapters();
+      final versions = await Hive.openBox<int>(
+        DatabaseMigration.versionBoxName,
+      );
+      await versions.put('version', DatabaseMigration.currentVersionNum);
+      final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
+      await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+      await legacy.put(
+        's1',
+        jsonEncode({
+          'id': 's1',
+          'startTime': '2025-01-01T10:00:00.000Z',
+          'plannedDurationMinutes': 25,
+        }),
+      );
+
+      await HiveInitializer.initialize();
+
+      final typed = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+      expect(typed.get('s1'), isA<Session>());
+      expect(legacy.containsKey('s1'), isFalse);
+      expect(
+        Hive.box<int>(
+          DatabaseMigration.versionBoxName,
+        ).get(SessionMigrationService.flag),
+        1,
+      );
+    });
+
+    test(
+      'runMigrations keeps a completed session migration untouched',
+      () async {
+        HiveInitializer.registerAdapters();
+        final versions = await Hive.openBox<int>(
+          DatabaseMigration.versionBoxName,
+        );
+        await versions.put('version', DatabaseMigration.currentVersionNum);
+        await versions.put(SessionMigrationService.flag, 1);
+        final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final typed = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await legacy.put(
+          's1',
+          jsonEncode({
+            'id': 's1',
+            'startTime': '2025-01-01T10:00:00.000Z',
+            'plannedDurationMinutes': 25,
+          }),
+        );
+
+        await DatabaseMigration.runMigrations();
+
+        expect(typed.containsKey('s1'), isFalse);
+        expect(legacy.containsKey('s1'), isTrue);
+        expect(versions.get(SessionMigrationService.flag), 1);
+      },
+    );
 
     test('validateSchema checks the initialized schema', () async {
       await HiveInitializer.initialize();

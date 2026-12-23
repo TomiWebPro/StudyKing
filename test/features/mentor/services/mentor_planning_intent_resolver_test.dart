@@ -31,6 +31,7 @@ class ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -57,6 +58,31 @@ void main() {
     ),
   ];
 
+  final topicCandidates = [
+    MentorTopicCandidate(
+      topicId: 'topic-calculus',
+      subjectId: 'subject-math',
+      title: 'Calculus',
+    ),
+    MentorTopicCandidate(
+      topicId: 'topic-physics',
+      subjectId: 'subject-science',
+      title: 'Physics',
+    ),
+    // Two topics sharing one title: the model cannot tell them apart, so a
+    // request naming "Algebra" must come back ambiguous, never one of them.
+    MentorTopicCandidate(
+      topicId: 'topic-algebra-a',
+      subjectId: 'subject-math',
+      title: 'Algebra',
+    ),
+    MentorTopicCandidate(
+      topicId: 'topic-algebra-b',
+      subjectId: 'subject-math',
+      title: 'Algebra',
+    ),
+  ];
+
   LlmMentorPlanningIntentResolver resolverFor(ScriptedLlmService llm) =>
       LlmMentorPlanningIntentResolver(llmService: llm, modelId: 'test-model');
 
@@ -64,17 +90,53 @@ void main() {
     test('explicit schedule JSON yields schedule decision with args', () async {
       final llm = ScriptedLlmService([
         Result.success(
-          '{"intent":"schedule","topicTitle":"calculus","durationMinutes":45}',
+          '{"intent":"schedule","topicId":"topic-calculus","durationMinutes":45}',
         ),
       ]);
       final result = await resolverFor(llm).resolve(
         message: 'Schedule a calculus lesson for 45 minutes',
         candidates: candidates,
+        topicCandidates: topicCandidates,
       );
       expect(result.isSuccess, isTrue);
       expect(result.data!.intent, MentorPlanningIntent.schedule);
-      expect(result.data!.topicTitle, equals('calculus'));
+      expect(result.data!.topic!.topicId, equals('topic-calculus'));
+      expect(result.data!.topic!.subjectId, equals('subject-math'));
       expect(result.data!.durationMinutes, equals(45));
+    });
+
+    test('schedule for a topic outside the candidate list is ambiguous, '
+        'never guessed', () async {
+      final llm = ScriptedLlmService([
+        Result.success(
+          '{"intent":"schedule","topicId":"topic-made-up"}',
+        ),
+      ]);
+      final result = await resolverFor(llm).resolve(
+        message: 'Schedule a lesson about unicorns',
+        candidates: candidates,
+        topicCandidates: topicCandidates,
+      );
+      expect(result.data!.intent, MentorPlanningIntent.ambiguous);
+      expect(
+        result.data!.ambiguousAction,
+        MentorPlanningIntent.schedule,
+      );
+      expect(result.data!.topic, isNull);
+    });
+
+    test('two topics with the same title stay ambiguous (picker, no guess)',
+        () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intent":"ambiguous","action":"schedule"}'),
+      ]);
+      final result = await resolverFor(llm).resolve(
+        message: 'Schedule an algebra lesson',
+        candidates: candidates,
+        topicCandidates: topicCandidates,
+      );
+      expect(result.data!.intent, MentorPlanningIntent.ambiguous);
+      expect(result.data!.ambiguousAction, MentorPlanningIntent.schedule);
     });
 
     test(
@@ -86,10 +148,13 @@ void main() {
         await resolverFor(llm).resolve(
           message: 'Can you remove the lesson tomorrow?',
           candidates: candidates,
+          topicCandidates: topicCandidates,
         );
         expect(llm.capturedFeature, equals('mentor_planning_intent'));
         expect(llm.capturedMessage, contains('session-1'));
         expect(llm.capturedMessage, contains('session-2'));
+        expect(llm.capturedMessage, contains('topic-calculus'));
+        expect(llm.capturedMessage, contains('topic-algebra-a'));
         expect(
           llm.capturedMessage,
           contains('Can you remove the lesson tomorrow?'),
@@ -188,14 +253,17 @@ void main() {
       expect(result.data!.intent, MentorPlanningIntent.ambiguous);
     });
 
-    test('schedule without topicTitle becomes ambiguous', () async {
+    test('schedule without topicId becomes ambiguous', () async {
       final llm = ScriptedLlmService([
         Result.success('{"intent":"schedule","durationMinutes":30}'),
       ]);
-      final result = await resolverFor(
-        llm,
-      ).resolve(message: 'Schedule something sometime', candidates: candidates);
+      final result = await resolverFor(llm).resolve(
+        message: 'Schedule something sometime',
+        candidates: candidates,
+        topicCandidates: topicCandidates,
+      );
       expect(result.data!.intent, MentorPlanningIntent.ambiguous);
+      expect(result.data!.ambiguousAction, MentorPlanningIntent.schedule);
     });
 
     test('code-fenced JSON is parsed', () async {
@@ -216,10 +284,10 @@ void main() {
     test('string numbers are parsed; out-of-range values dropped', () async {
       final llm = ScriptedLlmService([
         Result.success(
-          '{"intent":"schedule","topicTitle":"physics","durationMinutes":"90"}',
+          '{"intent":"schedule","topicId":"topic-physics","durationMinutes":"90"}',
         ),
         Result.success(
-          '{"intent":"schedule","topicTitle":"physics","durationMinutes":500}',
+          '{"intent":"schedule","topicId":"topic-physics","durationMinutes":500}',
         ),
         Result.success('{"intent":"plan","days":999}'),
       ]);
@@ -228,12 +296,14 @@ void main() {
       final first = await resolver.resolve(
         message: 'schedule 90 min physics',
         candidates: candidates,
+        topicCandidates: topicCandidates,
       );
       expect(first.data!.durationMinutes, equals(90));
 
       final second = await resolver.resolve(
         message: 'schedule 500 min physics',
         candidates: candidates,
+        topicCandidates: topicCandidates,
       );
       expect(second.data!.intent, MentorPlanningIntent.schedule);
       expect(second.data!.durationMinutes, isNull);
@@ -287,6 +357,21 @@ void main() {
       ).resolve(message: 'schedule a math lesson', candidates: candidates);
       expect(result.isFailure, isTrue);
       expect(llm.callCount, equals(0));
+    });
+
+    test('keyless Ollama resolves without an API key', () async {
+      final llm = ScriptedLlmService(
+        [Result.success('{"intent":"no_match"}')],
+        config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: '',
+        ),
+      );
+      final result = await resolverFor(
+        llm,
+      ).resolve(message: 'hello mentor', candidates: candidates);
+      expect(result.isSuccess, isTrue);
+      expect(llm.callCount, equals(1));
     });
   });
 }

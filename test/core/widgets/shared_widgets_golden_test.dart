@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -90,12 +91,15 @@ void main() {
     return LoadingIndicator(message: l10n.loading);
   });
 
+  // Textless fixtures: a skeleton shimmer and icon-only row leaders render
+  // identically at every text scale, so the scale-differs assertion is not
+  // meaningful for them (explicit opt-out from #2845's harness check).
   _widgetGoldens('card_list_skeleton', 320, (context, l10n) {
     return const TickerMode(
       enabled: false,
       child: CardListSkeleton(heights: [88, 88, 88]),
     );
-  });
+  }, assertTextScaleDiffers: false);
 
   _widgetGoldens('chart_legend', 150, (context, l10n) {
     final colors = Theme.of(context).colorScheme;
@@ -188,7 +192,7 @@ void main() {
         const DirectionalChevron(),
       ],
     );
-  });
+  }, assertTextScaleDiffers: false);
 
   _widgetGoldens('screen_app_bar', 145, (context, l10n) {
     return ScreenAppBar(
@@ -260,6 +264,7 @@ void _widgetGoldens(
   double height,
   Widget Function(BuildContext, AppLocalizations) build, {
   bool inset = true,
+  bool assertTextScaleDiffers = true,
 }) {
   final phone = Size(375, height);
   visualMatrix(
@@ -281,6 +286,7 @@ void _widgetGoldens(
     sizes: [phone, Size(1200, height)],
     sweep: [phone],
     scales: const [2],
+    assertTextScaleDiffers: assertTextScaleDiffers,
   );
 }
 

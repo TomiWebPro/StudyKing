@@ -24,6 +24,7 @@ import 'package:studyking/features/lessons/data/repositories/lesson_repository.d
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -95,6 +96,18 @@ class FakeSessionRepository extends SessionRepository {
   }
 }
 
+class _FakeTopicRepo extends TopicRepository {
+  List<Topic> _topics = [];
+
+  void setTopics(List<Topic> topics) => _topics = topics;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.success(_topics);
+}
+
 class FakeSubjectRepository extends SubjectRepository {
   final List<Subject> _subjects = [];
   bool _throwOnGetAll = false;
@@ -129,13 +142,34 @@ class FakeLlmService extends LlmService {
   String? capturedMessage;
   String? capturedSystemPrompt;
 
-  FakeLlmService()
-      : super(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: '',
+  FakeLlmService({
+    LlmProvider provider = LlmProvider.openRouter,
+    String apiKey = '',
+  }) : super(
+          config: LlmConfiguration(
+            provider: provider,
+            apiKey: apiKey,
           ),
         );
+
+  String? searchMessage;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    searchMessage = message;
+    return Result.success('{"queries":["aldol condensation"]}');
+  }
 
   @override
   Stream<String> chatStream({
@@ -148,6 +182,8 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -170,6 +206,7 @@ class ScriptedMentorPlanningIntentResolver implements MentorPlanningIntentResolv
   Future<Result<MentorPlanningIntentDecision>> resolve({
     required String message,
     required List<MentorLessonCandidate> candidates,
+    List<MentorTopicCandidate> topicCandidates = const [],
   }) async {
     resolveCallCount++;
     lastCandidates = candidates;
@@ -177,8 +214,21 @@ class ScriptedMentorPlanningIntentResolver implements MentorPlanningIntentResolv
   }
 }
 
-MentorPlanningIntentDecision scheduleIntent({String topicTitle = 'math', int? durationMinutes}) =>
-    MentorPlanningIntentDecision(MentorPlanningIntent.schedule, topicTitle: topicTitle, durationMinutes: durationMinutes);
+MentorPlanningIntentDecision scheduleIntent({
+  String topicTitle = 'math',
+  int? durationMinutes,
+  String? topicId,
+  String? subjectId,
+}) =>
+    MentorPlanningIntentDecision(
+      MentorPlanningIntent.schedule,
+      topic: MentorTopicCandidate(
+        topicId: topicId ?? 'topic-${topicTitle.toLowerCase()}',
+        subjectId: subjectId ?? 'subject-1',
+        title: topicTitle,
+      ),
+      durationMinutes: durationMinutes,
+    );
 
 MentorPlanningIntentDecision planIntent({int? days, String? goal}) =>
     MentorPlanningIntentDecision(MentorPlanningIntent.plan, days: days, goal: goal);
@@ -432,9 +482,16 @@ MentorService createMentorService({
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> _nudges = [];
   Result<List<EngagementNudgeModel>>? _recentResult;
+  Result<List<EngagementNudgeModel>>? _unactedResult;
+  Result<void>? _markResult;
 
   void setRecentResult(Result<List<EngagementNudgeModel>> result) =>
       _recentResult = result;
+
+  void setUnactedResult(Result<List<EngagementNudgeModel>> result) =>
+      _unactedResult = result;
+
+  void setMarkResult(Result<void> result) => _markResult = result;
 
   @override
   Future<void> init() async {}
@@ -454,6 +511,27 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
   }
 
   @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(
+      String studentId) async {
+    return _unactedResult ??
+        Result.success(_nudges
+            .where((n) => n.studentId == studentId && !n.wasActedUpon)
+            .toList());
+  }
+
+  @override
+  Future<Result<void>> markActedUpon(String id) async {
+    final mark = _markResult;
+    if (mark != null) return mark;
+    final idx = _nudges.indexWhere((n) => n.id == id);
+    if (idx >= 0) {
+      _nudges[idx] = _nudges[idx]
+          .copyWith(wasActedUpon: true, actedUponAt: DateTime.now());
+    }
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<int>> getTodayCount(String studentId) async {
     final today = DateTime.now();
     final startOfDay = DateTime(today.year, today.month, today.day);
@@ -467,10 +545,10 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(0);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(0);
 }
 
 class _FakeFailingLTM extends LongTermMemory {
@@ -479,8 +557,9 @@ class _FakeFailingLTM extends LongTermMemory {
   _FakeFailingLTM({this.failInit = false, this.failBuild = false});
 
   @override
-  Future<void> init() async {
-    if (failInit) throw Exception('Simulated LTM init failure');
+  Future<Result<void>> init() async {
+    if (failInit) return Result.failure('Simulated LTM init failure');
+    return Result.success(null);
   }
 
   @override
@@ -490,7 +569,7 @@ class _FakeFailingLTM extends LongTermMemory {
   }
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -501,19 +580,19 @@ class _FakeFailingLTM extends LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
-    return '';
+    return Result.success('');
   }
 }
 
 class _FakeThrowingInitLTM extends LongTermMemory {
   @override
-  Future<void> init() async => throw Exception('Simulated LTM init failure');
+  Future<Result<void>> init() async => throw Exception('Simulated LTM init failure');
 
   @override
   Future<String> buildMemoryContext(String studentId) async => throw Exception('should not be reached');
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -524,7 +603,7 @@ class _FakeThrowingInitLTM extends LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
-    return '';
+    return Result.success('');
   }
 }
 
@@ -534,14 +613,20 @@ class _FakeThrowingInitLTM extends LongTermMemory {
 class _FakeStreamingAgent extends LlmAgent {
   final List<String> _chunks;
   final AgentToolCall? _toolCallToReport;
+  final Object? _streamError;
   final List<String> capturedMessages = [];
   final List<String> capturedSystemPrompts = [];
   final List<List<Map<String, String>>> capturedHistories = [];
   int chatStreamCallCount = 0;
+  int initMemoryCalls = 0;
 
-  _FakeStreamingAgent(List<String> chunks, {AgentToolCall? toolCallToReport})
-      : _chunks = chunks,
+  _FakeStreamingAgent(
+    List<String> chunks, {
+    AgentToolCall? toolCallToReport,
+    Object? streamError,
+  })  : _chunks = chunks,
         _toolCallToReport = toolCallToReport,
+        _streamError = streamError,
         super(
           loop: AgentLoop(
             llmService: FakeLlmService(),
@@ -555,6 +640,11 @@ class _FakeStreamingAgent extends LlmAgent {
         );
 
   @override
+  Future<void> initMemory() async {
+    initMemoryCalls++;
+  }
+
+  @override
   Stream<String> chatStream({
     required String message,
     required String systemPrompt,
@@ -562,6 +652,7 @@ class _FakeStreamingAgent extends LlmAgent {
     List<Map<String, String>>? history,
     Future<void> Function(AgentToolCall call)? onToolCall,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     chatStreamCallCount++;
     capturedMessages.add(message);
@@ -577,6 +668,10 @@ class _FakeStreamingAgent extends LlmAgent {
     }
     for (final chunk in _chunks) {
       yield chunk;
+    }
+    final error = _streamError;
+    if (error != null) {
+      throw error;
     }
   }
 }
@@ -618,9 +713,40 @@ void main() {
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Mentor response'));
       });
+
+      // #2500: a key pasted into mentor chat must not be persisted verbatim
+      // in conversation memory nor reach the LLM prompt.
+      test('key-shaped chat text is scrubbed from memory and prompt',
+          () async {
+        await service
+            .chat('switch to openAI, my key is sk-live-secret-381')
+            .toList();
+
+        final history = service.memory.getHistory();
+        expect(history.first.content,
+            isNot(contains('sk-live-secret-381')));
+        expect(history.first.content, contains('[REDACTED]'));
+        expect(llmService.capturedMessage,
+            isNot(contains('sk-live-secret-381')));
+      });
     });
 
     group('chat - agent streaming path', () {
+      test('a retried turn is stored once (#3674)', () async {
+        final agent = _FakeStreamingAgent([], streamError: Exception('offline'));
+        final service = createMentorService(agent: agent);
+
+        await expectLater(service.chat('Hello').toList(), throwsException);
+        await expectLater(service.chat('Hello').toList(), throwsException);
+
+        expect(
+          service.memory
+              .getHistory()
+              .where((m) => m.role == MessageRole.student),
+          hasLength(1),
+        );
+      });
+
       test('streams multiple chunks progressively when agent is set', () async {
         final agent = _FakeStreamingAgent(['Hello ', 'student ', 'how ', 'can ', 'I ', 'help']);
         final service = createMentorService(agent: agent);
@@ -646,6 +772,48 @@ void main() {
         expect(history[1].content, equals('Response chunk two'));
       });
 
+      // #2500: the agent path receives the scrubbed message, so the key
+      // never reaches the (previous) provider that drives the agent loop.
+      test('agent receives scrubbed message when chat contains a key',
+          () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+
+        await service.chat('use Bearer abcdef123456 for openAI').toList();
+
+        expect(agent.capturedMessages.single,
+            isNot(contains('abcdef123456')));
+        expect(
+          service.memory.getHistory().first.content,
+          isNot(contains('abcdef123456')),
+        );
+      });
+
+      test('a stream failure is never persisted as an assistant reply (#2169)',
+          () async {
+        final agent = _FakeStreamingAgent(
+          ['partial '],
+          streamError: StateError('stream boom'),
+        );
+        final service = createMentorService(agent: agent);
+
+        await expectLater(
+          service.chat('Hello').toList(),
+          throwsA(isA<StateError>()),
+        );
+
+        final history = service.memory.getHistory();
+        expect(
+          history.any((m) => m.role == MessageRole.tutor),
+          isFalse,
+          reason: 'the failed turn must not be stored as an assistant reply',
+        );
+        expect(
+          history.any((m) => m.content.contains('An error occurred')),
+          isFalse,
+        );
+      });
+
       test('streaming agent does not freeze the UI between chunks', () async {
         final agent = _FakeStreamingAgent(['a', 'b', 'c', 'd', 'e']);
         final service = createMentorService(agent: agent);
@@ -656,18 +824,24 @@ void main() {
         expect(chunks, equals(['a', 'b', 'c', 'd', 'e']));
       });
 
-      test('planning intent still recognized with agent streaming', () async {
-        final agent = _FakeStreamingAgent(['I ', 'will ', 'schedule ', 'that']);
-        final service = createMentorService(agent: agent, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
+      test('question about scheduling in agent mode opens no proposal', () async {
+        // #2549: agent mode has exactly one planning-intent mechanism (the
+        // agent's tool calls). The separate resolver must not even be
+        // consulted, so a question can never become a proposal.
+        final resolver = ScriptedMentorPlanningIntentResolver(scheduleIntent());
+        final agent = _FakeStreamingAgent(['I ', 'can ', 'explain ', 'that']);
+        final service = createMentorService(agent: agent, planningIntentResolver: resolver);
 
-        await service.chat('schedule a math lesson').toList();
+        await service.chat('I have a question about scheduling').toList();
 
-        expect(service.pendingScheduleProposal, isNotNull);
+        expect(service.pendingScheduleProposal, isNull);
+        expect(resolver.resolveCallCount, 0);
       });
 
       test(
           'agent-issued schedule_lesson does not also create a planning proposal',
           () async {
+        final resolver = ScriptedMentorPlanningIntentResolver(scheduleIntent());
         final agent = _FakeStreamingAgent(
           ['Here is the proposal. Please confirm.'],
           toolCallToReport: AgentToolCall(
@@ -676,7 +850,7 @@ void main() {
             arguments: const {},
           ),
         );
-        final service = createMentorService(agent: agent, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
+        final service = createMentorService(agent: agent, planningIntentResolver: resolver);
 
         await service.chat('schedule a math lesson').toList();
 
@@ -684,6 +858,7 @@ void main() {
         // A second resolver-derived proposal would show a duplicate dialog
         // and could double-book the same lesson.
         expect(service.pendingScheduleProposal, isNull);
+        expect(resolver.resolveCallCount, 0);
         expect(
           service.memory.getHistory().map((m) => m.content),
           anyElement(contains('[schedule_lesson]')),
@@ -692,6 +867,98 @@ void main() {
           agent.capturedSystemPrompts.single,
           contains('AGENT SCHEDULING RULE'),
         );
+      });
+
+      test('agent scheduling tool call queues no second reschedule action',
+          () async {
+        // Reproduces #2549: schedule_lesson used to set the handled flag only
+        // for the schedule branch, so the reschedule branch still ran after
+        // the agent had already acted and queued a second commitment.
+        final planner = FakePlannerService();
+        planner.setScheduledLessons([
+          Session(
+            id: 'session-1',
+            studentId: 'test-student',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+          ),
+        ]);
+        final resolver =
+            ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-1'));
+        final agent = _FakeStreamingAgent(
+          ['Moved.'],
+          toolCallToReport: AgentToolCall(
+            id: 'call-2',
+            toolName: 'schedule_lesson',
+            arguments: const {},
+          ),
+        );
+        final service = createMentorService(
+          agent: agent,
+          plannerService: planner,
+          planningIntentResolver: resolver,
+        );
+
+        await service.chat('reschedule atoms to 3pm').toList();
+
+        expect(service.pendingRescheduleSessionId, isNull);
+        expect(resolver.resolveCallCount, 0);
+      });
+
+      test('agent rest-day tool call opens no second schedule proposal',
+          () async {
+        // schedule_rest_day was the other tool #2549 named: it never set the
+        // handled flag, so the schedule branch could propose a lesson booking
+        // right after the rest-day flow.
+        final resolver = ScriptedMentorPlanningIntentResolver(scheduleIntent());
+        final agent = _FakeStreamingAgent(
+          ['Rest day proposed.'],
+          toolCallToReport: AgentToolCall(
+            id: 'call-3',
+            toolName: 'schedule_rest_day',
+            arguments: const {},
+          ),
+        );
+        final service = createMentorService(agent: agent, planningIntentResolver: resolver);
+
+        await service.chat('schedule a rest day tomorrow').toList();
+
+        expect(service.pendingScheduleProposal, isNull);
+        expect(resolver.resolveCallCount, 0);
+      });
+
+      test('mentions, questions and negations in agent mode never schedule',
+          () async {
+        final planner = FakePlannerService();
+        planner.setScheduledLessons([
+          Session(
+            id: 'session-1',
+            studentId: 'test-student',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+          ),
+        ]);
+        // A resolver that WOULD queue a reschedule if it were consulted: the
+        // guarantee is that agent mode never consults it.
+        final resolver =
+            ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-1'));
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(
+          agent: agent,
+          plannerService: planner,
+          planningIntentResolver: resolver,
+        );
+
+        const messages = [
+          'I have a question about scheduling',
+          "don't reschedule anything",
+          'what would a study plan look like?',
+        ];
+        for (final message in messages) {
+          await service.chat(message).toList();
+          expect(service.pendingScheduleProposal, isNull, reason: message);
+          expect(service.pendingPlanProposal, isNull, reason: message);
+          expect(service.pendingRescheduleSessionId, isNull, reason: message);
+        }
+        expect(resolver.resolveCallCount, 0);
       });
 
       // #1744: canonical role mapping — system stays `system` (tool
@@ -1182,6 +1449,28 @@ void main() {
         final history = service.memory.getHistory();
         expect(history, isEmpty);
       });
+
+      test('initializes the agent memory store (#2436)', () async {
+        final agent = _FakeStreamingAgent(const []);
+        final service = createMentorService(agent: agent);
+
+        final result = await service.initialize();
+
+        expect(result.isSuccess, isTrue);
+        expect(agent.initMemoryCalls, 1,
+            reason: 'initMemory must be awaited in production, not left to tests');
+      });
+
+      test('keeps initializing when LongTermMemory init fails (#1832)',
+          () async {
+        final failingLtm = _FakeFailingLTM(failInit: true);
+        final service = createMentorService(longTermMemory: failingLtm);
+
+        final result = await service.initialize();
+
+        expect(result.isSuccess, isTrue,
+            reason: 'an LTM box-open failure is logged, not fatal to startup');
+      });
     });
 
     group('chat - planning intent', () {
@@ -1335,22 +1624,21 @@ void main() {
         );
       });
 
-      test('missing decision topic falls back to general proposal label',
+      test('schedule decision without a resolved topic opens the picker',
           () async {
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
           planningIntentResolver: ScriptedMentorPlanningIntentResolver(
-            const MentorPlanningIntentDecision(
+            const MentorPlanningIntentDecision.ambiguous(
               MentorPlanningIntent.schedule,
             ),
           ),
         );
         await service.chat('schedule something').toList();
-        expect(
-          service.pendingScheduleProposal!.topicTitle,
-          equals('general'),
-        );
+        expect(service.pendingScheduleProposal, isNotNull);
+        expect(service.pendingScheduleProposal!.topicId, isNull);
+        expect(service.pendingScheduleProposal!.topicTitle, isEmpty);
       });
 
       test('chat completes when LLM response triggers planning intent',
@@ -1438,6 +1726,7 @@ void main() {
         await service
             .chat('What did my textbook say about aldol condensation?')
             .toList();
+        expect(llm.searchMessage, contains('my textbook'));
         expect(llm.capturedMessage, contains('Relevant source excerpts'));
         expect(llm.capturedMessage, contains('Aldol condensation is a carbon-carbon'));
         expect(llm.capturedMessage, contains('p.102-105'));
@@ -1631,6 +1920,26 @@ void main() {
         expect(service.hasApiKey, isFalse);
       });
 
+      test('hasApiKey agrees with LlmConfiguration.canUseProvider for every '
+          'provider × key presence', () {
+        for (final provider in LlmProvider.values) {
+          for (final apiKey in ['', 'test-key']) {
+            final config = LlmConfiguration(
+              provider: provider,
+              apiKey: apiKey,
+            );
+            final service = createMentorService(
+              llmService: FakeLlmService(provider: provider, apiKey: apiKey),
+            );
+            expect(
+              service.hasApiKey,
+              config.canUseProvider,
+              reason: '${provider.name} key="$apiKey"',
+            );
+          }
+        }
+      });
+
       test('clearPendingSchedule sets pending schedule to null', () async {
         final llm = FakeLlmService();
         final service = createMentorService(llmService: llm, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
@@ -1680,6 +1989,68 @@ void main() {
         final result = await service.getRecentNudges();
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Nudge storage unavailable'));
+      });
+    });
+
+    group('unacted nudges (#1254)', () {
+      EngagementNudgeModel nudge(String id) => EngagementNudgeModel(
+            id: id,
+            studentId: 'test-student',
+            nudgeType: 'reminder',
+            message: 'Time to study!',
+            sentAt: DateTime.now(),
+          );
+
+      test('getUnactedNudges returns only unacted nudges', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        await nudgeRepo.create(nudge('n1'));
+        await nudgeRepo.markActedUpon('n1');
+        await nudgeRepo.create(nudge('n2'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.getUnactedNudges();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((n) => n.id), ['n2']);
+      });
+
+      test('a shown nudge is not returned again after markNudgeActedUpon',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        await nudgeRepo.create(nudge('n1'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final first = await service.getUnactedNudges();
+        expect(first.data!.map((n) => n.id), ['n1']);
+
+        final mark = await service.markNudgeActedUpon('n1');
+        expect(mark.isSuccess, isTrue);
+
+        final second = await service.getUnactedNudges();
+        expect(second.data, isEmpty);
+      });
+
+      test('getUnactedNudges returns failure Result when the query fails',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setUnactedResult(Result.failure('Nudge storage unavailable'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.getUnactedNudges();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Nudge storage unavailable'));
+      });
+
+      test('markNudgeActedUpon propagates a write failure', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setMarkResult(Result.failure('write failed'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.markNudgeActedUpon('n1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('write failed'));
       });
     });
 
@@ -1734,11 +2105,45 @@ void main() {
     });
 
     group('confirmSchedule', () {
-      test('schedules lesson and returns success message when no conflict', () async {
+      MentorService serviceWithTopic({
+        required String topicTitle,
+        required FakePlannerService fakePlanner,
+      }) {
+        final topicRepo = _FakeTopicRepo();
+        topicRepo.setTopics([
+          Topic(
+            id: 'topic-1',
+            title: topicTitle,
+            subjectId: 'subject-1',
+            description: 'desc',
+            syllabusText: topicTitle,
+          ),
+        ]);
+        final db = DatabaseService(
+          topicRepository: topicRepo,
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: FakeSessionRepository(),
+          subjectRepository: FakeSubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: FakeTutorSessionRepository(),
+        );
+        return createMentorService(
+          database: db,
+          plannerService: fakePlanner,
+        );
+      }
+
+      test('schedules lesson and returns success message when no conflict',
+          () async {
         final fakePlanner = FakePlannerService();
         fakePlanner.setHasConflict(false);
         fakePlanner.setScheduleResult(true);
-        final service = createMentorService(plannerService: fakePlanner);
+        final service = serviceWithTopic(
+          topicTitle: 'Algebra Basics',
+          fakePlanner: fakePlanner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
@@ -1756,10 +2161,13 @@ void main() {
         final fakePlanner = FakePlannerService();
         fakePlanner.setHasConflict(false);
         fakePlanner.setScheduleResult(false);
-        final service = createMentorService(plannerService: fakePlanner);
+        final service = serviceWithTopic(
+          topicTitle: 'Algebra Basics',
+          fakePlanner: fakePlanner,
+        );
 
         final proposal = ScheduleProposal(
-          topicTitle: 'general',
+          topicTitle: 'Algebra Basics',
           topicId: 'topic-1',
           subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
@@ -1768,6 +2176,20 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('unable to schedule'));
         expect(fakePlanner.scheduleCallCount, equals(1));
+      });
+
+      test('refuses a general topic without booking empty ids', () async {
+        final fakePlanner = FakePlannerService();
+        fakePlanner.setHasConflict(false);
+        final service = createMentorService(plannerService: fakePlanner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'general',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        final result = await service.confirmSchedule(proposal);
+        expect(result.isFailure, isTrue);
+        expect(fakePlanner.scheduleCallCount, equals(0));
       });
 
       test('returns conflict message when scheduling conflict detected', () async {

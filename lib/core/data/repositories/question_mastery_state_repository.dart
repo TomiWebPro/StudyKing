@@ -26,10 +26,12 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
       if (state != null) {
         return Result.success(state);
       }
-      final newState = QuestionMasteryState.initial(
-          studentId: studentId, questionId: questionId, now: DateTime.now());
-      await box.put(key, newState);
-      return Result.success(newState);
+      // A read miss must not persist a default record (#793): marking an
+      // unattempted question as due-now erased the difference between
+      // 'never studied' and 'studied and forgotten'. updateQuestionMasteryState
+      // is the only write path.
+      return Result.success(QuestionMasteryState.initial(
+          studentId: studentId, questionId: questionId, now: DateTime.now()));
     } catch (e) {
       _logger.w('Error getting question mastery state', e);
       return Result.dataFailure(DataFailure(

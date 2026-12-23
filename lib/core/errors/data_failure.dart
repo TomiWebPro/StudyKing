@@ -19,6 +19,7 @@ enum DataFailureCode {
   duplicateNudge,
   nudgeDailyCapReached,
   adherenceReadFailed,
+  parentTopicNotFound,
 
   // Extraction engines.
   fileReadFailed,

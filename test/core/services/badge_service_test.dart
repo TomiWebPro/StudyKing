@@ -187,6 +187,40 @@ void main() {
         final result = await service.checkAndUnlockBadges('student1');
         expect(result.isFailure, isTrue);
       });
+
+      test('accuracy_gold unlocks at 90% but not at a rounded-up 89.5% '
+          '(#1264)', () async {
+        Future<Result<Map<String, dynamic>>> statsAt(double exact) async =>
+            Result.success({
+              'totalAttempts': 200,
+              'correctAttempts': (exact * 2).round(),
+              'accuracy': 90,
+              'accuracyExact': exact,
+              'totalStudyTimeHours': 1.0,
+              'weeklyActivity': 1,
+              'dailyActivity': 1,
+              'topicsStudied': 1,
+            });
+
+        final belowService = BadgeService(
+          repository: mockRepo,
+          getStats: (_) => statsAt(89.5),
+          notificationService: null,
+        );
+        final below = await belowService.checkAndUnlockBadges('student1');
+        expect(
+          below.data!.map((b) => b.id),
+          isNot(contains('accuracy_gold_student1')),
+        );
+
+        final atService = BadgeService(
+          repository: mockRepo,
+          getStats: (_) => statsAt(90.0),
+          notificationService: null,
+        );
+        final at = await atService.checkAndUnlockBadges('student1');
+        expect(at.data!.map((b) => b.id), contains('accuracy_gold_student1'));
+      });
     });
 
     group('checkAndUnlockBadges persistence', () {
@@ -499,6 +533,7 @@ void main() {
             'totalAttempts': 150,
             'correctAttempts': 140,
             'accuracy': 95,
+            'accuracyExact': 95.0,
             'totalStudyTimeHours': 11.0,
             'weeklyActivity': 7,
             'dailyActivity': 5,

@@ -165,16 +165,28 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
     }, context: 'getByType');
   }
 
+  /// Purges every nudge older than [daysOld]. Every expired record is
+  /// attempted even if an earlier delete fails (#2822), so one stuck
+  /// record cannot block the rest of the purge forever; the returned
+  /// failure names each record that could not be deleted.
   Future<Result<void>> deleteOld(int daysOld) async {
     try {
       final cutoff = DateTime.now().subtract(Duration(days: daysOld));
       final old = box.values.where((n) => n.sentAt.isBefore(cutoff)).toList();
+      final failures = <String>[];
       for (final n in old) {
         final result = await super.delete(n.id);
         if (result.isFailure) {
           _logger.w('Failed to delete old nudge ${n.id}', result.error);
-          return result;
+          failures.add('${n.id}: ${result.error}');
         }
+      }
+      if (failures.isNotEmpty) {
+        return Result.dataFailure(DataFailure(
+          DataFailureCode.storageDelete,
+          params: {'count': failures.length},
+          technicalDetail: failures.join('; '),
+        ));
       }
       return Result.success(null);
     } catch (e) {

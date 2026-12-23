@@ -21,7 +21,7 @@ Widget buildApp(Widget widget, {TestNavigatorObserver? navigatorObserver}) {
 void _setLargeViewport(WidgetTester tester) {
   tester.view.physicalSize = const Size(1080, 1920);
   tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.reset);
 }
 
 PersonalLearningPlan createPlan({
@@ -184,6 +184,53 @@ void main() {
         expect(
           tester.getTopLeft(find.byIcon(Icons.chevron_left)).dx,
           greaterThanOrEqualTo((width - 840) / 2),
+        );
+      }
+    }
+  });
+
+  testWidgets('phone keeps the screen gutter, desktop the 840 column', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // (viewport width, expected grid width, expected gutter)
+    const cases = [(375.0, 351.0, 12.0), (1200.0, 840.0, 32.0)];
+    for (final (width, expectedGrid, gutter) in cases) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        buildApp(
+          CalendarViewWidget(
+            key: ValueKey(width),
+            plan: createEmptyPlan(),
+            asOf: DateTime(2026, 6, 15),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final grid = find.byType(GridView);
+      expect(tester.getSize(grid).width, expectedGrid, reason: '$width px');
+      expect(
+        tester.getTopLeft(grid).dx,
+        (width - expectedGrid) / 2,
+        reason: 'grid stays centred at $width px',
+      );
+      // Month header chevrons stay inside the gutter.
+      expect(
+        tester.getTopLeft(find.byIcon(Icons.chevron_left)).dx,
+        greaterThanOrEqualTo(gutter),
+      );
+      expect(
+        tester.getTopRight(find.byIcon(Icons.chevron_right)).dx,
+        lessThanOrEqualTo(width - gutter),
+      );
+      // Weekday headers stay centred over their day columns.
+      const prefixes = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      for (var i = 0; i < prefixes.length; i++) {
+        expect(
+          tester.getCenter(find.textContaining(prefixes[i])).dx,
+          closeTo(tester.getTopLeft(grid).dx + (i + 0.5) * expectedGrid / 7, 1),
+          reason: '${prefixes[i]} header over column $i at $width px',
         );
       }
     }
@@ -439,6 +486,47 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('30 min'), findsOneWidget);
+    });
+
+    testWidgets('milestone and daily-plan dates match by calendar day, '
+        'ignoring time of day', (tester) async {
+      _setLargeViewport(tester);
+      final date = DateTime(2026, 1, 14);
+      final roadmap = RoadmapModel(
+        id: 'roadmap',
+        studentId: 'student-1',
+        subjectId: 'subj-1',
+        goal: 'Algebra',
+        createdAt: date,
+        targetCompletionDate: date,
+        milestones: [
+          MilestoneModel(
+            id: 'step',
+            order: 1,
+            title: 'Review',
+            deadline: DateTime(2026, 1, 14, 18, 45),
+          ),
+        ],
+      );
+      await tester.pumpWidget(buildApp(
+        CalendarViewWidget(
+          plan: createPlan(start: DateTime(2026, 1, 14, 9, 30)),
+          asOf: date,
+          roadmaps: [roadmap],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // The 09:30 daily plan still renders its minutes on the 14th...
+      expect(find.text('30 min'), findsOneWidget);
+      // ...and the 18:45 milestone deadline still draws its dot on the 14th.
+      final milestoneDot = find.byWidgetPredicate(
+        (w) =>
+            w is Container &&
+            w.decoration is BoxDecoration &&
+            (w.decoration! as BoxDecoration).shape == BoxShape.circle,
+      );
+      expect(milestoneDot, findsOneWidget);
     });
 
     testWidgets('onDayTap is null prevents tapping', (tester) async {

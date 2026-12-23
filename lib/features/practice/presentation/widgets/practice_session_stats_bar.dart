@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_shapes.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class PracticeSessionStatsBar extends StatelessWidget {
@@ -35,6 +38,13 @@ class PracticeSessionStatsBar extends StatelessWidget {
             fontWeight: AppWeight.emphasis,
           ),
         ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
       ],
     );
   }
@@ -44,6 +54,40 @@ class PracticeSessionStatsBar extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final score = answeredCount > 0 ? correctAnswers / answeredCount : 0.0;
     final scoreValue = formatPercentWhole(score * 100, l10n.localeName);
+    if (R99Style.maybeOf(context) case final archive?) {
+      final correct = formatDecimal(
+        correctAnswers.toDouble(),
+        l10n.localeName,
+      );
+      return Container(
+        padding: ResponsiveUtils.cardPadding(context),
+        decoration: ShapeDecoration(shape: R99RuleBorder(color: archive.line)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 16,
+          children: [
+            for (final (label, value) in [
+              (l10n.time, elapsedTime ?? '0:00'),
+              (l10n.score, scoreValue),
+              (l10n.correct, correct),
+            ])
+              Expanded(
+                child: Semantics(
+                  label: '$label: $value',
+                  excludeSemantics: true,
+                  child: R99Figure(
+                    style: archive,
+                    value: value,
+                    label: label,
+                    scale: 0.8,
+                    ruled: false,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
     return Container(
       padding: ResponsiveUtils.cardPadding(context),
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
