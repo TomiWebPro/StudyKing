@@ -2139,23 +2139,25 @@ class StudyKingShell extends StatelessWidget {
                 // Labels are capped, so they can all stay (#266).
                 child: MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.35,
-                  child: NavigationBar(
-                    selectedIndex: selectedIndex,
-                    onDestinationSelected: onSelected,
-                    labelBehavior:
-                        NavigationDestinationLabelBehavior.alwaysShow,
-                    destinations: [
-                      for (final (index, d) in destinations.indexed)
-                        NavigationDestination(
-                          icon: _withRemaining(index, Icon(d.icon)),
-                          selectedIcon: _withRemaining(
-                            index,
-                            Icon(d.selectedIcon),
+                  child: R99Touch(
+                    child: NavigationBar(
+                      selectedIndex: selectedIndex,
+                      onDestinationSelected: onSelected,
+                      labelBehavior:
+                          NavigationDestinationLabelBehavior.alwaysShow,
+                      destinations: [
+                        for (final (index, d) in destinations.indexed)
+                          NavigationDestination(
+                            icon: _withRemaining(index, Icon(d.icon)),
+                            selectedIcon: _withRemaining(
+                              index,
+                              Icon(d.selectedIcon),
+                            ),
+                            tooltip: d.tooltip,
+                            label: d.label,
                           ),
-                          tooltip: d.tooltip,
-                          label: d.label,
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

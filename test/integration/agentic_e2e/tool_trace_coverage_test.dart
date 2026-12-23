@@ -1037,6 +1037,10 @@ void main() {
             };
             return Result.success(null);
           },
+          onClearFocus: () async => Result.success(null),
+          loadSyllabusGoals: () async => Result.success(const [
+            SyllabusGoal(subjectId: 'math-hl', subjectTitle: 'Math AA HL'),
+          ]),
         );
 
         final registry = ToolRegistry()..register(tool);

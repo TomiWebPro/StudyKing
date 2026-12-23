@@ -31,18 +31,23 @@ class _PendingGrader extends WidgetTestGrader {
 }
 
 void main() {
-  Widget buildApp(Widget widget, {Locale locale = const Locale('en'), LlmAnswerEvaluator? grader}) {
+  Widget buildApp(Widget widget, {Locale locale = const Locale('en'), double textScale = 1.0, LlmAnswerEvaluator? grader}) {
     return MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: locale,
-      home: ProviderScope(
-        overrides: [
-          llmAnswerEvaluatorProvider.overrideWithValue(
-            grader ?? WidgetTestGrader(),
+      home: Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: ProviderScope(
+            overrides: [
+              llmAnswerEvaluatorProvider.overrideWithValue(
+                grader ?? WidgetTestGrader(),
+              ),
+            ],
+            child: Scaffold(body: widget),
           ),
-        ],
-        child: Scaffold(body: widget),
+        ),
       ),
     );
   }
@@ -920,6 +925,28 @@ void main() {
       expect(find.text('Your Answer'), findsOneWidget);
       expect(find.byIcon(Icons.smart_toy), findsNothing);
       expect(find.widgetWithText(FilledButton, 'Submit Answer'), findsNothing);
+    });
+
+    testWidgets('action row wraps without overflow at 375x800, 2.0x text scale, es', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(type: LessonBlockType.exercise, content: 'Resuelve la ecuacion', answerKey: 'x=2'),
+          onStartTutor: () {},
+        ),
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+
+      await tester.enterText(find.byType(TextField), 'x=2');
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+
+      final l10n = AppLocalizations.of(tester.element(find.byType(LessonBlockCard)))!;
+      expect(find.text(l10n.submitAnswer).hitTestable(), findsOneWidget);
     });
   });
 
