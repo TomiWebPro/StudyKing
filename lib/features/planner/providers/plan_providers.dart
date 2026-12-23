@@ -56,7 +56,14 @@ class DailyProgress {
   });
 }
 
+/// Monotonic counter bumped after every successful plan mutation (notifier
+/// actions and agent-tool writes). `planProgressProvider` watches it so the
+/// progress card recomputes instead of serving a stale cached future until
+/// the app restarts or the active plan changes (#2122).
+final planRevisionProvider = StateProvider<int>((ref) => 0);
+
 final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
+  ref.watch(planRevisionProvider);
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final planResult = await service.loadExistingPlan();

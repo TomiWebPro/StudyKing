@@ -6,6 +6,7 @@ import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 void main() {
   group('MasteryImprovementMetricAdapter', () {
@@ -178,6 +179,39 @@ void main() {
       expect(restored.currentAccuracy, 0.0);
       expect(restored.accuracyDelta, -1.0);
       expect(restored.currentMasteryLevel, 1.0);
+    });
+
+    test('out-of-range enum indexes decode to fallbacks (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(10); // number of fields
+      writer.writeByte(0);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(1);
+      writer.write('s1');
+      writer.writeByte(2);
+      writer.write('t1');
+      writer.writeByte(3);
+      writer.write(0.5);
+      writer.writeByte(4);
+      writer.write(0.6);
+      writer.writeByte(5);
+      writer.write(0.1);
+      writer.writeByte(6);
+      writer.write(0.5);
+      writer.writeByte(7);
+      writer.write(0.6);
+      writer.writeByte(8);
+      writer.write(99); // out-of-range MasteryLevel index
+      writer.writeByte(9);
+      writer.write(-3); // negative MasteryLevel index
+
+      final restored =
+          MasteryImprovementMetricAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.studentId, 's1');
+      expect(restored.previousLevel, MasteryLevel.novice);
+      expect(restored.currentLevel, MasteryLevel.novice);
     });
   });
 }

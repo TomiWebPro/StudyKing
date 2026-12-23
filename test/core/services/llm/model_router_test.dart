@@ -73,8 +73,8 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-2-2b-it'));
-      expect(router.resolve(LlmTaskType.background), equals('google/gemma-2-2b-it'));
+      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-3-4b-it'));
+      expect(router.resolve(LlmTaskType.background), equals('google/gemma-3-4b-it'));
     });
 
     test('transcription uses a multimodal default', () {
@@ -83,7 +83,7 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      expect(router.resolve(LlmTaskType.transcription), equals('google/gemini-2.0-flash-001'));
+      expect(router.resolve(LlmTaskType.transcription), equals('google/gemini-2.5-flash-lite'));
     });
 
     test('falls back to provider default when fallback model is empty', () {
@@ -119,7 +119,7 @@ void main() {
       // (#390): resolve must return the provider's multimodal default,
       // never the text-only fallback.
       expect(router.resolve(LlmTaskType.transcription),
-          equals('google/gemini-2.0-flash-001'));
+          equals('google/gemini-2.5-flash-lite'));
     });
 
     test('transcription never returns a text-only fallback model (#1894)', () {
@@ -256,7 +256,7 @@ void main() {
       // text-only fallback are rejected in favour of the vision default.
       expect(
         router.resolveMultimodal(preferredModelId: 'some-text-only-model'),
-        equals('google/gemini-2.0-flash-001'),
+        equals('google/gemini-2.5-flash-lite'),
       );
     });
   });

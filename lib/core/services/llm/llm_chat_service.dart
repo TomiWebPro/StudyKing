@@ -974,6 +974,20 @@ class LlmService {
     return Duration(milliseconds: ms);
   }
 
+  /// Waits [delay], returning early when [cancelToken] completes (#1922).
+  /// With no token this is a plain delay.
+  static Future<void> _delayOrCancel(
+    Duration delay,
+    Completer<void>? cancelToken,
+  ) {
+    if (cancelToken == null) return Future<void>.delayed(delay);
+    if (cancelToken.isCompleted) return Future<void>.value();
+    return Future.any<void>([
+      Future<void>.delayed(delay),
+      cancelToken.future,
+    ]);
+  }
+
   /// Resolves the model id for a backup call (#1135): an empty/missing
   /// backup model falls back to the primary model id, never `''`.
   String _resolvedBackupModelId(String primaryModelId) {
@@ -996,6 +1010,7 @@ class LlmService {
     String? sessionId,
     String? imageDataUrl,
     bool cacheable = true,
+    Completer<void>? cancelToken,
     required Stream<LlmStreamEvent> Function({
       required String message,
       required String modelId,
@@ -1104,7 +1119,17 @@ class LlmService {
           'Retrying stream after transient error (retry ${retryCount + 1}/${_retryConfig.maxAttempts}, '
           'delay: ${delay.inMilliseconds}ms, error: $errorStr)',
         );
-        await Future.delayed(delay);
+        await _delayOrCancel(delay, cancelToken);
+        // Cancelling the consumer subscription does not unwind this
+        // generator at an `await` (#1922): without this check the retry
+        // would start another billable provider request after the delay.
+        if (cancelToken?.isCompleted ?? false) {
+          _logger.d(
+            'Stream cancelled during retry backoff; '
+            'not starting another provider attempt',
+          );
+          return;
+        }
         retryCount++;
       }
     }
@@ -1612,6 +1637,75 @@ class LlmService {
     String? sessionId,
     String? imageDataUrl,
     bool cacheable = true,
+  }) {
+    final cancelToken = Completer<void>();
+    return _cancelAwareStream(
+      _chatStreamEventsImpl(
+        message: message,
+        modelId: modelId,
+        systemPrompt: systemPrompt,
+        localeName: localeName,
+        memory: memory,
+        history: history,
+        feature: feature,
+        taskType: taskType,
+        sessionId: sessionId,
+        imageDataUrl: imageDataUrl,
+        cacheable: cacheable,
+        cancelToken: cancelToken,
+      ),
+      cancelToken,
+    );
+  }
+
+  /// Wraps [source] so that cancelling the returned stream's subscription
+  /// completes [cancelToken] immediately (#1922).
+  ///
+  /// An `async*` generator does not unwind at an `await` when its subscription
+  /// is cancelled: it keeps running until the next `yield`. Retry/backoff code
+  /// awaiting a delay would otherwise start another billable provider request
+  /// after the consumer already disposed the stream. Completing the token from
+  /// the subscription's `onCancel` lets that code observe the cancellation
+  /// before re-invoking the provider.
+  static Stream<T> _cancelAwareStream<T>(
+    Stream<T> source,
+    Completer<void> cancelToken,
+  ) {
+    late final StreamController<T> controller;
+    StreamSubscription<T>? subscription;
+    controller = StreamController<T>(
+      onListen: () {
+        subscription = source.listen(
+          (event) {
+            if (controller.hasListener) controller.add(event);
+          },
+          onError: (Object e, StackTrace st) {
+            if (controller.hasListener) controller.addError(e, st);
+          },
+          onDone: controller.close,
+        );
+      },
+      onCancel: () {
+        if (!cancelToken.isCompleted) cancelToken.complete();
+        return subscription?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
+  Stream<LlmStreamEvent> _chatStreamEventsImpl({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+    required Completer<void> cancelToken,
   }) async* {
     // Mirrors chat(): the same capability decision from the configuration.
     // The reason travels as a typed event; localizing it is the UI's job
@@ -1661,6 +1755,7 @@ class LlmService {
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
       cacheable: cacheable,
+      cancelToken: cancelToken,
       onFallback: () => usedBackup = true,
       primaryStream:
           ({
@@ -1744,10 +1839,12 @@ class LlmService {
     // Same #2749 guard as chat(): skip caching tool-call turns and
     // secret-shaped responses so a raw switch_provider key is never
     // persisted verbatim (streaming accumulates the full raw response).
+    // A cancelled consumer (#1922) must not cache a partial answer either.
     final response = fullContent.toString();
     if (fullContent.isNotEmpty &&
         !usedBackup &&
         finishReason != 'length' &&
+        !cancelToken.isCompleted &&
         isSafeToCacheLlmResponse(response)) {
       final ttl = cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
       cache?.set(
@@ -2251,12 +2348,14 @@ class LlmService {
     int inputTokens = 0,
     int outputTokens = 0,
     double estimatedCost = 0.0,
+    String modelId = '',
   }) {
     if (taskId.isEmpty) return;
     final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
+        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0,
+            modelId: modelId);
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
@@ -2284,6 +2383,7 @@ class LlmService {
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      modelId: modelId,
     );
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty

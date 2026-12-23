@@ -3429,6 +3429,48 @@ void main() {
       executor.dispose();
     });
 
+    test(
+        'restored agent prep task with no reconstructor is failed terminally '
+        'so later tasks are not starved (#1827)', () async {
+      var defer = true;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      await executor.enqueuePrepTool(
+        'deferred agent prep',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        payload: const AgentPrepToolPayload(
+          toolName: 'gone_tool',
+          args: {'subjectId': 'math'},
+        ).encode(),
+      );
+      var laterRan = false;
+      await executor.enqueue('later task', () async {
+        laterRan = true;
+      });
+      // Restart: closures are gone and no reconstructor resumes the agent task.
+      executor.queue.first.taskFn = null;
+      executor.addTaskReconstructor((_) => null);
+
+      defer = false;
+      await executor.processNext();
+
+      final restored = executor.queue.first;
+      expect(restored.isCompleted, isTrue);
+      expect(restored.error, contains('gone_tool'));
+
+      await executor.processNext();
+      expect(laterRan, isTrue,
+          reason: 'the shared queue must proceed past the unrecoverable task');
+      expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+    });
+
     test('constructor-supplied reconstructor resumes restored tasks',
         () async {
       var defer = true;
