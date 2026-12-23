@@ -1870,10 +1870,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       if (result.isFailure) {
         if (mounted) {
+          final error = result.error;
+          final message = error == DataBackupService.invalidBackupFormat
+              ? l10n.invalidBackupFile
+              : l10n.invalidBackupFileWithError(
+                  error ?? l10n.somethingWentWrong);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(l10n.invalidBackupFileWithError(
-                    result.error ?? l10n.somethingWentWrong))),
+            SnackBar(content: Text(message)),
           );
         }
         return;

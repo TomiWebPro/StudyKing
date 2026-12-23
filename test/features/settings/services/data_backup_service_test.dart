@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:encrypt/encrypt.dart' as encrypt;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -3322,6 +3323,89 @@ void main() {
         final oldLatest = await repository.getLatest('old-student');
         expect(oldLatest.data!.data, isNull);
       });
+    });
+  });
+
+  group('restore error redaction (#4078)', () {
+    late DataBackupService service;
+
+    setUp(() {
+      service = DataBackupService();
+    });
+
+    /// Captures everything [Logger] prints during the test.
+    List<String> captureLogs() {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = original);
+      return logs;
+    }
+
+    File writeFile(String name, String contents) {
+      final file = File(path.join(tempDir.path, name));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      return file..writeAsStringSync(contents);
+    }
+
+    const leakyJson =
+        '{"boxes": {"attempts": [{"id": "a1", "apiKey": "sk-live-SENTINEL"';
+
+    test('a truncated .json backup returns the format sentinel and never '
+        'logs the backup line', () async {
+      final logs = captureLogs();
+      final file = writeFile('truncated.json', leakyJson);
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
+    });
+
+    test('a gzip backup whose payload is not JSON never logs the backup line',
+        () async {
+      final logs = captureLogs();
+      final file = File(path.join(tempDir.path, 'truncated.skbak'));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      await file.writeAsBytes(GZipEncoder().encode(utf8.encode(leakyJson))!);
+
+      final result = await service.restoreData(file.path);
+
+      // Not a backup envelope: the legacy password path is taken, as before.
+      expect(result.error, DataBackupService.passwordRequired);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
+    });
+
+    test('a non-object .json payload returns the format sentinel', () async {
+      final file = writeFile('list.json', '[1, 2, 3]');
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+    });
+
+    test('invalid UTF-8 in a .json backup returns the format sentinel and '
+        'never logs the backup bytes', () async {
+      final logs = captureLogs();
+      final file = File(path.join(tempDir.path, 'invalid_utf8.json'));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      await file.writeAsBytes([
+        ...utf8.encode('{"boxes": {}, "apiKey": "sk-live-SENTINEL"}'),
+        0xFF,
+      ]);
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
     });
   });
 }
