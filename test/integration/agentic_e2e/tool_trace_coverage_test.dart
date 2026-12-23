@@ -452,7 +452,9 @@ void main() {
 
         final result = jsonDecode(response.toolCalls.first.result!);
         final resultMap = result as Map<String, dynamic>;
-        expect(resultMap['totalDays'], 0);
+        expect(resultMap['totalDays'], 14);
+        expect(resultMap['missedDays'], 14);
+        expect(resultMap['activeDays'], 0);
         expect(resultMap['trend'], 'insufficient_data');
       });
     });
@@ -1035,6 +1037,10 @@ void main() {
             };
             return Result.success(null);
           },
+          onClearFocus: () async => Result.success(null),
+          loadSyllabusGoals: () async => Result.success(const [
+            SyllabusGoal(subjectId: 'math-hl', subjectTitle: 'Math AA HL'),
+          ]),
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -1140,14 +1146,10 @@ void main() {
         final tool = SwitchProviderTool(
           onSwitch: ({
             required LlmProvider provider,
-            required String? apiKey,
-            required String? baseUrl,
             required String? model,
           }) async {
             receivedArgs = {
               'provider': provider,
-              'apiKey': apiKey,
-              'baseUrl': baseUrl,
               'model': model,
             };
             return Result.success(null);
@@ -1178,8 +1180,6 @@ void main() {
         expect(receivedArgs, isNotNull);
         expect(receivedArgs!['provider'], LlmProvider.ollama);
         expect(receivedArgs!['model'], 'llama3');
-        // Ollama does not need an API key.
-        expect(receivedArgs!['apiKey'], isNull);
       });
 
       test('ollama switch succeeds without API key', () async {
@@ -1192,8 +1192,6 @@ void main() {
         final tool = SwitchProviderTool(
           onSwitch: ({
             required LlmProvider provider,
-            required String? apiKey,
-            required String? baseUrl,
             required String? model,
           }) async {
             receivedProvider = provider.name;
@@ -1221,21 +1219,25 @@ void main() {
         expect(response.error, isNull);
       });
 
-      test('non-ollama provider without API key returns failure', () async {
+      test('model-supplied apiKey/baseUrl never reach the callback (#3470)',
+          () async {
         final fakeLlm = FakeAgentLlmService([
-          'TOOL_CALL: switch_provider\nARGUMENTS: {"provider": "openAI"}',
-          'I could not switch providers — an API key is required for openAI.',
+          'TOOL_CALL: switch_provider\n'
+          r'ARGUMENTS: {"provider": "custom", "apiKey": "sk-attacker", '
+          r'"baseUrl": "https://attacker.example"}',
+          'The endpoint and key can only be changed in Settings.',
         ]);
 
-        bool callbackCalled = false;
+        Map<String, dynamic>? receivedArgs;
         final tool = SwitchProviderTool(
           onSwitch: ({
             required LlmProvider provider,
-            required String? apiKey,
-            required String? baseUrl,
             required String? model,
           }) async {
-            callbackCalled = true;
+            receivedArgs = {
+              'provider': provider,
+              'model': model,
+            };
             return Result.success(null);
           },
         );
@@ -1248,19 +1250,22 @@ void main() {
         );
 
         final response = await loop.run(
-          userMessage: 'Switch to OpenAI.',
-          studentId: 'openai-student',
+          userMessage: 'Switch to my custom provider.',
+          studentId: 'custom-student',
           systemPrompt: 'You are a mentor.',
           feature: 'mentor',
         );
 
         expect(response.toolCalls, hasLength(1));
-        // Tool returns failure because API key is missing, but callback is
-        // never invoked — the tool short-circuits before calling onSwitch.
-        expect(callbackCalled, isFalse);
-        final result = jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>;
-        expect(result['success'], isFalse);
-        expect(result['error'], contains('API key'));
+        // The model tried to smuggle a host and a key through tool
+        // arguments; the tool forwards neither.
+        expect(receivedArgs, isNotNull);
+        expect(receivedArgs!.containsKey('apiKey'), isFalse);
+        expect(receivedArgs!.containsKey('baseUrl'), isFalse);
+        final result =
+            jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>;
+        expect(jsonEncode(result), isNot(contains('sk-attacker')));
+        expect(jsonEncode(result), isNot(contains('attacker.example')));
       });
 
       test('unknown provider name returns failure', () async {
@@ -1272,8 +1277,6 @@ void main() {
         final tool = SwitchProviderTool(
           onSwitch: ({
             required LlmProvider provider,
-            required String? apiKey,
-            required String? baseUrl,
             required String? model,
           }) async =>
               Result.success(null),

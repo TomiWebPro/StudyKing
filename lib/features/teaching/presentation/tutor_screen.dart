@@ -29,6 +29,8 @@ import 'package:studyking/features/teaching/providers/teaching_providers.dart'
     show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
 import '../services/conversation_manager.dart';
 import '../services/conversation_phase.dart';
 import '../services/tutor_service.dart';
@@ -52,6 +54,10 @@ class TutorScreen extends ConsumerStatefulWidget {
   final int durationMinutes;
   final TutorService? tutorService;
   final String? scheduledSessionId;
+
+  /// Optional prerequisite checker (tests / callers with a preconfigured
+  /// service). Defaults to a plain [PrerequisiteCheckService].
+  final PrerequisiteCheckService? prerequisiteCheckService;
 
   /// Optional pre-roll prompt injected into the conversation after the initial
   /// greeting so the tutor can pick up from a specific student context (e.g.
@@ -81,6 +87,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.durationMinutes = Timeouts.defaultLessonDurationMinutes,
     this.tutorService,
     this.scheduledSessionId,
+    this.prerequisiteCheckService,
     this.initialPrompt,
     this.contextQuestionId,
     this.lessonId,
@@ -91,7 +98,7 @@ class TutorScreen extends ConsumerStatefulWidget {
 }
 
 class _TutorScreenState extends ConsumerState<TutorScreen>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   static final Logger _logger = const Logger('TutorScreen');
   // Not `final`: the Retry button re-runs `_initializeTutor()` after a
   // failed init, so the field must be re-assignable (re-read from the
@@ -140,6 +147,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
 
+  /// Whether the current lesson's LLM calls failed over to the backup
+  /// provider (#1140). Driven out of band by the manager's failover
+  /// callback so the notice is a localized banner, never tutor text.
+  bool _providerFailoverOccurred = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -155,12 +167,28 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _textController = TextEditingController();
     _scrollController = ScrollController();
     _inputFocusNode = FocusNode();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _initializeTutor();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // One semantics for study time (canonical-suspended-study-time): the
+    // lesson clock pauses while the app is not in the foreground, exactly
+    // like focus and practice (#2451).
+    if (!_isInitialized) return;
+    if (state == AppLifecycleState.resumed) {
+      _tutorService.resumeLessonTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _tutorService.pauseLessonTimer();
+    }
   }
 
   Future<void> _initializeTutor() async {
@@ -191,7 +219,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _tutorService.llmAgent = agent;
 
     if (widget.topicId.isNotEmpty) {
-      final prereqCheck = PrerequisiteCheckService();
+      final prereqCheck =
+          widget.prerequisiteCheckService ?? PrerequisiteCheckService();
       final prereqResult = await prereqCheck.checkPrerequisites(
         topicId: widget.topicId,
         studentId: studentId,
@@ -200,12 +229,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           !prereqResult.data!.isReady &&
           prereqResult.data!.unmetPrerequisiteTopics.isNotEmpty &&
           mounted) {
-        final shouldContinue =
+        // The dialog returns `true` when the student chose to practice the
+        // prerequisites first (same polarity as the practice-screen callers),
+        // so `true` must leave the tutor and `false` must start the lesson.
+        final wantsPrerequisitePractice =
             await PrerequisiteCheckService.showPrerequisiteDialog(
               context,
               unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
             );
-        if (!shouldContinue) {
+        if (wantsPrerequisitePractice) {
           if (!mounted) return;
           Navigator.pop(context);
           return;
@@ -213,6 +245,24 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
     }
 
+    if (!mounted) return;
+    // The Daily Study Cap also covers tutor lessons (#3945): a lesson is
+    // real study time, so it must not bypass the overwork guard. Declining
+    // leaves the lesson, mirroring the prerequisite decline above.
+    // A booked lesson already counts its planned minutes in the cap read,
+    // so only an ad-hoc lesson adds its duration on top.
+    final booked = widget.scheduledSessionId != null;
+    final capAllowsStart = await enforceStudyCapBeforeStart(
+      context,
+      guard: ref.read(studyCapGuardProvider),
+      additionalMinutes: booked ? 0 : _plannedDurationMinutes,
+      plannedMinutes: _plannedDurationMinutes,
+    );
+    if (!capAllowsStart) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      return;
+    }
     if (mounted) await _startLesson();
   }
 
@@ -298,6 +348,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           .add(Duration(minutes: _plannedDurationMinutes));
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
+        // The lesson clock is paused while the app is backgrounded: a tick
+        // that still fires (desktop) must not advance the lesson pacing or
+        // arm the closing transition (#2451).
+        if (_tutorService.isLessonTimerPaused) return;
         setState(() => _elapsedMinutes++);
         if (_elapsedMinutes >= _plannedDurationMinutes && _manager != null) {
           _manager!.transitionToClosing();
@@ -312,6 +366,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _manager!.enableVoiceOutput = _voiceOutputEnabled;
           _manager!.reduceMotion =
               settings.reduceMotion || MediaQuery.disableAnimationsOf(context);
+          // Failover arrives out of band from the LLM service (#1140):
+          // show the localized banner instead of any notice text in the
+          // tutor's reply bubble.
+          _manager!.onProviderFailover = () {
+            if (mounted) setState(() => _providerFailoverOccurred = true);
+          };
           _displayMessages = List.of(manager.messages);
           _isInitialized = true;
           _initError = false;
@@ -968,6 +1028,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Future<Result<void>> _endLessonInternal() async {
     if (_manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
+    // A reply still streaming must not grade or speak after the save (#3474).
+    if (_isSending) _manager!.requestStop();
     // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
     // duplicate LLM call whose text no caller displays. Its Result is
@@ -1121,21 +1183,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
-        Row(
+        // Wrap, not Row: at 2.0x text scale (and in es) the chips' intrinsic
+        // widths exceed the dialog, and Wrap moves the ones that no longer
+        // fit to a new run instead of painting an overflow (#3342). Each
+        // chip fits on its own run because a Wrap gives a child the full
+        // available width.
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             _statChip(
               context,
               Icons.quiz_outlined,
               l10n.questionsCountLabel(manager.exerciseCount),
             ),
-            const SizedBox(width: 8),
             _statChip(
               context,
               Icons.check_circle,
               l10n.correctCount(manager.correctCount),
               color: Theme.of(context).colorScheme.primary,
             ),
-            const SizedBox(width: 8),
             _statChip(
               context,
               Icons.speed,
@@ -1183,6 +1250,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -1300,6 +1368,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 if (isEnding && _isInitialized && _manager != null)
                   _buildTimeEndedBanner(l10n),
                 if (_retryMessage != null) _buildRetryBanner(l10n),
+                if (_providerFailoverOccurred)
+                  _buildProviderFailoverBanner(l10n),
                 if (_throttleWasActive)
                   Semantics(
                     liveRegion: true,
@@ -1531,6 +1601,47 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             label: Text(l10n.cancel),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Localized out-of-band failover banner (#1140): rendered in the
+  /// presentation layer so the English control text never becomes part of
+  /// the tutor's persisted reply.
+  Widget _buildProviderFailoverBanner(AppLocalizations l10n) {
+    final cs = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      label: l10n.providerFailoverNotice,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        color: cs.tertiaryContainer,
+        child: Row(
+          children: [
+            Icon(
+              Icons.swap_horiz,
+              size: AppIconSize.inline,
+              color: cs.onTertiaryContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.providerFailoverNotice,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onTertiaryContainer),
+              ),
+            ),
+            IconButton(
+              onPressed: () =>
+                  setState(() => _providerFailoverOccurred = false),
+              icon: const Icon(Icons.close, size: AppIconSize.inline),
+              color: cs.onTertiaryContainer,
+              tooltip: l10n.cancel,
+            ),
+          ],
+        ),
       ),
     );
   }

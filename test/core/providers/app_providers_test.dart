@@ -60,6 +60,16 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
+class _PendingProbeNotificationService extends NotificationService {
+  int reads = 0;
+
+  @override
+  Future<Result<Set<int>>> pendingNotificationIds() async {
+    reads++;
+    return Result.success(<int>{});
+  }
+}
+
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
@@ -70,22 +80,45 @@ void main() {
   });
 
   group('app providers', () {
+    test('the engagement planner can reconcile lesson reminders (#3365)',
+        () async {
+      final notifications = _PendingProbeNotificationService();
+      final container = ProviderContainer(overrides: [
+        notificationServiceProvider.overrideWithValue(notifications),
+      ]);
+      addTearDown(container.dispose);
+
+      await container
+          .read(engagementPlannerServiceProvider)
+          .reconcileLessonReminders();
+
+      expect(notifications.reads, 1);
+    });
+
     test('shellTabProvider defaults to home', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
       expect(container.read(shellTabProvider), equals(ShellTab.home));
     });
 
+    test('a tab can be asked for twice', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final asked = <ShellTab>[];
+      container.listen(shellTabRequestProvider, (_, request) {
+        asked.add(request!.tab);
+      });
+      for (var i = 0; i < 2; i++) {
+        container.read(shellTabRequestProvider.notifier).state =
+            ShellTabRequest(ShellTab.practice);
+      }
+      expect(asked, [ShellTab.practice, ShellTab.practice]);
+    });
+
     test('themeModeProvider defaults to light', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
       expect(container.read(themeModeProvider), equals(ThemeMode.light));
-    });
-
-    test('fontSizeProvider defaults to 16', () {
-      final container = ProviderContainer();
-      addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(16.0));
     });
 
     test('apiKeyProvider defaults to empty', () {
@@ -125,11 +158,11 @@ void main() {
     test('override wiring does not affect other providers', () {
       final container = ProviderContainer(
         overrides: [
-          fontSizeProvider.overrideWith((ref) => 20.0),
+          localeProvider.overrideWith((ref) => const Locale('es')),
         ],
       );
       addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(20.0));
+      expect(container.read(localeProvider), equals(const Locale('es')));
       expect(container.read(themeModeProvider), equals(ThemeMode.light));
     });
 
@@ -560,14 +593,20 @@ void main() {
     group('updateStats', () {
       test('updates session count', () async {
         await controller.updateStats(sessionCount: 10);
+        expect(controller.currentState.totalSessionCount, 10);
+        expect(fakeRepo.currentSettings.totalSessionCount, 10);
       });
 
       test('updates study time', () async {
         await controller.updateStats(studyTimeMs: 3600000);
+        expect(controller.currentState.totalStudyTimeMs, 3600000);
+        expect(fakeRepo.currentSettings.totalStudyTimeMs, 3600000);
       });
 
       test('updates questions count', () async {
         await controller.updateStats(questions: 50);
+        expect(controller.currentState.totalQuestions, 50);
+        expect(fakeRepo.currentSettings.totalQuestions, 50);
       });
     });
   });
@@ -587,6 +626,25 @@ class _FakeSettingsRepository implements SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async {
     if (shouldThrow) return Result.failure('storage error');
     return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<LlmProvider>> getProvider() async {
+    if (shouldThrow) return Result.failure('provider read error');
+    final provider = LlmProvider.tryParse(_settings.llmProviderName);
+    if (provider == null) {
+      return Result.failure(
+        'Unknown stored LLM provider: ${_settings.llmProviderName}',
+      );
+    }
+    return Result.success(provider);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (shouldThrow) return Result.failure('provider save error');
+    _settings = _settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
   }
 
   @override
@@ -613,6 +671,7 @@ class _FakeSettingsRepository implements SettingsRepository {
       dailyReminderMinute: update.dailyReminderMinute,
       firstFocusVisit: update.firstFocusVisit,
       dailyReminderEnabled: update.dailyReminderEnabled,
+      llmProviderName: update.llmProviderName,
       ocrMode: update.ocrMode,
     );
     return Result.success(null);
@@ -626,10 +685,12 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
+      Result.success(defaultValue);
 
   @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async =>
+      Result.success(null);
 
   @override
   Future<Result<String?>> getApiKey({required String service}) async => Result.success(null);
@@ -653,6 +714,11 @@ class _FakeSettingsRepository implements SettingsRepository {
     int? questions,
   }) async {
     if (shouldThrow) return Result.failure('stats update error');
+    _settings = _settings.copyWith(
+      totalSessionCount: sessionCount,
+      totalStudyTimeMs: studyTimeMs,
+      totalQuestions: questions,
+    );
     return Result.success(null);
   }
 

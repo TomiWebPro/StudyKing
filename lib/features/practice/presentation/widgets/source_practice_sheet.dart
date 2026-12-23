@@ -116,7 +116,7 @@ class SourcePracticeSheet extends StatelessWidget {
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
                                   color: statusColor.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(AppRadius.xs),
+                                  borderRadius: AppRadius.circularXs,
                                 ),
                                 child: Text(
                                   _statusLabel(source.status, l10n),
