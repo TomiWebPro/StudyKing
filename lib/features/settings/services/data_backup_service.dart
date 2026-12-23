@@ -151,6 +151,13 @@ class DataBackupService {
   final int maxCompressedBackupBytes;
   final int maxDecompressedBackupBytes;
 
+  /// Test seam: invoked with the staging file after the owner-only mode is
+  /// applied but before it is renamed into the shared directory, so a test
+  /// can assert the archive is never published with a permissive mode
+  /// (#2379). Null in production.
+  @visibleForTesting
+  Future<void> Function(File stagingFile)? onStagingFileReady;
+
   DataBackupService({
     this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
     this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
@@ -1293,8 +1300,12 @@ class DataBackupService {
         // existing file into a generation slot first so the new payload only
         // ever replaces a copy that is still restorable alongside it (#1487).
         if (filename == null) await _rotateBackupGenerations(file);
+        // Restrict before publishing: rename(2) keeps the inode mode, so with
+        // the chmod after the rename the archive appeared in the shared temp
+        // directory as 0664 for a readable window (#2379).
+        await _restrictToOwnerOnly(stagingFile);
+        await onStagingFileReady?.call(stagingFile);
         await stagingFile.rename(file.path);
-        await _restrictToOwnerOnly(file);
       } finally {
         try {
           if (await stagingFile.exists()) await stagingFile.delete();

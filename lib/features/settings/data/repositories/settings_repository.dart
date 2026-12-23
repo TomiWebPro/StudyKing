@@ -227,9 +227,13 @@ class SettingsRepository {
         if (currentResult.isFailure) {
           return Result.failure(currentResult.error);
         }
-        await box.put(
-          _settingsKey,
-          currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
+        // A failed credential migration leaves legacy API keys in the raw
+        // settings map; retry it and merge instead of replacing the map, or a
+        // provider switch erases every un-migrated key (#1839).
+        await _retryCredentialMigration(box);
+        await _writeSettings(
+          box,
+          currentResult.data!.copyWith(llmProviderName: provider.name),
         );
         return Result.success(null);
       } catch (e) {
@@ -475,6 +479,18 @@ class SettingsRepository {
         touchesApiKey: update.apiKey != null,
         touchesBackupApiKey: update.backupApiKey != null,
         apply: () async {
+          // An explicit key update supersedes any legacy copy still stuck in
+          // the raw map after a failed migration: leaving it would let the
+          // next migration resurrect a revoked key (#1839).
+          if (update.apiKey != null || update.backupApiKey != null) {
+            final stored = box.get(_settingsKey);
+            if (stored is Map) {
+              final cleaned = Map<String, dynamic>.from(stored);
+              if (update.apiKey != null) cleaned.remove('apiKey');
+              if (update.backupApiKey != null) cleaned.remove('backupApiKey');
+              await box.put(_settingsKey, cleaned);
+            }
+          }
           await _writeSettings(box, updated);
           if (update.apiKey != null) {
             final saved = await _keys.saveApiKey(update.apiKey!);

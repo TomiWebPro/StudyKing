@@ -51,6 +51,26 @@ class _FlakySecureApiKeyService extends SecureApiKeyService {
   }
 }
 
+/// Keeps failing the migration until [failMigration] is cleared, then
+/// delegates to the real service: models a keystore that recovers later.
+class _SwitchableMigrationSecureApiKeyService extends SecureApiKeyService {
+  bool failMigration = true;
+  int migrateCalls = 0;
+
+  @override
+  Future<Result<void>> migrateFromHive(
+    String primary,
+    String backup, {
+    Map<String, String> services = const {},
+  }) {
+    migrateCalls++;
+    if (failMigration) {
+      return Future.value(Result.failure('Keystore unavailable'));
+    }
+    return super.migrateFromHive(primary, backup, services: services);
+  }
+}
+
 /// In-memory fake profile box for #1130/#1131 tests: can fail selected
 /// puts and delay puts to expose interleavings.
 class _FakeProfileBox implements Box<dynamic> {
@@ -1585,6 +1605,45 @@ void main() {
             Map<String, dynamic>.from(settingsBox.get('settings') as Map);
         expect(stored['apiKey'], equals('sk-legacy-stats'));
         expect(stored['totalSessionCount'], equals(3));
+      });
+
+      test(
+        'a failed migration keeps the legacy key across saveProvider',
+        () async {
+          await seedPendingKey('sk-legacy-provider');
+          final repo = SettingsRepository(
+            keys: _FailingMigrationSecureApiKeyService(),
+          );
+          expect((await repo.init()).isFailure, isTrue);
+
+          final saved = await repo.saveProvider(LlmProvider.ollama);
+          expect(saved.isSuccess, isTrue);
+
+          final stored = Map<String, dynamic>.from(
+            settingsBox.get('settings') as Map,
+          );
+          expect(stored['apiKey'], equals('sk-legacy-provider'));
+          expect(stored['llmProviderName'], equals('ollama'));
+        },
+      );
+
+      test('clearing an API key drops the stuck legacy copy so the next '
+          'migration cannot resurrect it', () async {
+        await seedPendingKey('sk-revoked');
+        final keys = _SwitchableMigrationSecureApiKeyService();
+        final repo = SettingsRepository(keys: keys);
+        expect((await repo.init()).isFailure, isTrue);
+
+        // The clear succeeds while the keystore is still unavailable.
+        final cleared = await repo.updateSettings(SettingsUpdate(apiKey: ''));
+        expect(cleared.isSuccess, isTrue);
+
+        // The keystore recovers: the next write retries the migration and
+        // must not write the revoked key back from the Hive copy.
+        keys.failMigration = false;
+        final next = await repo.updateSettings(SettingsUpdate(fontSize: 20.0));
+        expect(next.isSuccess, isTrue);
+        expect((await SecureApiKeyService().getApiKey()).data ?? '', isEmpty);
       });
 
       test('a settings write retries the failed migration', () async {

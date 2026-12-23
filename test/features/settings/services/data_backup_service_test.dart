@@ -395,6 +395,50 @@ void main() {
           reason: 'archive must be 0600 (owner read/write only), not world-readable',
         );
       }, skip: Platform.isWindows ? 'POSIX permissions do not exist on Windows' : false);
+
+      test(
+        'staging archive is already owner-only before it is published',
+        () async {
+          File? stagingFile;
+          int? stagingMode;
+          service.onStagingFileReady = (file) async {
+            stagingFile = file;
+            stagingMode = file.statSync().mode & 0x1FF;
+          };
+          addTearDown(() => service.onStagingFileReady = null);
+
+          final result = await service.exportAllData(
+            boxData: {
+              'settings': [
+                {'themeMode': 0},
+              ],
+            },
+            compress: false,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(
+            stagingFile,
+            isNotNull,
+            reason: 'the publish hook must run on every export',
+          );
+          expect(
+            path.basename(stagingFile!.parent.path),
+            startsWith('.studyking-backup-'),
+            reason:
+                'the mode must be restricted while still in the private '
+                'staging directory, before the rename into the shared one',
+          );
+          expect(
+            stagingMode,
+            equals(0x180),
+            reason: 'the archive must never be published as 0664 (#2379)',
+          );
+        },
+        skip: Platform.isWindows
+            ? 'POSIX permissions do not exist on Windows'
+            : false,
+      );
     });
 
     group('exportSingleBox', () {
