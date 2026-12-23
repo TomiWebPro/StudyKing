@@ -1256,6 +1256,7 @@ class ConversationManager {
         phase: phase,
         pendingExerciseQuestion:
             _lastExerciseQuestion.isEmpty ? null : _lastExerciseQuestion,
+        currentSyllabusTitle: _currentSyllabusTitle,
         localeName: localeName,
       );
       if (result.isFailure) {
