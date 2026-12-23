@@ -32,17 +32,23 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.commands = const [],
     this.bottom,
     this.maxWidth = ResponsiveUtils.flowMaxWidth,
+    this.titleLines = 2,
   });
 
   static bool _largeMobile(BuildContext context) =>
       ResponsiveUtils.breakpointOf(context).isMobile &&
       MediaQuery.textScalerOf(context).scale(16) > 20;
 
-  static double heightFor(BuildContext context) {
+  /// Height for a [ScreenAppBar] whose title needs at most [titleLines]
+  /// lines at large text scales. Callers with a known one-line title pass 1
+  /// (and the same value to [ScreenAppBar.titleLines]) so the toolbar does
+  /// not reserve a second line it never uses.
+  static double heightFor(BuildContext context, {int titleLines = 2}) {
     final scaler = MediaQuery.textScalerOf(context);
     if (_largeMobile(context)) {
       final title = Theme.of(context).textTheme.titleLarge!;
-      return (scaler.scale(title.fontSize!) * (title.height ?? 1.4) * 2)
+      final lines = titleLines.clamp(1, 2);
+      return (scaler.scale(title.fontSize!) * (title.height ?? 1.4) * lines)
           .ceilToDouble()
           .clamp(kToolbarHeight, 120);
     }
@@ -51,6 +57,10 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   final double toolbarHeight;
   final Widget title;
+
+  /// Maximum title lines reserved at large text scales. Keep in sync with
+  /// the [heightFor] call that produced [toolbarHeight].
+  final int titleLines;
 
   /// Custom controls such as the active plan selector.
   final List<Widget>? actions;
@@ -136,7 +146,7 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
             ),
             child: DefaultTextStyle.merge(
               maxLines: _largeMobile(context) && toolbarHeight > kToolbarHeight
-                  ? 2
+                  ? titleLines.clamp(1, 2)
                   : 1,
               overflow: TextOverflow.ellipsis,
               child: title,

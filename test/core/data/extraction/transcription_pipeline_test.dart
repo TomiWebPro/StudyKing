@@ -51,6 +51,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     if (_onChat != null) return _onChat();
@@ -69,6 +70,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'stream response';
   }
@@ -108,11 +110,19 @@ class _MockHttpClient extends http.BaseClient {
   }
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request is http.MultipartRequest && _onSend != null) {
       return _onSend(request);
     }
-    throw UnimplementedError('send not used in tests');
+    // The extractor reads every HTTP body through send() so it can bound it
+    // (#3764); keep the existing get()-style fakes working.
+    final response = await _onGet(request.url);
+    return http.StreamedResponse(
+      Stream.fromIterable([response.bodyBytes]),
+      response.statusCode,
+      contentLength: response.contentLength,
+      headers: response.headers,
+    );
   }
 }
 
