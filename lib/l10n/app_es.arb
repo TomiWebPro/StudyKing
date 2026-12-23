@@ -5189,6 +5189,10 @@
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
   },
+  "nothingToRedistribute": "Nada que redistribuir",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
+  },
   "studyPace": "Ritmo de estudio",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
   "planAdjusted": "Ritmo de estudio ajustado exitosamente",

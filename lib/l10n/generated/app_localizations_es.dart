@@ -4151,6 +4151,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Error al redistribuir el trabajo pendiente';
 
   @override
+  String get nothingToRedistribute => 'Nada que redistribuir';
+
+  @override
   String get studyPace => 'Ritmo de estudio';
 
   @override
