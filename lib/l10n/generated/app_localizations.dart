@@ -3916,6 +3916,18 @@ abstract class AppLocalizations {
   /// **'Review Mistakes'**
   String get reviewMistakes;
 
+  /// Title for the practice screen entry listing uncorrected mistakes from earlier sessions
+  ///
+  /// In en, this message translates to:
+  /// **'Review Pending Mistakes'**
+  String get reviewPendingMistakes;
+
+  /// Description for the pending mistake review entry
+  ///
+  /// In en, this message translates to:
+  /// **'Re-practice mistakes from earlier sessions'**
+  String get reviewPendingMistakesDescription;
+
   /// Description for mistake review
   ///
   /// In en, this message translates to:
@@ -5325,6 +5337,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Refresh stats'**
   String get refreshStats;
+
+  /// Title of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Focus session storage is unavailable'**
+  String get focusStorageUnavailable;
+
+  /// Body of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Your practice results can\'t be saved right now. Check the device storage and try again.'**
+  String get focusStorageUnavailableBody;
 
   /// Error message when starting a session fails
   ///
@@ -8785,6 +8809,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All sessions'**
   String get allSessions;
+
+  /// Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager
+  ///
+  /// In en, this message translates to:
+  /// **'Session Usage'**
+  String get sessionUsageTitle;
+
+  /// Shown when the selected teaching session has no metered LLM usage records
+  ///
+  /// In en, this message translates to:
+  /// **'No metered usage recorded for this session yet.'**
+  String get sessionUsageEmpty;
 
   /// Filter label showing all sources
   ///
@@ -12514,6 +12550,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// Error shown when reading the question bank fails, with a retry action
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load questions.'**
+  String get failedToLoadQuestions;
 }
 
 class _AppLocalizationsDelegate

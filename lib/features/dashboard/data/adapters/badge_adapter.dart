@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
@@ -18,26 +19,48 @@ class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
     };
     final rawCriteria = fields[7] as Map?;
     // #1637: decode criteria entry-wise so one non-string key no longer
-    // discards every valid criterion of the badge on restore.
-    final criteria = rawCriteria == null
+    // discards every valid criterion of the badge on restore; a map with no
+    // valid entry left still degrades to null (#2740).
+    final criteriaResult = rawCriteria == null
         ? null
-        : Map<String, dynamic>.fromEntries(
-            decodeMapElementWise<String, dynamic>(
-              rawCriteria,
-              (key, value) => MapEntry(key as String, value),
-              logger: _logger,
-              context: 'badge criteria',
-            ).items,
+        : decodeMapElementWise<String, dynamic>(
+            rawCriteria,
+            (key, value) => MapEntry(key as String, value),
+            logger: _logger,
+            context: 'badge criteria',
           );
+    final criteria = criteriaResult == null
+        ? null
+        : criteriaResult.items.isEmpty && criteriaResult.hasErrors
+            ? null
+            : Map<String, dynamic>.fromEntries(criteriaResult.items);
     return BadgeModel(
-      id: fields[0] as String,
-      studentId: fields[1] as String,
-      name: fields[2] as String,
-      description: fields[3] as String,
+      id: AdapterDecodeUtils.safeString(
+        fields[0],
+        fallback: '',
+        context: 'Badge.id',
+      ),
+      studentId: AdapterDecodeUtils.safeString(
+        fields[1],
+        fallback: '',
+        context: 'Badge.studentId',
+      ),
+      name: AdapterDecodeUtils.safeString(
+        fields[2],
+        fallback: '',
+        context: 'Badge.name',
+      ),
+      description: AdapterDecodeUtils.safeString(
+        fields[3],
+        fallback: '',
+        context: 'Badge.description',
+      ),
       iconName: fields[4] as String? ?? 'emoji_events',
       category: fields[5] as String? ?? 'general',
-      unlockedAt: DateTimeCodec.orUnknown(fields[6] as DateTime?,
-          context: 'BadgeModel ${fields[0]} unlockedAt'),
+      unlockedAt: DateTimeCodec.orUnknown(
+        fields[6] as DateTime?,
+        context: 'BadgeModel ${fields[0]} unlockedAt',
+      ),
       criteria: criteria,
     );
   }

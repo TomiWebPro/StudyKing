@@ -135,24 +135,28 @@ class SingleAnswerWidget extends StatelessWidget {
               : Theme.of(context).colorScheme.onErrorContainer,
           ),
           const SizedBox(width: 8),
-          Text(
-            isSelectionCorrect
-              ? l10n.correctFeedback
-              : l10n.incorrectFeedback,
-            style: TextStyle(
-              color: isSelectionCorrect
-                ? Theme.of(context).colorScheme.tertiary
-                : Theme.of(context).colorScheme.onErrorContainer,
-              fontWeight: AppWeight.emphasis,
+          Expanded(
+            child: Text(
+              isSelectionCorrect
+                ? l10n.correctFeedback
+                : l10n.incorrectFeedback,
+              style: TextStyle(
+                color: isSelectionCorrect
+                  ? Theme.of(context).colorScheme.tertiary
+                  : Theme.of(context).colorScheme.onErrorContainer,
+                fontWeight: AppWeight.emphasis,
+              ),
             ),
           ),
-          const Spacer(),
-          Text(
-            isSelectionCorrect ? l10n.selectedRightOption : l10n.tryAgain,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: isSelectionCorrect
-                  ? null
-                  : Theme.of(context).colorScheme.onErrorContainer,
+          Flexible(
+            child: Text(
+              isSelectionCorrect ? l10n.selectedRightOption : l10n.tryAgain,
+              textAlign: TextAlign.end,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: isSelectionCorrect
+                    ? null
+                    : Theme.of(context).colorScheme.onErrorContainer,
+              ),
             ),
           ),
         ],

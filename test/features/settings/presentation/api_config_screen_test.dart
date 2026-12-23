@@ -21,6 +21,7 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/settings/presentation/api_config_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import 'settings_screen_test_helpers.dart' show FakeSettingsHttpOverride;
 
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox _settings = SettingsBox();
@@ -1883,6 +1884,49 @@ void main() {
           'https://api.openai.com/v1',
         );
       });
+
+      testWidgets('re-selecting the current provider keeps the model and key',
+          (tester) async {
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-or-secret',
+          initialBaseUrl: 'https://openrouter.ai/api/v1',
+          initialProvider: LlmProvider.openRouter,
+          initialSelectedModel: 'gpt-4o-mini',
+        );
+
+        final providerDropdown =
+            find.byType(DropdownButtonFormField<LlmProvider>).first;
+        await tester.tap(providerDropdown);
+        await tester.pumpAndSettle();
+
+        // OpenRouter is already selected; picking it again must be a no-op:
+        // no model reset, no key/base-URL churn and no change warning.
+        await tester.tap(find.text('OpenRouter').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Provider Changed'), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
+          'sk-or-secret',
+          reason: 'the current provider key must survive a same-value tap',
+        );
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+          'https://openrouter.ai/api/v1',
+          reason: 'the base URL must not be re-filled for the same provider',
+        );
+        expect(
+          tester
+              .widget<DropdownButtonFormField<String>>(
+                find.byType(DropdownButtonFormField<String>),
+              )
+              .initialValue,
+          'gpt-4o-mini',
+          reason: 'the selected model must not be cleared',
+        );
+        expect(find.text('gpt-4o-mini'), findsOneWidget);
+      });
     });
 
     group('Backup Provider Selection', () {
@@ -3081,6 +3125,53 @@ void main() {
         'sk-backup-or',
         reason: 'switching back restores the backup key',
       );
+    });
+  });
+
+  group('ApiConfigScreen - Non-chat model filtering (#2580)', () {
+    testWidgets('refreshed model list excludes embedding models', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {'id': 'gpt-4o'},
+            {'id': 'text-embedding-3-small'},
+          ],
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialApiKey: 'sk-test-key',
+        initialSelectedModel: 'gpt-4o-mini',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.byIcon(Icons.refresh));
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      // The model dropdown is the one in the same column as the refresh
+      // button; open it and inspect the offered entries.
+      final modelSelectorColumn =
+          find.ancestor(of: find.byIcon(Icons.refresh), matching: find.byType(Column)).first;
+      final modelDropdown = find.descendant(
+        of: modelSelectorColumn,
+        matching: find.byType(DropdownButtonFormField<String>),
+      );
+      expect(modelDropdown, findsOneWidget);
+      await tester.tap(modelDropdown);
+      await tester.pumpAndSettle();
+
+      expect(find.text('gpt-4o'), findsWidgets);
+      expect(find.text('text-embedding-3-small'), findsNothing,
+          reason: 'embedding models must not be selectable as the chat model');
     });
   });
 }

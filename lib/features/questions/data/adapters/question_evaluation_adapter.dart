@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
@@ -31,7 +32,12 @@ class QuestionEvaluationAdapter extends TypeAdapter<QuestionEvaluation> {
       questionId: fields[0] as String,
       correctAnswer: fields[1] as String,
       acceptableAnswers: (fields[2] as List?)?.cast<String>() ?? [],
-      evaluationType: EvaluationType.values[fields[3] as int? ?? 0],
+      evaluationType: AdapterDecodeUtils.enumByIndex(
+        EvaluationType.values,
+        fields[3],
+        fallback: EvaluationType.exactMatch,
+        context: 'QuestionEvaluation.evaluationType',
+      ),
       explanation: fields[4] as String?,
       steps: steps,
       maxPoints: fields[6] as double?,
