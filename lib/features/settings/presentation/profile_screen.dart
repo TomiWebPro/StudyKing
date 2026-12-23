@@ -191,32 +191,38 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   /// preview is reverted and the error is surfaced.
   Future<void> _setLanguage(String value) async {
     final previousLanguage = _persistedLanguage;
+    // Captured before the await: once this State is disposed `ref` is no
+    // longer usable, but the locale preview is app-wide and must still be
+    // reverted on failure (the notifier outlives the screen).
+    final localeNotifier = ref.read(localeProvider.notifier);
     setState(() {
       _language = value;
       _isSavingLanguage = true;
     });
-    ref.read(localeProvider.notifier).state = Locale(value);
+    localeNotifier.state = Locale(value);
     try {
       final repository = ref.read(settingsRepositoryProvider);
-      final base = _loadedProfile ?? UserProfile(id: _profileId, name: _nameController.text.trim());
-      final result = await repository.saveProfileData(base.copyWith(language: value));
-      if (!mounted) return;
+      final fallback = _loadedProfile ?? UserProfile(id: _profileId, name: _nameController.text.trim());
+      // Merges onto the profile as stored when the write runs, so a full
+      // save that is queued earlier is not overwritten by this snapshot.
+      final result = await repository.updateProfileLanguage(value, fallback: fallback);
       if (result.isFailure) {
         _logger.w('Error persisting language: ${result.error}');
+        localeNotifier.state = Locale(previousLanguage);
+        if (!mounted) return;
         setState(() => _language = previousLanguage);
-        ref.read(localeProvider.notifier).state = Locale(previousLanguage);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
         );
         return;
       }
       _persistedLanguage = value;
-      _loadedProfile = base.copyWith(language: value);
+      _loadedProfile = result.data;
     } catch (e) {
       _logger.w('Error persisting language', e);
+      localeNotifier.state = Locale(previousLanguage);
       if (!mounted) return;
       setState(() => _language = previousLanguage);
-      ref.read(localeProvider.notifier).state = Locale(previousLanguage);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
       );

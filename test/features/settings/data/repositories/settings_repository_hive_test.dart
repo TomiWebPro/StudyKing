@@ -1237,6 +1237,68 @@ void main() {
         final current = await repo.getProfileData();
         expect(current.data!.id, equals('second'));
       });
+
+      test('#418 language update merges onto the freshest saved profile', () async {
+        final box = _FakeProfileBox(
+          initial: {
+            'current_profile': 'p1',
+            'p1': UserProfile(id: 'p1', name: 'Alice', language: 'en', studentId: 's1'),
+          },
+          putDelay: const Duration(milliseconds: 2),
+        );
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        // A full save (renamed profile) is queued first; the language update
+        // is issued while that save is still writing. A snapshot-based update
+        // would overwrite the saved name with the pre-save one.
+        final save = repo.saveProfileData(UserProfile(id: 'p1', name: 'Bob', language: 'en', studentId: 's1'));
+        final language = repo.updateProfileLanguage('es');
+
+        final saveResult = await save;
+        final languageResult = await language;
+        expect(saveResult.isSuccess, isTrue);
+        expect(languageResult.isSuccess, isTrue);
+        expect(languageResult.data!.language, equals('es'));
+
+        final stored = box.storage['p1'] as UserProfile;
+        expect(stored.name, equals('Bob'));
+        expect(stored.language, equals('es'));
+        expect(stored.studentId, equals('s1'));
+        expect(box.storage['current_profile'], equals('p1'));
+      });
+
+      test('#418 language update seeds the fallback profile when none is stored', () async {
+        final box = _FakeProfileBox();
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        final result = await repo.updateProfileLanguage(
+          'es',
+          fallback: UserProfile(id: 'fallback', name: 'Fallback User'),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.id, equals('fallback'));
+        expect(result.data!.language, equals('es'));
+        expect((box.storage['fallback'] as UserProfile).language, equals('es'));
+        expect(box.storage['current_profile'], equals('fallback'));
+      });
+
+      test('#418 language update rolls back when the pointer write fails', () async {
+        final box = _FakeProfileBox(
+          initial: {
+            'current_profile': 'p1',
+            'p1': UserProfile(id: 'p1', name: 'Alice', language: 'en'),
+          },
+          failPutKeys: {'current_profile'},
+        );
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        final result = await repo.updateProfileLanguage('es');
+
+        expect(result.isFailure, isTrue);
+        expect((box.storage['p1'] as UserProfile).language, equals('en'));
+        expect(box.storage['current_profile'], equals('p1'));
+      });
     });
 
     group('clearSettings', () {

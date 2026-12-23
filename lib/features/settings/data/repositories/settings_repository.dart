@@ -232,37 +232,98 @@ class SettingsRepository {
     }
     // Serialized: the record + pointer pair commits atomically relative to
     // other saves, with a compensating rollback if the pointer write fails.
+    return _profileSaveQueue.run(
+      _currentProfileKey,
+      () => _writeProfile(box, profile),
+    );
+  }
+
+  /// Applies [language] to the profile as stored *when the write runs*, inside
+  /// the same serialized queue as [saveProfileData].
+  ///
+  /// The caller may have captured its merge base before an await, while a
+  /// full-profile save was still queued. Re-reading here (instead of writing
+  /// such a stale snapshot) keeps that save from being silently overwritten
+  /// (#418): whole-record writes are last-write-wins otherwise.
+  ///
+  /// [fallback] is used only when no profile is stored yet.
+  Future<Result<UserProfile>> updateProfileLanguage(
+    String language, {
+    UserProfile? fallback,
+  }) {
+    final boxResult = _requireProfileBox();
+    if (boxResult.isFailure) {
+      return Future.value(Result.failure(boxResult.error));
+    }
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Future.value(Result.failure('Settings box unavailable'));
+    }
     return _profileSaveQueue.run(_currentProfileKey, () async {
       try {
-        final existed = box.containsKey(profile.id);
-        final previousProfile = existed ? box.get(profile.id) : null;
-        await box.put(profile.id, profile);
-        try {
-          await box.put(_currentProfileKey, profile.id);
-        } catch (e, stackTrace) {
-          // Roll back the record so no orphan remains behind a stale pointer.
-          try {
-            if (previousProfile != null) {
-              await box.put(profile.id, previousProfile);
-            } else {
-              await box.delete(profile.id);
-            }
-          } catch (compensationError, compensationStack) {
-            _logger.w(
-              'Failed to roll back profile record after pointer write failure',
-              compensationError,
-              compensationStack,
-            );
-          }
-          _logger.w('Failed to save profile', e, stackTrace);
-          return Result.failure('Failed to save profile: $e');
+        UserProfile? current;
+        final currentId = box.get(_currentProfileKey);
+        if (currentId is String) {
+          final stored = box.get(currentId);
+          if (stored is UserProfile) current = stored;
         }
-        return Result.success(null);
+        if (current == null) {
+          for (final key in box.keys) {
+            final value = box.get(key);
+            if (value is UserProfile) {
+              current = value;
+              break;
+            }
+          }
+        }
+        final base = current ??
+            fallback ??
+            UserProfile(id: 'default_profile', name: '');
+        final updated = base.copyWith(language: language);
+        final writeResult = await _writeProfile(box, updated);
+        if (writeResult.isFailure) return Result.failure(writeResult.error);
+        return Result.success(updated);
       } catch (e, stackTrace) {
+        _logger.w('Failed to update profile language', e, stackTrace);
+        return Result.failure('Failed to update profile language: $e');
+      }
+    });
+  }
+
+  /// Writes [profile] as the current record: record first, then pointer, with
+  /// a compensating rollback if the pointer write fails. Callers must already
+  /// hold [_profileSaveQueue] for [_currentProfileKey].
+  Future<Result<void>> _writeProfile(Box<dynamic> box, UserProfile profile) async {
+    try {
+      final existed = box.containsKey(profile.id);
+      final previousProfile = existed ? box.get(profile.id) : null;
+      await box.put(profile.id, profile);
+      try {
+        await box.put(_currentProfileKey, profile.id);
+      } catch (e, stackTrace) {
+        // Roll back the record so no orphan remains behind a stale pointer.
+        try {
+          if (previousProfile != null) {
+            await box.put(profile.id, previousProfile);
+          } else {
+            await box.delete(profile.id);
+          }
+        } catch (compensationError, compensationStack) {
+          _logger.w(
+            'Failed to roll back profile record after pointer write failure',
+            compensationError,
+            compensationStack,
+          );
+        }
         _logger.w('Failed to save profile', e, stackTrace);
         return Result.failure('Failed to save profile: $e');
       }
-    });
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Failed to save profile', e, stackTrace);
+      return Result.failure('Failed to save profile: $e');
+    }
   }
 
   Future<Result<UserProfile?>> getProfileData() async {

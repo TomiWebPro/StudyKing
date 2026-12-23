@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, settingsProvider, apiKeyProvider, selectedModelProvider;
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show backupApiKeyProvider, backupModelProvider, llmServiceProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential, SecureApiKeyService;
@@ -84,11 +87,64 @@ class _FakeSettingsRepository extends SettingsRepository {
   }
 
   @override
-  Future<Result<void>> saveProfileData(UserProfile profile) async {
+  Future<Result<void>> saveProfileData(UserProfile profile) {
     if (_shouldThrowOnSave) throw Exception('Simulated save error');
-    if (_saveReturnsFailure) return Result.failure('Simulated save failure');
-    _currentProfile = profile;
-    return Result.success(null);
+    if (_saveReturnsFailure) return Future.value(Result.failure('Simulated save failure'));
+    return _profileQueue.run('profile', () async {
+      final gate = _nextSaveGate;
+      if (gate != null) {
+        _nextSaveGate = null;
+        _heldSaveGate = gate;
+        await gate.future;
+        _heldSaveGate = null;
+      }
+      _currentProfile = profile;
+      return Result.success(null);
+    });
+  }
+
+  // Same serialized-queue contract as the real repository, so a language
+  // update issued during a pending save is applied after it, not before.
+  final SerializedWriteQueue _profileQueue = SerializedWriteQueue();
+  Completer<void>? _nextSaveGate;
+  Completer<void>? _heldSaveGate;
+  Completer<Result<UserProfile>>? _nextLanguageGate;
+  Completer<Result<UserProfile>>? _heldLanguageGate;
+
+  /// Holds the next profile save until [releaseHeldSave] is called.
+  void holdNextSave() => _nextSaveGate = Completer<void>();
+
+  void releaseHeldSave() {
+    (_heldSaveGate ?? _nextSaveGate)?.complete();
+    _heldSaveGate = null;
+    _nextSaveGate = null;
+  }
+
+  /// Holds the next language update until [completeHeldLanguageUpdate].
+  void holdNextLanguageUpdate() => _nextLanguageGate = Completer<Result<UserProfile>>();
+
+  void completeHeldLanguageUpdate(Result<UserProfile> result) {
+    (_heldLanguageGate ?? _nextLanguageGate)?.complete(result);
+    _heldLanguageGate = null;
+    _nextLanguageGate = null;
+  }
+
+  @override
+  Future<Result<UserProfile>> updateProfileLanguage(String language, {UserProfile? fallback}) {
+    if (_shouldThrowOnSave) throw Exception('Simulated save error');
+    return _profileQueue.run('profile', () async {
+      final gate = _nextLanguageGate;
+      if (gate != null) {
+        _nextLanguageGate = null;
+        _heldLanguageGate = gate;
+        return gate.future;
+      }
+      if (_saveReturnsFailure) return Result.failure('Simulated save failure');
+      final base = _currentProfile ?? fallback ?? UserProfile(id: 'default_profile', name: '');
+      final updated = base.copyWith(language: language);
+      _currentProfile = updated;
+      return Result.success(updated);
+    });
   }
 
   @override
@@ -1127,6 +1183,113 @@ void main() {
         expect(container.read(localeProvider).languageCode, 'es');
         expect((await fakeRepo.getProfileData()).data!.language, 'es');
         expect(find.text('Something went wrong'), findsOneWidget);
+      });
+
+      testWidgets('language change during a pending save keeps both edits (#418)',
+          (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'lang-race-test',
+          name: 'Alice',
+          language: 'en',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).first, 'Bob');
+        await tester.pumpAndSettle();
+
+        // Save is in flight when the language is changed: the language write
+        // is queued behind it and must merge onto the saved record.
+        fakeRepo.holdNextSave();
+        await tester.tap(find.byIcon(Icons.save));
+        await tester.pump();
+
+        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.byType(DropdownButton<String>));
+        // The save spinner is still animating, so settle is impossible here;
+        // a bounded pump is enough for the menu to open.
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('Español').last);
+        await tester.pump();
+
+        fakeRepo.releaseHeldSave();
+        await tester.pumpAndSettle();
+
+        // Neither write may clobber the other: a snapshot-based language
+        // update would restore the pre-save name 'Alice'.
+        expect(fakeRepo.currentProfile!.name, equals('Bob'));
+        expect(fakeRepo.currentProfile!.language, equals('es'));
+      });
+
+      testWidgets('failed language persist after leaving the screen still reverts the locale (#418)',
+          (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'lang-pop-test',
+          name: 'Pop User',
+          language: 'es',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer(overrides: [
+          localeProvider.overrideWith((ref) => const Locale('en')),
+          settingsRepositoryProvider.overrideWithValue(fakeRepo),
+          dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+          secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+        ]);
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                    ),
+                    child: const Text('open profile'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('open profile'));
+        await tester.pumpAndSettle();
+        expect(container.read(localeProvider).languageCode, 'es');
+
+        fakeRepo.holdNextLanguageUpdate();
+        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.byType(DropdownButton<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('English').last);
+        await tester.pump();
+        expect(container.read(localeProvider).languageCode, 'en');
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        fakeRepo.completeHeldLanguageUpdate(Result.failure('Simulated language failure'));
+        await tester.pumpAndSettle();
+
+        // The screen is gone, but the app-wide locale must not keep the
+        // unpersisted preview: it reverts even when the widget is unmounted.
+        expect(container.read(localeProvider).languageCode, 'es');
+        expect((await fakeRepo.getProfileData()).data!.language, equals('es'));
       });
 
     });
