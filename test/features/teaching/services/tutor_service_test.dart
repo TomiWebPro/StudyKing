@@ -1882,7 +1882,7 @@ void main() {
         final preLesson = buildPreGeneratedLesson();
         await fakeLessonRepo.create(preLesson);
 
-        fakeSessionRepo.save(
+        await fakeSessionRepo.save(
           'scheduled-session-lesson-id',
           Session(
             id: 'scheduled-session-lesson-id',

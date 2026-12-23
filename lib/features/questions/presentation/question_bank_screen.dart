@@ -2300,10 +2300,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                   );
                 }
                 if (v == 'importJson') {
-                  _pickAndImportFile(
+                  unawaited(_pickAndImportFile(
                     allowedExtensions: ['json'],
                     importFile: _importFromJsonFile,
-                  );
+                  ));
                 }
               },
               itemBuilder: (_) => [
@@ -2320,7 +2320,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                 PopupMenuItem(
                   value: 'importJson',
                   child: Text('${l10n.importBackup} (${l10n.labelJson})'),
-                ),                ),
+                ),
               ],
             ),
             IconButton(

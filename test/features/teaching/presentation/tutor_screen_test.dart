@@ -1625,6 +1625,13 @@ void main() {
       expect(tutorService.activeLessonId, isNull);
 
       final l10n = lookupAppLocalizations(const Locale('en'));
+      // A valueless feedback row is never stored (#2468), so give the widget
+      // some input before submitting - the lesson id is what this test pins.
+      final star = find.byIcon(Icons.star_outline_rounded).first;
+      await tester.ensureVisible(star);
+      await tester.pumpAndSettle();
+      await tester.tap(star);
+      await tester.pumpAndSettle();
       final submit = find.text(l10n.feedbackSubmit);
       await tester.ensureVisible(submit);
       await tester.pumpAndSettle();
