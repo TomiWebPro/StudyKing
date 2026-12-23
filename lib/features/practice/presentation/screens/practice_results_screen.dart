@@ -1,7 +1,10 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:intl/intl.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
@@ -74,6 +77,7 @@ class PracticeResultsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final accuracy = _accuracy;
+    final archive = R99Style.maybeOf(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -92,15 +96,25 @@ class PracticeResultsScreen extends StatelessWidget {
         // Makes the FocusTraversalOrder below count (#3440).
         policy: OrderedTraversalPolicy(),
         child: SingleChildScrollView(
-            padding: ResponsiveUtils.screenPadding(context),
+            padding: archive == null
+                ? ResponsiveUtils.screenPadding(context)
+                // Label and figure of a row must be read together.
+                : ResponsiveUtils.screenPadding(context).add(
+                    EdgeInsets.symmetric(
+                      horizontal: ResponsiveUtils.columnInset(context, 920),
+                    ),
+                  ),
             physics: const AlwaysScrollableScrollPhysics(),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  l10n.practiceComplete,
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
-                ),
+                if (archive != null)
+                  _verdict(context, archive, l10n)
+                else
+                  Text(
+                    l10n.practiceComplete,
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
+                  ),
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
                 MergeSemantics(
                   child: _buildStatRow(context, l10n.totalQuestions, formatDecimal(totalQuestions.toDouble(), l10n.localeName)),
@@ -109,10 +123,13 @@ class PracticeResultsScreen extends StatelessWidget {
                 MergeSemantics(
                   child: _buildStatRow(context, l10n.correctAnswers, l10n.correctOf(correctAnswers, totalQuestions)),
                 ),
-                SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                MergeSemantics(
-                  child: _buildStatRow(context, l10n.accuracy, formatPercentWhole(accuracy, l10n.localeName)),
-                ),
+                // Told by the figure at the top.
+                if (archive == null) ...[
+                  SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+                  MergeSemantics(
+                    child: _buildStatRow(context, l10n.accuracy, formatPercentWhole(accuracy, l10n.localeName)),
+                  ),
+                ],
                 if (topicBreakdown.isNotEmpty) ...[
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
                   Text(
@@ -162,6 +179,45 @@ class PracticeResultsScreen extends StatelessWidget {
             ),
           ),
       ),
+    );
+  }
+
+  /// The result, and the stamp that makes it official.
+  Widget _verdict(
+    BuildContext context,
+    R99Style style,
+    AppLocalizations l10n,
+  ) {
+    final wide = MediaQuery.sizeOf(context).width >= 560;
+    final text = Theme.of(context).textTheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.practiceComplete, style: text.headlineMedium),
+              const SizedBox(height: 20),
+              MergeSemantics(
+                child: R99Figure(
+                  style: style,
+                  value: formatPercentWhole(_accuracy, l10n.localeName),
+                  label: l10n.accuracy,
+                  scale: wide ? 2.5 : 1.9,
+                  ruled: false,
+                ),
+              ),
+            ],
+          ),
+        ),
+        R99Stamp(
+          style: style,
+          value: '$correctAnswers/$_accuracyDenominator',
+          date: DateFormat('dd . MM . yy', 'en').format(DateTime.now()),
+          size: wide ? 176 : 124,
+        ),
+      ],
     );
   }
 
@@ -332,6 +388,20 @@ class PracticeResultsScreen extends StatelessWidget {
 
   Widget _buildStatRow(BuildContext context, String label, String value) {
     final textStyle = Theme.of(context).textTheme.bodyLarge;
+    if (R99Style.maybeOf(context) case final archive?) {
+      return R99LedgerRow(
+        style: archive,
+        title: label,
+        dense: true,
+        trailing: Text(
+          value,
+          style: R99Figure.valueStyle(
+            context,
+            archive,
+          ).apply(fontSizeFactor: 0.62),
+        ),
+      );
+    }
     return Row(
       children: [
         Expanded(

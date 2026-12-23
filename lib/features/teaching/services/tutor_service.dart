@@ -11,6 +11,7 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -1828,7 +1829,10 @@ class TutorService {
       return Result.failure(result.error);
     }
     final sessions = result.data ?? [];
-    return Result.success(sessions.isNotEmpty ? sessions.first : null);
+    // The repository sorts newest first, but the "most recent" pick must not
+    // depend on that: use the one shared latest-row rule (box order is
+    // insertion order).
+    return Result.success(newestBy(sessions, at: (s) => s.startTime));
   }
 
   /// Cancels the active tutor session and restores a booked scheduled

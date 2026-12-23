@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -13,6 +14,7 @@ import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/features/llm_tasks/services/prep_queue_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -505,7 +507,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           if (totalTokens > 0) ...[
             const SizedBox(height: 12),
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: AppRadius.circularXs,
               child: LinearProgressIndicator(
                 value: completedTasks > 0
                     ? completedTasks / tasks.length
@@ -568,7 +570,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               decoration: BoxDecoration(
                 color: (prepDominant ? cs.primaryContainer : cs.errorContainer)
                     .withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: AppRadius.circularMd,
               ),
               child: Text(
                 prepDominant ? l10n.prepDominant : l10n.liveDominant,
@@ -628,7 +630,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           ),
         const SizedBox(height: 8),
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: AppRadius.circularXs,
           child: LinearProgressIndicator(
             value: allocationTotal > 0 ? prepTokens / allocationTotal : 0,
             minHeight: 6,
@@ -740,7 +742,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: cs.tertiary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Text(
                     l10n.llmStatusQueued,
@@ -940,7 +942,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           ),
           const SizedBox(height: 4),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: AppRadius.circularXs,
             child: LinearProgressIndicator(
               value: spentRatio,
               minHeight: 6,
@@ -1043,7 +1045,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Text(
                     _llmTaskStatusLabel(task.status, l10n),
@@ -1090,7 +1092,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: cs.primaryContainer.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                   border: Border.all(color: cs.primary.withValues(alpha: 0.2)),
                 ),
                 child: Row(
@@ -1122,7 +1124,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: AppRadius.circularSm,
                   ),
                   child: Row(
                     children: [
@@ -1189,6 +1191,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 }
 
+/// The 1999 type is wider: there the name of the filter needs the room.
+Widget? _filterIcon(BuildContext context) => R99Style.maybeOf(context) == null
+    ? const Icon(Icons.filter_alt, size: 20)
+    : null;
+
 /// Dropdown to filter the task list by [LlmTask.taskType].
 /// Shows "All types" plus one entry per distinct taskType present in [allTasks].
 /// When a taskType matches a [PrepCategory] key (e.g. `pdf_ingestion`), the
@@ -1230,7 +1237,7 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
       initialSelection: taskType ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: const Icon(Icons.filter_alt, size: 20),
+      leadingIcon: _filterIcon(context),
     );
   }
 }
@@ -1291,7 +1298,7 @@ class _SessionFilterDropdown extends StatelessWidget {
       initialSelection: sessionId ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: const Icon(Icons.filter_alt, size: 20),
+      leadingIcon: _filterIcon(context),
     );
   }
 }
