@@ -271,6 +271,21 @@ void main() {
         )).data!;
         expect(session.studentId, '');
       });
+
+      test('#855 started session is returned by getByStudent for its student', () async {
+        final session = (await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        )).data!;
+        expect(session.studentId, 'student-1');
+
+        final byStudent = (await repository.getByStudent('student-1')).data!;
+        expect(byStudent.map((s) => s.id), contains(session.id));
+
+        // Stored under '' it would be invisible to per-student stats.
+        final byEmpty = (await repository.getByStudent('')).data!;
+        expect(byEmpty, isEmpty);
+      });
     });
 
     group('pause and resume', () {
@@ -417,6 +432,53 @@ void main() {
         expect(storedResult.data!.actualDurationMs, 120000);
       });
 
+      // #989: a background resume must never add the suspended gap again.
+      // Master folds suspended time out at the lifecycle boundary
+      // (ActiveElapsed pause/resume), so a resumed session that reaches its
+      // plan saves exactly the plan - not the plan plus the suspended gap.
+      test('background resume never adds the suspended gap (#989)', () {
+        fakeAsync((async) {
+          final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+          final svc = StudyTimerService(repository: repository, clock: clock);
+          Session? completed;
+          svc.addOnSessionComplete((s) => completed = s);
+
+          unawaited(svc.startSession(
+            plannedDurationMinutes: 25,
+            studentId: 'student-1',
+          ));
+          async.flushMicrotasks();
+          expect(svc.hasActiveSession, isTrue);
+
+          // 20 of 25 minutes studied in the foreground.
+          clock.advance(const Duration(minutes: 20));
+          async.elapse(const Duration(minutes: 20));
+          final beforeBackground = svc.elapsedMs;
+          expect(
+            beforeBackground,
+            inInclusiveRange(20 * 60 * 1000, 20 * 60 * 1000 + 1000),
+          );
+
+          // 30 suspended minutes are not study time.
+          svc.pauseForLifecycle();
+          clock.advance(const Duration(minutes: 30));
+          async.elapse(const Duration(minutes: 30));
+          expect(svc.elapsedMs, beforeBackground);
+
+          // Resume continues from the folded total: the remaining 5
+          // minutes complete the session at its plan, never at 45+.
+          svc.resumeFromLifecycle();
+          clock.advance(const Duration(minutes: 5));
+          async.elapse(const Duration(minutes: 5));
+          async.flushMicrotasks();
+          expect(completed, isNotNull);
+          expect(completed!.actualDurationMs, 25 * 60 * 1000);
+
+          unawaited(svc.dispose());
+          async.flushMicrotasks();
+        });
+      });
+
       test('fires onSessionComplete callback', () async {
         Session? captured;
         service.addOnSessionComplete((session) {
@@ -527,6 +589,13 @@ void main() {
       });
 
       test('cancels with zero elapsedMs', () async {
+        // A stopped clock: with the real one a loaded machine can spend a
+        // millisecond between start and cancel.
+        service = TestableStudyTimerService(
+          repository: repository,
+          fixedStudentId: 'student-1',
+          clock: _FakeClock(DateTime(2026, 1, 1, 10)),
+        );
         await service.startSession(plannedDurationMinutes: 25);
         final result = await service.cancelSession();
         expect(result.isSuccess, true);
@@ -552,8 +621,10 @@ void main() {
       test('does nothing when session is paused', () async {
         await service.startSession(plannedDurationMinutes: 25);
         service.pauseSession();
+        // Whatever ran before the pause is already credited, maybe 1 ms.
+        final atPause = service.elapsedMs;
         service.reconcileElapsedMs(5000);
-        expect(service.elapsedMs, 0);
+        expect(service.elapsedMs, atPause);
       });
 
       test('increments elapsedMs when active and not paused', () async {
@@ -700,6 +771,36 @@ void main() {
         service.reconcileElapsedMs(1500000); // 25 minutes into the session
         // 100 min persisted + 25 min in progress = 125 min > 120 min cap
         expect((await service.isDailyCapExceededMidSession()).data, isTrue);
+      });
+
+      test('counts an explicit elapsed from another study surface (#3945)',
+          () async {
+        service.setDailyCapMinutes(30);
+        final existing = Session(
+          id: 'existing',
+          studentId: 'student-1',
+          startTime: _todayAgo(const Duration(minutes: 20)),
+          actualDurationMs: 1200000, // 20 minutes already studied today
+          completed: true,
+          type: SessionType.focus,
+        );
+        await repository.save(existing.id, existing);
+        // A practice/exam/tutor surface is not the focus session: its
+        // elapsed time is passed explicitly.
+        expect(
+          (await service.isDailyCapExceeded(
+            currentSessionElapsed: const Duration(minutes: 5),
+          ))
+              .data,
+          isFalse,
+        );
+        expect(
+          (await service.isDailyCapExceeded(
+            currentSessionElapsed: const Duration(minutes: 10),
+          ))
+              .data,
+          isTrue,
+        );
       });
 
       test('does not double count the running session already in today stats',
@@ -921,12 +1022,39 @@ void main() {
         service.removeOnTick(cb);
       });
 
-      test('addOnTick and removeOnTick are idempotent', () {
-        void cb(int elapsed) {}
-        service.addOnTick(cb);
-        service.addOnTick(cb);
-        service.removeOnTick(cb);
-        service.removeOnTick(cb);
+      test('addOnTick registers per call; removeOnTick removes one per call', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        final calls = <int>[];
+        void cb(int elapsed) => calls.add(elapsed);
+
+        fakeAsync((async) {
+          unawaited(svc.startSession(plannedDurationMinutes: 25));
+          async.flushMicrotasks();
+
+          // Like Flutter's ChangeNotifier.addListener, addOnTick does not
+          // dedupe: two registrations mean two notifications per tick.
+          svc.addOnTick(cb);
+          svc.addOnTick(cb);
+          clock.advance(const Duration(seconds: 1));
+          async.elapse(const Duration(seconds: 1));
+          expect(calls.length, 2);
+
+          // Each removeOnTick drops exactly one registration.
+          svc.removeOnTick(cb);
+          calls.clear();
+          clock.advance(const Duration(seconds: 1));
+          async.elapse(const Duration(seconds: 1));
+          expect(calls.length, 1);
+
+          svc.removeOnTick(cb);
+          calls.clear();
+          clock.advance(const Duration(seconds: 1));
+          async.elapse(const Duration(seconds: 1));
+          expect(calls, isEmpty);
+
+          unawaited(svc.dispose());
+        });
       });
     });
 
@@ -1330,7 +1458,8 @@ void main() {
 
       test('can be called multiple times', () async {
         await service.dispose();
-        await service.dispose();
+        final second = await service.dispose();
+        expect(second.isSuccess, isTrue);
       });
     });
 

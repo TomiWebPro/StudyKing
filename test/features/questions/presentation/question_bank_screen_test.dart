@@ -1696,6 +1696,35 @@ void main() {
       },
     );
 
+    testWidgets(
+      'subject filter rows expose their selected state to semantics (#3949)',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(mockQuestions),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: _FakeSourceRepo([]),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('All subjects').last);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getSemantics(find.widgetWithText(ListTile, 'All subjects')),
+          isSemantics(hasSelectedState: true, isSelected: true),
+        );
+        expect(
+          tester.getSemantics(find.widgetWithText(ListTile, 'Physics')),
+          isSemantics(hasSelectedState: true, isSelected: false),
+        );
+        semantics.dispose();
+      },
+    );
+
     testWidgets('source filter bottom sheet selects all sources to clear', (
       tester,
     ) async {

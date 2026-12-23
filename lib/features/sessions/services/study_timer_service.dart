@@ -166,7 +166,22 @@ class StudyTimerService {
     }
   }
 
-  Future<Result<bool>> isDailyCapExceededMidSession() async {
+  Future<Result<bool>> isDailyCapExceededMidSession() {
+    return isDailyCapExceeded(
+      currentSessionElapsed: Duration(milliseconds: elapsedMs),
+    );
+  }
+
+  /// True when today's study total plus [currentSessionElapsed] reaches the
+  /// configured daily cap.
+  ///
+  /// Focus mode passes its active session elapsed (via
+  /// [isDailyCapExceededMidSession]); practice, exam and tutor surfaces track
+  /// elapsed themselves and pass it here so the same overwork limit covers
+  /// them too (#3945).
+  Future<Result<bool>> isDailyCapExceeded({
+    Duration currentSessionElapsed = Duration.zero,
+  }) async {
     try {
       final capResult = await getDailyCapMinutes();
       if (capResult.isFailure) return Result.failure(capResult.error);
@@ -179,16 +194,18 @@ class StudyTimerService {
       final totalMs = (todayStatsResult.data!['totalMs'] as int? ?? 0);
       // getTodayStats folds the canonical credited time, so a running
       // session's wall-clock elapsed time (pauses included) is already in
-      // totalMs. The timer's elapsedMs is the authoritative active time of
-      // that session, so replace the row's wall-clock credit with it instead
-      // of adding on top of it: the old sum counted the running time twice
-      // and let a paused session advance the check by wall clock (#3859).
+      // totalMs. For the timer's own session, replace that wall-clock credit
+      // with the authoritative active elapsed instead of adding on top of it:
+      // the old sum counted the running time twice and let a paused session
+      // advance the check by wall clock (#3859). Surfaces that track their
+      // own elapsed (practice, exam, tutor) pass it explicitly (#3945).
       final running = _currentSession;
       var runningCreditedMs = 0;
       if (running != null && running.startTime.dateOnly == now.dateOnly) {
         runningCreditedMs = creditedStudyDurationMs(running, now);
       }
-      final activeMs = running == null ? 0 : elapsedMs;
+      final activeMs =
+          running == null ? currentSessionElapsed.inMilliseconds : elapsedMs;
       final withCurrent = totalMs - runningCreditedMs + activeMs;
       return Result.success((withCurrent ~/ msPerMinute) >= capMinutes);
     } catch (e) {
