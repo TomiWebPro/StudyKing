@@ -21,6 +21,13 @@ typedef DueReviewCountLoader = Future<Result<int>> Function({DateTime? asOf});
 /// same core→feature boundary reason as [DueReviewCountLoader].
 typedef ScheduledLessonsLoader = Future<Result<List<Session>>> Function();
 
+/// Loads the active plan's planned rest days. Injected as a function so
+/// this core service does not import the planner feature (same boundary
+/// as [DueReviewCountLoader]); the scheduler adapts its plan source.
+/// A failure is non-fatal: the streak walks then run without rest days
+/// (today's behaviour) rather than as a zeroed streak.
+typedef RestDaysLoader = Future<Result<Set<DateTime>>> Function();
+
 /// A persistable nudge produced by a firing proactive trigger, expressed
 /// with plain core types only. `nudgeType`/`severity` carry the same
 /// string names the planner feature's nudge model uses (`planAdjustment`,
@@ -102,6 +109,7 @@ class ProactiveEngagementTriggers {
   final SessionRepository _sessionRepository;
   final DueReviewCountLoader _dueReviewCountLoader;
   final ScheduledLessonsLoader _scheduledLessonsLoader;
+  final RestDaysLoader? _restDaysLoader;
   final Clock _clock;
   AppLocalizations _l10n;
 
@@ -109,11 +117,13 @@ class ProactiveEngagementTriggers {
     required SessionRepository sessionRepository,
     required DueReviewCountLoader dueReviewCountLoader,
     required ScheduledLessonsLoader scheduledLessonsLoader,
+    RestDaysLoader? restDaysLoader,
     required AppLocalizations l10n,
     Clock? clock,
   }) : _sessionRepository = sessionRepository,
        _dueReviewCountLoader = dueReviewCountLoader,
        _scheduledLessonsLoader = scheduledLessonsLoader,
+       _restDaysLoader = restDaysLoader,
        _l10n = l10n,
        _clock = clock ?? SystemClock();
 
@@ -129,6 +139,11 @@ class ProactiveEngagementTriggers {
   /// ([qualifyingStudyDays], [currentStreakLength] in
   /// `core/utils/study_streak.dart`, #351): cancelled or zero-duration
   /// sessions never qualify as study, exactly like every other streak walk.
+  ///
+  /// Planned rest days are neutral (#3958): they neither break the walk
+  /// nor make the streak "at risk" - a nudge on the day the plan set aside
+  /// to avoid overwork contradicts the plan. A failed rest-day read is
+  /// logged and falls back to no rest days, never to a zeroed streak.
   Future<Result<StreakRisk>> checkStreakAtRisk() async {
     try {
       final sessionsResult = await _sessionRepository.getAll();
@@ -140,15 +155,29 @@ class ProactiveEngagementTriggers {
         return Result.failure(sessionsResult.error);
       }
       final now = _clock.now();
+      var restDays = const <DateTime>{};
+      final restDaysResult = await _restDaysLoader?.call();
+      if (restDaysResult != null) {
+        if (restDaysResult.isSuccess) {
+          restDays = restDaysResult.data ?? const <DateTime>{};
+        } else {
+          _logger.w(
+            'Failed to load rest days for streak check; using none',
+            restDaysResult.error,
+          );
+        }
+      }
       final qualifyingDays = qualifyingStudyDays(sessionsResult.data ?? []);
       final studiedToday = qualifyingDays.contains(now.dateOnly);
-      final consecutiveDays = currentStreakLength(qualifyingDays, now);
+      final consecutiveDays =
+          currentStreakLength(qualifyingDays, now, restDays: restDays);
+      final isRestDay = restDays.contains(now.dateOnly);
 
       return Result.success(
         StreakRisk(
           consecutiveDays: consecutiveDays,
           studiedToday: studiedToday,
-          atRisk: consecutiveDays > 0 && !studiedToday,
+          atRisk: consecutiveDays > 0 && !studiedToday && !isRestDay,
         ),
       );
     } catch (e) {
