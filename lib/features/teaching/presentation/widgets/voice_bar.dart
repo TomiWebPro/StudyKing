@@ -1,5 +1,7 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -25,10 +27,7 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
   StreamSubscription<String>? _transcriptionSubscription;
   String _currentTranscription = '';
   late AnimationController _waveController;
-  Timer? _reviewTimer;
   bool _showReviewOverlay = false;
-
-  static const Duration _reviewOverlayDuration = Duration(seconds: 2);
 
   @override
   void initState() {
@@ -46,7 +45,6 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
-    _reviewTimer?.cancel();
     _transcriptionSubscription?.cancel();
     _waveController.dispose();
     super.dispose();
@@ -57,23 +55,19 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
     if (widget.controller.isListening) {
       widget.controller.stopListening();
       _waveController.stop();
-      if (!widget.reduceMotion && _currentTranscription.isNotEmpty) {
+      // The review is persistent: only an explicit Send or Cancel ends it
+      // (WCAG 2.2.1 timing adjustable). Reduce motion only disables the
+      // waveform animation, never the review itself.
+      if (_currentTranscription.isNotEmpty) {
+        _announceSettledTranscription();
         setState(() => _showReviewOverlay = true);
-        _reviewTimer?.cancel();
-        _reviewTimer = Timer(_reviewOverlayDuration, () {
-          if (mounted && _showReviewOverlay) {
-            setState(() => _showReviewOverlay = false);
-            widget.onTranscriptionSubmitted(_currentTranscription);
-            _currentTranscription = '';
-          }
-        });
-      } else {
-        if (_currentTranscription.isNotEmpty) {
-          widget.onTranscriptionSubmitted(_currentTranscription);
-          _currentTranscription = '';
-        }
       }
     } else {
+      // Restarting the mic while a review is pending dismisses the review
+      // but keeps the transcription for the next take (#2795).
+      if (_showReviewOverlay) {
+        setState(() => _showReviewOverlay = false);
+      }
       final granted = await widget.controller.requestPermission();
       if (!granted) {
         if (mounted) {
@@ -101,7 +95,7 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
       final listenResult = await widget.controller.startListening(localeName: localeName);
       if (listenResult.isFailure && mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(listenResult.error ?? 'Failed to start listening')),
+          SnackBar(content: Text(listenResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed)),
         );
       }
       if (!widget.reduceMotion) {
@@ -134,13 +128,36 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
     );
   }
 
+  /// Announces the settled transcript exactly once. Partials stay silent
+  /// while the student is still speaking: a live region on every partial
+  /// talks over their own voice and repeats the same text many times
+  /// (#3694). Empty text is not announced - there is nothing to read.
+  void _announceSettledTranscription() {
+    final text = _currentTranscription;
+    if (text.isEmpty) return;
+    unawaited(SemanticsService.sendAnnouncement(
+      View.of(context),
+      text,
+      Directionality.of(context),
+    ));
+  }
+
   void _cancelReview() {
-    _reviewTimer?.cancel();
-    _reviewTimer = null;
     setState(() {
       _showReviewOverlay = false;
       _currentTranscription = '';
     });
+  }
+
+  void _submitReview() {
+    final text = _currentTranscription;
+    setState(() {
+      _showReviewOverlay = false;
+      _currentTranscription = '';
+    });
+    if (text.isNotEmpty) {
+      widget.onTranscriptionSubmitted(text);
+    }
   }
 
   @override
@@ -153,20 +170,21 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // Partials are plain readable text, not a live region: screen
+          // readers must not re-announce the transcript while the student is
+          // still speaking (#3694). The settled text is announced once by
+          // [_announceSettledTranscription].
           if (isListening && _currentTranscription.isNotEmpty)
             Flexible(
-              child: Semantics(
-                liveRegion: true,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: Text(
-                    _currentTranscription,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontStyle: FontStyle.italic,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: Text(
+                  _currentTranscription,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontStyle: FontStyle.italic,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),
@@ -198,7 +216,15 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
             onPressed: widget.isEnabled ? _toggleListening : null,
             tooltip: isListening ? l10n.stopRecording : l10n.voiceInput,
           ),
-          if (_showReviewOverlay)
+          if (_showReviewOverlay) ...[
+            IconButton(
+              icon: Icon(
+                Icons.send,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              onPressed: _submitReview,
+              tooltip: l10n.send,
+            ),
             IconButton(
               icon: Icon(
                 Icons.close,
@@ -207,6 +233,7 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
               onPressed: _cancelReview,
               tooltip: l10n.cancel,
             ),
+          ],
         ],
       ),
     );

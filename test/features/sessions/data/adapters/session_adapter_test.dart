@@ -126,6 +126,89 @@ void main() {
       expect(restored.status, SessionStatus.completed);
     });
 
+    test('UTC DateTimes round-trip with isUtc and equality intact (#2416)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final startTime = DateTime.utc(2025, 6, 15, 10, 30, 0, 250);
+      final endTime = DateTime.utc(2025, 6, 15, 11, 45);
+      final createdAt = DateTime.utc(2025, 6, 15, 9);
+      final source = Session(
+        id: 'session-utc',
+        studentId: 'student-1',
+        startTime: startTime,
+        endTime: endTime,
+        createdAt: createdAt,
+      );
+
+      final writer = BinaryWriterImpl(registry);
+      adapter.write(writer, source);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.startTime, startTime);
+      expect(restored.startTime.isUtc, isTrue);
+      expect(restored.endTime, endTime);
+      expect(restored.endTime!.isUtc, isTrue);
+      expect(restored.createdAt, createdAt);
+      expect(restored.createdAt.isUtc, isTrue);
+      expect(restored.startTime.toIso8601String(),
+          startTime.toIso8601String());
+    });
+
+    test('local DateTimes round-trip unchanged (#2416)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final startTime = DateTime(2025, 6, 15, 10, 30);
+      final endTime = DateTime(2025, 6, 15, 11, 45);
+      final createdAt = DateTime(2025, 6, 15, 9);
+      final source = Session(
+        id: 'session-local',
+        studentId: 'student-1',
+        startTime: startTime,
+        endTime: endTime,
+        createdAt: createdAt,
+      );
+
+      final writer = BinaryWriterImpl(registry);
+      adapter.write(writer, source);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.startTime, startTime);
+      expect(restored.startTime.isUtc, isFalse);
+      expect(restored.endTime, endTime);
+      expect(restored.endTime!.isUtc, isFalse);
+      expect(restored.createdAt, createdAt);
+      expect(restored.createdAt.isUtc, isFalse);
+    });
+
+    test('legacy record without isUtc fields reads back as local time', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final startMs = DateTime.utc(2025, 6, 15, 10).millisecondsSinceEpoch;
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(6);
+      writer.writeByte(0); writer.write('legacy-utc');
+      writer.writeByte(1); writer.write('student-1');
+      writer.writeByte(2); writer.write(null);
+      writer.writeByte(3); writer.write(null);
+      writer.writeByte(4); writer.write(SessionType.focus.index);
+      writer.writeByte(5); writer.write(startMs);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.startTime.isUtc, isFalse);
+      expect(restored.startTime.millisecondsSinceEpoch, startMs);
+    });
+
     test('write/read with minimal fields (null optionals, defaults)', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
@@ -589,6 +672,27 @@ void main() {
       final restored = adapter.read(reader);
 
       expect(restored.status, SessionStatus.planned);
+    });
+
+    test('reading a record with an out-of-range type index falls back', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+      final now = DateTime(2025, 6, 15);
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(4);
+      writer.writeByte(0); writer.write('bad-type');
+      writer.writeByte(1); writer.write('student-1');
+      writer.writeByte(4); writer.write(99); // out-of-range SessionType index
+      writer.writeByte(5); writer.write(now.millisecondsSinceEpoch);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.id, 'bad-type');
+      expect(restored.type, SessionType.practice);
     });
 
     test(

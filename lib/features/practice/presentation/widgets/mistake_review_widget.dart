@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
@@ -172,6 +175,15 @@ class _MistakeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final isMultiChoice = mistake.question.type == QuestionType.multiChoice;
+    final correctAnswer = isMultiChoice
+        ? MultiAnswerCodec.display(mistake.correctAnswer)
+        : mistake.correctAnswer;
+    final userAnswer = isMultiChoice && mistake.attempt != null
+        ? MultiAnswerCodec.display(mistake.attempt!.userAnswer)
+        : mistake.attempt?.userAnswer;
+    final userAnswerIsBinary =
+        !isMultiChoice && userAnswer != null && isBinaryAnswer(userAnswer);
     return Card(
       child: Padding(
         padding: ResponsiveUtils.cardPadding(context),
@@ -210,7 +222,7 @@ class _MistakeCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -237,8 +249,10 @@ class _MistakeCard extends StatelessWidget {
             _buildAnswerRow(
               context,
               l10n.yourAnswer,
-              mistake.attempt?.userAnswer.isNotEmpty == true
-                  ? mistake.attempt!.userAnswer
+              userAnswerIsBinary
+                  ? l10n.binaryAnswerPlaceholder
+                  : userAnswer?.isNotEmpty == true
+                  ? userAnswer!
                   : l10n.noAnswerProvided,
               isIncorrect: true,
             ),
@@ -246,7 +260,7 @@ class _MistakeCard extends StatelessWidget {
             _buildAnswerRow(
               context,
               l10n.correctAnswer,
-              mistake.correctAnswer,
+              correctAnswer,
               isCorrect: true,
             ),
             if (mistake.explanation != null && mistake.explanation!.isNotEmpty) ...[
@@ -346,7 +360,7 @@ class _MistakeCard extends StatelessWidget {
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.tertiaryContainer.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

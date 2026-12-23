@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -13,12 +14,20 @@ class SubjectHistoryTab extends StatefulWidget {
   final String subjectId;
   final void Function(Session session) onSessionTap;
   final SessionRepository? sessionRepository;
+  final StudentIdService? studentIdService;
+
+  /// Test/preview override for the current student id; when set (and
+  /// non-empty) it wins over [studentIdService] / the shared singleton,
+  /// avoiding Hive I/O in widget tests (AGENTS.md).
+  final String? fixedStudentId;
 
   const SubjectHistoryTab({
     super.key,
     required this.subjectId,
     required this.onSessionTap,
     this.sessionRepository,
+    this.studentIdService,
+    this.fixedStudentId,
   });
 
   @override
@@ -40,20 +49,49 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
   void didUpdateWidget(covariant SubjectHistoryTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.subjectId != widget.subjectId ||
-        oldWidget.sessionRepository != widget.sessionRepository) {
+        oldWidget.sessionRepository != widget.sessionRepository ||
+        oldWidget.studentIdService != widget.studentIdService ||
+        oldWidget.fixedStudentId != widget.fixedStudentId) {
       _sessionsFuture = _loadSessions();
     }
   }
 
+  Future<String> _resolveStudentId() async {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final studentIdService =
+        widget.studentIdService ?? StudentIdService.shared;
+    if (widget.studentIdService == null) {
+      await studentIdService.init();
+    }
+    final result = studentIdService.getStudentId();
+    final studentId = result.data ?? '';
+    if (result.isFailure || studentId.isEmpty) {
+      throw Exception(result.error ?? 'Student id unavailable');
+    }
+    return studentId;
+  }
+
   Future<List<Session>> _loadSessions() async {
     try {
+      // Sessions are stored in a global box keyed by nothing student-
+      // specific, so scope by the current student as well as the subject
+      // (#1774); another student's sessions must never be listed here.
+      final studentId = await _resolveStudentId();
       final sessionRepo = widget.sessionRepository ?? SessionRepository();
       final result = await sessionRepo.getAll();
       if (result.isFailure) {
         throw Exception(result.error ?? 'Failed to load sessions');
       }
       final sessions = result.data ?? [];
-      return sessions.where((s) => s.subjectId == widget.subjectId).toList();
+      // Booked and cancelled sessions were never studied (#3970).
+      return sessions
+          .where((s) =>
+              s.subjectId == widget.subjectId &&
+              s.studentId == studentId &&
+              SessionRepository.sessionActuallyHappened(s))
+          .toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
     } catch (e) {
       _logger.w('Failed to load subject sessions', e);
       rethrow;
