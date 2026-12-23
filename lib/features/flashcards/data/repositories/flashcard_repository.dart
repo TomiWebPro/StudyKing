@@ -3,11 +3,20 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 
 class FlashcardRepository extends Repository<Flashcard> {
   static final Logger _logger = const Logger('FlashcardRepository');
 
-  FlashcardRepository() : super(boxName: HiveBoxNames.flashcards);
+  /// The per-student state this repository's due queries judge against, so
+  /// there is exactly one due-date source shared with
+  /// [FlashcardReviewService] (#1666).
+  final FlashcardReviewStateRepository _reviewStates;
+
+  FlashcardRepository({FlashcardReviewStateRepository? reviewStateRepository})
+    : _reviewStates =
+          reviewStateRepository ?? FlashcardReviewStateRepository(),
+      super(boxName: HiveBoxNames.flashcards);
 
   Future<Result<void>> init() async {
     try {
@@ -44,7 +53,17 @@ class FlashcardRepository extends Repository<Flashcard> {
     );
   }
 
-  Future<Result<List<Flashcard>>> getDueForReview({DateTime? asOf}) async {
+  /// Cards due for [studentId], optionally scoped to a subject/topic and
+  /// sorted most-overdue first.
+  ///
+  /// The per-student state is the only schedule source: a card with no
+  /// record for this student has never been reviewed by them and is due.
+  Future<Result<List<Flashcard>>> getDueForReview({
+    required String studentId,
+    String? subjectId,
+    String? topicId,
+    DateTime? asOf,
+  }) async {
     final reviewDate = asOf ?? DateTime.now();
     final allResult = await getAll();
     // A failed read must not masquerade as "no cards due": a closed or
@@ -53,23 +72,42 @@ class FlashcardRepository extends Repository<Flashcard> {
       _logger.w('Failed to load flashcards for due review: ${allResult.error}');
       return Result.failure(allResult.error ?? 'Failed to load flashcards');
     }
+    final statesResult = await _reviewStates.getAllForStudent(studentId);
+    if (statesResult.isFailure) {
+      _logger.w(
+        'Failed to load review states for due review: ${statesResult.error}',
+      );
+      return Result.failure(
+        statesResult.error ?? 'Failed to load review states',
+      );
+    }
+    final states =
+        statesResult.data ?? const <String, FlashcardReviewState>{};
     final all = allResult.data ?? const <Flashcard>[];
-    return Result.success(
-      all.where((f) {
-        final nextReview = f.nextReview;
-        return nextReview == null || nextReview.isBefore(reviewDate);
-      }).toList(),
-    );
+    final due = all.where((f) {
+      if (subjectId != null && f.subjectId != subjectId) return false;
+      if (topicId != null && f.topicId != topicId) return false;
+      final nextReview = states[f.id]?.nextReview;
+      return nextReview == null || nextReview.isBefore(reviewDate);
+    }).toList()
+      ..sort(
+        (a, b) => (states[a.id]?.nextReview ?? DateTime(0)).compareTo(
+          states[b.id]?.nextReview ?? DateTime(0),
+        ),
+      );
+    return Result.success(due);
   }
 
-  Future<Result<int>> getDueCount(String subjectId, {DateTime? asOf}) async {
-    return Result.capture(() async {
-      final reviewDate = asOf ?? DateTime.now();
-      final all = box.values.toList();
-      return all.where((f) =>
-          f.subjectId == subjectId &&
-          (f.nextReview == null || f.nextReview!.isBefore(reviewDate))
-      ).length;
-    }, context: 'getDueCount');
+  Future<Result<int>> getDueCount({
+    required String studentId,
+    String? subjectId,
+    DateTime? asOf,
+  }) async {
+    final result = await getDueForReview(
+      studentId: studentId,
+      subjectId: subjectId,
+      asOf: asOf,
+    );
+    return result.map((list) => list.length);
   }
 }

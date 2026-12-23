@@ -31,18 +31,28 @@ class Flashcard extends HiveObject {
   @HiveField(8)
   DateTime updatedAt;
 
+  /// Pre-#1666 card-global schedule. Retained only as the one-time
+  /// migration source into [FlashcardReviewState]; review code never reads
+  /// these fields. The migration clears them after a successful move.
+  @Deprecated('Migration source only; review state lives in '
+      'flashcard_review_states (see FlashcardReviewState).')
   @HiveField(9)
   final DateTime? nextReview;
 
+  /// Pre-#1666 card-global mastery, migration source only.
+  @Deprecated('Migration source only; see FlashcardReviewState.mastery.')
   @HiveField(10, defaultValue: 0)
   final double mastery;
 
+  /// Pre-#1666 card-global SM-2 payload, migration source only.
+  @Deprecated('Migration source only; see FlashcardReviewState.srDataJson.')
   @HiveField(11)
   final String? srDataJson;
 
-  /// Per-student review state, keyed by student id and encoded as a
-  /// [FlashcardReviewState] JSON string. Card content stays shared: one
-  /// student's review must never move another student's due date (#1666).
+  /// Intermediate per-student map written by early #1666 builds, keyed by
+  /// student id. Migration source only: it is moved into the dedicated
+  /// review-state box and cleared, never read for a review.
+  @Deprecated('Migration source only; see flashcard_review_states.')
   @HiveField(12, defaultValue: {})
   final Map<String, String> reviewStatesByStudent;
 
@@ -62,43 +72,23 @@ class Flashcard extends HiveObject {
     this.reviewStatesByStudent = const {},
   });
 
-  /// Review state for [studentId]. A student without their own record
-  /// inherits the pre-#1666 card-global fields, so existing review history
-  /// migrates without loss (the legacy state is never deleted).
-  FlashcardReviewState reviewStateFor(String studentId) {
-    if (studentId.isEmpty) return FlashcardReviewState.legacy(this);
-    final raw = reviewStatesByStudent[studentId];
-    if (raw == null) {
-      return FlashcardReviewState.legacy(this, studentId: studentId);
-    }
-    return FlashcardReviewState.fromJson(
-      raw,
-      studentId: studentId,
-      cardId: id,
-      fallbackUpdatedAt: updatedAt,
-    );
-  }
+  /// Whether this card still carries pre-#1666 review state that the
+  /// one-time migration into the per-student box has to move.
+  bool get hasLegacyReviewState =>
+      nextReview != null ||
+      srDataJson != null ||
+      mastery != 0 ||
+      reviewStatesByStudent.isNotEmpty;
 
-  /// Returns this card with [state] applied. The anonymous (`''`) state is
-  /// written to the legacy global fields so unscoped readers and data written
-  /// before #1666 keep working unchanged.
-  Flashcard withReviewState(FlashcardReviewState state) {
-    if (state.studentId.isEmpty) {
-      return copyWith(
-        nextReview: state.nextReview,
-        srDataJson: state.srDataJson,
-        mastery: state.mastery,
-        updatedAt: state.updatedAt,
-      );
-    }
-    return copyWith(
-      updatedAt: state.updatedAt,
-      reviewStatesByStudent: {
-        ...reviewStatesByStudent,
-        state.studentId: jsonEncode(state.toJson()),
-      },
-    );
-  }
+  /// Returns this card with every legacy review-state field cleared. The
+  /// card content is unchanged; the moved state lives in
+  /// [FlashcardReviewState] records from now on.
+  Flashcard withoutLegacyReviewState() => copyWith(
+    clearNextReview: true,
+    clearSrData: true,
+    mastery: 0,
+    reviewStatesByStudent: const {},
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -191,19 +181,34 @@ class FlashcardReviewState {
     required this.updatedAt,
   });
 
-  /// Seeds from the pre-#1666 card-global fields. Used as a read-time
-  /// migration fallback: a student with no record of their own still sees the
-  /// card's existing schedule instead of it being lost.
-  factory FlashcardReviewState.legacy(Flashcard card, {String studentId = ''}) =>
-      FlashcardReviewState(
-        studentId: studentId,
-        cardId: card.id,
-        nextReview: card.nextReview,
-        mastery: card.mastery,
-        srDataJson: card.srDataJson,
-        updatedAt: card.updatedAt,
-      );
+  /// The record's storage key: student id and card id, length-prefixed so no
+  /// id content can make two different pairs collide.
+  static String keyFor(String studentId, String cardId) =>
+      '${studentId.length}:$studentId:$cardId';
 
+  String get storageKey => keyFor(studentId, cardId);
+
+  /// Re-keys a stored state after a backup restore remapped the student id.
+  /// Keys that do not carry [previousId] are returned unchanged.
+  static String remapStudentId(
+    String storageKey, {
+    required String previousId,
+    required String currentId,
+  }) {
+    if (previousId == currentId || previousId.isEmpty) return storageKey;
+    final separator = storageKey.indexOf(':');
+    if (separator <= 0) return storageKey;
+    final length = int.tryParse(storageKey.substring(0, separator));
+    if (length == null || length != previousId.length) return storageKey;
+    final rest = storageKey.substring(separator + 1);
+    if (!rest.startsWith('$previousId:')) return storageKey;
+    return keyFor(currentId, rest.substring(previousId.length + 1));
+  }
+
+  /// Decodes a persisted state payload filed under [studentId]/[cardId].
+  ///
+  /// The storage key is authoritative: ids embedded in an older payload
+  /// never override the student and card the record was filed under.
   factory FlashcardReviewState.fromJson(
     String json, {
     required String studentId,
@@ -214,8 +219,8 @@ class FlashcardReviewState {
     final nextReview = map['nextReview'];
     final updatedAt = map['updatedAt'];
     return FlashcardReviewState(
-      studentId: map['studentId'] as String? ?? studentId,
-      cardId: map['cardId'] as String? ?? cardId,
+      studentId: studentId,
+      cardId: cardId,
       nextReview:
           nextReview is String ? DateTime.tryParse(nextReview) : null,
       mastery: (map['mastery'] as num?)?.toDouble() ?? 0.0,
@@ -223,6 +228,25 @@ class FlashcardReviewState {
       updatedAt: updatedAt is String
           ? DateTime.tryParse(updatedAt) ?? fallbackUpdatedAt
           : fallbackUpdatedAt,
+    );
+  }
+
+  /// Rebuilds a record from its backup JSON (restore path). Real backups
+  /// always carry every field; missing ones degrade to safe defaults so one
+  /// hand-edited record cannot abort the restore.
+  factory FlashcardReviewState.fromBackup(Map<String, dynamic> map) {
+    final nextReview = map['nextReview'];
+    final updatedAt = map['updatedAt'];
+    return FlashcardReviewState(
+      studentId: map['studentId'] as String? ?? '',
+      cardId: map['cardId'] as String? ?? '',
+      nextReview: nextReview is String ? DateTime.tryParse(nextReview) : null,
+      mastery: (map['mastery'] as num?)?.toDouble() ?? 0.0,
+      srDataJson: map['srDataJson'] as String?,
+      updatedAt: updatedAt is String
+          ? DateTime.tryParse(updatedAt) ??
+                DateTime.fromMillisecondsSinceEpoch(0)
+          : DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 
