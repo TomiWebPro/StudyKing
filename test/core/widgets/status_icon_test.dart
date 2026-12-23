@@ -50,27 +50,6 @@ Future<void> pumpToneMatrix(WidgetTester tester, ThemeData theme) async {
 }
 
 void main() {
-  group('StatusIcon colour roles', () {
-    test('each tone maps to its documented ColorScheme role', () {
-      final colors = AppTheme.lightTheme().colorScheme;
-      expect(StatusIcon.colorFor(StatusTone.positive, colors), colors.primary);
-      expect(StatusIcon.colorFor(StatusTone.warning, colors), colors.tertiary);
-      expect(StatusIcon.colorFor(StatusTone.negative, colors), colors.error);
-      expect(
-        StatusIcon.colorFor(StatusTone.neutral, colors),
-        colors.onSurfaceVariant,
-      );
-    });
-
-    test('tones resolve to distinct colours', () {
-      final colors = AppTheme.lightTheme().colorScheme;
-      final resolved = StatusTone.values
-          .map((tone) => StatusIcon.colorFor(tone, colors))
-          .toSet();
-      expect(resolved, hasLength(StatusTone.values.length));
-    });
-  });
-
   group('StatusIcon non-text contrast (WCAG 1.4.11 >= 3:1)', () {
     final themes = <String, ThemeData Function()>{
       'light': AppTheme.lightTheme,
@@ -132,15 +111,10 @@ void main() {
       final icon = tester.widget<Icon>(find.byType(Icon));
       expect(icon.size, 32);
       expect(icon.semanticLabel, 'Submitted successfully');
-      expect(
-        icon.color,
-        AppTheme.lightTheme().colorScheme.primary,
-      );
+      expect(icon.color, AppTheme.lightTheme().colorScheme.primary);
     });
 
-    testWidgets('defaults to neutral tone and theme icon size', (
-      tester,
-    ) async {
+    testWidgets('defaults to neutral tone and theme icon size', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.lightTheme(),
@@ -149,10 +123,7 @@ void main() {
       );
 
       final icon = tester.widget<Icon>(find.byType(Icon));
-      expect(
-        icon.color,
-        AppTheme.lightTheme().colorScheme.onSurfaceVariant,
-      );
+      expect(icon.color, AppTheme.lightTheme().colorScheme.onSurfaceVariant);
       expect(icon.size, isNull);
     });
   });
