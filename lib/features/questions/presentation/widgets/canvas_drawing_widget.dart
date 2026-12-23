@@ -499,7 +499,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
               ),
             ),
           ),
-          ),
         ),
       ),
     );

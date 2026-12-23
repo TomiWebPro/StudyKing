@@ -303,6 +303,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             child: Center(
               child: Icon(icon, size: 20,
                 color: isSelected ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         ),
