@@ -7483,6 +7483,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backgroundQueue => 'Cola de segundo plano';
 
   @override
+  String get bulkQueuePersistenceWarning =>
+      'Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.';
+
+  @override
   String get noBackgroundJobs => 'No hay trabajos en segundo plano en progreso';
 
   @override

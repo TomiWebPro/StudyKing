@@ -5,6 +5,7 @@ import '../../../core/config/locale_config.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/no_redirect_http_client.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import 'llm_chat_service.dart';
 
@@ -158,7 +159,7 @@ class ModelListingService {
     String localeName = 'en',
   })  : _apiKey = apiKey,
         _baseUrl = baseUrl,
-        _httpClient = httpClient ?? http.Client(),
+        _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
         _provider = provider,
         _localeName = localeName;
 

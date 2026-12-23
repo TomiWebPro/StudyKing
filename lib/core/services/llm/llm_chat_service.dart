@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -638,7 +639,7 @@ class LlmService {
     Duration rateLimitRefill = _defaultBucketRefill,
     Duration imageBodyChunkTimeout = Timeouts.apiCall,
     Duration imageBodyDeadline = Timeouts.fiveMinutes,
-  }) : _httpClient = httpClient ?? http.Client(),
+  }) : _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
        _taskManager = taskManager,
        _usageMeter = usageMeter,
        _cache = cache,
