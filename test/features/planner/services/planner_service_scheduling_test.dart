@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -46,7 +47,9 @@ void main() {
     await Hive.close();
     try {
       await Directory(hivePath).delete(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   late PlannerService service;
@@ -571,6 +574,61 @@ void main() {
       final lessons = (await service2.getScheduledLessons()).data!;
       expect(lessons, hasLength(1));
       expect(lessons.first.id, 'planned-1');
+    });
+
+    test('what a student does on their own is no lesson', () async {
+      final now = DateTime.now();
+      final sessions = FakeSessionRepository();
+      for (final type in SessionType.values) {
+        for (final (time, start) in [
+          ('soon', now.add(const Duration(hours: 1))),
+          ('missed', now.subtract(const Duration(days: 1))),
+        ]) {
+          final session = Session(
+            id: '${type.name}-$time',
+            studentId: 'test-student',
+            subjectId: 'sub_physics',
+            topicId: 'topic-1',
+            startTime: start,
+            type: type,
+            status: SessionStatus.planned,
+          );
+          await sessions.save(session.id, session);
+        }
+      }
+      // Practice that was begun, not booked.
+      final begun = Session(
+        id: 'practice-begun',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-1',
+        startTime: now,
+        type: SessionType.practice,
+        status: SessionStatus.inProgress,
+      );
+      await sessions.save(begun.id, begun);
+      final service2 = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessions,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+      );
+
+      final lessons = [
+        for (final type in SessionType.values)
+          if (type != SessionType.focus) type.name,
+      ];
+      expect(
+        (await service2.getScheduledLessons()).data!.map((s) => s.id),
+        unorderedEquals([for (final name in lessons) '$name-soon']),
+      );
+      expect(
+        (await service2.getMissedLessons()).data!.map((s) => s.id),
+        unorderedEquals([for (final name in lessons) '$name-missed']),
+      );
     });
 
     test('filters out sessions with endTime', () async {

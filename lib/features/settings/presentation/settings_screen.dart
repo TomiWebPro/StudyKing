@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -29,6 +31,7 @@ import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
+import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
@@ -37,16 +40,12 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
-import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
-import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
-import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
+import 'package:studyking/core/providers/study_progress_provider.dart' show StudyTotals, studyTotalsProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
-import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
 import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
@@ -100,7 +99,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final backupService = ref.read(dataBackupServiceProvider);
       // The settings box is part of the backup (preferences + prep budget);
       // collectAutoBackupBoxData strips only credential material and
-      // bookkeeping (#1568, #2077).
+      // bookkeeping and leaves the profile PII box out (#1568, #2077, #2262).
       final snapshot = backupService.collectAutoBackupBoxData();
       if (snapshot.isFailure) {
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
@@ -237,6 +236,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Widget _buildSettingsBody(BuildContext context, AppLocalizations l10n, SettingsBox settings, String apiKey, LlmProvider llmProvider, String apiBaseUrl) {
+    // What the student really did. The settings only hold what an old backup
+    // brought along.
+    final totals =
+        ref.watch(studyTotalsProvider).valueOrNull ??
+        (
+          sessions: settings.totalSessionCount,
+          questions: settings.totalQuestions,
+          time: Duration(milliseconds: settings.totalStudyTimeMs),
+        );
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -268,6 +276,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   () => _showThemeDialog(settings.themeModeEnum)),
               _tile(l10n.fontSize, _getFontSizeLabel(settings.fontSize), Icons.text_fields,
                   () => _showFontSizeDialog(settings.fontSize)),
+            ]),
+            _section(l10n.interfaceStyle, [
+              ExperimentalUiSection(
+                enabled: settings.experimentalModeEnabled,
+                selected: settings.uiStyleEnum,
+                highContrast: MediaQuery.highContrastOf(context),
+                onEnabledChanged: (value) => _persistSettings(
+                  SettingsUpdate(experimentalModeEnabled: value),
+                  l10n,
+                ),
+                onStyleSelected: (style) => _persistSettings(
+                  SettingsUpdate(uiStyle: style),
+                  l10n,
+                ),
+              ),
             ]),
             _section(l10n.accessibility, [
               SwitchListTile(
@@ -326,6 +349,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
+                  direction:
+                      ResponsiveUtils.breakpointOf(context).isXs ||
+                              MediaQuery.textScalerOf(context).scale(14) > 21
+                          ? Axis.vertical
+                          : Axis.horizontal,
                   selected: {ref.watch(ocrModeProvider)},
                   onSelectionChanged: (selected) async {
                     if (selected.isEmpty) return;
@@ -432,6 +460,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
                   },
                 ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.trending_down),
+                  title: Text(l10n.weakTopicAlerts),
+                  subtitle: Text(l10n.weakTopicAlertsDescription),
+                  value: settings.weakTopicsEnabled,
+                  onChanged: (value) async {
+                    await _persistSettings(
+                        SettingsUpdate(weakTopicsEnabled: value), l10n);
+                  },
+                ),
                 _tile(
                   l10n.mentorCheckinFrequency,
                   _getMentorCheckinFrequencyLabel(l10n),
@@ -494,10 +532,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ]),
             _section(l10n.srSectionTitle, [
               _tile(l10n.srMinInterval,
-                  '${_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)} ${l10n.days}',
+                  l10n.daysCount(_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)),
                   Icons.calendar_today, () => _showSrMinIntervalDialog()),
               _tile(l10n.srMaxInterval,
-                  '${_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)} ${l10n.days}',
+                  l10n.daysCount(_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)),
                   Icons.date_range, () => _showSrMaxIntervalDialog()),
               _tile(l10n.srDailyReviewLimit,
                   _getDailyReviewLimitLabel(l10n),
@@ -522,13 +560,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   () => Navigator.pushNamed(context, AppRoutes.sessionHistory)),
             ]),
             _section(l10n.studyAnalytics, [
-              _tile(l10n.totalStudySessions, l10n.sessionsCount(settings.totalSessionCount),
-                  Icons.show_chart, () => _showAnalytics(settings)),
+              _tile(l10n.totalStudySessions, l10n.sessionsCount(totals.sessions),
+                  Icons.show_chart, () => _showAnalytics(totals)),
               ListTile(
                 leading: const Icon(Icons.access_time),
                 title: Text(l10n.totalStudyTime),
                 subtitle: Text(formatDuration(
-                    Duration(milliseconds: settings.totalStudyTimeMs),
+                    totals.time,
                     showDays: true)),
               ),
             ]),
@@ -619,10 +657,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               top: ResponsiveUtils.verticalSpacing(context) * 1.5,
               bottom: ResponsiveUtils.verticalSpacing(context),
             ),
-            child: Text(title,
+            child: switch (R99Style.maybeOf(context)) {
+              final style? => R99Heading(style: style, title: title),
+              null => Text(title,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: AppWeight.emphasis,
                 )),
+            },
           ),
           ...children,
           const Divider(height: 1),
@@ -730,9 +771,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showFontSizeDialog(double currentSize) {
     final l10n = AppLocalizations.of(context)!;
+    // Clamped so a persisted out-of-range value cannot assert the Slider (#2704).
+    final initialSize = currentSize
+        .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
+        .toDouble();
     // Kept outside the StatefulBuilder so a tick does not re-initialise it
     // from the dialog-open value and snap the thumb/label back (#2641).
-    var localSize = currentSize;
+    var localSize = initialSize;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -750,8 +795,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   value: localSize.round().toString(),
                   child: Slider(
                     value: localSize,
-                    min: 10,
-                    max: 30,
+                    min: UiConfig.minFontSize,
+                    max: UiConfig.maxFontSize,
                     divisions: 20,
                     onChanged: (value) {
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
@@ -761,7 +806,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
                       final saved = await _persistSettings(SettingsUpdate(fontSize: validSize), l10n);
                       if (!saved && context.mounted) {
-                        setInnerState(() => localSize = currentSize);
+                        setInnerState(() => localSize = initialSize);
                       }
                     },
                   ),
@@ -1230,7 +1275,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => ListView(
         children: options
             .map((d) => ListTile(
-                  title: Text('$d ${l10n.days}'),
+                  title: Text(l10n.daysCount(d)),
                   selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
@@ -1254,7 +1299,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => ListView(
         children: options
             .map((d) => ListTile(
-                  title: Text('$d ${l10n.days}'),
+                  title: Text(l10n.daysCount(d)),
                   selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
@@ -1321,15 +1366,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  void _showAnalytics(SettingsBox settings) {
+  void _showAnalytics(StudyTotals totals) {
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet(
       context: context,
       builder: (_) => Padding(
         padding: ResponsiveUtils.screenPadding(context),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(title: Text(l10n.sessionsLabel), subtitle: Text(formatCompactNumber(settings.totalSessionCount, l10n.localeName))),
-          ListTile(title: Text(l10n.questionsLabel), subtitle: Text(formatCompactNumber(settings.totalQuestions, l10n.localeName))),
+          ListTile(title: Text(l10n.sessionsLabel), subtitle: Text(formatCompactNumber(totals.sessions, l10n.localeName))),
+          ListTile(title: Text(l10n.questionsLabel), subtitle: Text(formatCompactNumber(totals.questions, l10n.localeName))),
         ]),
       ),
     );
@@ -1342,6 +1387,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final includeSensitive = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.exportBackup),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1360,7 +1406,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1412,7 +1458,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var snapshot = _collectAllBoxData();
+      var snapshot = _collectAllBoxData(excludeSensitive: includeSensitive == true);
       if (snapshot.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1427,12 +1473,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       var boxData = snapshot.data!.boxData;
 
-      // If user chose to exclude sensitive data, strip only credential
-      // material: dropping the whole settings box also lost theme, font,
-      // accessibility and prep-budget preferences on restore (#2077).
-      if (includeSensitive == true) {
-        DataBackupService.stripSensitiveSettings(boxData);
-      } else {
+      // Excluding sensitive data is handled by the service: the profile PII
+      // box is dropped and credential material is stripped from the settings
+      // box, whose preferences (theme, font, accessibility, prep budget)
+      // stay restorable (#2262, #2077).
+      if (includeSensitive != true) {
         final proceed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -1582,7 +1627,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
                             color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: AppRadius.circularSm,
                           ),
                           child: Row(
                             children: [
@@ -1856,10 +1901,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       if (result.isFailure) {
         if (mounted) {
+          final error = result.error;
+          final message = error == DataBackupService.invalidBackupFormat
+              ? l10n.invalidBackupFile
+              : l10n.invalidBackupFileWithError(
+                  error ?? l10n.somethingWentWrong);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(l10n.invalidBackupFileWithError(
-                    result.error ?? l10n.somethingWentWrong))),
+            SnackBar(content: Text(message)),
           );
         }
         return;
@@ -1971,14 +2019,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
         if (reconcileStudentId != true || !mounted) return;
 
-        // Rewrite all studentId fields to current ID
-        for (final records in filteredData.values) {
-          for (final record in records) {
-            if (record.containsKey('studentId') && record['studentId'] is String) {
-              record['studentId'] = currentStudentId;
-            }
-          }
-        }
+        DataBackupService.reassignOwner(
+          filteredData,
+          ownerId: backupStudentId,
+          currentId: currentStudentId,
+        );
       }
 
       // A legacy settings record may still carry plaintext API keys: older
@@ -2032,13 +2077,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // the service clears the one-shot flag and re-runs it exactly once.
       final restored = restore.data!;
       if (mounted) {
-        ref.invalidate(settingsProvider);
-        ref.invalidate(databaseProvider);
-        ref.invalidate(subjectListProvider);
-        ref.invalidate(masteryGraphServiceProvider);
-        ref.invalidate(studyProgressTrackerProvider);
-        ref.invalidate(mentorServiceProvider(currentStudentId));
-        ref.invalidate(engagementSchedulerProvider);
+        // One shared account-scoped invalidation list: the same providers are
+        // dropped on sign-out and delete-account (see llm_config_reset.dart).
+        invalidateAccountScopedProviders(ref, currentStudentId);
         if (restored.allSkipped) {
           // Nothing was written (an all-skipped merge): reporting the
           // backup counts as a success would hide the dropped records.
@@ -2168,9 +2209,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Result<BackupSnapshot> _collectAllBoxData() {
+  Result<BackupSnapshot> _collectAllBoxData({bool excludeSensitive = false}) {
     final service = ref.read(dataBackupServiceProvider);
-    return service.collectAllBoxData();
+    return service.collectAllBoxData(excludeSensitive: excludeSensitive);
   }
 
   void _showTokenUsageDetails() {
@@ -2194,7 +2235,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               Text(l10n.usageSummary(
                 formatCurrency(totalCost, l10n.localeName),
                 formatDecimal(totalTokens.toDouble(), l10n.localeName, minFractionDigits: 0),
-                formatDecimal(avgCost, l10n.localeName, minFractionDigits: 4),
+                formatDecimal(avgCost, l10n.localeName, minFractionDigits: 4, maxFractionDigits: 6),
               )),
               const SizedBox(height: 16),
               if (perFeature.isNotEmpty) ...[
@@ -2240,6 +2281,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setInnerState) => AlertDialog(
+          scrollable: true,
           title: Text(l10n.signOut),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2251,7 +2293,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: Theme.of(ctx).colorScheme.tertiaryContainer.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2260,9 +2302,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         children: [
                           Icon(Icons.info_outline, size: 16, color: Theme.of(ctx).colorScheme.tertiary),
                           const SizedBox(width: 8),
-                          Text(
-                            l10n.signOutClearList,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
+                          Expanded(
+                            child: Text(
+                              l10n.signOutClearList,
+                              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
+                            ),
                           ),
                         ],
                       ),
@@ -2276,10 +2320,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         children: [
                           Icon(Icons.check_circle_outline, size: 16, color: Theme.of(ctx).colorScheme.primary),
                           const SizedBox(width: 8),
-                          Text(
-                            l10n.signOutPreservesStudyData,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(ctx).colorScheme.primary,
+                          Expanded(
+                            child: Text(
+                              l10n.signOutPreservesStudyData,
+                              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(ctx).colorScheme.primary,
+                              ),
                             ),
                           ),
                         ],
@@ -2333,18 +2379,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
     if (!mounted) return;
 
-    if (result == _SignOutResult.signOutAndClear ||
-        result == _SignOutResult.signOutBackupAndClear) {
-      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
-      if (!mounted) return;
-      if (cleared.isFailure) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
-        );
-        return;
-      }
-    }
-
+    // The steps that can be redone run first: study data is purged last, so a
+    // sign-out that stops part-way never costs the student their work.
     final keysCleared = await ref.read(secureApiKeyServiceProvider).clearAll();
     if (!mounted) return;
     if (keysCleared.isFailure) {
@@ -2368,15 +2404,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       return;
     }
-    resetLlmConfig(ref);
+    resetAccountScopedState(
+      ref,
+      currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+    );
+
+    if (result == _SignOutResult.signOutAndClear ||
+        result == _SignOutResult.signOutBackupAndClear) {
+      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
+      if (!mounted) return;
+      if (cleared.isFailure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
+        );
+        return;
+      }
+    }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   Future<void> _showOnboardingTour(BuildContext context) async {
-    await ref.read(onboardingServiceProvider).resetOnboarding();
-    if (!context.mounted) return;
-    await showDialog(
+    // Do not reset the persisted flags first: dismissing the tour
+    // (back/Escape is vetoed by the dialog's PopScope, but a failed
+    // write or a future cancel path must also be safe) would otherwise
+    // silently clear a completion the student already earned and
+    // re-show onboarding on the next launch (#424). The dialog's own
+    // Skip/Get Started actions re-record the flags when used.
+    // Onboarding pops with `true` on completion, returning here to
+    // Settings instead of pushing a Dashboard route.
+    await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const OnboardingDialog(),
@@ -2490,7 +2547,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = models.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
+      final items = models
+          .where((m) => m.isChatCapable)
+          .map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id))
+          .toList();
       setState(() {
         _models = items;
         _isLoading = false;
@@ -2985,7 +3045,7 @@ class _QuietHoursSection extends ConsumerWidget {
                   icon: const Icon(Icons.schedule),
                   label: Text(l10n.setQuietHours),
                   onPressed: enabled
-                      ? () => _showStartHourPicker(context)
+                      ? () => _pickQuietHours(context)
                       : null,
                 ),
               ),
@@ -3000,42 +3060,27 @@ class _QuietHoursSection extends ConsumerWidget {
           value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
       .toList();
 
-  void _showStartHourPicker(BuildContext context) {
-    showModalBottomSheet<int?>(
-      context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
-    ).then((start) {
-      if (start == null) return;
-      if (!context.mounted) return;
-      _showEndHourPicker(context, start);
-    });
+  Future<void> _pickQuietHours(BuildContext context) async {
+    final start = await _pickHour(context);
+    if (start == null || !context.mounted) return;
+    final end = await _pickHour(context);
+    if (end == null) return;
+    onQuietHoursChanged(start, end);
   }
 
-  void _showEndHourPicker(BuildContext context, int startHour) {
-    showModalBottomSheet<int?>(
-      context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
-    ).then((end) {
-      if (end == null) return;
-      onQuietHoursChanged(startHour, end);
-    });
-  }
+  /// A scrolling list: 24 rows do not fit a bottom sheet on a phone (#3367).
+  Future<int?> _pickHour(BuildContext context) => showModalBottomSheet<int>(
+        context: context,
+        builder: (sheetContext) => ListView(
+          shrinkWrap: true,
+          children: _hours
+              .map((h) => ListTile(
+                    title: Text('${h.toString().padLeft(2, '0')}:00'),
+                    onTap: () => Navigator.pop(sheetContext, h),
+                  ))
+              .toList(),
+        ),
+      );
 }
 
 /// Per-subject preparation opt-in section (vision §4.2 "per-syllabus opt-in").

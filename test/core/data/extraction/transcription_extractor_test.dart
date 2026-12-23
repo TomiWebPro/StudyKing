@@ -84,8 +84,17 @@ class _MockHttpClient extends http.BaseClient {
   }
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    throw UnimplementedError('send not used in tests');
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    // The extractor reads every HTTP body through send() so it can bound it
+    // (#3764); keep the existing get()-style fakes working by streaming the
+    // canned response back.
+    final response = await _onGet(request.url);
+    return http.StreamedResponse(
+      Stream.fromIterable([response.bodyBytes]),
+      response.statusCode,
+      contentLength: response.contentLength,
+      headers: response.headers,
+    );
   }
 }
 
@@ -510,16 +519,27 @@ void main() {
 
       test('returns file_no_llm (not file_read_error) for unreadable file without LLM', () async {
         // #698: with no LLM/ASR the recording must not be read at all.
-        // A chmod-000 file would fail to read (file_read_error) if the
+        // An unreadable file would fail to read (file_read_error) if the
         // read were still attempted; the early return yields file_no_llm.
         final dir = Directory.systemTemp.createTempSync('audio_unreadable_test_');
         final file = File('${dir.path}/unreadable.mp3');
         await file.writeAsBytes([0xFF, 0xFB, 0x90]);
-        await Process.run('chmod', ['000', file.path]);
-        addTearDown(() async {
-          await Process.run('chmod', ['600', file.path]);
-          if (dir.existsSync()) dir.deleteSync(recursive: true);
-        });
+        if (Platform.isWindows) {
+          // Windows has no chmod, but its file locks are mandatory: every
+          // other handle fails to read while this one holds the lock.
+          final lock = file.openSync(mode: FileMode.append)..lockSync();
+          addTearDown(() {
+            lock.closeSync();
+            if (dir.existsSync()) dir.deleteSync(recursive: true);
+          });
+          expect(file.readAsBytesSync, throwsA(isA<FileSystemException>()));
+        } else {
+          await Process.run('chmod', ['000', file.path]);
+          addTearDown(() async {
+            await Process.run('chmod', ['600', file.path]);
+            if (dir.existsSync()) dir.deleteSync(recursive: true);
+          });
+        }
 
         final extractor = TranscriptionExtractor(modelId: 'test-model', localeName: 'en');
         addTearDown(extractor.dispose);
@@ -772,6 +792,30 @@ void main() {
 
         expect(result.text, 'Hello world');
         expect(result.extractionMethod, 'youtube_transcript_fetched');
+        extractor.dispose();
+      });
+
+      test('rejects a transcript body past the byte ceiling', () async {
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript')) {
+            // Past the 10 MB ceiling: must never be ingested as a transcript.
+            return http.Response('x' * (10 * 1024 * 1024 + 1), 200);
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
         extractor.dispose();
       });
 
