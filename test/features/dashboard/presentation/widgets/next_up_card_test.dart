@@ -307,6 +307,17 @@ void main() {
 
       expect(find.text('All caught up!'), findsNothing);
       expect(find.byType(LoadingIndicator), findsOneWidget);
+      // #4126: the dashboard skeleton already announces once (#260) - the
+      // card placeholder must not queue a second "Loading" live region.
+      final placeholderLiveRegions = tester
+          .widgetList<Semantics>(
+            find.descendant(
+              of: find.byType(LoadingIndicator),
+              matching: find.byType(Semantics),
+            ),
+          )
+          .where((s) => s.properties.liveRegion == true);
+      expect(placeholderLiveRegions, isEmpty);
 
       gate.complete(DueReviewsData(totalDue: 0, subjectBreakdown: const []));
       await tester.pump();

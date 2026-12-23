@@ -3446,7 +3446,11 @@ class DocumentExtractor {
   void dispose() {
     _ocrExtractor.dispose();
     _transcriptionExtractor.dispose();
-    _transcriptionPipeline?.dispose();
+    // The transcription pipeline is injected and owned by
+    // transcriptionPipelineProvider, which registers its own onDispose.
+    // Disposing it here would close the shared http client and leave the
+    // provider handing the same dead instance to the replacement extractor
+    // on the next rebuild (#2537).
   }
 
   String _detectMimeType(String filePath) {
