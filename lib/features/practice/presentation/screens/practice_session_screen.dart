@@ -281,12 +281,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
+        // Suspended app time is not practice time: the canonical
+        // active-elapsed clock pauses while the app is in the background
+        // (#2451).
+        _sessionService.pauseTimer();
         // Best effort: the OS may kill the process right after this, so the
         // in-progress practice state is written before it can vanish
         // (#3437).
         unawaited(_persistDraft());
       case AppLifecycleState.resumed:
-        break;
+        _sessionService.resumeTimer();
     }
   }
 
@@ -1353,12 +1357,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     // lookup re-enters _completeSession and must not double-count.
     if (_hasRecordedAdherence) return;
     _hasRecordedAdherence = true;
-    final elapsedMinutes = _clock.now()
-        .difference(_sessionService.sessionStartTime)
-        .inMinutes;
+    final elapsedMinutes = _sessionService.elapsed.inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
     await planOrchestrator.recordActivity(
       studentId: _studentIdService.getStudentId().data ?? '',
+      // Only questions actually answered: skipped/never-reached questions
+      // must not be credited to adherence (#2180).
       actualQuestions: _answerRecords.length,
       actualMinutes: elapsedMinutes.clamp(1, 480),
     );
