@@ -2403,7 +2403,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     // silently clear a completion the student already earned and
     // re-show onboarding on the next launch (#424). The dialog's own
     // Skip/Get Started actions re-record the flags when used.
-    await showDialog<void>(
+    // Onboarding pops with `true` on completion, returning here to
+    // Settings instead of pushing a Dashboard route.
+    await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const OnboardingDialog(),
