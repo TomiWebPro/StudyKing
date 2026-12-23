@@ -1,14 +1,18 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/sun.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/r99/r99_stage.dart';
+import 'package:studyking/core/widgets/r99/r99_surroundings.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _Counter extends StatefulWidget {
@@ -39,6 +43,7 @@ Widget _app({
   required ThemeData theme,
   bool still = false,
   Widget child = const _Counter(),
+  Future<Result<GeoPlace?>> Function()? findPlace,
 }) => MaterialApp(
   theme: theme,
   themeAnimationStyle: AnimationStyle.noAnimation,
@@ -46,7 +51,11 @@ Widget _app({
   supportedLocales: AppLocalizations.supportedLocales,
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(disableAnimations: still),
-    child: R99Stage(clock: () => DateTime(2026, 12, 22, 20, 15), child: child!),
+    child: R99Stage(
+      clock: () => DateTime(2026, 12, 22, 20, 15),
+      findPlace: findPlace ?? () async => Result.success(null),
+      child: child!,
+    ),
   ),
   home: Scaffold(body: Center(child: child)),
 );
@@ -292,6 +301,94 @@ void main() {
       expect(tester.takeException(), isNull);
     }
     expect(calls, ['covered', 'done']);
+  });
+
+  group('the place of the reader', () {
+    const shanghai = (latitude: 31.2, longitude: 121.5);
+    const madrid = (latitude: 40.4, longitude: -3.7);
+
+    /// What the page inside of the interface knows of it.
+    GeoPlace? known(WidgetTester tester) =>
+        R99Surroundings.maybeOf(tester.element(find.byType(_Counter)))?.place;
+
+    testWidgets('is asked for in the 1999 interface only, and once', (
+      tester,
+    ) async {
+      var asked = 0;
+      Future<Result<GeoPlace?>> find() async {
+        asked++;
+        return Result.success(shanghai);
+      }
+
+      await tester.pumpWidget(
+        _app(theme: AppTheme.lightTheme(), still: true, findPlace: find),
+      );
+      await tester.pump();
+      expect(asked, 0);
+      expect(known(tester), isNull);
+
+      await tester.pumpWidget(
+        _app(theme: _archive, still: true, findPlace: find),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(asked, 1);
+      expect(known(tester), shanghai);
+    });
+
+    testWidgets('is looked up again when the app comes back', (tester) async {
+      GeoPlace? place = shanghai;
+      var fails = false;
+      Future<Result<GeoPlace?>> find() async =>
+          fails ? Result.failure('no zone') : Result.success(place);
+      Future<void> comeBack() async {
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(_app(theme: _archive, findPlace: find));
+      await tester.pumpAndSettle();
+      place = madrid;
+      await comeBack();
+      expect(known(tester), madrid);
+
+      // Whoever is somewhere does not get lost because the device is silent.
+      fails = true;
+      await comeBack();
+      expect(known(tester), madrid);
+    });
+
+    testWidgets('reaches the rewind, and eyes stay shut until it is over', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          theme: AppTheme.lightTheme(),
+          findPlace: () async => Result.success(shanghai),
+        ),
+      );
+      ValueListenable<bool> hidden() => R99Surroundings.maybeOf(
+        tester.element(find.byType(_Counter)),
+      )!.hidden;
+      expect(hidden().value, isFalse);
+      _stage(tester).rewind();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.widget<R99Rewind>(find.byType(R99Rewind)).place, shanghai);
+      expect(hidden().value, isTrue);
+
+      await tester.pump(R99Rewind.length * 1.1);
+      await tester.pump();
+      expect(find.byType(R99Rewind), findsNothing);
+      expect(hidden().value, isFalse);
+    });
   });
 
   testWidgets('without animations the change is immediate', (tester) async {

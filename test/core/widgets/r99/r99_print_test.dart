@@ -159,4 +159,72 @@ void main() {
       R99Style.night.accentText,
     );
   });
+
+  test('a day passes from midnight to midnight', () {
+    double at(int hour, [int minute = 0, int second = 0]) =>
+        R99WeekRuler.passedAt(DateTime(2026, 12, 22, hour, minute, second));
+    expect(at(0), 0);
+    expect(at(6), 0.25);
+    expect(at(12), 0.5);
+    expect(at(23, 59, 59), closeTo(1, 1e-4));
+  });
+
+  testWidgets('the mark goes on with the day, and over midnight', (
+    tester,
+  ) async {
+    Widget week(int today, double passed, {int first = 20}) => _app(
+      Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 700,
+          child: R99WeekRuler(
+            style: R99Style.night,
+            today: today,
+            passed: passed,
+            days: [
+              for (var i = 0; i < 7; i++)
+                R99RulerDay(
+                  label: 'D$i',
+                  number: '${first + i}',
+                  active: false,
+                ),
+            ],
+          ),
+        ),
+      ),
+      still: false,
+    );
+    final ruler = find.descendant(
+      of: find.byType(R99WeekRuler),
+      matching: find.byType(CustomPaint),
+    );
+    // The mark is a ring with a dot in it.
+    void marksAt(double x) => expect(
+      tester.renderObject(ruler),
+      paints
+        ..circle(x: x)
+        ..circle(x: x),
+    );
+
+    await tester.pumpWidget(week(2, 0));
+    marksAt(200);
+    await tester.pumpWidget(week(2, 0.5));
+    await tester.pumpAndSettle();
+    marksAt(250);
+    await tester.pumpWidget(week(2, 0.99));
+    await tester.pumpAndSettle();
+    marksAt(299);
+    // Midnight is no jump to the next number, but one more small step.
+    await tester.pumpWidget(week(3, 0));
+    await tester.pumpAndSettle();
+    marksAt(300);
+
+    // It never leaves the ruler, and in a new week it does not run back.
+    await tester.pumpWidget(week(6, 0.999));
+    await tester.pumpAndSettle();
+    marksAt(692);
+    await tester.pumpWidget(week(0, 0, first: 27));
+    marksAt(8);
+    expect(tester.hasRunningAnimations, isFalse);
+  });
 }

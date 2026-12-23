@@ -30,6 +30,8 @@ uniform vec3 uWarm;
 uniform vec2 uSky; // stars and clouds
 // The hands of the clock, in radians from the top, clockwise.
 uniform vec2 uHands;
+// 1 for the town alone, without the bars and the wall around the glass.
+uniform float uBare;
 
 uniform sampler2D uTown;
 uniform sampler2D uGlow;
@@ -127,7 +129,7 @@ vec3 develop(vec3 c, vec2 plate) {
 vec4 look(vec2 uv) {
   vec2 p = uWall.xy + uv * uWall.zw * vec2(1.0, -1.0);
   float soft = uWall.z / uSize.x * 1.1;
-  float seen = glass(p, soft);
+  float seen = uBare > 0.5 ? 1.0 : glass(p, soft);
   if (seen <= 0.0) {
     return vec4(0.0);
   }
@@ -149,8 +151,11 @@ vec4 look(vec2 uv) {
   c = lay(c, p, vec2(2.0, 0.0), 19.0, 0.27);
   // The clock tells the time.
   vec2 dial = (p - uEye * (19.0 / (EYE + 19.0)) - DIAL.xy) / DIAL.z;
-  if (dot(dial, dial) < 1.0) {
-    float s = soft / DIAL.z;
+  if (dot(dial, dial) < 1.21) {
+    float s = soft / DIAL.z, r = length(dial);
+    // By day no lamp is behind it, and the mist would take it away.
+    c *= 1.0 + 0.36 * uDay * side(1.0, r, s);
+    c *= 1.0 - 0.34 * uDay * side(0.05, abs(r - 1.0), s);
     float ink = max(hand(dial, uHands.x, 0.52, 0.085, s),
                     hand(dial, uHands.y, 0.84, 0.055, s));
     c *= 1.0 - 0.94 * ink;
@@ -165,7 +170,8 @@ vec4 look(vec2 uv) {
   float in_ = min(abs(pane.x - 0.019), abs(0.682 - pane.x));
   vec2 stain = texture(uTown, inCell((p - vec2(WX, SILL)) / R * vec2(0.9, 0.5), vec2(2.0, 1.0), CELL)).rg;
   float damp = exp(-up * 16.0) * 0.55 + exp(-(up * up + in_ * in_) * 150.0);
-  damp *= smoothstep(0.30, 0.62, stain.r) * 0.34;
+  // Behind the bar begins the next pane, and it is dry at the top.
+  damp *= smoothstep(0.30, 0.62, stain.r) * 0.34 * step(0.0, up);
   c = mix(c, mix(uLow, uMid, 0.35) * 0.62, clamp(damp, 0.0, 0.5));
 
   // From the wall to the picture.

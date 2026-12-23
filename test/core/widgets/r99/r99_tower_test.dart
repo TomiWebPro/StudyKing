@@ -1,8 +1,11 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/r99/r99_dial.dart';
+import 'package:studyking/core/widgets/r99/r99_light.dart';
+import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/r99/r99_tower.dart';
 
 /// The clock on a small picture, with the middle of the dial in its middle.
@@ -11,6 +14,7 @@ Future<Color Function(double x, double y)> _look(
   double hours = 3,
   double year = 1999,
   double speed = 0,
+  double shut = 0,
 }) async {
   const side = 120, reach = 50.0;
   final recorder = ui.PictureRecorder();
@@ -18,13 +22,16 @@ Future<Color Function(double x, double y)> _look(
     ..translate(side / 2, side / 2)
     ..scale(reach);
   tower
-    ..paintCity(canvas)
+    ..paintSky(canvas)
+    ..paintWalls(canvas)
+    ..paintNear(canvas, 1)
     ..paintFace(
       canvas,
       hours: hours,
       speed: speed,
       year: year,
       yearSpeed: speed,
+      shut: shut,
     )
     ..paintSpill(canvas, 1);
   final image = recorder.endRecording().toImageSync(side, side);
@@ -47,6 +54,7 @@ Future<Color Function(double x, double y)> _look(
 R99Tower _tower(Brightness brightness) {
   final tower = R99Tower(
     brightness: brightness,
+    hour: R99Hour.of(R99Plate.home, brightness),
     time: const DialTime.hours(3),
     pixels: 50,
   );
@@ -131,5 +139,44 @@ void main() {
       fast(0, -0.4).computeLuminance(),
       greaterThan(still(0, -0.4).computeLuminance() + 0.1),
     );
+  });
+
+  test('it leaves its trace there where it comes from', () async {
+    final tower = _tower(Brightness.light);
+    final still = await _look(tower, hours: 3);
+    for (final speed in [3.0, -3.0]) {
+      final fast = await _look(tower, hours: 3, speed: speed);
+      // What the glass loses along the way of the minute hand, which is at
+      // twelve: to its left (-1) or to its right (1).
+      double lost(int side) => [
+        for (var angle = 0.12; angle < 0.6; angle += 0.04)
+          still(
+                side * 0.5 * math.sin(angle),
+                -0.5 * math.cos(angle),
+              ).computeLuminance() -
+              fast(
+                side * 0.5 * math.sin(angle),
+                -0.5 * math.cos(angle),
+              ).computeLuminance(),
+      ].reduce((a, b) => a + b);
+      final behind = speed > 0 ? -1 : 1;
+      expect(lost(behind), greaterThan(lost(-behind) + 0.05));
+    }
+  });
+
+  test('a shutter closes over the year', () async {
+    final tower = _tower(Brightness.light);
+    final slot = R99Tower.slotFor(const DialTime.hours(3)).deflate(0.06);
+    // The drums are black between their figures, and the glass nowhere is.
+    double darkest(Color Function(double, double) at) => [
+      for (var i = 0; i < 400; i++)
+        at(
+          slot.left + slot.width * (i % 40) / 39,
+          slot.top + slot.height * (i ~/ 40) / 9,
+        ).computeLuminance(),
+    ].reduce(math.min);
+
+    expect(darkest(await _look(tower)), lessThan(0.3));
+    expect(darkest(await _look(tower, shut: 1)), greaterThan(0.45));
   });
 }

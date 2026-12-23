@@ -1,11 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/reader_place_service.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/sun.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
+import 'package:studyking/core/widgets/r99/r99_depth.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
+import 'package:studyking/core/widgets/r99/r99_surroundings.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Holds the whole app and puts the 1999 ground behind it when the active
@@ -14,10 +19,19 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// The app keeps its place in the tree either way, so changing the interface
 /// style never loses the open page or its state.
 class R99Stage extends StatefulWidget {
-  const R99Stage({super.key, required this.child, this.clock = DateTime.now});
+  const R99Stage({
+    super.key,
+    required this.child,
+    this.clock = DateTime.now,
+    this.findPlace,
+  });
 
   final Widget child;
   final DateTime Function() clock;
+
+  /// Tells roughly where the reader is, for the sun outside of the window. By
+  /// default the time zone of the device does.
+  final Future<Result<GeoPlace?>> Function()? findPlace;
 
   static R99StageState? maybeOf(BuildContext context) =>
       context.findAncestorStateOfType<R99StageState>();
@@ -26,7 +40,7 @@ class R99Stage extends StatefulWidget {
   State<R99Stage> createState() => R99StageState();
 }
 
-class R99StageState extends State<R99Stage> {
+class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
   static const _appKey = ValueKey('r99-stage-app');
   static final Logger _logger = const Logger('R99Stage');
 
@@ -34,7 +48,38 @@ class R99StageState extends State<R99Stage> {
   DateTime? _rewindFrom;
   String? _firstPlate;
 
+  /// True while the way into the interface lies over it.
+  final ValueNotifier<bool> _hidden = ValueNotifier(false);
+  GeoPlace? _place;
+  bool _sought = false;
+
   bool get isRewinding => _rewindFrom != null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The reader may have travelled.
+    if (state == AppLifecycleState.resumed && _sought) unawaited(_seek());
+  }
+
+  Future<void> _seek() async {
+    _sought = true;
+    final found = await (widget.findPlace ?? ReaderPlaceService().find)();
+    if (!mounted || found.isFailure || found.data == _place) return;
+    setState(() => _place = found.data);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _hidden.dispose();
+    super.dispose();
+  }
 
   /// Plays the rewind and calls [onCovered] while the screen is hidden, so
   /// the interface can change unseen. Without animations, or while a rewind
@@ -44,6 +89,8 @@ class R99StageState extends State<R99Stage> {
       onCovered?.call();
       return;
     }
+    if (!_sought) unawaited(_seek());
+    _hidden.value = true;
     setState(() {
       _onCovered = onCovered;
       _rewindFrom = widget.clock();
@@ -57,6 +104,7 @@ class R99StageState extends State<R99Stage> {
     super.didChangeDependencies();
     final style = R99Style.maybeOf(context);
     if (style == null) return;
+    if (!_sought) unawaited(_seek());
     final plate = R99Plate.home.asset(style.brightness);
     if (plate == _firstPlate) return;
     _firstPlate = plate;
@@ -106,7 +154,8 @@ class R99StageState extends State<R99Stage> {
         typing: typing,
       );
       return (
-        frame: frame.shift(place),
+        // The rewind ends in the picture that an eye in the middle sees.
+        frame: R99Depth.held(frame.shift(place)),
         beside: sheet && aside > 0 ? place.dx + room.railWidth + aside : null,
         below: sheet && band > 0 ? place.dy + inset + band : null,
       );
@@ -123,7 +172,12 @@ class R99StageState extends State<R99Stage> {
       fit: StackFit.expand,
       children: [
         if (style != null) R99Ground(style: style),
-        KeyedSubtree(key: _appKey, child: widget.child),
+        R99Surroundings(
+          key: _appKey,
+          place: _place,
+          hidden: _hidden,
+          child: widget.child,
+        ),
         if (from != null)
           R99Rewind(
             now: from,
@@ -131,10 +185,14 @@ class R99StageState extends State<R99Stage> {
             skipLabel: l10n?.skip ?? 'Skip',
             onCovered: () => _onCovered?.call(),
             landing: _landing,
-            onDone: () => setState(() {
-              _rewindFrom = null;
-              _onCovered = null;
-            }),
+            place: _place,
+            onDone: () {
+              _hidden.value = false;
+              setState(() {
+                _rewindFrom = null;
+                _onCovered = null;
+              });
+            },
           ),
       ],
     );

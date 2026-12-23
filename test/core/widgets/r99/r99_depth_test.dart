@@ -49,7 +49,15 @@ void main() {
   });
 
   test('the skirting runs on behind the plinth without a bend', () {
-    for (final x in const [560.0, 640.0, 700.0, 775.0, 1110.0, 1130.0, 1200.0]) {
+    for (final x in const [
+      560.0,
+      640.0,
+      700.0,
+      775.0,
+      1110.0,
+      1130.0,
+      1200.0,
+    ]) {
       expect(R99Depth.move(Offset(x, 750), up).dy, 0, reason: 'at $x');
     }
     // And the plinth before it does move.
@@ -130,6 +138,51 @@ void main() {
       expect(by.dx.abs(), lessThan(spare));
       expect(by.dy.abs(), lessThan(spare));
     }
+  });
+
+  test('a held picture goes back into its frame', () {
+    const frame = Rect.fromLTWH(-100, 20, 1600, 900);
+    final held = R99Depth.held(frame);
+    expect((held.center - frame.center).distance, closeTo(0, 1e-9));
+    expect(held.width, closeTo(frame.width * R99Depth.overscan, 1e-9));
+    final back = R99Depth.held(held, back: true);
+    expect(back.left, closeTo(frame.left, 1e-9));
+    expect(back.bottom, closeTo(frame.bottom, 1e-9));
+  });
+
+  group('for a camera that comes from the window', () {
+    double off(Offset point, double zoom, {bool object = false}) =>
+        R99Depth.dolly(point, zoom, object: object).distance;
+
+    test('everything is in its place when it is there', () {
+      for (var x = 0.0; x <= 1920; x += 120) {
+        for (var y = 0.0; y <= 1080; y += 120) {
+          expect(off(Offset(x, y), 1), lessThan(1e-6));
+          expect(off(Offset(x, y), 1, object: true), lessThan(1e-6));
+        }
+      }
+    });
+
+    test('the wall never bends, and the floor comes from below', () {
+      for (var x = 0.0; x <= 1920; x += 120) {
+        for (var y = 0.0; y <= 770; y += 70) {
+          expect(off(Offset(x, y), 2.5), lessThan(1e-6), reason: '($x, $y)');
+        }
+      }
+      expect(R99Depth.dolly(const Offset(1320, 1000), 2).dy, greaterThan(20));
+    });
+
+    test('the object comes after the wall, and gets there without a jump', () {
+      const object = Offset(940, 560);
+      expect(off(object, 2, object: true), greaterThan(60));
+      var last = off(object, 3, object: true);
+      for (var zoom = 2.98; zoom >= 1; zoom -= 0.02) {
+        final next = off(object, zoom, object: true);
+        expect(next, lessThan(last));
+        expect(last - next, lessThan(8));
+        last = next;
+      }
+    });
   });
 
   test('the pool of light goes away from the lamp', () {

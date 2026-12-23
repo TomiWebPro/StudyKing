@@ -66,6 +66,18 @@ abstract final class R99Depth {
 
   static Offset swayOf(Offset gaze) => gaze * _sway;
 
+  /// Where a picture that has this [frame] lies while nobody looks about; or the
+  /// way [back], from there to its frame.
+  static Rect held(Rect frame, {bool back = false}) {
+    const by = overscan;
+    final scale = back ? 1 / by : by;
+    return Rect.fromCenter(
+      center: frame.center,
+      width: frame.width * scale,
+      height: frame.height * scale,
+    );
+  }
+
   /// By how much of its size the picture can stand out of its place, with a
   /// little for an eye that goes too far and comes back.
   static const double beyond = (overscan - 1) / 2 + _sway * 1.15;
@@ -104,6 +116,29 @@ abstract final class R99Depth {
       _shift(eye, ground + (body - ground) * near).dx * side,
       _shift(eye, ground + (body - ground) * upright).dy * foot,
     );
+  }
+
+  /// The eye of the plate, and the pane from which the camera draws back, in
+  /// pixels.
+  static const Offset _eyePoint = Offset(960, 55.4), _pane = Offset(1403, 290);
+
+  /// Where [point] of the plate goes for a camera that is on its way from the
+  /// window to its place, when the wall still is [zoom] times as large: a point
+  /// of the room, or of the [object] in it.
+  ///
+  /// The wall stays. What stands before it is nearer to the camera by far: it
+  /// comes into the picture later, and faster.
+  static Offset dolly(Offset point, double zoom, {bool object = false}) {
+    final away = _far / zoom.clamp(1.0, 3.2);
+    final eye = (_pane - _eyePoint) * (1 - away / _far);
+    final before = object
+        ? _object +
+              (_front - _object) * ((point.dy - 680) / 232).clamp(0.0, 1.0)
+        : _floorAt(point.dy);
+    final near = math.min(before, away * 0.6);
+    // Where the thing is, as the plate has it on its wall.
+    final place = (point - _eyePoint) * ((_far - before) / _far);
+    return eye + (place - eye) * (away / (away - near)) + _eyePoint - point;
   }
 
   /// The lines of a net over the plate that is fine where things bend, in

@@ -44,21 +44,22 @@ void main() {
     view.dispose();
   });
 
-  Future<Uint8List> drops(double ms, {double strength = 1}) => _picture(
-    (canvas) => pane.paintDrops(
-      canvas,
-      _size,
-      ms: ms,
-      fallen: 1,
-      turn: _turn,
-      view: view,
-      span: 6,
-      lamp: _size.center(Offset.zero),
-      reach: 80,
-      place: (at) => at,
-      strength: strength,
-    ),
-  );
+  Future<Uint8List> drops(double ms, {double strength = 1, R99Pane? on}) =>
+      _picture(
+        (canvas) => (on ?? pane).paintDrops(
+          canvas,
+          _size,
+          ms: ms,
+          fallen: 1,
+          turn: _turn,
+          view: view,
+          span: 6,
+          lamp: _size.center(Offset.zero),
+          reach: 80,
+          place: (at) => at,
+          strength: strength,
+        ),
+      );
 
   Future<Uint8List> rain({double travel = 1, double speed = 0}) => _picture(
     (canvas) => pane.paintRain(
@@ -92,6 +93,52 @@ void main() {
 
   test('drops that are gone are not painted', () async {
     expect(_weigh(await drops(1400, strength: 0)).$1, 0);
+  });
+
+  test('no large drop stands on what has to be read', () async {
+    const free = Rect.fromLTWH(40, 40, 120, 120);
+    // How much water there is in the middle of that part.
+    double inside(Uint8List pixels) {
+      var all = 0.0;
+      for (var y = 60; y < 140; y++) {
+        for (var x = 60; x < 140; x++) {
+          all += pixels[(y * 200 + x) * 4 + 3];
+        }
+      }
+      return all;
+    }
+
+    var full = 0.0, kept = 0.0;
+    for (var seed = 0; seed < 12; seed++) {
+      for (final place in [null, free]) {
+        final other = R99Pane(
+          brightness: Brightness.dark,
+          size: _size,
+          free: place,
+          seed: seed,
+        );
+        final water = inside(await drops(1400, on: other));
+        other.dispose();
+        if (place == null) {
+          full += water;
+        } else {
+          kept += water;
+        }
+      }
+    }
+    expect(kept, lessThan(full / 2));
+  });
+
+  test('by day a drop is clear, and never a dark spot', () async {
+    final day = R99Pane(brightness: Brightness.light, size: _size);
+    addTearDown(day.dispose);
+    for (final ms in [300.0, 700.0, 1400.0]) {
+      final pixels = await drops(ms, on: day);
+      for (var i = 0; i < pixels.length; i += 4) {
+        // On white paper.
+        expect(pixels[i] + 255 - pixels[i + 3], greaterThan(140));
+      }
+    }
   });
 
   test('rain that stops is still there, as points', () async {

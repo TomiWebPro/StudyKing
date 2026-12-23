@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/sun.dart';
 import 'package:studyking/core/widgets/r99/r99_dial.dart';
 import 'package:studyking/core/widgets/r99/r99_gaze.dart';
 import 'package:studyking/core/widgets/r99/r99_light.dart';
@@ -26,6 +27,7 @@ void main() {
     R99Plate plate,
     Brightness brightness, {
     DialTime time = const DialTime.hours(6),
+    Sun? sun,
   }) => Directionality(
     textDirection: TextDirection.ltr,
     child: RepaintBoundary(
@@ -39,6 +41,7 @@ void main() {
             passage: ValueNotifier(R99Passage(plate)),
             brightness: brightness,
             time: time,
+            sun: sun,
             fallback: const SizedBox(key: ValueKey('hands')),
           ),
         ],
@@ -143,6 +146,38 @@ void main() {
     gaze.rest();
     await tester.pumpAndSettle();
     expect(apart(await shoot(tester, _pane), middle), lessThan(0.5));
+  });
+
+  testWidgets('the sun over the reader lights the town, not the frame', (
+    tester,
+  ) async {
+    place(tester);
+    const sky = Rect.fromLTRB(1215, 130, 1300, 220);
+    // The bar that stands, in the middle of the window.
+    const bar = Rect.fromLTRB(1317, 260, 1324, 320);
+    double bright(Uint8List pixels) =>
+        pixels.fold(0, (sum, value) => sum + value) / pixels.length;
+
+    await tester.pumpWidget(window(R99Plate.home, Brightness.dark));
+    await load(tester);
+    final plain = await shoot(tester, sky), frame = await shoot(tester, bar);
+    await tester.pumpWidget(
+      window(R99Plate.home, Brightness.dark, sun: const Sun(height: -40)),
+    );
+    // The light turns, it is not switched.
+    await tester.pump(const Duration(milliseconds: 100));
+    final turning = await shoot(tester, sky);
+    await tester.pumpAndSettle();
+    final deep = await shoot(tester, sky);
+    expect(bright(deep), lessThan(bright(plain) - 10));
+    expect(bright(turning), greaterThan(bright(deep) + 5));
+    expect(apart(frame, await shoot(tester, bar)), lessThan(3));
+
+    // A minute later it only goes on a little, and that at once.
+    await tester.pumpWidget(
+      window(R99Plate.home, Brightness.dark, sun: const Sun(height: -39.8)),
+    );
+    expect(tester.hasRunningAnimations, isFalse);
   });
 
   testWidgets('the tower tells the time', (tester) async {

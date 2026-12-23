@@ -70,6 +70,23 @@ It prints five colours. They go to `R99Relight._tints` in
 again; `test/core/widgets/r99/r99_relight_test.dart` checks that the lamp in
 its own place leaves the plate as it is.
 
+## The wall behind the object
+
+`bin/behind.dart` traces the part of a plate around the object once more, for a
+camera that does not see the object: the wall and the floor with its shadow on
+them. The second picture is the shape of the object, the same by night and by
+day.
+
+```
+dart compile exe bin/behind.dart -o behind.exe
+./behind.exe home day 36 ../../assets/r99/behind/home_day.jpg ../../assets/r99/behind/home.png 80
+./behind.exe home night 64 ../../assets/r99/behind/home_night.jpg shape.png 84
+```
+
+It takes half a minute on 16 cores. Only Home needs it, because only there a
+camera comes through the window. If its plates change, trace these again;
+`test/core/widgets/r99/r99_behind_test.dart` tells whether they still agree.
+
 ## From one object to the next
 
 `bin/morph.dart` traces what happens between two plates, as a film of 73

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/sun.dart';
 import 'package:studyking/core/widgets/r99/r99_light.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 
@@ -49,6 +50,97 @@ void main() {
       closeTo(from.beam.$3 * 0.75 + to.beam.$3 * 0.25, 1e-12),
     );
     expect(hour, isNot(from));
+  });
+
+  group('under a sun', () {
+    final heights = [for (var h = -60.0; h <= 60; h += 0.5) h];
+
+    /// How bright the window is as a picture, from 0 to 1.
+    double seen(R99Hour hour) =>
+        [
+          for (final up in [0.05, 0.3, 0.6, 0.95])
+            hour.skyAt(up).computeLuminance(),
+        ].reduce((a, b) => a + b) /
+        4;
+
+    test('without one it is the hour of the plate', () {
+      for (final plate in R99Plate.values) {
+        for (final brightness in Brightness.values) {
+          final hour = R99Hour.of(plate, brightness);
+          expect(hour.under(null), hour);
+        }
+      }
+    });
+
+    test('the night stays dark and the day stays bright', () {
+      for (final rising in [true, false]) {
+        for (final height in heights) {
+          final sun = Sun(height: height, rising: rising);
+          final day = seen(
+            R99Hour.of(R99Plate.home, Brightness.light).under(sun),
+          );
+          expect(day, greaterThan(0.55), reason: 'by day, sun at $height');
+          for (final plate in R99Plate.values) {
+            final night = R99Hour.of(plate, Brightness.dark).under(sun);
+            expect(night.day, 0);
+            expect(seen(night), lessThan(0.32), reason: '$plate at $height');
+          }
+        }
+      }
+    });
+
+    test('nothing in the sky jumps while it goes on', () {
+      for (final brightness in Brightness.values) {
+        for (final rising in [true, false]) {
+          final hour = R99Hour.of(R99Plate.home, brightness);
+          R99Hour? last;
+          for (final height in heights) {
+            final next = hour.under(Sun(height: height, rising: rising));
+            if (last != null) {
+              expect((seen(next) - seen(last)).abs(), lessThan(0.02));
+              expect((next.stars - last.stars).abs(), lessThan(0.1));
+            }
+            last = next;
+          }
+        }
+      }
+    });
+
+    test(
+      'it is darkest, and has the most stars, in the depth of the night',
+      () {
+        final hour = R99Hour.of(R99Plate.home, Brightness.dark);
+        final deep = hour.under(const Sun(height: -40));
+        final noon = hour.under(const Sun(height: 40));
+        expect(seen(deep), lessThan(seen(hour) * 0.6));
+        expect(deep.stars, greaterThan(hour.stars));
+        expect(noon.stars, 0);
+      },
+    );
+
+    test('morning and evening are warm, each in its way', () {
+      for (final brightness in Brightness.values) {
+        final hour = R99Hour.of(R99Plate.home, brightness);
+        double warmth(R99Hour hour) {
+          final low = hour.skyAt(0.05);
+          return low.r - low.b;
+        }
+
+        final morning = hour.under(const Sun(height: 0));
+        final evening = hour.under(const Sun(height: 0, rising: false));
+        final midnight = hour.under(const Sun(height: -40));
+        expect(warmth(morning), greaterThan(warmth(midnight) + 0.02));
+        expect(warmth(evening), greaterThan(warmth(morning)));
+      }
+    });
+
+    test('by day the town puts its lamps out when the sun is up', () {
+      final hour = R99Hour.of(R99Plate.home, Brightness.light);
+      final before = hour.under(const Sun(height: -10));
+      final noon = hour.under(const Sun(height: 30));
+      expect(before.warm.$1, greaterThan(2 * noon.warm.$1));
+      expect(noon, hour);
+    });
   });
 
   test('says when the light changes, and only then', () {

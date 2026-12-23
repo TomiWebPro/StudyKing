@@ -184,6 +184,7 @@ class R99Mesh {
     Rect? from,
     double opacity = 1,
     FilterQuality quality = FilterQuality.low,
+    Color? light,
   }) {
     if (opacity <= 0) return;
     final tiles = from == null ? TileMode.clamp : TileMode.repeated;
@@ -205,21 +206,28 @@ class R99Mesh {
             picture.height.toDouble(),
           ),
       opacity: opacity,
+      light: light,
     );
     shader.dispose();
   }
 
-  /// Lays the part [shown] of what [shader] draws on the net.
+  /// Lays the part [shown] of what [shader] draws on the net. It can stand in
+  /// another [light] than white.
   void shade(
     Canvas canvas,
     ui.Shader shader,
     Rect shown, {
     double opacity = 1,
+    Color? light,
   }) {
     final pixels = Float32List(_points.length);
     // Without colours nothing shines through it, and it is drawn faster.
-    final colors = soft || opacity < 1 ? Int32List(_points.length ~/ 2) : null;
-    final whole = Color.fromRGBO(255, 255, 255, opacity).toARGB32();
+    final colors = soft || opacity < 1 || light != null
+        ? Int32List(_points.length ~/ 2)
+        : null;
+    final whole = (light ?? const Color(0xFFFFFFFF))
+        .withValues(alpha: opacity)
+        .toARGB32();
     const clear = 0x00FFFFFF;
     var i = 0;
     for (final (row, y) in down.indexed) {

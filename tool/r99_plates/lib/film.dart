@@ -118,8 +118,14 @@ img.Image develop(
 
 /// The grain of the film, as the app lays it over the frames between two
 /// plates (`R99Grain`): dark specks, and a few light ones. A pixel of a plate
-/// of 1920 has one speck. What shines has none, and what is dark hardly any.
-void grain(img.Image picture, {required bool day, int? whole}) {
+/// of 1920 has one speck. What shines has none, and what is dark hardly any. A
+/// part of a plate begins [from] a pixel of it.
+void grain(
+  img.Image picture, {
+  required bool day,
+  int? whole,
+  (int, int) from = (0, 0),
+}) {
   const side = 256;
   final (dark, light) = day ? (3.4, 4.0) : (5.2, 1.4);
   final random = math.Random(99);
@@ -133,7 +139,7 @@ void grain(img.Image picture, {required bool day, int? whole}) {
   }
   final step = 1920 / (whole ?? picture.width);
   for (final p in picture) {
-    final x = p.x * step, y = p.y * step;
+    final x = (p.x + from.$1) * step, y = (p.y + from.$2) * step;
     final i = y.floor() % side * side + x.floor() % side;
     final l = (0.3 * p.r + 0.59 * p.g + 0.11 * p.b) / 255;
     final s = specks[i];

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +6,8 @@ import 'package:flutter/physics.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/countdown.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/sun.dart';
+import 'package:studyking/core/widgets/r99/r99_anchor.dart';
 import 'package:studyking/core/widgets/r99/r99_conductor.dart';
 import 'package:studyking/core/widgets/r99/r99_depth.dart';
 import 'package:studyking/core/widgets/r99/r99_dial.dart';
@@ -15,10 +16,12 @@ import 'package:studyking/core/widgets/r99/r99_gaze.dart';
 import 'package:studyking/core/widgets/r99/r99_lamplight.dart';
 import 'package:studyking/core/widgets/r99/r99_light.dart';
 import 'package:studyking/core/widgets/r99/r99_morph.dart';
+import 'package:studyking/core/widgets/r99/r99_minutes.dart';
 import 'package:studyking/core/widgets/r99/r99_outside.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/widgets/r99/r99_rain.dart';
 import 'package:studyking/core/widgets/r99/r99_sand.dart';
+import 'package:studyking/core/widgets/r99/r99_surroundings.dart';
 
 /// What stands on the plinth. The room, the window and the camera never
 /// change, so moving between tabs only changes the thing that is lit.
@@ -229,6 +232,22 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
   /// It has come out of the dark, and may move.
   bool _open = false;
 
+  /// Set while the way into the interface lies over the room. It ends in the
+  /// room as it is with the eye in the middle and the lamp at its full.
+  ValueListenable<bool>? _hidden;
+  bool get _seen => !(_hidden?.value ?? false);
+
+  void _show() => setState(() {});
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final hidden = R99Surroundings.maybeOf(context)?.hidden;
+    if (hidden == _hidden) return;
+    _hidden?.removeListener(_show);
+    _hidden = hidden?..addListener(_show);
+  }
+
   late final R99Gaze _gaze = R99Gaze(this);
   late final R99Light _light = R99Light(widget.plate);
 
@@ -337,6 +356,7 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
   @override
   void dispose() {
     widget.sunk?.removeListener(_sink);
+    _hidden?.removeListener(_show);
     _depth.dispose();
     _camera.dispose();
     _sheet.dispose();
@@ -354,7 +374,7 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
     final cover = page == R99Page.cover;
     return R99Eyes(
       gaze: _gaze,
-      lit: _open,
+      lit: _open && _seen,
       child: IgnorePointer(
         child: ExcludeSemantics(
           child: LayoutBuilder(
@@ -443,6 +463,7 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
                               lit:
                                   style.isDark &&
                                   _hung &&
+                                  _seen &&
                                   (cover || aside > 0 || band > 0),
                               lamp: _light.lamp,
                             ),
@@ -848,36 +869,9 @@ class _VeilPainter extends CustomPainter {
       oldDelegate.ground != ground || oldDelegate.dark != dark;
 }
 
-/// Parts of the plate, as fractions of its width and height. The renderer
-/// prints them; see `tool/r99_plates/README.md`.
-abstract final class _Anchor {
-  static const clock = Offset(0.73201, 0.29399);
-  static const clockRadius = 0.01081;
-
-  static const left = 0.6042, right = 0.7710, bottom = 0.4676;
-  static const spring = 0.2267, top = 0.0759;
-  static const mullion = (0.6850, 0.6908);
-  static const bars = [(0.2218, 0.2300), (0.3080, 0.3143), (0.3960, 0.4022)];
-
-  /// The glass, as fractions of the window.
-  static final RainPane pane = RainPane(
-    spring: (spring - top) / (bottom - top),
-    across: [
-      for (final (from, to) in bars)
-        ((from - top) / (bottom - top), (to - top) / (bottom - top)),
-    ],
-    down: [
-      (
-        (mullion.$1 - left) / (right - left),
-        (mullion.$2 - left) / (right - left),
-      ),
-    ],
-  );
-}
-
 /// The living part of the plate: the town outside with its clock, and rain
 /// between the glazing bars.
-class R99Window extends StatefulWidget {
+class R99Window extends StatelessWidget {
   const R99Window({
     super.key,
     required this.style,
@@ -892,74 +886,49 @@ class R99Window extends StatefulWidget {
   final ValueListenable<R99Passage> passage;
 
   @override
-  State<R99Window> createState() => _R99WindowState();
-}
+  Widget build(BuildContext context) => R99Minutes(clock: clock, builder: _at);
 
-class _R99WindowState extends State<R99Window> {
-  late DateTime _now = widget.clock();
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _wakeNextMinute();
-  }
-
-  void _wakeNextMinute() => _timer = Timer(
-    Duration(minutes: 1) -
-        Duration(seconds: _now.second, milliseconds: _now.millisecond),
-    () {
-      setState(() => _now = widget.clock());
-      _wakeNextMinute();
-    },
-  );
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      R99Outside(
-        gaze: widget.gaze,
-        passage: widget.passage,
-        brightness: widget.style.brightness,
-        time: DialTime.of(_now),
-        // The plate has a clock without hands.
-        fallback: CustomPaint(
-          painter: _HandsPainter(
-            time: DialTime.of(_now),
-            ink: widget.style.isDark
-                ? const Color(0xFF1B1713)
-                : const Color(0xFF4A463F),
-          ),
-        ),
-      ),
-      LayoutBuilder(
-        builder: (context, constraints) => Padding(
-          padding: EdgeInsets.only(
-            left: constraints.maxWidth * _Anchor.left,
-            top: constraints.maxHeight * _Anchor.top,
-            right: constraints.maxWidth * (1 - _Anchor.right),
-            bottom: constraints.maxHeight * (1 - _Anchor.bottom),
-          ),
-          child: R99Rain(
-            color: widget.style.rain.withValues(
-              alpha: widget.style.isDark ? 1 : 0.85,
+  Widget _at(BuildContext context, DateTime now) {
+    final place = R99Surroundings.maybeOf(context)?.place;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        R99Outside(
+          sun: place == null ? null : Sun.over(place, now),
+          gaze: gaze,
+          passage: passage,
+          brightness: style.brightness,
+          time: DialTime.of(now),
+          // The plate has a clock without hands.
+          fallback: CustomPaint(
+            painter: _HandsPainter(
+              time: DialTime.of(now),
+              ink: style.isDark
+                  ? const Color(0xFF1B1713)
+                  : const Color(0xFF4A463F),
             ),
-            density: 0.5,
-            scale: 0.45,
-            rising: true,
-            pane: _Anchor.pane,
           ),
         ),
-      ),
-    ],
-  );
+        LayoutBuilder(
+          builder: (context, constraints) => Padding(
+            padding: EdgeInsets.only(
+              left: constraints.maxWidth * R99Anchor.window.left,
+              top: constraints.maxHeight * R99Anchor.window.top,
+              right: constraints.maxWidth * (1 - R99Anchor.window.right),
+              bottom: constraints.maxHeight * (1 - R99Anchor.window.bottom),
+            ),
+            child: R99Rain(
+              color: style.rain.withValues(alpha: style.isDark ? 1 : 0.85),
+              density: 0.5,
+              scale: 0.45,
+              rising: true,
+              pane: R99Anchor.pane,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _HandsPainter extends CustomPainter {
@@ -971,10 +940,10 @@ class _HandsPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(
-      _Anchor.clock.dx * size.width,
-      _Anchor.clock.dy * size.height,
+      R99Anchor.clock.dx * size.width,
+      R99Anchor.clock.dy * size.height,
     );
-    final radius = _Anchor.clockRadius * size.width;
+    final radius = R99Anchor.clockRadius * size.width;
     final paint = Paint()..color = ink;
     paintDialHand(
       canvas,
@@ -1017,66 +986,14 @@ class _ScrimPainter extends CustomPainter {
   final Animation<double> turn;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final here = 1 - turn.value;
-    if (here <= 0) return;
-    final ground = style.background;
-    void wash(Rect rect, Alignment from, Alignment to, List<double> alphas) {
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = LinearGradient(
-            begin: from,
-            end: to,
-            colors: [
-              for (final alpha in alphas)
-                ground.withValues(alpha: alpha * here),
-            ],
-          ).createShader(rect),
-      );
-    }
-
-    final dark = style.isDark;
-    if (fills) {
-      wash(
-        Rect.fromLTWH(0, 0, size.width * 0.5, size.height),
-        Alignment.centerLeft,
-        Alignment.centerRight,
-        dark ? const [0.62, 0.42, 0] : const [0.74, 0.5, 0],
-      );
-      final foot = size.height * 0.3;
-      wash(
-        Rect.fromLTWH(0, size.height - foot, size.width, foot),
-        Alignment.bottomCenter,
-        Alignment.topCenter,
-        dark ? const [0.8, 0.4, 0] : const [0.82, 0.45, 0],
-      );
-      return;
-    }
-    final foot = frame.height * 0.46;
-    wash(
-      Rect.fromLTWH(0, frame.bottom - foot, size.width, foot + 1),
-      Alignment.bottomCenter,
-      Alignment.topCenter,
-      const [1, 0.72, 0],
-    );
-    // The picture is larger than its place and moves in it.
-    canvas.drawRect(
-      Rect.fromLTWH(
-        0,
-        frame.bottom,
-        size.width,
-        frame.height * R99Depth.beyond + 1,
-      ),
-      Paint()..color = ground.withValues(alpha: here),
-    );
-    wash(
-      Rect.fromLTWH(0, 0, size.width, frame.height * 0.34),
-      Alignment.topCenter,
-      Alignment.bottomCenter,
-      dark ? const [0.6, 0.35, 0] : const [0.7, 0.45, 0],
-    );
-  }
+  void paint(Canvas canvas, Size size) => paintRoomScrim(
+    canvas,
+    size,
+    style: style,
+    frame: frame,
+    fills: fills,
+    strength: 1 - turn.value,
+  );
 
   @override
   bool shouldRepaint(_ScrimPainter oldDelegate) =>
@@ -1084,6 +1001,79 @@ class _ScrimPainter extends CustomPainter {
       oldDelegate.frame != frame ||
       oldDelegate.fills != fills ||
       oldDelegate.turn != turn;
+}
+
+/// The ground under the words of a cover whose plate lies at [frame]. What
+/// covers the end of the picture, at the [foot] of it, can be there before the
+/// rest.
+void paintRoomScrim(
+  Canvas canvas,
+  Size size, {
+  required R99Style style,
+  required Rect frame,
+  required bool fills,
+  required double strength,
+  double? foot,
+}) {
+  if (strength <= 0 && (foot ?? 0) <= 0) return;
+  var here = strength;
+  final ground = style.background;
+  void wash(Rect rect, Alignment from, Alignment to, List<double> alphas) {
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: from,
+          end: to,
+          colors: [
+            for (final alpha in alphas) ground.withValues(alpha: alpha * here),
+          ],
+        ).createShader(rect),
+    );
+  }
+
+  final dark = style.isDark;
+  if (fills) {
+    wash(
+      Rect.fromLTWH(0, 0, size.width * 0.5, size.height),
+      Alignment.centerLeft,
+      Alignment.centerRight,
+      dark ? const [0.62, 0.42, 0] : const [0.74, 0.5, 0],
+    );
+    final low = size.height * 0.3;
+    wash(
+      Rect.fromLTWH(0, size.height - low, size.width, low),
+      Alignment.bottomCenter,
+      Alignment.topCenter,
+      dark ? const [0.8, 0.4, 0] : const [0.82, 0.45, 0],
+    );
+    return;
+  }
+  here = foot ?? strength;
+  final low = frame.height * 0.46;
+  wash(
+    Rect.fromLTWH(0, frame.bottom - low, size.width, low + 1),
+    Alignment.bottomCenter,
+    Alignment.topCenter,
+    const [1, 0.72, 0],
+  );
+  // The picture is larger than its place and moves in it.
+  canvas.drawRect(
+    Rect.fromLTWH(
+      0,
+      frame.bottom,
+      size.width,
+      frame.height * R99Depth.beyond + 1,
+    ),
+    Paint()..color = ground.withValues(alpha: here),
+  );
+  here = strength;
+  wash(
+    Rect.fromLTWH(0, 0, size.width, frame.height * 0.34),
+    Alignment.topCenter,
+    Alignment.bottomCenter,
+    dark ? const [0.6, 0.35, 0] : const [0.7, 0.45, 0],
+  );
 }
 
 /// Runs the wall out into the ground at its far end, which comes into view

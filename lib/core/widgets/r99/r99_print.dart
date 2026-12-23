@@ -723,12 +723,16 @@ class R99RulerDay {
 /// The week as a ruler: what has passed is lit, what is to come is not.
 /// A summary of figures told in full elsewhere, so it is decoration for
 /// assistive technology.
+///
+/// The mark goes on with the day: it stands at the line of today's date at
+/// midnight, and has come to the line of tomorrow when the day is over.
 class R99WeekRuler extends StatelessWidget {
   const R99WeekRuler({
     super.key,
     required this.style,
     required this.days,
     required this.today,
+    this.passed = 0,
   });
 
   final R99Style style;
@@ -737,19 +741,37 @@ class R99WeekRuler extends StatelessWidget {
   /// Index of the current day in [days].
   final int today;
 
+  /// How much of it is over, from 0 to 1.
+  final double passed;
+
+  /// The part of the day that is over at [time], on a clock that a change to or
+  /// from summer time does not confuse.
+  static double passedAt(DateTime time) =>
+      (time.hour * 60 + time.minute + time.second / 60) / (24 * 60);
+
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        CustomPaint(
-          size: const Size.fromHeight(26),
-          painter: _RulerPainter(
-            style: style,
-            days: days,
-            today: today,
-            rtl: Directionality.of(context) == TextDirection.rtl,
+        TweenAnimationBuilder<double>(
+          // In a new week it begins at the other end, and does not run there.
+          key: ValueKey(days.firstOrNull?.number),
+          tween: Tween(end: today + passed),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 900),
+          curve: Curves.easeInOutCubic,
+          builder: (context, now, _) => CustomPaint(
+            size: const Size.fromHeight(26),
+            painter: _RulerPainter(
+              style: style,
+              days: days,
+              today: today,
+              now: now,
+              rtl: Directionality.of(context) == TextDirection.rtl,
+            ),
           ),
         ),
         const SizedBox(height: 6),
@@ -805,12 +827,16 @@ class _RulerPainter extends CustomPainter {
     required this.style,
     required this.days,
     required this.today,
+    required this.now,
     required this.rtl,
   });
 
   final R99Style style;
   final List<R99RulerDay> days;
   final int today;
+
+  /// Where the mark stands, in days from the start.
+  final double now;
   final bool rtl;
 
   static const int _parts = 8;
@@ -832,7 +858,7 @@ class _RulerPainter extends CustomPainter {
     final dim = Paint()
       ..color = style.lineStrong
       ..strokeWidth = 1;
-    final now = step * today;
+    final now = step * this.now.clamp(0, days.length);
     canvas
       ..drawLine(Offset(0, y), Offset(now, y), lit)
       ..drawLine(Offset(now, y), Offset(size.width, y), dim);
@@ -854,14 +880,16 @@ class _RulerPainter extends CustomPainter {
         x <= now ? lit : dim,
       );
     }
+    final here = Offset(now.clamp(8.0, math.max(8.0, size.width - 8)), y - 18);
     for (final (index, day) in days.indexed) {
-      if (!day.active || index == today) continue;
+      if (!day.active) continue;
+      // The star of today comes out when the mark has gone on.
+      if ((index * step - here.dx).abs() < 15) continue;
       canvas.drawPath(
         r99Star(Offset(index * step, y - 18), 5.4),
         Paint()..color = style.star,
       );
     }
-    final here = Offset(math.max(8, now), y - 18);
     final mark = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4
@@ -876,6 +904,7 @@ class _RulerPainter extends CustomPainter {
   bool shouldRepaint(_RulerPainter oldDelegate) =>
       oldDelegate.style != style ||
       oldDelegate.today != today ||
+      oldDelegate.now != now ||
       oldDelegate.days != days ||
       oldDelegate.rtl != rtl;
 }

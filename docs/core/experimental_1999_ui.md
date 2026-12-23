@@ -76,6 +76,26 @@ Turn the phone and the room turns with it, as if one looked into a box. On a com
 - **Outside the window** is no picture any more but a sky and five depths before it: the roof across the yard at 4 m, the street, the clock tower at 19 m, the quarter behind it and the hills at 120 m (`R99Outside`, `shaders/r99_outside.frag`). For every point of the glass the ray from the eye is followed to each of them, so the tower goes behind the bars and other roofs come out from behind the frame. With the eye in the middle it shows what the plate shows, and a test holds it to that. They are traced once by `bin/town.dart` and take the light of the hour in the app (`R99Hour`), which is why the sky can change with the tab and with day and night.
 - **The light of the night.** The lamp and the moon hang in the world, not in the phone. When the phone turns, the pool on the wall goes to the other side, the shadow of the object leans the other way, the light creeps round the object, and the moon on the floor turns (`R99Relight`, `shaders/r99_lamp.frag`). None of that is painted: the renderer has measured for every spot which share of its light is the lamp's, with the lamp in five places (`bin/lamp.dart`), and the shader takes that light away and puts it back where it belongs. What goes is divided out and what comes is added, so neither the edge of the old shadow nor the grain in it is seen. While nothing moves the shader does not run: `R99Print` keeps what it drew, because the rain has the room drawn anew for every frame, and without a graphics card those sums took as long as all the rest. The lamp is back in its place before one object becomes another, because the films know only that one.
 
+### Outside it is as late as it is
+
+The clock on the tower, the light over the town and the week on Home go by the clock of the device, minute by minute (`R99Minutes`), and are right at once when it wakes up.
+
+- **The sun.** `Sun.over` works out how high it stands over the reader, right to about a minute of time. `R99Hour.under` gives the town the light for that: deep night with stars, dawn, a clear hour, a warm evening. Dark mode stays dark and light mode stays bright whatever the sun does, so by night the sky never gets brighter than dusk, and by day never darker than mist; by day the lamps of the town burn only while the sun is down.
+- **The place** is the town that the time zone of the device is named after (`ReaderPlaceService`, `placeOfTimeZone`). That takes no permission and no network, and nothing about it is stored or sent. In a zone as wide as China the sun of that town can be up to three hours ahead of the one overhead, far in the west. Without a place the window keeps the light of its plate.
+- **No weather.** The rain rises, whatever falls outside: that is what this room is about.
+- **The week** (`R99WeekRuler`). The mark stands at the line of today's date at midnight and has come to the line of tomorrow when the day is over. So midnight is one more small step and no jump.
+
+### The way in
+
+`R99Rewind` plays when the style is switched on: 5.6 s, and a tap skips it. The page sinks behind a wet pane. The clock of the tower stands there, the rain stops, one minute ticks back, and then hands and years run back while the rain rises. The year 2000 hangs for a moment, 1999 falls into its notch, and the camera draws back through the window until the room stands exactly where the interface has it.
+
+- **One clock.** What is seen up close (`R99Tower`) is drawn, what is seen from the room comes from the shader. Both take their place, size and light from the same numbers (`R99Anchor`, `R99Hour`), and a test holds those to the shader. When the clock was copied to two places, its hands once turned in the wall of the tower.
+- **The camera is heavy.** Its way is measured in equal parts of the size, not in pixels, and it needs half a second to get going and a whole one to stop (`_Pull`).
+- **Near things go faster.** The house on the plinth comes into the picture after the wall behind it. For that the plate is taken apart: `R99Behind` has the wall without the object but with its shadow, and the shape of the object. Bending one picture instead pulled the window sill into a smear.
+- **Light changes once.** The sky brightens evenly while the camera goes back, the pale ground under the words waits until the object has arrived, and the last frame of the film is the first one of the room to within one step out of 255.
+
+To judge a change, look at single frames and at the difference from each frame to the next. A flash or a jerk that nobody can name is a spike there.
+
 With reduced motion, with the app in the background, and while something covers the room, no sensor is read. Where there are no shaders the plate stays as it is, with hands on the clock.
 
 The pictures are computed by the program in `tool/r99_plates`; its README says how to render them again. Four things in the room are alive: the tower outside tells the real time, the rain in the window rises instead of falling, sand falls through the hourglass as long as a focus session runs, and at night the lamp on the object breathes (`R99Lamplight`): it gives up to a tenth less in the middle of its pool and a quarter at the rim, once in seven or eight seconds. What is left of that session stands beside the Focus tab. Both follow one `Countdown`, which also tells when the clock rests.
@@ -106,6 +126,14 @@ Change the theme first, a shared widget second (`MetricCard`, `EmptyStateWidget`
 | `lib/core/theme/r99_theme.dart` | Component themes |
 | `lib/core/theme/r99_shapes.dart` | Broken hairline, open frame, printed button, navigation mark |
 | `lib/core/widgets/r99/r99_room.dart` | The room, its camera and its living parts |
+| `lib/core/widgets/r99/r99_anchor.dart` | Where clock, window and bars are in the plates |
+| `lib/core/widgets/r99/r99_rewind.dart` | The way into the interface |
+| `lib/core/widgets/r99/r99_tower.dart` | The clock on the tower from close by |
+| `lib/core/widgets/r99/r99_pane.dart` | Rain and drops on the pane before it |
+| `lib/core/widgets/r99/r99_behind.dart` | The wall behind the object, and the object without its wall |
+| `lib/core/widgets/r99/r99_surroundings.dart` | What the room knows of the world around it |
+| `lib/core/widgets/r99/r99_minutes.dart` | The clock of the device, for all that shows the time |
+| `lib/core/utils/sun.dart`, `time_zone_places.dart` | Where the sun stands, and where a time zone is |
 | `lib/core/widgets/r99/r99_conductor.dart` | The beat on which a change starts |
 | `lib/core/widgets/r99/r99_morph.dart` | The object on the plinth and how it becomes the next one |
 | `lib/core/widgets/r99/r99_film.dart` | Reading, decoding and keeping the films |
