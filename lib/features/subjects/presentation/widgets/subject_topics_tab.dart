@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -680,7 +681,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
               buildDefaultDragHandles: false,
               proxyDecorator: (child, index, animation) => Material(
                 elevation: 2,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
                 child: child,
               ),
               itemBuilder: (context, index) {
