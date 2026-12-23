@@ -12526,6 +12526,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// Error shown when reading the question bank fails, with a retry action
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load questions.'**
+  String get failedToLoadQuestions;
 }
 
 class _AppLocalizationsDelegate
