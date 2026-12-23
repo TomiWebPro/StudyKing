@@ -1475,12 +1475,22 @@ void main() {
             ),
             child: child!,
           ),
-          home: Scaffold(body: OnboardingDialog(service: service)),
-          routes: {
-            AppRoutes.dashboard: (_) => const Scaffold(
-                  body: Center(child: Text('Dashboard')),
+          // The dialog is a pushed route over a home screen: the exit
+          // actions pop it (master contract), they do not push Dashboard.
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => showDialog<bool>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => OnboardingDialog(service: service),
+                  ),
+                  child: const Text('Show onboarding'),
                 ),
-          },
+              ),
+            ),
+          ),
         ),
       );
     }
@@ -1499,7 +1509,8 @@ void main() {
       await tester.pumpWidget(
         buildApp(textScale: textScale, service: service),
       );
-      await tester.pump();
+      await tester.tap(find.text('Show onboarding'));
+      await tester.pumpAndSettle();
     }
 
     OnboardingService workingService() =>
@@ -1524,7 +1535,7 @@ void main() {
         await tester.tap(find.text('Get Started'));
         await tester.pumpAndSettle();
         expect(find.byType(OnboardingDialog), findsNothing);
-        expect(find.text('Dashboard'), findsOneWidget);
+        expect(find.text('Show onboarding'), findsOneWidget);
       },
     );
 
@@ -1544,7 +1555,7 @@ void main() {
         await tester.tap(find.text('Skip'));
         await tester.pumpAndSettle();
         expect(find.byType(OnboardingDialog), findsNothing);
-        expect(find.text('Dashboard'), findsOneWidget);
+        expect(find.text('Show onboarding'), findsOneWidget);
       },
     );
   });
