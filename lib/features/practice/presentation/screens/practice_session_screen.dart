@@ -759,19 +759,23 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     // there is no reachable post-load state that spins forever.
     setState(() => _isLoadingQuestions = false);
     final l10n = AppLocalizations.of(context)!;
-    showDialog(
+    // The dialog lies on the root navigator and this page on the navigator of
+    // its tab: each has to be left through its own context, or the whole shell
+    // goes with it.
+    showDialog<void>(
       // Not dismissible: tapping the scrim / pressing back must not
       // close the only explanation and strand the student on a spinner.
       barrierDismissible: false,
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         semanticLabel: l10n.noQuestionsAvailable,
         title: Text(l10n.noQuestionsAvailable),
         content: Text(l10n.noQuestionsForSelectedSubject),
         actions: [
           TextButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
+              if (!mounted) return;
               Navigator.pushNamed(context, AppRoutes.upload,
                   arguments: widget.args.subjectId);
             },
@@ -779,7 +783,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
           ),
           TextButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
               if (mounted) Navigator.of(context).pop();
             },
             child: Text(l10n.ok),
