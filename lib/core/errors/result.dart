@@ -16,6 +16,18 @@ enum ResultErrorKind {
   modelNotFound,
   malformedResponse,
   unreadableFile,
+
+  /// The file is a valid document but its content is encrypted (e.g. a
+  /// password-protected PDF), so it cannot be read without a password.
+  encryptedFile,
+
+  /// The file was read fine but contains no extractable text (e.g. a
+  /// scanned/image-only PDF without OCR).
+  noTextFound,
+
+  /// The peer sent more bytes than the caller's ceiling allows; the read was
+  /// cut off and the body was never fully materialised (#3764).
+  responseTooLarge,
   unknown,
 }
 
@@ -69,6 +81,14 @@ ResultErrorKind classifyResultError(Object? error) {
       msg.contains('JSON') ||
       msg.contains('parse')) {
     return ResultErrorKind.malformedResponse;
+  }
+  if (msg.contains('encrypted') || msg.contains('/Encrypt')) {
+    return ResultErrorKind.encryptedFile;
+  }
+  if (msg.contains('no extractable text') ||
+      msg.contains('no readable text') ||
+      msg.contains('no_text_found')) {
+    return ResultErrorKind.noTextFound;
   }
   if (msg.contains('pdf') || msg.contains('Could not read')) {
     return ResultErrorKind.unreadableFile;

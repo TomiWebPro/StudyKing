@@ -1,3 +1,4 @@
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -15,6 +16,9 @@ class MetricCard extends StatelessWidget {
   final double? valueScale;
   final bool startAligned;
 
+  /// Pass a smaller radius when the tile sits inside another card (#290).
+  final double borderRadius;
+
   const MetricCard({
     super.key,
     required this.icon,
@@ -27,6 +31,7 @@ class MetricCard extends StatelessWidget {
     this.padding,
     this.valueScale,
     this.startAligned = true,
+    this.borderRadius = AppRadius.md,
   });
 
   @override
@@ -38,6 +43,7 @@ class MetricCard extends StatelessWidget {
       excludeSemantics: true,
       child: GradientContainer(
         accent: accent,
+        borderRadius: borderRadius,
         padding: padding ?? ResponsiveUtils.cardPadding(context),
         child: StatTile(
           icon: icon,
@@ -46,7 +52,7 @@ class MetricCard extends StatelessWidget {
           value: value,
           unit: unitText,
           accent: accent,
-          valueColor: valueColor,
+          valueColor: valueColor ?? accent,
           valueScale: valueScale,
           startAligned: startAligned,
         ),

@@ -4,7 +4,9 @@ import 'package:studyking/core/utils/time_utils.dart';
 import 'plan_completion.dart';
 import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
 
-final _logger = const Logger('PlanProviders');
+abstract final class _PlanProviders {
+  static final Logger _logger = const Logger('PlanProviders');
+}
 
 /// Thrown when [planProgressProvider] cannot compute real progress because a
 /// required read failed. The provider surfaces it as an `AsyncError` so the UI
@@ -58,6 +60,15 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final planResult = await service.loadExistingPlan();
+  if (planResult.isFailure) {
+    // A failed plan read must surface as AsyncError (the section's
+    // retry branch) instead of masquerading as "no plan".
+    _PlanProviders._logger.w(
+      'Failed to load plan for progress: '
+      '${planResult.error ?? 'unknown error'}',
+    );
+    throw StateError(planResult.error ?? 'Failed to load plan');
+  }
   final plan = planResult.data;
   if (plan == null) return const PlanProgressData();
 
@@ -80,7 +91,7 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
     // Never default a failed metrics read to zero (#1342): that would show a
     // healthy "nothing done" ring and never trigger a retry. Surface the
     // failure as an explicit provider error instead.
-    _logger.w(
+    _PlanProviders._logger.w(
       'Failed to load adherence metrics for plan progress',
       metricsResult.error,
     );
@@ -90,7 +101,7 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   final actualMinutesToday = metrics['actualMinutesToday'];
   final actualQuestionsToday = metrics['actualQuestionsToday'];
   if (actualMinutesToday == null || actualQuestionsToday == null) {
-    _logger.w('Adherence metrics missing required entries: $metrics');
+    _PlanProviders._logger.w('Adherence metrics missing required entries: $metrics');
     throw const PlanProgressException(
       'Adherence metrics missing required entries',
     );
@@ -101,6 +112,17 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
       : 0.0;
 
   final adherenceRecordsResult = await service.getAdherenceRecords();
+  if (adherenceRecordsResult.isFailure) {
+    // Same rule as the metrics read (#1342): a failed records read must not
+    // render as an empty week. Log and surface it as a provider error.
+    _PlanProviders._logger.w(
+      'Failed to load adherence records for plan progress',
+      adherenceRecordsResult.error,
+    );
+    throw PlanProgressException(
+      adherenceRecordsResult.error ?? 'Unknown error',
+    );
+  }
   final adherenceRecords = adherenceRecordsResult.data ?? [];
 
   final weeklyProgress = <DailyProgress>[];
