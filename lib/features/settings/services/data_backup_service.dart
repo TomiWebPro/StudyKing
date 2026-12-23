@@ -2849,7 +2849,7 @@ class _HiveRestoreJournalStore implements RestoreJournalStore {
       );
       return;
     }
-    await box.put(DataBackupService.restoreJournalKey, journal);
+    await box.putAll({DataBackupService.restoreJournalKey: journal});
     await box.flush();
   }
 
