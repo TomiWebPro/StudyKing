@@ -34,19 +34,28 @@ class _FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<List<Lesson>>> getBySubject(String subjectId) async {
-    return Result.success(_storage.values.where((l) => l.subjectId == subjectId).toList());
+    return Result.success(
+      _storage.values.where((l) => l.subjectId == subjectId).toList(),
+    );
   }
 
   @override
   Future<Result<List<Lesson>>> getByTopic(String topicId) async {
-    return Result.success(_storage.values.where((l) => l.topicId == topicId).toList());
+    return Result.success(
+      _storage.values.where((l) => l.topicId == topicId).toList(),
+    );
   }
 
   @override
-  Future<Result<List<Lesson>>> getBySubjectAndTopic(String subjectId, String topicId) async {
-    return Result.success(_storage.values
-        .where((l) => l.subjectId == subjectId && l.topicId == topicId)
-        .toList());
+  Future<Result<List<Lesson>>> getBySubjectAndTopic(
+    String subjectId,
+    String topicId,
+  ) async {
+    return Result.success(
+      _storage.values
+          .where((l) => l.subjectId == subjectId && l.topicId == topicId)
+          .toList(),
+    );
   }
 
   @override
@@ -57,12 +66,16 @@ class _FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<List<LessonBlock>>> getBlocksForLesson(String lessonId) async {
-    return Result.success(_blockStorage.values.where((b) => b.lessonId == lessonId).toList());
+    return Result.success(
+      _blockStorage.values.where((b) => b.lessonId == lessonId).toList(),
+    );
   }
 
   @override
   Future<Result<List<LessonBlock>>> getBlocksBySubject(String subjectId) async {
-    return Result.success(_blockStorage.values.where((b) => b.subjectId == subjectId).toList());
+    return Result.success(
+      _blockStorage.values.where((b) => b.subjectId == subjectId).toList(),
+    );
   }
 
   @override
@@ -177,15 +190,28 @@ void main() {
 
     group('getBySubjectAndTopic', () {
       test('returns filtered lessons', () async {
-        await repository.create(createTestLesson(id: 'l1', subjectId: 's1', topicId: 't1'));
-        await repository.create(createTestLesson(id: 'l2', subjectId: 's1', topicId: 't2'));
-        expect((await repository.getBySubjectAndTopic('s1', 't1')).data!.length, 1);
+        await repository.create(
+          createTestLesson(id: 'l1', subjectId: 's1', topicId: 't1'),
+        );
+        await repository.create(
+          createTestLesson(id: 'l2', subjectId: 's1', topicId: 't2'),
+        );
+        expect(
+          (await repository.getBySubjectAndTopic('s1', 't1')).data!.length,
+          1,
+        );
       });
     });
 
     group('addBlock', () {
       test('stores a lesson block', () async {
-        final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'Content');
+        final block = LessonBlock(
+          id: 'b1',
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.text,
+          content: 'Content',
+        );
         await repository.addBlock(block);
         final blocksResult = await repository.getBlocksForLesson('l1');
         expect(blocksResult.data!.length, 1);
@@ -195,17 +221,57 @@ void main() {
 
     group('getBlocksForLesson', () {
       test('returns blocks for lesson', () async {
-        await repository.addBlock(LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C1'));
-        await repository.addBlock(LessonBlock(id: 'b2', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C2'));
-        await repository.addBlock(LessonBlock(id: 'b3', subjectId: 's1', lessonId: 'l2', type: LessonBlockType.text, content: 'C3'));
+        await repository.addBlock(
+          LessonBlock(
+            id: 'b1',
+            subjectId: 's1',
+            lessonId: 'l1',
+            type: LessonBlockType.text,
+            content: 'C1',
+          ),
+        );
+        await repository.addBlock(
+          LessonBlock(
+            id: 'b2',
+            subjectId: 's1',
+            lessonId: 'l1',
+            type: LessonBlockType.text,
+            content: 'C2',
+          ),
+        );
+        await repository.addBlock(
+          LessonBlock(
+            id: 'b3',
+            subjectId: 's1',
+            lessonId: 'l2',
+            type: LessonBlockType.text,
+            content: 'C3',
+          ),
+        );
         expect((await repository.getBlocksForLesson('l1')).data!.length, 2);
       });
     });
 
     group('getBlocksBySubject', () {
       test('returns blocks for subject', () async {
-        await repository.addBlock(LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C1'));
-        await repository.addBlock(LessonBlock(id: 'b2', subjectId: 's2', lessonId: 'l2', type: LessonBlockType.text, content: 'C2'));
+        await repository.addBlock(
+          LessonBlock(
+            id: 'b1',
+            subjectId: 's1',
+            lessonId: 'l1',
+            type: LessonBlockType.text,
+            content: 'C1',
+          ),
+        );
+        await repository.addBlock(
+          LessonBlock(
+            id: 'b2',
+            subjectId: 's2',
+            lessonId: 'l2',
+            type: LessonBlockType.text,
+            content: 'C2',
+          ),
+        );
         expect((await repository.getBlocksBySubject('s1')).data!.length, 1);
       });
     });
@@ -267,7 +333,14 @@ void main() {
           title: 'Full Lesson',
           topicId: 'topic-1',
           blocks: [
-            LessonBlock(id: 'b1', subjectId: 'sub-1', lessonId: 'full-lesson', type: LessonBlockType.text, content: 'Block 1', order: 1),
+            LessonBlock(
+              id: 'b1',
+              subjectId: 'sub-1',
+              lessonId: 'full-lesson',
+              type: LessonBlockType.text,
+              content: 'Block 1',
+              order: 1,
+            ),
           ],
           difficulty: 3,
           generatedBy: GeneratedBy.ai,
@@ -347,9 +420,15 @@ void main() {
 
     group('getBySubjectAndTopic', () {
       test('returns lessons matching both subject and topic', () async {
-        await repo.create(createTestLesson(id: 'l1', subjectId: 'math', topicId: 'algebra'));
-        await repo.create(createTestLesson(id: 'l2', subjectId: 'math', topicId: 'geometry'));
-        await repo.create(createTestLesson(id: 'l3', subjectId: 'physics', topicId: 'algebra'));
+        await repo.create(
+          createTestLesson(id: 'l1', subjectId: 'math', topicId: 'algebra'),
+        );
+        await repo.create(
+          createTestLesson(id: 'l2', subjectId: 'math', topicId: 'geometry'),
+        );
+        await repo.create(
+          createTestLesson(id: 'l3', subjectId: 'physics', topicId: 'algebra'),
+        );
         final result = await repo.getBySubjectAndTopic('math', 'algebra');
         expect(result.isSuccess, isTrue);
         expect(result.data!.length, 1);
@@ -357,16 +436,30 @@ void main() {
       });
 
       test('returns empty when no lessons match', () async {
-        await repo.create(createTestLesson(id: 'l1', subjectId: 'math', topicId: 'algebra'));
-        expect((await repo.getBySubjectAndTopic('physics', 'algebra')).data, isEmpty);
-        expect((await repo.getBySubjectAndTopic('math', 'geometry')).data, isEmpty);
+        await repo.create(
+          createTestLesson(id: 'l1', subjectId: 'math', topicId: 'algebra'),
+        );
+        expect(
+          (await repo.getBySubjectAndTopic('physics', 'algebra')).data,
+          isEmpty,
+        );
+        expect(
+          (await repo.getBySubjectAndTopic('math', 'geometry')).data,
+          isEmpty,
+        );
       });
     });
 
     group('addBlock', () {
       test('stores a lesson block when lesson exists', () async {
         await repo.create(createTestLesson(id: 'l1'));
-        final block = LessonBlock(id: 'b1', subjectId: 'math', lessonId: 'l1', type: LessonBlockType.text, content: 'Content');
+        final block = LessonBlock(
+          id: 'b1',
+          subjectId: 'math',
+          lessonId: 'l1',
+          type: LessonBlockType.text,
+          content: 'Content',
+        );
         final addResult = await repo.addBlock(block);
         expect(addResult.isSuccess, isTrue);
         final blocksResult = await repo.getBlocksForLesson('l1');
@@ -380,7 +473,14 @@ void main() {
 
       test('stores a block with all fields when lesson exists', () async {
         await repo.create(createTestLesson(id: 'l1'));
-        final block = LessonBlock(id: 'b2', subjectId: 'sub-1', lessonId: 'l1', type: LessonBlockType.example, content: 'Example', order: 5);
+        final block = LessonBlock(
+          id: 'b2',
+          subjectId: 'sub-1',
+          lessonId: 'l1',
+          type: LessonBlockType.example,
+          content: 'Example',
+          order: 5,
+        );
         final addResult = await repo.addBlock(block);
         expect(addResult.isSuccess, isTrue);
         final blocksResult = await repo.getBlocksForLesson('l1');
@@ -392,7 +492,13 @@ void main() {
       });
 
       test('returns failure when lesson does not exist', () async {
-        final block = LessonBlock(id: 'b1', subjectId: 'math', lessonId: 'nonexistent', type: LessonBlockType.text, content: 'Content');
+        final block = LessonBlock(
+          id: 'b1',
+          subjectId: 'math',
+          lessonId: 'nonexistent',
+          type: LessonBlockType.text,
+          content: 'Content',
+        );
         final result = await repo.addBlock(block);
         expect(result.isSuccess, isFalse);
         expect(result.isFailure, isTrue);
@@ -401,35 +507,85 @@ void main() {
 
       test('adds multiple blocks to lesson preserving all blocks', () async {
         await repo.create(createTestLesson(id: 'multi-block'));
-        await repo.addBlock(LessonBlock(id: 'b1', subjectId: 'math', lessonId: 'multi-block', type: LessonBlockType.text, content: 'First'));
-        await repo.addBlock(LessonBlock(id: 'b2', subjectId: 'math', lessonId: 'multi-block', type: LessonBlockType.example, content: 'Second'));
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b1',
+            subjectId: 'math',
+            lessonId: 'multi-block',
+            type: LessonBlockType.text,
+            content: 'First',
+          ),
+        );
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b2',
+            subjectId: 'math',
+            lessonId: 'multi-block',
+            type: LessonBlockType.example,
+            content: 'Second',
+          ),
+        );
         final blocksResult = await repo.getBlocksForLesson('multi-block');
         expect(blocksResult.data!.length, 2);
         expect(blocksResult.data!.any((b) => b.id == 'b1'), isTrue);
         expect(blocksResult.data!.any((b) => b.id == 'b2'), isTrue);
       });
 
-      test('appends block to lesson with existing blocks preserving old and new', () async {
-        await repo.create(Lesson(
-          id: 'existing-blocks',
-          subjectId: 'math',
-          title: 'Test Lesson',
-          topicId: 'algebra',
-          blocks: [
-            LessonBlock(id: 'existing-b1', subjectId: 'math', lessonId: 'existing-blocks', type: LessonBlockType.text, content: 'Existing Block'),
-          ],
-          createdAt: DateTime(2026, 5, 12),
-        ));
-        await repo.addBlock(LessonBlock(id: 'new-b1', subjectId: 'math', lessonId: 'existing-blocks', type: LessonBlockType.example, content: 'New Block'));
-        final blocksResult = await repo.getBlocksForLesson('existing-blocks');
-        expect(blocksResult.data!.length, 2);
-        expect(blocksResult.data!.any((b) => b.id == 'existing-b1'), isTrue);
-        expect(blocksResult.data!.any((b) => b.id == 'new-b1'), isTrue);
-      });
+      test(
+        'appends block to lesson with existing blocks preserving old and new',
+        () async {
+          await repo.create(
+            Lesson(
+              id: 'existing-blocks',
+              subjectId: 'math',
+              title: 'Test Lesson',
+              topicId: 'algebra',
+              blocks: [
+                LessonBlock(
+                  id: 'existing-b1',
+                  subjectId: 'math',
+                  lessonId: 'existing-blocks',
+                  type: LessonBlockType.text,
+                  content: 'Existing Block',
+                ),
+              ],
+              createdAt: DateTime(2026, 5, 12),
+            ),
+          );
+          await repo.addBlock(
+            LessonBlock(
+              id: 'new-b1',
+              subjectId: 'math',
+              lessonId: 'existing-blocks',
+              type: LessonBlockType.example,
+              content: 'New Block',
+            ),
+          );
+          final blocksResult = await repo.getBlocksForLesson('existing-blocks');
+          expect(blocksResult.data!.length, 2);
+          expect(blocksResult.data!.any((b) => b.id == 'existing-b1'), isTrue);
+          expect(blocksResult.data!.any((b) => b.id == 'new-b1'), isTrue);
+        },
+      );
 
       test('preserves lesson fields after adding block via copyWith', () async {
-        await repo.create(createTestLesson(id: 'preserve-fields', title: 'Original Title', subjectId: 'original-sub', topicId: 'original-topic'));
-        await repo.addBlock(LessonBlock(id: 'b-preserve', subjectId: 'original-sub', lessonId: 'preserve-fields', type: LessonBlockType.text, content: 'Block'));
+        await repo.create(
+          createTestLesson(
+            id: 'preserve-fields',
+            title: 'Original Title',
+            subjectId: 'original-sub',
+            topicId: 'original-topic',
+          ),
+        );
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b-preserve',
+            subjectId: 'original-sub',
+            lessonId: 'preserve-fields',
+            type: LessonBlockType.text,
+            content: 'Block',
+          ),
+        );
         final lesson = await repo.get('preserve-fields');
         expect(lesson.data!.title, 'Original Title');
         expect(lesson.data!.subjectId, 'original-sub');
@@ -441,9 +597,33 @@ void main() {
       test('returns blocks for a specific lesson', () async {
         await repo.create(createTestLesson(id: 'l1'));
         await repo.create(createTestLesson(id: 'l2'));
-        await repo.addBlock(LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C1'));
-        await repo.addBlock(LessonBlock(id: 'b2', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C2'));
-        await repo.addBlock(LessonBlock(id: 'b3', subjectId: 's1', lessonId: 'l2', type: LessonBlockType.text, content: 'C3'));
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b1',
+            subjectId: 's1',
+            lessonId: 'l1',
+            type: LessonBlockType.text,
+            content: 'C1',
+          ),
+        );
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b2',
+            subjectId: 's1',
+            lessonId: 'l1',
+            type: LessonBlockType.text,
+            content: 'C2',
+          ),
+        );
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b3',
+            subjectId: 's1',
+            lessonId: 'l2',
+            type: LessonBlockType.text,
+            content: 'C3',
+          ),
+        );
         final blocksResult = await repo.getBlocksForLesson('l1');
         expect(blocksResult.isSuccess, isTrue);
         final List<LessonBlock> blocks = blocksResult.data!;
@@ -471,9 +651,33 @@ void main() {
         await repo.create(createTestLesson(id: 'l1'));
         await repo.create(createTestLesson(id: 'l2'));
         await repo.create(createTestLesson(id: 'l3'));
-        await repo.addBlock(LessonBlock(id: 'b1', subjectId: 'math', lessonId: 'l1', type: LessonBlockType.text, content: 'C1'));
-        await repo.addBlock(LessonBlock(id: 'b2', subjectId: 'math', lessonId: 'l2', type: LessonBlockType.text, content: 'C2'));
-        await repo.addBlock(LessonBlock(id: 'b3', subjectId: 'physics', lessonId: 'l3', type: LessonBlockType.text, content: 'C3'));
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b1',
+            subjectId: 'math',
+            lessonId: 'l1',
+            type: LessonBlockType.text,
+            content: 'C1',
+          ),
+        );
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b2',
+            subjectId: 'math',
+            lessonId: 'l2',
+            type: LessonBlockType.text,
+            content: 'C2',
+          ),
+        );
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b3',
+            subjectId: 'physics',
+            lessonId: 'l3',
+            type: LessonBlockType.text,
+            content: 'C3',
+          ),
+        );
         final mathBlocksResult = await repo.getBlocksBySubject('math');
         expect(mathBlocksResult.isSuccess, isTrue);
         expect(mathBlocksResult.data!.length, 2);
@@ -481,7 +685,15 @@ void main() {
 
       test('returns empty when no blocks for subject', () async {
         await repo.create(createTestLesson(id: 'l1'));
-        await repo.addBlock(LessonBlock(id: 'b1', subjectId: 'math', lessonId: 'l1', type: LessonBlockType.text, content: 'C1'));
+        await repo.addBlock(
+          LessonBlock(
+            id: 'b1',
+            subjectId: 'math',
+            lessonId: 'l1',
+            type: LessonBlockType.text,
+            content: 'C1',
+          ),
+        );
         final result = await repo.getBlocksBySubject('physics');
         expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
@@ -512,7 +724,10 @@ void main() {
     group('save (update)', () {
       test('updates an existing lesson via save', () async {
         await repo.create(createTestLesson(id: 'updatable', title: 'Original'));
-        await repo.save('updatable', createTestLesson(id: 'updatable', title: 'Updated'));
+        await repo.save(
+          'updatable',
+          createTestLesson(id: 'updatable', title: 'Updated'),
+        );
         final stored = await repo.get('updatable');
         expect(stored.data?.title, 'Updated');
       });
@@ -520,14 +735,16 @@ void main() {
 
     group('setValidationStatus', () {
       test('approves a pending AI-generated lesson and persists it', () async {
-        await repo.create(Lesson(
-          id: 'review-me',
-          subjectId: 'math',
-          title: 'AI Lesson',
-          topicId: 'algebra',
-          generatedBy: GeneratedBy.ai,
-          createdAt: DateTime(2026, 5, 12),
-        ));
+        await repo.create(
+          Lesson(
+            id: 'review-me',
+            subjectId: 'math',
+            title: 'AI Lesson',
+            topicId: 'algebra',
+            generatedBy: GeneratedBy.ai,
+            createdAt: DateTime(2026, 5, 12),
+          ),
+        );
         final before = await repo.get('review-me');
         expect(before.data!.validationStatus, ValidationStatus.pending);
 
@@ -543,15 +760,17 @@ void main() {
       });
 
       test('can return an approved lesson to the review queue', () async {
-        await repo.create(Lesson(
-          id: 're-flag',
-          subjectId: 'math',
-          title: 'AI Lesson',
-          topicId: 'algebra',
-          generatedBy: GeneratedBy.ai,
-          validationStatus: ValidationStatus.approved,
-          createdAt: DateTime(2026, 5, 12),
-        ));
+        await repo.create(
+          Lesson(
+            id: 're-flag',
+            subjectId: 'math',
+            title: 'AI Lesson',
+            topicId: 'algebra',
+            generatedBy: GeneratedBy.ai,
+            validationStatus: ValidationStatus.approved,
+            createdAt: DateTime(2026, 5, 12),
+          ),
+        );
 
         final result = await repo.setValidationStatus(
           're-flag',
@@ -575,21 +794,24 @@ void main() {
         expect(result.error, contains('Lesson_not_found'));
       });
 
-      test('returns the intended failure instead of throwing when the box is closed', () async {
-        // The shared lessons box is open from setUp, and Repository.isOpen
-        // lazily attaches to a globally open box, so close it first to
-        // exercise the genuinely closed-box path.
-        await Hive.close();
-        final closedRepo = LessonRepository();
+      test(
+        'returns the intended failure instead of throwing when the box is closed',
+        () async {
+          // The shared lessons box is open from setUp, and Repository.isOpen
+          // lazily attaches to a globally open box, so close it first to
+          // exercise the genuinely closed-box path.
+          await Hive.close();
+          final closedRepo = LessonRepository();
 
-        final result = await closedRepo.setValidationStatus(
-          'any-lesson',
-          ValidationStatus.approved,
-        );
+          final result = await closedRepo.setValidationStatus(
+            'any-lesson',
+            ValidationStatus.approved,
+          );
 
-        expect(result.isFailure, isTrue);
-        expect(result.error, 'Lesson_box_not_open');
-      });
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'Lesson_box_not_open');
+        },
+      );
     });
   });
 
@@ -601,12 +823,18 @@ void main() {
     });
 
     group('init', () {
-      test('error during init returns Result.failure instead of throwing', () async {
-        final repo = _FailingInitLessonRepository();
-        final result = await repo.init();
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('Failed to open box'));
-      });
+      test(
+        'error during init returns Result.failure instead of throwing',
+        () async {
+          final repo = _FailingInitLessonRepository();
+          final result = await repo.init();
+          expect(result.isFailure, isTrue);
+          expect(
+            result.failure?.technicalDetail,
+            contains('Failed to open box'),
+          );
+        },
+      );
     });
 
     group('create', () {
@@ -643,7 +871,10 @@ void main() {
     group('getBySubjectAndTopic', () {
       test('returns failure when filterBy throws', () async {
         throwingRepo.throwOnFilterBy = true;
-        final result = await throwingRepo.getBySubjectAndTopic('math', 'algebra');
+        final result = await throwingRepo.getBySubjectAndTopic(
+          'math',
+          'algebra',
+        );
         expect(result.isSuccess, isFalse);
         expect(result.isFailure, isTrue);
         expect(result.error, isNotNull);
@@ -653,7 +884,13 @@ void main() {
     group('addBlock', () {
       test('returns failure when get throws', () async {
         throwingRepo.throwOnGet = true;
-        final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');
+        final block = LessonBlock(
+          id: 'b1',
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.text,
+          content: 'C',
+        );
         final result = await throwingRepo.addBlock(block);
         expect(result.isSuccess, isFalse);
         expect(result.isFailure, isTrue);
@@ -663,7 +900,13 @@ void main() {
       test('returns failure when save throws after get succeeds', () async {
         throwingRepo.throwOnSave = true;
         throwingRepo.storedLesson = createTestLesson(id: 'l1');
-        final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');
+        final block = LessonBlock(
+          id: 'b1',
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.text,
+          content: 'C',
+        );
         final result = await throwingRepo.addBlock(block);
         expect(result.isSuccess, isFalse);
         expect(result.isFailure, isTrue);
@@ -717,7 +960,13 @@ void main() {
         getResult: Result.success(createTestLesson(id: 'l1')),
         saveResult: Result.failure('Failed to put: disk full'),
       );
-      final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');
+      final block = LessonBlock(
+        id: 'b1',
+        subjectId: 's1',
+        lessonId: 'l1',
+        type: LessonBlockType.text,
+        content: 'C',
+      );
 
       final result = await repo.addBlock(block);
 
@@ -737,24 +986,33 @@ void main() {
       expect(result.error, contains('box closed'));
     });
 
-    test('getBlocksForLesson returns empty success for a missing lesson', () async {
-      final repo = _FailingSaveLessonRepository(
-        getResult: Result.success(null),
-        saveResult: Result.success(null),
-      );
+    test(
+      'getBlocksForLesson returns empty success for a missing lesson',
+      () async {
+        final repo = _FailingSaveLessonRepository(
+          getResult: Result.success(null),
+          saveResult: Result.success(null),
+        );
 
-      final result = await repo.getBlocksForLesson('nonexistent');
+        final result = await repo.getBlocksForLesson('nonexistent');
 
-      expect(result.isSuccess, isTrue);
-      expect(result.data, isEmpty);
-    });
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      },
+    );
 
     test('addBlock surfaces a failed read', () async {
       final repo = _FailingSaveLessonRepository(
         getResult: Result.failure('Failed to get: box closed'),
         saveResult: Result.success(null),
       );
-      final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');
+      final block = LessonBlock(
+        id: 'b1',
+        subjectId: 's1',
+        lessonId: 'l1',
+        type: LessonBlockType.text,
+        content: 'C',
+      );
 
       final result = await repo.addBlock(block);
 

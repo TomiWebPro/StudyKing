@@ -6,6 +6,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/errors/data_failure.dart';
 
 /// Fake Box`<Question>` with in-memory storage for happy-path testing.
 class _FakeQuestionBox implements Box<Question> {
@@ -148,8 +149,7 @@ class _ThrowingBox implements Box<Question> {
       throw Exception('Box put error');
 
   @override
-  Future<void> delete(dynamic key) async =>
-      throw Exception('Box delete error');
+  Future<void> delete(dynamic key) async => throw Exception('Box delete error');
 
   @override
   Future<int> clear() async => throw Exception('Box clear error');
@@ -255,12 +255,8 @@ void main() {
       });
 
       test('overwrites existing question with same id', () async {
-        await repository.create(
-          createTestQuestion(id: 'dup', text: 'First'),
-        );
-        await repository.create(
-          createTestQuestion(id: 'dup', text: 'Second'),
-        );
+        await repository.create(createTestQuestion(id: 'dup', text: 'First'));
+        await repository.create(createTestQuestion(id: 'dup', text: 'Second'));
         final storedResult = await repository.get('dup');
         expect(storedResult.data!.text, 'Second');
       });
@@ -270,7 +266,8 @@ void main() {
         repo.attachBox(_ThrowingBox());
         final result = await repo.create(createTestQuestion());
         expect(result.isFailure, isTrue);
-        expect(result.error, 'Failed to put: Exception: Box put error');
+        expect(result.failure?.code, DataFailureCode.storagePut);
+        expect(result.failure?.technicalDetail, contains('Box put error'));
       });
     });
 
@@ -279,7 +276,9 @@ void main() {
     // -----------------------------------------------------------------------
     group('createIfTextUnique', () {
       test('creates a question when the text is new', () async {
-        final result = await repository.createIfTextUnique(createTestQuestion());
+        final result = await repository.createIfTextUnique(
+          createTestQuestion(),
+        );
 
         expect(result.isSuccess, isTrue);
         expect(result.data, isTrue);
@@ -339,7 +338,9 @@ void main() {
         throwing.attachBox(_ThrowingBox());
         await throwing.createIfTextUnique(createTestQuestion());
 
-        final result = await repository.createIfTextUnique(createTestQuestion());
+        final result = await repository.createIfTextUnique(
+          createTestQuestion(),
+        );
 
         expect(result.data, isTrue);
       });
@@ -554,8 +555,10 @@ void main() {
         final result = await repository.getByType(QuestionType.singleChoice);
         expect(result.isSuccess, isTrue);
         expect(result.data?.length, 2);
-        expect(result.data?.every((q) => q.type == QuestionType.singleChoice),
-            isTrue);
+        expect(
+          result.data?.every((q) => q.type == QuestionType.singleChoice),
+          isTrue,
+        );
       });
 
       test('returns empty for type with no questions', () async {
@@ -607,16 +610,20 @@ void main() {
             type: QuestionType.singleChoice,
           ),
         );
-        final result =
-            await repository.getBySubjectAndType('s1', QuestionType.singleChoice);
+        final result = await repository.getBySubjectAndType(
+          's1',
+          QuestionType.singleChoice,
+        );
         expect(result.isSuccess, isTrue);
         expect(result.data?.length, 1);
         expect(result.data?.first.id, 'q1');
       });
 
       test('returns empty when no match', () async {
-        final result =
-            await repository.getBySubjectAndType('s1', QuestionType.essay);
+        final result = await repository.getBySubjectAndType(
+          's1',
+          QuestionType.essay,
+        );
         expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
       });
@@ -624,8 +631,10 @@ void main() {
       test('returns failure when box is not open', () async {
         final repo = QuestionRepository();
         repo.attachBox(_UnopenableBox());
-        final result =
-            await repo.getBySubjectAndType('s1', QuestionType.singleChoice);
+        final result = await repo.getBySubjectAndType(
+          's1',
+          QuestionType.singleChoice,
+        );
         expect(result.isFailure, isTrue);
         expect(result.error, 'Question_bank_not_open');
       });
@@ -633,8 +642,10 @@ void main() {
       test('returns failure when box.values throws', () async {
         final repo = QuestionRepository();
         repo.attachBox(_ThrowingBox());
-        final result =
-            await repo.getBySubjectAndType('s1', QuestionType.singleChoice);
+        final result = await repo.getBySubjectAndType(
+          's1',
+          QuestionType.singleChoice,
+        );
         expect(result.isFailure, isTrue);
         expect(result.error, 'Exception: Box values error');
       });
@@ -695,13 +706,10 @@ void main() {
         expect(result.data?.first.question.id, 'q1');
       });
 
-      test(
-          'returns No_markscheme_for_subject when requested subject has none '
+      test('returns No_markscheme_for_subject when requested subject has none '
           'but another subject does', () async {
         final ms = createTestMarkscheme();
-        await repository.create(
-          createTestQuestion(id: 'q1', subjectId: 's1'),
-        );
+        await repository.create(createTestQuestion(id: 'q1', subjectId: 's1'));
         await repository.create(
           createTestQuestion(id: 'q2', subjectId: 's2', markscheme: ms),
         );
@@ -739,7 +747,7 @@ void main() {
         final stored = await repository.get('q1');
         expect(stored.data!.markscheme?.correctAnswer, 'Paris');
       });
- 
+
       test('replaces existing markscheme', () async {
         await repository.create(
           createTestQuestion(
@@ -747,16 +755,20 @@ void main() {
             markscheme: createTestMarkscheme(answer: 'London'),
           ),
         );
-        final result =
-            await repository.updateMarkscheme('q1', createTestMarkscheme(answer: 'Rome'));
+        final result = await repository.updateMarkscheme(
+          'q1',
+          createTestMarkscheme(answer: 'Rome'),
+        );
         expect(result.isSuccess, isTrue);
         final stored = await repository.get('q1');
         expect(stored.data!.markscheme?.correctAnswer, 'Rome');
       });
 
       test('returns failure for non-existent question', () async {
-        final result =
-            await repository.updateMarkscheme('none', createTestMarkscheme());
+        final result = await repository.updateMarkscheme(
+          'none',
+          createTestMarkscheme(),
+        );
         expect(result.isFailure, isTrue);
       });
 
@@ -776,8 +788,10 @@ void main() {
       test('returns failure when box.get throws', () async {
         final repo = QuestionRepository();
         repo.attachBox(_ThrowingBox());
-        final result =
-            await repo.updateMarkscheme('q1', createTestMarkscheme());
+        final result = await repo.updateMarkscheme(
+          'q1',
+          createTestMarkscheme(),
+        );
         expect(result.isFailure, isTrue);
         expect(result.error, 'Exception: Box get error');
       });
@@ -787,22 +801,25 @@ void main() {
     // setValidationStatus
     // -----------------------------------------------------------------------
     group('setValidationStatus', () {
-      test('approves a pending AI-generated question and persists it', () async {
-        await repository.create(
-          createTestQuestion(id: 'ai-1', text: 'AI question'),
-        );
-        final before = await repository.get('ai-1');
-        expect(before.data!.validationStatus, ValidationStatus.pending);
+      test(
+        'approves a pending AI-generated question and persists it',
+        () async {
+          await repository.create(
+            createTestQuestion(id: 'ai-1', text: 'AI question'),
+          );
+          final before = await repository.get('ai-1');
+          expect(before.data!.validationStatus, ValidationStatus.pending);
 
-        final result = await repository.setValidationStatus(
-          'ai-1',
-          ValidationStatus.approved,
-        );
+          final result = await repository.setValidationStatus(
+            'ai-1',
+            ValidationStatus.approved,
+          );
 
-        expect(result.isSuccess, isTrue);
-        final after = await repository.get('ai-1');
-        expect(after.data!.validationStatus, ValidationStatus.approved);
-      });
+          expect(result.isSuccess, isTrue);
+          final after = await repository.get('ai-1');
+          expect(after.data!.validationStatus, ValidationStatus.approved);
+        },
+      );
 
       test('can return an approved question to the review queue', () async {
         await repository.create(
@@ -963,29 +980,33 @@ void main() {
       await hiveDir.delete(recursive: true);
     });
 
-    test('getBySubject attaches to the globally open box without init()',
-        () async {
-      final question = createTestQuestion(id: 'global-1', subjectId: 's1');
-      await box.put(question.id, question);
+    test(
+      'getBySubject attaches to the globally open box without init()',
+      () async {
+        final question = createTestQuestion(id: 'global-1', subjectId: 's1');
+        await box.put(question.id, question);
 
-      // Fresh instance: init() was never called on it.
-      final repo = QuestionRepository();
-      final result = await repo.getBySubject('s1');
+        // Fresh instance: init() was never called on it.
+        final repo = QuestionRepository();
+        final result = await repo.getBySubject('s1');
 
-      expect(result.isSuccess, isTrue);
-      expect(result.data?.map((q) => q.id), ['global-1']);
-    });
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.map((q) => q.id), ['global-1']);
+      },
+    );
 
-    test('an unopenable attached handle does not block the global box',
-        () async {
-      final question = createTestQuestion(id: 'global-2', subjectId: 's1');
-      await box.put(question.id, question);
+    test(
+      'an unopenable attached handle does not block the global box',
+      () async {
+        final question = createTestQuestion(id: 'global-2', subjectId: 's1');
+        await box.put(question.id, question);
 
-      final repo = QuestionRepository()..attachBox(_UnopenableBox());
-      final result = await repo.getBySubject('s1');
+        final repo = QuestionRepository()..attachBox(_UnopenableBox());
+        final result = await repo.getBySubject('s1');
 
-      expect(result.isSuccess, isTrue);
-      expect(result.data?.map((q) => q.id), ['global-2']);
-    });
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.map((q) => q.id), ['global-2']);
+      },
+    );
   });
 }

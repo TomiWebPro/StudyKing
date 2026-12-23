@@ -141,12 +141,12 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(
-        result.error,
+        result.failure?.technicalDetail,
         contains('Box get error'),
         reason: 'the original read error must reach the caller',
       );
       expect(
-        result.error,
+        result.failure?.technicalDetail,
         isNot(contains('Question_not_found')),
         reason: 'a storage failure is not a missing question',
       );

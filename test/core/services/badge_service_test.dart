@@ -65,7 +65,8 @@ class _FakeBadgeRepository implements BadgeRepository {
   void attachBox(Box<BadgeModel> box) {}
 
   @override
-  Future<Result<void>> save(String key, BadgeModel item) async => Result.success(null);
+  Future<Result<void>> save(String key, BadgeModel item) async =>
+      Result.success(null);
 
   @override
   Future<Result<BadgeModel?>> get(String key) async => Result.success(null);
@@ -80,7 +81,8 @@ class _FakeBadgeRepository implements BadgeRepository {
   List<BadgeModel> filterBy<K>(K Function(BadgeModel) getter, K value) => [];
 
   @override
-  Future<Result<void>> put(String key, BadgeModel item) async => Result.success(null);
+  Future<Result<void>> put(String key, BadgeModel item) async =>
+      Result.success(null);
 
   @override
   Box<BadgeModel> get box => _box!;
@@ -143,10 +145,14 @@ void main() {
       });
 
       test('returns badges from repository', () async {
-        mockRepo._badges.add(BadgeModel(
-          id: 'first_attempt_student1', studentId: 'student1',
-          name: 'First Step', description: 'First question',
-        ));
+        mockRepo._badges.add(
+          BadgeModel(
+            id: 'first_attempt_student1',
+            studentId: 'student1',
+            name: 'First Step',
+            description: 'First question',
+          ),
+        );
         final badges = await service.getBadges('student1');
         expect(badges.data!, hasLength(1));
         expect(badges.data!.first.name, equals('First Step'));
@@ -161,9 +167,14 @@ void main() {
 
       test('behavioral: uses injected repository via override', () async {
         final custom = _FakeBadgeRepository();
-        custom._badges.add(BadgeModel(
-          id: 'custom_badge', studentId: 's1', name: 'Custom', description: 'd',
-        ));
+        custom._badges.add(
+          BadgeModel(
+            id: 'custom_badge',
+            studentId: 's1',
+            name: 'Custom',
+            description: 'd',
+          ),
+        );
         final customService = BadgeService(
           repository: custom,
           getStats: (id) async => Result.success({}),
@@ -209,8 +220,8 @@ void main() {
         );
         final below = await belowService.checkAndUnlockBadges('student1');
         expect(
-          below.data!.map((b) => b.id),
-          isNot(contains('accuracy_gold_student1')),
+          below.data!.map((b) => b.definitionId),
+          isNot(contains('accuracy_gold')),
         );
 
         final atService = BadgeService(
@@ -219,21 +230,22 @@ void main() {
           notificationService: null,
         );
         final at = await atService.checkAndUnlockBadges('student1');
-        expect(at.data!.map((b) => b.id), contains('accuracy_gold_student1'));
+        expect(at.data!.map((b) => b.definitionId), contains('accuracy_gold'));
       });
     });
 
     group('checkAndUnlockBadges persistence', () {
-      Future<Result<Map<String, dynamic>>> satisfyingStats(String studentId) async =>
-          Result.success({
-            'totalAttempts': 1,
-            'correctAttempts': 1,
-            'accuracy': 50,
-            'totalStudyTimeHours': 1.0,
-            'weeklyActivity': 1,
-            'dailyActivity': 1,
-            'topicsStudied': 1,
-          });
+      Future<Result<Map<String, dynamic>>> satisfyingStats(
+        String studentId,
+      ) async => Result.success({
+        'totalAttempts': 1,
+        'correctAttempts': 1,
+        'accuracy': 50,
+        'totalStudyTimeHours': 1.0,
+        'weeklyActivity': 1,
+        'dailyActivity': 1,
+        'topicsStudied': 1,
+      });
 
       test('does not report badge unlocked when the write fails', () async {
         _installLogCapture();
@@ -258,21 +270,23 @@ void main() {
         );
       });
 
-      test('reports badge unlocked and persists it when the write succeeds',
-          () async {
-        final okService = BadgeService(
-          repository: mockRepo,
-          getStats: satisfyingStats,
-          notificationService: null,
-        );
+      test(
+        'reports badge unlocked and persists it when the write succeeds',
+        () async {
+          final okService = BadgeService(
+            repository: mockRepo,
+            getStats: satisfyingStats,
+            notificationService: null,
+          );
 
-        final result = await okService.checkAndUnlockBadges('student1');
+          final result = await okService.checkAndUnlockBadges('student1');
 
-        expect(result.isSuccess, isTrue);
-        expect(result.data, hasLength(1));
-        expect(result.data!.first.definitionId, 'first_attempt');
-        expect(mockRepo._badges, hasLength(1));
-      });
+          expect(result.isSuccess, isTrue);
+          expect(result.data, hasLength(1));
+          expect(result.data!.first.definitionId, 'first_attempt');
+          expect(mockRepo._badges, hasLength(1));
+        },
+      );
 
       test('second call with unchanged stats unlocks nothing and shows no '
           'second notification', () async {
@@ -309,7 +323,10 @@ void main() {
 
       test('returns false when badge does not exist', () async {
         mockRepo._hasBadgeResult = false;
-        expect((await service.hasBadge('student1', 'nonexistent')).data!, isFalse);
+        expect(
+          (await service.hasBadge('student1', 'nonexistent')).data!,
+          isFalse,
+        );
       });
 
       test('propagates failure when repository fails', () async {
@@ -342,16 +359,25 @@ void main() {
       test('groups badges by category', () async {
         mockRepo._badges.addAll([
           BadgeModel(
-            id: 'b1', studentId: 's1', name: 'First Step',
-            description: 'd', category: 'milestone',
+            id: 'b1',
+            studentId: 's1',
+            name: 'First Step',
+            description: 'd',
+            category: 'milestone',
           ),
           BadgeModel(
-            id: 'b2', studentId: 's1', name: 'Century',
-            description: 'd', category: 'milestone',
+            id: 'b2',
+            studentId: 's1',
+            name: 'Century',
+            description: 'd',
+            category: 'milestone',
           ),
           BadgeModel(
-            id: 'b3', studentId: 's1', name: 'Gold',
-            description: 'd', category: 'accuracy',
+            id: 'b3',
+            studentId: 's1',
+            name: 'Gold',
+            description: 'd',
+            category: 'accuracy',
           ),
         ]);
 
@@ -376,16 +402,15 @@ void main() {
         mockRepo._badgeMap = {
           'first_attempt_student1': BadgeModel(
             id: 'first_attempt_student1',
-            studentId: 'student1', name: 'First Step', description: 'd',
+            studentId: 'student1',
+            name: 'First Step',
+            description: 'd',
           ),
         };
         final locked = await service.getLockedBadges('student1');
         expect(locked.isSuccess, isTrue);
         expect(locked.data!.length, lessThan(BadgeDefinitions.all.length));
-        expect(
-          locked.data!.any((d) => d.id == 'first_attempt'),
-          isFalse,
-        );
+        expect(locked.data!.any((d) => d.id == 'first_attempt'), isFalse);
       });
 
       test('propagates failure when getBadgeMap fails', () async {
@@ -406,9 +431,14 @@ void main() {
       });
 
       test('returns stats with some unlocked badges', () async {
-        mockRepo._badges.add(BadgeModel(
-          id: 'b1', studentId: 's1', name: 'First Step', description: 'd',
-        ));
+        mockRepo._badges.add(
+          BadgeModel(
+            id: 'b1',
+            studentId: 's1',
+            name: 'First Step',
+            description: 'd',
+          ),
+        );
 
         final stats = await service.getBadgeStats('s1');
         expect(stats.isSuccess, isTrue);
@@ -418,60 +448,70 @@ void main() {
     });
 
     group('checkAndUnlockBadges with failing stats', () {
-      test('logs warning, degrades gracefully and unlocks nothing when getStats fails', () async {
-        _installLogCapture();
-        addTearDown(_uninstallLogCapture);
+      test(
+        'logs warning, degrades gracefully and unlocks nothing when getStats fails',
+        () async {
+          _installLogCapture();
+          addTearDown(_uninstallLogCapture);
 
-        final failingService = BadgeService(
-          repository: mockRepo,
-          getStats: (studentId) async => Result.failure('stats unavailable'),
-          notificationService: null,
-        );
+          final failingService = BadgeService(
+            repository: mockRepo,
+            getStats: (studentId) async => Result.failure('stats unavailable'),
+            notificationService: null,
+          );
 
-        final result = await failingService.checkAndUnlockBadges('student1');
+          final result = await failingService.checkAndUnlockBadges('student1');
 
-        expect(result.isSuccess, isTrue);
-        expect(result.data!, isEmpty);
-        expect(
-          _capturedLogs.any((l) => l.contains('[W]') && l.contains('getStats')),
-          isTrue,
-        );
-      });
+          expect(result.isSuccess, isTrue);
+          expect(result.data!, isEmpty);
+          expect(
+            _capturedLogs.any(
+              (l) => l.contains('[W]') && l.contains('getStats'),
+            ),
+            isTrue,
+          );
+        },
+      );
     });
 
     group('checkAndUnlockBadges notification localization', () {
-      Future<Result<Map<String, dynamic>>> firstQuestionStats(String studentId) async =>
-          Result.success({
-            'totalAttempts': 1,
-            'correctAttempts': 1,
-            'accuracy': 50,
-            'totalStudyTimeHours': 0.5,
-            'weeklyActivity': 1,
-            'dailyActivity': 1,
-            'topicsStudied': 1,
-          });
-
-      test('passes localized name and description to the notification',
-          () async {
-        final notif = _FakeNotificationService();
-        final localizedService = BadgeService(
-          repository: mockRepo,
-          getStats: firstQuestionStats,
-          notificationService: notif,
-          l10n: AppLocalizationsEs(),
-        );
-
-        final result = await localizedService.checkAndUnlockBadges('student1');
-
-        expect(result.isSuccess, isTrue);
-        expect(result.data, hasLength(1));
-        expect(notif.unlocked, hasLength(1));
-        expect(notif.unlocked.first.name, equals('Primer paso'));
-        expect(
-          notif.unlocked.first.description,
-          equals('¡Respondió su primera pregunta!'),
-        );
+      Future<Result<Map<String, dynamic>>> firstQuestionStats(
+        String studentId,
+      ) async => Result.success({
+        'totalAttempts': 1,
+        'correctAttempts': 1,
+        'accuracy': 50,
+        'totalStudyTimeHours': 0.5,
+        'weeklyActivity': 1,
+        'dailyActivity': 1,
+        'topicsStudied': 1,
       });
+
+      test(
+        'passes localized name and description to the notification',
+        () async {
+          final notif = _FakeNotificationService();
+          final localizedService = BadgeService(
+            repository: mockRepo,
+            getStats: firstQuestionStats,
+            notificationService: notif,
+            l10n: AppLocalizationsEs(),
+          );
+
+          final result = await localizedService.checkAndUnlockBadges(
+            'student1',
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, hasLength(1));
+          expect(notif.unlocked, hasLength(1));
+          expect(notif.unlocked.first.name, equals('Primer paso'));
+          expect(
+            notif.unlocked.first.description,
+            equals('¡Respondió su primera pregunta!'),
+          );
+        },
+      );
 
       test('falls back to English definitions when no l10n is set', () async {
         final notif = _FakeNotificationService();
@@ -512,18 +552,25 @@ void main() {
     });
 
     group('badge notification ids', () {
-      test('badgeNotificationId is deterministic, int32-bounded and distinct per badge', () {
-        final first = BadgeService.badgeNotificationId('first_attempt_student1');
-        final again = BadgeService.badgeNotificationId('first_attempt_student1');
-        final century = BadgeService.badgeNotificationId('century_student1');
+      test(
+        'badgeNotificationId is deterministic, int32-bounded and distinct per badge',
+        () {
+          final first = BadgeService.badgeNotificationId(
+            'first_attempt_student1',
+          );
+          final again = BadgeService.badgeNotificationId(
+            'first_attempt_student1',
+          );
+          final century = BadgeService.badgeNotificationId('century_student1');
 
-        expect(again, equals(first));
-        expect(first, greaterThanOrEqualTo(0));
-        expect(first, lessThanOrEqualTo(0x7FFFFFFF));
-        expect(century, greaterThanOrEqualTo(0));
-        expect(century, lessThanOrEqualTo(0x7FFFFFFF));
-        expect(century, isNot(equals(first)));
-      });
+          expect(again, equals(first));
+          expect(first, greaterThanOrEqualTo(0));
+          expect(first, lessThanOrEqualTo(0x7FFFFFFF));
+          expect(century, greaterThanOrEqualTo(0));
+          expect(century, lessThanOrEqualTo(0x7FFFFFFF));
+          expect(century, isNot(equals(first)));
+        },
+      );
 
       test('every badge unlocked in one run gets a distinct int32 id', () async {
         final notif = _FakeNotificationService();

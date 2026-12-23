@@ -21,8 +21,8 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   final PlanContextRepository _planContextRepo;
 
   PlanRepository({PlanContextRepository? planContextRepo})
-      : _planContextRepo = planContextRepo ?? PlanContextRepository(),
-        super(boxName: HiveBoxNames.learningPlans);
+    : _planContextRepo = planContextRepo ?? PlanContextRepository(),
+      super(boxName: HiveBoxNames.learningPlans);
 
   Future<Result<void>> init() async {
     return Result.capture(
@@ -47,7 +47,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   /// with that key - never under a second key and never by scanning values.
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     final idResult = await _resolvePlanId(studentId);
-    if (idResult.isFailure) return Result.failure(idResult.error);
+    if (idResult.isFailure) return Result.propagate(idResult);
     return super.get(idResult.data!);
   }
 
@@ -56,14 +56,13 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   }
 
   Future<Result<List<PersonalLearningPlan>>> getAllPlansForStudent(
-      String studentId) async {
+    String studentId,
+  ) async {
     // Enumeration query (list all plans of a student), not a single-plan
     // read: it is the only consumer of the box scan and is not used to
     // resolve which plan is active.
     return Result.capture(
-      () async => box.values
-          .where((p) => p.studentId == studentId)
-          .toList(),
+      () async => box.values.where((p) => p.studentId == studentId).toList(),
       context: 'getAllPlansForStudent',
     );
   }
@@ -78,17 +77,17 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   Future<Result<void>> deletePlan(String studentId) async {
     final idResult = await _resolvePlanId(studentId);
     if (idResult.isFailure) {
-      return Result.failure(idResult.error, errorKind: idResult.errorKind);
+      return Result.propagate(idResult);
     }
     final planId = idResult.data!;
     final planResult = (await super.get(planId)).resolveRead(
-          onMissing: () =>
-              'Plan_not_found: no plan stored for $studentId (resolved id: $planId)',
-          logger: _logger,
-          context: 'PlanRepository.deletePlan',
-        );
+      onMissing: () =>
+          'Plan_not_found: no plan stored for $studentId (resolved id: $planId)',
+      logger: _logger,
+      context: 'PlanRepository.deletePlan',
+    );
     if (planResult.isFailure) {
-      return Result.failure(planResult.error, errorKind: planResult.errorKind);
+      return Result.propagate(planResult);
     }
     return super.delete(planId);
   }
@@ -119,7 +118,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
           'PlanRepository: plan context unavailable, cannot resolve plan id',
           initResult.error,
         );
-        return Result.failure(initResult.error);
+        return Result.propagate(initResult);
       }
       activeResult = await _planContextRepo.getActivePlanId(studentId);
       if (activeResult.isFailure) {
@@ -127,11 +126,12 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
           'PlanRepository: failed to read active plan id',
           activeResult.error,
         );
-        return Result.failure(activeResult.error);
+        return Result.propagate(activeResult);
       }
     }
     final activeId = activeResult.data;
-    if (activeId != null && activeId.isNotEmpty) return Result.success(activeId);
+    if (activeId != null && activeId.isNotEmpty)
+      return Result.success(activeId);
     return Result.success(studentId);
   }
 

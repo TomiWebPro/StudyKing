@@ -73,27 +73,37 @@ class _PendingProbeNotificationService extends NotificationService {
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(
+        defaultModelForProvider(LlmProvider.openRouter),
+        equals('gemini-2.0-flash'),
+      );
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
-      expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
+      expect(
+        defaultModelForProvider(LlmProvider.openAI),
+        equals('gpt-4o-mini'),
+      );
     });
   });
 
   group('app providers', () {
-    test('the engagement planner can reconcile lesson reminders (#3365)',
-        () async {
-      final notifications = _PendingProbeNotificationService();
-      final container = ProviderContainer(overrides: [
-        notificationServiceProvider.overrideWithValue(notifications),
-      ]);
-      addTearDown(container.dispose);
+    test(
+      'the engagement planner can reconcile lesson reminders (#3365)',
+      () async {
+        final notifications = _PendingProbeNotificationService();
+        final container = ProviderContainer(
+          overrides: [
+            notificationServiceProvider.overrideWithValue(notifications),
+          ],
+        );
+        addTearDown(container.dispose);
 
-      await container
-          .read(engagementPlannerServiceProvider)
-          .reconcileLessonReminders();
+        await container
+            .read(engagementPlannerServiceProvider)
+            .reconcileLessonReminders();
 
-      expect(notifications.reads, 1);
-    });
+        expect(notifications.reads, 1);
+      },
+    );
 
     test('shellTabProvider defaults to home', () {
       final container = ProviderContainer();
@@ -136,7 +146,10 @@ void main() {
     test('llmProviderProvider defaults to openRouter', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
-      expect(container.read(llmProviderProvider), equals(LlmProvider.openRouter));
+      expect(
+        container.read(llmProviderProvider),
+        equals(LlmProvider.openRouter),
+      );
     });
 
     test('apiBaseUrlProvider defaults to openRouter base URL', () {
@@ -147,9 +160,7 @@ void main() {
 
     test('override wiring reads back overridden value', () {
       final container = ProviderContainer(
-        overrides: [
-          themeModeProvider.overrideWith((ref) => ThemeMode.dark),
-        ],
+        overrides: [themeModeProvider.overrideWith((ref) => ThemeMode.dark)],
       );
       addTearDown(() => container.dispose());
       expect(container.read(themeModeProvider), equals(ThemeMode.dark));
@@ -157,9 +168,7 @@ void main() {
 
     test('override wiring does not affect other providers', () {
       final container = ProviderContainer(
-        overrides: [
-          localeProvider.overrideWith((ref) => const Locale('es')),
-        ],
+        overrides: [localeProvider.overrideWith((ref) => const Locale('es'))],
       );
       addTearDown(() => container.dispose());
       expect(container.read(localeProvider), equals(const Locale('es')));
@@ -185,14 +194,20 @@ void main() {
   group('badgeServiceProvider', () {
     test('behavioral: uses the repository injected via override', () async {
       final repo = _FakeBadgeRepository();
-      repo._badges.add(BadgeModel(
-        id: 'b1', studentId: 's1', name: 'First Step', description: 'd',
-      ));
+      repo._badges.add(
+        BadgeModel(
+          id: 'b1',
+          studentId: 's1',
+          name: 'First Step',
+          description: 'd',
+        ),
+      );
       final container = ProviderContainer(
         overrides: [
           badgeRepositoryProvider.overrideWithValue(repo),
-          notificationServiceProvider
-              .overrideWithValue(_FakeNotificationService()),
+          notificationServiceProvider.overrideWithValue(
+            _FakeNotificationService(),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -204,57 +219,61 @@ void main() {
       expect(result.data!.first.id, equals('b1'));
     });
 
-    test('behavioral: wires getStats so a first attempt unlocks first_attempt',
-        () async {
-      // Regression: the provider built BadgeService without getStats, so the
-      // stats map was empty, every definition evaluated false, and no badge
-      // was ever unlocked through production wiring.
-      final tracker = StudyProgressTracker(
-        attemptRepo: _FakeAttemptRepository(attempts: [
-          StudentAttempt(
-            id: 'a1',
-            studentId: 's1',
-            questionId: 'q_1',
-            subjectId: 'sub1',
-            isCorrect: true,
-            timeSpentMs: 10000,
-            timestamp: DateTime.now(),
+    test(
+      'behavioral: wires getStats so a first attempt unlocks first_attempt',
+      () async {
+        // Regression: the provider built BadgeService without getStats, so the
+        // stats map was empty, every definition evaluated false, and no badge
+        // was ever unlocked through production wiring.
+        final tracker = StudyProgressTracker(
+          attemptRepo: _FakeAttemptRepository(
+            attempts: [
+              StudentAttempt(
+                id: 'a1',
+                studentId: 's1',
+                questionId: 'q_1',
+                subjectId: 'sub1',
+                isCorrect: true,
+                timeSpentMs: 10000,
+                timestamp: DateTime.now(),
+              ),
+            ],
           ),
-        ]),
-        l10n: AppLocalizationsEn(),
-      );
-      final repo = _FakeBadgeRepository();
-      final container = ProviderContainer(
-        overrides: [
-          badgeRepositoryProvider.overrideWithValue(repo),
-          notificationServiceProvider
-              .overrideWithValue(_FakeNotificationService()),
-          studyProgressTrackerProvider.overrideWithValue(tracker),
-        ],
-      );
-      addTearDown(container.dispose);
+          l10n: AppLocalizationsEn(),
+        );
+        final repo = _FakeBadgeRepository();
+        final container = ProviderContainer(
+          overrides: [
+            badgeRepositoryProvider.overrideWithValue(repo),
+            notificationServiceProvider.overrideWithValue(
+              _FakeNotificationService(),
+            ),
+            studyProgressTrackerProvider.overrideWithValue(tracker),
+          ],
+        );
+        addTearDown(container.dispose);
 
-      final result =
-          await container.read(badgeServiceProvider).checkAndUnlockBadges('s1');
+        final result = await container
+            .read(badgeServiceProvider)
+            .checkAndUnlockBadges('s1');
 
-      expect(result.isSuccess, isTrue);
-      expect(
-        result.data!.any((b) => b.id == 'first_attempt_s1'),
-        isTrue,
-      );
-      expect(repo.badges, isNotEmpty);
-      expect(
-        repo.badges.every((b) => b.studentId == 's1'),
-        isTrue,
-      );
-    });
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data!.any((b) => b.definitionId == 'first_attempt'),
+          isTrue,
+        );
+        expect(repo.badges, isNotEmpty);
+        expect(repo.badges.every((b) => b.studentId == 's1'), isTrue);
+      },
+    );
 
     test('rebuilds when l10nProvider changes so badges localize', () {
       final container = ProviderContainer(
         overrides: [
           badgeRepositoryProvider.overrideWithValue(_FakeBadgeRepository()),
-          notificationServiceProvider
-              .overrideWithValue(_FakeNotificationService()),
+          notificationServiceProvider.overrideWithValue(
+            _FakeNotificationService(),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -269,182 +288,211 @@ void main() {
   });
 
   group('notificationServiceProvider', () {
-    test('behavioral: shared instance is localized via l10nProvider wiring',
-        () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-        const MethodChannel('dexterous.com/flutter/local_notifications'),
-        (MethodCall methodCall) async {
-          if (methodCall.method == 'initialize') return true;
-          return null;
-        },
-      );
-      addTearDown(() => TestDefaultBinaryMessengerBinding
-          .instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            const MethodChannel('dexterous.com/flutter/local_notifications'),
-            null,
-          ));
+    test(
+      'behavioral: shared instance is localized via l10nProvider wiring',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('dexterous.com/flutter/local_notifications'),
+              (MethodCall methodCall) async {
+                if (methodCall.method == 'initialize') return true;
+                return null;
+              },
+            );
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel(
+                  'dexterous.com/flutter/local_notifications',
+                ),
+                null,
+              ),
+        );
 
-      final container = ProviderContainer(
-        overrides: [
-          l10nProvider.overrideWith((ref) => AppLocalizationsEn()),
-        ],
-      );
-      addTearDown(container.dispose);
+        final container = ProviderContainer(
+          overrides: [l10nProvider.overrideWith((ref) => AppLocalizationsEn())],
+        );
+        addTearDown(container.dispose);
 
-      // Same instance across reads (provider singleton behavior).
-      final first = container.read(notificationServiceProvider);
-      expect(identical(first, container.read(notificationServiceProvider)),
-          isTrue);
+        // Same instance across reads (provider singleton behavior).
+        final first = container.read(notificationServiceProvider);
+        expect(
+          identical(first, container.read(notificationServiceProvider)),
+          isTrue,
+        );
 
-      // The wiring (not the consumer) localizes the service, so a show call
-      // through the shared instance succeeds. Fails on master with
-      // 'l10n not initialized'.
-      final result = await first.showNotification(
-        id: 1, title: 'T', body: 'B',
-      );
-      expect(result.isSuccess, isTrue);
-    });
+        // The wiring (not the consumer) localizes the service, so a show call
+        // through the shared instance succeeds. Fails on master with
+        // 'l10n not initialized'.
+        final result = await first.showNotification(
+          id: 1,
+          title: 'T',
+          body: 'B',
+        );
+        expect(result.isSuccess, isTrue);
+      },
+    );
 
-    test('behavioral: falls back to English when l10nProvider is null',
-        () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-        const MethodChannel('dexterous.com/flutter/local_notifications'),
-        (MethodCall methodCall) async {
-          if (methodCall.method == 'initialize') return true;
-          return null;
-        },
-      );
-      addTearDown(() => TestDefaultBinaryMessengerBinding
-          .instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            const MethodChannel('dexterous.com/flutter/local_notifications'),
-            null,
-          ));
+    test(
+      'behavioral: falls back to English when l10nProvider is null',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('dexterous.com/flutter/local_notifications'),
+              (MethodCall methodCall) async {
+                if (methodCall.method == 'initialize') return true;
+                return null;
+              },
+            );
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel(
+                  'dexterous.com/flutter/local_notifications',
+                ),
+                null,
+              ),
+        );
 
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
 
-      final result = await container
-          .read(notificationServiceProvider)
-          .showNotification(id: 1, title: 'T', body: 'B');
-      expect(result.isSuccess, isTrue);
-    });
+        final result = await container
+            .read(notificationServiceProvider)
+            .showNotification(id: 1, title: 'T', body: 'B');
+        expect(result.isSuccess, isTrue);
+      },
+    );
 
-    test('behavioral: locale switch re-localizes the shared instance',
-        () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      final shownArgs = <String>[];
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-        const MethodChannel('dexterous.com/flutter/local_notifications'),
-        (MethodCall methodCall) async {
-          shownArgs.add('${methodCall.method}:${methodCall.arguments}');
-          if (methodCall.method == 'initialize') return true;
-          return null;
-        },
-      );
-      addTearDown(() => TestDefaultBinaryMessengerBinding
-          .instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            const MethodChannel('dexterous.com/flutter/local_notifications'),
-            null,
-          ));
+    test(
+      'behavioral: locale switch re-localizes the shared instance',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final shownArgs = <String>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('dexterous.com/flutter/local_notifications'),
+              (MethodCall methodCall) async {
+                shownArgs.add('${methodCall.method}:${methodCall.arguments}');
+                if (methodCall.method == 'initialize') return true;
+                return null;
+              },
+            );
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel(
+                  'dexterous.com/flutter/local_notifications',
+                ),
+                null,
+              ),
+        );
 
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
 
-      // Starts on the English fallback (l10nProvider is null).
-      await container
-          .read(notificationServiceProvider)
-          .showSessionComplete(id: 1, minutes: 30);
-      expect(shownArgs.join('\n'), contains('Session Complete'));
+        // Starts on the English fallback (l10nProvider is null).
+        await container
+            .read(notificationServiceProvider)
+            .showSessionComplete(id: 1, minutes: 30);
+        expect(shownArgs.join('\n'), contains('Session Complete'));
 
-      // Locale switch must reach the shared instance via the provider's
-      // ref.listen wiring, not a rebuild alone.
-      container.read(l10nProvider.notifier).state = AppLocalizationsEs();
-      await container
-          .read(notificationServiceProvider)
-          .showSessionComplete(id: 2, minutes: 30);
-      expect(shownArgs.join('\n'), contains('Sesión completada'));
-    });
+        // Locale switch must reach the shared instance via the provider's
+        // ref.listen wiring, not a rebuild alone.
+        container.read(l10nProvider.notifier).state = AppLocalizationsEs();
+        await container
+            .read(notificationServiceProvider)
+            .showSessionComplete(id: 2, minutes: 30);
+        expect(shownArgs.join('\n'), contains('Sesión completada'));
+      },
+    );
   });
 
   group('engagementSchedulerConfigProvider', () {
-    test('behavioral: targets the persisted student id, not "default"',
-        () async {
-      final container = ProviderContainer(
-        overrides: [
-          studentIdProvider.overrideWith((ref) async => 'student-42'),
-        ],
-      );
-      addTearDown(container.dispose);
+    test(
+      'behavioral: targets the persisted student id, not "default"',
+      () async {
+        final container = ProviderContainer(
+          overrides: [
+            studentIdProvider.overrideWith((ref) async => 'student-42'),
+          ],
+        );
+        addTearDown(container.dispose);
 
-      // Let the async student-id provider resolve before reading the config.
-      await container.read(studentIdProvider.future);
-      final config = container.read(engagementSchedulerConfigProvider);
+        // Let the async student-id provider resolve before reading the config.
+        await container.read(studentIdProvider.future);
+        final config = container.read(engagementSchedulerConfigProvider);
 
-      expect(config.studentId, equals('student-42'));
-      expect(config.studentId, isNot(equals('default')));
-      expect(config.hasUsableStudentId, isTrue);
-    });
+        expect(config.studentId, equals('student-42'));
+        expect(config.studentId, isNot(equals('default')));
+        expect(config.hasUsableStudentId, isTrue);
+      },
+    );
 
-    test('behavioral: no fabricated id when the persisted id is empty (#2669)',
-        () async {
-      final container = ProviderContainer(
-        overrides: [
-          studentIdProvider.overrideWith((ref) async => ''),
-        ],
-      );
-      addTearDown(container.dispose);
+    test(
+      'behavioral: no fabricated id when the persisted id is empty (#2669)',
+      () async {
+        final container = ProviderContainer(
+          overrides: [studentIdProvider.overrideWith((ref) async => '')],
+        );
+        addTearDown(container.dispose);
 
-      await container.read(studentIdProvider.future);
+        await container.read(studentIdProvider.future);
 
-      final config = container.read(engagementSchedulerConfigProvider);
-      // The config must carry the empty id through (never the legacy
-      // fabricated 'default'), so the scheduler refuses to create nudges
-      // instead of attributing them to a student that does not exist.
-      expect(config.studentId, equals(''));
-      expect(config.studentId, isNot(equals('default')));
-      expect(config.hasUsableStudentId, isFalse);
-      expect(isUsableSchedulerStudentId(config.studentId), isFalse);
-    });
+        final config = container.read(engagementSchedulerConfigProvider);
+        // The config must carry the empty id through (never the legacy
+        // fabricated 'default'), so the scheduler refuses to create nudges
+        // instead of attributing them to a student that does not exist.
+        expect(config.studentId, equals(''));
+        expect(config.studentId, isNot(equals('default')));
+        expect(config.hasUsableStudentId, isFalse);
+        expect(isUsableSchedulerStudentId(config.studentId), isFalse);
+      },
+    );
   });
 
   group('engagementSchedulerProvider', () {
-    test('behavioral: same single instance across reads in one container',
-        () async {
-      final notifications = _SchedulerNotifications();
-      final container = _makeSchedulerContainer(notifications);
-      addTearDown(container.dispose);
-      await container.read(studentIdProvider.future);
+    test(
+      'behavioral: same single instance across reads in one container',
+      () async {
+        final notifications = _SchedulerNotifications();
+        final container = _makeSchedulerContainer(notifications);
+        addTearDown(container.dispose);
+        await container.read(studentIdProvider.future);
 
-      final first = container.read(engagementSchedulerProvider);
-      final second = container.read(engagementSchedulerProvider);
+        final first = container.read(engagementSchedulerProvider);
+        final second = container.read(engagementSchedulerProvider);
 
-      expect(second, same(first));
-    });
+        expect(second, same(first));
+      },
+    );
 
-    test('behavioral: updateSettings toggle-off is honored by check-now',
-        () async {
-      final notifications = _SchedulerNotifications();
-      final container = _makeSchedulerContainer(notifications);
-      addTearDown(container.dispose);
-      await container.read(studentIdProvider.future);
-      final scheduler = container.read(engagementSchedulerProvider);
+    test(
+      'behavioral: updateSettings toggle-off is honored by check-now',
+      () async {
+        final notifications = _SchedulerNotifications();
+        final container = _makeSchedulerContainer(notifications);
+        addTearDown(container.dispose);
+        await container.read(studentIdProvider.future);
+        final scheduler = container.read(engagementSchedulerProvider);
 
-      await scheduler.updateSettings(
-        SettingsBox(overworkAlertsEnabled: false),
-      );
-      final result = await scheduler.runDailyChecksNow();
+        await scheduler.updateSettings(
+          SettingsBox(overworkAlertsEnabled: false),
+        );
+        final result = await scheduler.runDailyChecksNow();
 
-      expect(result.isSuccess, isTrue);
-      expect(notifications.hasShownAny, isFalse);
-    });
+        expect(result.isSuccess, isTrue);
+        expect(notifications.hasShownAny, isFalse);
+      },
+    );
 
     test('behavioral: check-now notifies when toggles are enabled', () async {
       final notifications = _SchedulerNotifications();
@@ -460,63 +508,73 @@ void main() {
       expect(notifications.overworkHoursStudied, hasLength(1));
     });
 
-    test('behavioral: nudge text resolves topic titles through the resolver',
-        () async {
-      final notifications = _SchedulerNotifications();
-      final container = _makeSchedulerContainer(
-        notifications,
-        mastery: _SchedulerWeakTopicMastery(),
-        topicRepository: _SchedulerTopicRepo(),
-      );
-      addTearDown(container.dispose);
-      await container.read(studentIdProvider.future);
-      final scheduler = container.read(engagementSchedulerProvider);
+    test(
+      'behavioral: nudge text resolves topic titles through the resolver',
+      () async {
+        final notifications = _SchedulerNotifications();
+        final container = _makeSchedulerContainer(
+          notifications,
+          mastery: _SchedulerWeakTopicMastery(),
+          topicRepository: _SchedulerTopicRepo(),
+        );
+        addTearDown(container.dispose);
+        await container.read(studentIdProvider.future);
+        final scheduler = container.read(engagementSchedulerProvider);
 
-      await scheduler.updateSettings(SettingsBox());
-      final result = await scheduler.runDailyChecksNow();
+        await scheduler.updateSettings(SettingsBox());
+        final result = await scheduler.runDailyChecksNow();
 
-      expect(result.isSuccess, isTrue);
-      expect(notifications.lowMasteryTopics, ['Algebra'],
-          reason: 'the persisted id must be resolved for display');
-    });
-
-    test('behavioral: container disposal disposes the owned scheduler',
-        () async {
-      final notifications = _SchedulerNotifications();
-      final container = _makeSchedulerContainer(notifications);
-      await container.read(studentIdProvider.future);
-      expect(
-        container.read(engagementSchedulerProvider),
-        isA<EngagementScheduler>(),
-      );
-
-      container.dispose();
-    });
+        expect(result.isSuccess, isTrue);
+        expect(notifications.lowMasteryTopics, [
+          'Algebra',
+        ], reason: 'the persisted id must be resolved for display');
+      },
+    );
 
     test(
-        'behavioral: proactive triggers resolve through the production wiring',
-        () async {
-      final notifications = _SchedulerNotifications();
-      final spaced = _SchedulerSpacedRepetition(
-        dueQuestions: [_schedulerQuestion('due-1')],
-      );
-      final container = _makeSchedulerContainer(notifications, spaced: spaced);
-      addTearDown(container.dispose);
-      await container.read(studentIdProvider.future);
-      final scheduler = container.read(engagementSchedulerProvider);
+      'behavioral: container disposal disposes the owned scheduler',
+      () async {
+        final notifications = _SchedulerNotifications();
+        final container = _makeSchedulerContainer(notifications);
+        await container.read(studentIdProvider.future);
+        expect(
+          container.read(engagementSchedulerProvider),
+          isA<EngagementScheduler>(),
+        );
 
-      final result = await scheduler.evaluateProactiveTriggers();
+        container.dispose();
+      },
+    );
 
-      expect(result.isSuccess, isTrue);
-      expect(
-        result.data!.map((n) => n.nudgeType),
-        contains('revision'),
-        reason: 'the production provider must pass spacedRepetitionService '
-            '(and the session/planner dependencies); otherwise the trigger '
-            'resolver returns null and every proactive entry point silently '
-            'degrades to a no-op',
-      );
-    });
+    test(
+      'behavioral: proactive triggers resolve through the production wiring',
+      () async {
+        final notifications = _SchedulerNotifications();
+        final spaced = _SchedulerSpacedRepetition(
+          dueQuestions: [_schedulerQuestion('due-1')],
+        );
+        final container = _makeSchedulerContainer(
+          notifications,
+          spaced: spaced,
+        );
+        addTearDown(container.dispose);
+        await container.read(studentIdProvider.future);
+        final scheduler = container.read(engagementSchedulerProvider);
+
+        final result = await scheduler.evaluateProactiveTriggers();
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data!.map((n) => n.nudgeType),
+          contains('revision'),
+          reason:
+              'the production provider must pass spacedRepetitionService '
+              '(and the session/planner dependencies); otherwise the trigger '
+              'resolver returns null and every proactive entry point silently '
+              'degrades to a no-op',
+        );
+      },
+    );
   });
 
   group('SettingsController', () {
@@ -543,7 +601,9 @@ void main() {
       });
 
       test('updates theme mode', () async {
-        await controller.updateSettings(SettingsUpdate(themeMode: ThemeMode.dark));
+        await controller.updateSettings(
+          SettingsUpdate(themeMode: ThemeMode.dark),
+        );
         expect(controller.currentState.themeModeEnum, equals(ThemeMode.dark));
       });
 
@@ -553,11 +613,13 @@ void main() {
       });
 
       test('updates multiple fields at once', () async {
-        await controller.updateSettings(SettingsUpdate(
-          apiKey: 'key',
-          fontSize: 20.0,
-          studyRemindersEnabled: true,
-        ));
+        await controller.updateSettings(
+          SettingsUpdate(
+            apiKey: 'key',
+            fontSize: 20.0,
+            studyRemindersEnabled: true,
+          ),
+        );
         expect(controller.currentState.apiKey, equals('key'));
         expect(controller.currentState.fontSize, equals(20.0));
         expect(controller.currentState.studyRemindersEnabled, isTrue);
@@ -565,13 +627,17 @@ void main() {
 
       test('handles errors gracefully', () async {
         fakeRepo.shouldThrow = true;
-        final result = await controller.updateSettings(SettingsUpdate(apiKey: 'key'));
+        final result = await controller.updateSettings(
+          SettingsUpdate(apiKey: 'key'),
+        );
         expect(result.isFailure, isTrue);
         expect(controller.currentState.apiKey, isEmpty);
       });
 
       test('persists OCR mode and reports success', () async {
-        final result = await controller.updateSettings(const SettingsUpdate(ocrMode: 'fast'));
+        final result = await controller.updateSettings(
+          const SettingsUpdate(ocrMode: 'fast'),
+        );
         expect(result.isSuccess, isTrue);
         expect(controller.currentState.ocrMode, equals('fast'));
       });
@@ -665,7 +731,8 @@ class _FakeSettingsRepository implements SettingsRepository {
       revisionRemindersEnabled: update.revisionRemindersEnabled,
       lessonNotificationsEnabled: update.lessonNotificationsEnabled,
       overworkAlertsEnabled: update.overworkAlertsEnabled,
-      planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
+      planAdjustmentNotificationsEnabled:
+          update.planAdjustmentNotificationsEnabled,
       breakDurationSeconds: update.breakDurationSeconds,
       dailyReminderHour: update.dailyReminderHour,
       dailyReminderMinute: update.dailyReminderMinute,
@@ -678,7 +745,10 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 
   @override
-  Future<Result<void>> saveApiKey({required String service, required String key}) async {
+  Future<Result<void>> saveApiKey({
+    required String service,
+    required String key,
+  }) async {
     if (shouldThrow) return Result.failure('api key save error');
     _settings = _settings.copyWith(apiKey: key);
     return Result.success(null);
@@ -693,10 +763,12 @@ class _FakeSettingsRepository implements SettingsRepository {
       Result.success(null);
 
   @override
-  Future<Result<String?>> getApiKey({required String service}) async => Result.success(null);
+  Future<Result<String?>> getApiKey({required String service}) async =>
+      Result.success(null);
 
   @override
-  Future<Result<void>> saveProfileData(UserProfile profile) async => Result.success(null);
+  Future<Result<void>> saveProfileData(UserProfile profile) async =>
+      Result.success(null);
 
   @override
   Future<Result<UserProfile?>> getProfileData() async => Result.success(null);
@@ -815,19 +887,23 @@ ProviderContainer _makeSchedulerContainer(
       studentIdProvider.overrideWith((ref) async => studentId),
       notificationServiceProvider.overrideWithValue(notifications),
       engagementNudgeRepoProvider.overrideWithValue(_SchedulerNudgeRepo()),
-      engagementAdherenceRepoProvider
-          .overrideWithValue(_SchedulerAdherenceRepo()),
+      engagementAdherenceRepoProvider.overrideWithValue(
+        _SchedulerAdherenceRepo(),
+      ),
       studyProgressTrackerProvider.overrideWithValue(_SchedulerTracker()),
-      masteryGraphServiceProvider
-          .overrideWithValue(mastery ?? _SchedulerMastery()),
-      topicRepositoryProvider
-          .overrideWithValue(topicRepository ?? TopicRepository()),
+      masteryGraphServiceProvider.overrideWithValue(
+        mastery ?? _SchedulerMastery(),
+      ),
+      topicRepositoryProvider.overrideWithValue(
+        topicRepository ?? TopicRepository(),
+      ),
       planOrchestratorProvider.overrideWithValue(_SchedulerOrchestrator()),
       databaseProvider.overrideWithValue(_schedulerDatabase(todayMs)),
       engagementPlannerServiceProvider.overrideWithValue(_SchedulerPlanner()),
       mentorServiceProvider(studentId).overrideWithValue(_SchedulerMentor()),
-      spacedRepetitionServiceProvider
-          .overrideWithValue(spaced ?? _SchedulerSpacedRepetition()),
+      spacedRepetitionServiceProvider.overrideWithValue(
+        spaced ?? _SchedulerSpacedRepetition(),
+      ),
     ],
   );
 }
@@ -849,23 +925,22 @@ class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts;
 
   _FakeAttemptRepository({List<StudentAttempt>? attempts})
-      : _attempts = attempts ?? [];
+    : _attempts = attempts ?? [];
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
-      Result.success(
-          _attempts.where((a) => a.studentId == studentId).toList());
+      Result.success(_attempts.where((a) => a.studentId == studentId).toList());
 }
 
 class _SchedulerTracker extends StudyProgressTracker {
   _SchedulerTracker()
-      : super(
-          attemptRepo: _FakeAttemptRepository(),
-          l10n: lookupAppLocalizations(const Locale('en')),
-        );
+    : super(
+        attemptRepo: _FakeAttemptRepository(),
+        l10n: lookupAppLocalizations(const Locale('en')),
+      );
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
@@ -881,40 +956,43 @@ class _SchedulerTracker extends StudyProgressTracker {
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getRecommendations(
-      String studentId) async {
+    String studentId,
+  ) async {
     return Result.success([]);
   }
 
   @override
-  Future<Result<List<Map<String, dynamic>>>> getBadges(
-      String studentId) async {
+  Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
     return Result.success([]);
   }
 }
 
 class _SchedulerMastery extends MasteryGraphService {
   @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
-      {String? subjectId}) async {
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async {
     return Result.success([]);
   }
 
   @override
   Future<Result<List<MasteryState>>> getTopicsNeedingReview(
-      String studentId) async {
+    String studentId,
+  ) async {
     return Result.success([]);
   }
 }
 
 Question _schedulerQuestion(String id) => Question(
-      id: id,
-      text: 'q $id',
-      type: QuestionType.singleChoice,
-      subjectId: 'math',
-      topicId: 'topic-$id',
-      createdAt: DateTime(2026, 3, 30),
-      updatedAt: DateTime(2026, 3, 30),
-    );
+  id: id,
+  text: 'q $id',
+  type: QuestionType.singleChoice,
+  subjectId: 'math',
+  topicId: 'topic-$id',
+  createdAt: DateTime(2026, 3, 30),
+  updatedAt: DateTime(2026, 3, 30),
+);
 
 /// Spaced-repetition fake: lets a provider test observe whether the
 /// production [engagementSchedulerProvider] construction actually reaches
@@ -923,10 +1001,10 @@ class _SchedulerSpacedRepetition extends SpacedRepetitionService {
   final List<Question> dueQuestions;
 
   _SchedulerSpacedRepetition({this.dueQuestions = const []})
-      : super(
-          questionRepo: QuestionRepository(),
-          attemptRepo: AttemptRepository(),
-        );
+    : super(
+        questionRepo: QuestionRepository(),
+        attemptRepo: AttemptRepository(),
+      );
 
   @override
   Future<Result<List<Question>>> getQuestionsDueForReview({
@@ -940,8 +1018,10 @@ class _SchedulerSpacedRepetition extends SpacedRepetitionService {
 /// resolution path from the scheduler provider.
 class _SchedulerWeakTopicMastery extends _SchedulerMastery {
   @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
-      {String? subjectId}) async {
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async {
     return Result.success([
       MasteryState.initial(studentId: studentId, topicId: 'topic-1'),
     ]);
@@ -953,13 +1033,15 @@ class _SchedulerTopicRepo extends TopicRepository {
   @override
   Future<Result<Topic?>> get(String key) async {
     if (key != 'topic-1') return Result.success(null);
-    return Result.success(Topic(
-      id: key,
-      subjectId: 'subject-1',
-      title: 'Algebra',
-      description: '',
-      syllabusText: '',
-    ));
+    return Result.success(
+      Topic(
+        id: key,
+        subjectId: 'subject-1',
+        title: 'Algebra',
+        description: '',
+        syllabusText: '',
+      ),
+    );
   }
 }
 
@@ -977,9 +1059,11 @@ class _SchedulerNudgeRepo extends EngagementNudgeRepository {
 
   @override
   Future<Result<List<EngagementNudgeModel>>> getByStudent(
-      String studentId) async {
+    String studentId,
+  ) async {
     return Result.success(
-        _nudges.where((n) => n.studentId == studentId).toList());
+      _nudges.where((n) => n.studentId == studentId).toList(),
+    );
   }
 }
 
@@ -989,13 +1073,17 @@ class _SchedulerAdherenceRepo extends PlanAdherenceRepository {
 
   @override
   Future<Result<List<PlanAdherenceModel>>> getByStudent(
-      String studentId) async {
+    String studentId,
+  ) async {
     return Result.success([]);
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5, Set<DateTime> restDays = const {}}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(
+    String studentId, {
+    double threshold = 0.5,
+    Set<DateTime> restDays = const {},
+  }) async {
     return Result.success(0);
   }
 
@@ -1007,7 +1095,7 @@ class _SchedulerAdherenceRepo extends PlanAdherenceRepository {
 
 class _SchedulerOrchestrator extends PlanAdherenceOrchestrator {
   _SchedulerOrchestrator()
-      : super(adherenceRepository: _SchedulerAdherenceRepo());
+    : super(adherenceRepository: _SchedulerAdherenceRepo());
 
   @override
   Future<Result<AdherenceDeviation>> checkAdherence(String studentId) async {
@@ -1024,8 +1112,10 @@ class _SchedulerSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async =>
-      Result.success([]);
+  Future<Result<List<Session>>> getByDate(
+    String studentId,
+    DateTime date,
+  ) async => Result.success([]);
 
   @override
   Future<Result<int>> getTodayDurationMs(String studentId) async =>
@@ -1041,37 +1131,37 @@ class _SchedulerPlanner extends PlannerService {
 
 class _SchedulerLlm extends LlmService {
   _SchedulerLlm()
-      : super(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: 'test',
-          ),
-        );
+    : super(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'test',
+        ),
+      );
 }
 
 class _SchedulerMentor extends MentorService {
   _SchedulerMentor()
-      : super(
-          database: DatabaseService(
-            topicRepository: TopicRepository(),
-            questionRepository: QuestionRepository(),
-            attemptRepository: _FakeAttemptRepository(),
-            lessonRepository: LessonRepository(),
-            sessionRepository: _SchedulerSessionRepo(0),
-            subjectRepository: SubjectRepository(),
-            conversationRepository: ConversationRepository(),
-            tutorSessionRepository: TutorSessionRepository(),
-          ),
-          llmService: _SchedulerLlm(),
-          masteryService: _SchedulerMastery(),
-          progressTracker: _SchedulerTracker(),
-          modelId: 'test-model',
-          studentId: 'scheduler-student',
-          plannerService: _SchedulerPlanner(),
-          nudgeRepo: _SchedulerNudgeRepo(),
+    : super(
+        database: DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: _FakeAttemptRepository(),
+          lessonRepository: LessonRepository(),
           sessionRepository: _SchedulerSessionRepo(0),
-          localeName: 'en',
-        );
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: TutorSessionRepository(),
+        ),
+        llmService: _SchedulerLlm(),
+        masteryService: _SchedulerMastery(),
+        progressTracker: _SchedulerTracker(),
+        modelId: 'test-model',
+        studentId: 'scheduler-student',
+        plannerService: _SchedulerPlanner(),
+        nudgeRepo: _SchedulerNudgeRepo(),
+        sessionRepository: _SchedulerSessionRepo(0),
+        localeName: 'en',
+      );
 
   @override
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
