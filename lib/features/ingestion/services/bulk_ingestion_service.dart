@@ -1,3 +1,6 @@
+import 'dart:async' show Completer;
+
+import 'package:studyking/core/data/box_memory_owner.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:hive_flutter/hive_flutter.dart';
@@ -252,7 +255,7 @@ class BulkIngestionJob {
 /// "Prepare while I'm away" survives app termination (Vision Next-Term §4.2):
 /// on `init()` the jobs are restored and their executable closures re-attached
 /// via the [IdleExecutor]'s [TaskReconstructor].
-class BulkIngestionService extends ChangeNotifier {
+class BulkIngestionService extends ChangeNotifier implements BoxMemoryOwner {
   static final Logger _logger = const Logger('BulkIngestionService');
 
   final ContentPipeline _pipeline;
@@ -370,7 +373,7 @@ class BulkIngestionService extends ChangeNotifier {
     _registerTaskCancellationHandler();
   }
 
-  void _loadJobsFromBox() {
+  void _loadJobsFromBox({bool replace = false}) {
     final box = _box;
     if (box == null || !box.isOpen) return;
     // Merge restored jobs by id instead of clearing the live list
@@ -379,6 +382,11 @@ class BulkIngestionService extends ChangeNotifier {
     // have been enqueued while the box was opening. Those live jobs
     // must survive the restore; a live job wins over a persisted
     // snapshot with the same id, and restored jobs are not duplicated.
+    //
+    // [replace] is the external-mutation reload (#3773): the box is
+    // authoritative (cleared or restored behind our back), so the stale
+    // mirror is dropped first.
+    if (replace) _jobs.clear();
     final knownIds = {for (final job in _jobs) job.id};
     var restoredCount = 0;
     for (final entry in box.values) {
@@ -410,6 +418,37 @@ class BulkIngestionService extends ChangeNotifier {
       });
       notifyListeners();
     }
+  }
+
+  @override
+  Set<String> get ownedBoxNames => {HiveBoxNames.bulkIngestionJobs};
+
+  /// Runs an external mutation of the jobs box (sign-out clear, backup
+  /// restore) between saves and reloads the in-memory job list afterwards,
+  /// so the next save cannot resurrect cleared jobs or overwrite restored
+  /// ones (#3773).
+  @override
+  Future<T> runWithBoxQuiesced<T>(Future<T> Function() action) {
+    final result = Completer<T>();
+    _saveChain = _saveChain.then((_) async {
+      T? value;
+      Object? error;
+      StackTrace? stackTrace;
+      try {
+        value = await action();
+      } catch (e, st) {
+        error = e;
+        stackTrace = st;
+      }
+      _loadJobsFromBox(replace: true);
+      if (!_disposed) notifyListeners();
+      if (error != null) {
+        result.completeError(error, stackTrace);
+      } else {
+        result.complete(value as T);
+      }
+    });
+    return result.future;
   }
 
   Future<void> _saveJobsToBox() async {

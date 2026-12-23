@@ -1,4 +1,7 @@
+import 'dart:async' show Completer;
+
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_memory_owner.dart';
 import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
@@ -113,7 +116,7 @@ class LlmUsageRecord {
 /// summary, see `llmUsageRevisionProvider` in `llm_providers.dart`) rebuild
 /// when usage is recorded or cleared instead of showing stale totals until
 /// an unrelated interaction happens to rebuild them (#992).
-class LlmUsageMeter extends ChangeNotifier with InitGate {
+class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwner {
   static final Logger _logger = const Logger('LlmUsageMeter');
 
   bool _isDisposed = false;
@@ -185,6 +188,67 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       ..addAll(loaded.where((r) => !existingIds.contains(r.id)))
       ..addAll(preInit);
     _notifyListeners();
+  }
+
+  /// Reads every usable record from [box].
+  ///
+  /// One malformed persisted record must never abort the whole restore:
+  /// init() is fire-and-forget, and the next save rewrites the box from
+  /// the (then partial) list, permanently deleting the remaining
+  /// history (#2145).
+  List<LlmUsageRecord> _readBoxRecords(Box box) {
+    final loaded = <LlmUsageRecord>[];
+    for (final entry in box.values) {
+      if (entry is Map) {
+        try {
+          loaded.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        } catch (e) {
+          _logger.w('Skipping corrupt usage record', e);
+        }
+      }
+    }
+    return loaded;
+  }
+
+  /// Drops the in-memory records and reloads them from the box.
+  ///
+  /// Used after an external mutation of the box (sign-out clear, backup
+  /// restore) so the next save can neither resurrect cleared records nor
+  /// overwrite restored ones (#3773).
+  void _replaceFromBox() {
+    _records.clear();
+    final box = _box;
+    if (box != null && box.isOpen) {
+      _records.addAll(_readBoxRecords(box));
+    }
+    _notifyListeners();
+  }
+
+  @override
+  Set<String> get ownedBoxNames => {HiveBoxNames.llmUsageRecords};
+
+  @override
+  Future<T> runWithBoxQuiesced<T>(Future<T> Function() action) {
+    final result = Completer<T>();
+    _saveChain = _saveChain.then((_) async {
+      T? value;
+      Object? error;
+      StackTrace? stackTrace;
+      try {
+        value = await action();
+      } catch (e, st) {
+        error = e;
+        stackTrace = st;
+      }
+      await ready;
+      _replaceFromBox();
+      if (error != null) {
+        result.completeError(error, stackTrace);
+      } else {
+        result.complete(value as T);
+      }
+    });
+    return result.future;
   }
 
   Future<void> _saveToBox() async {

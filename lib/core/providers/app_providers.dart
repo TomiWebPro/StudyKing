@@ -16,6 +16,11 @@ import 'package:studyking/core/data/repositories/plan_adherence_repository.dart'
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/data/box_memory_owner.dart';
+import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmUsageMeterProvider;
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show bulkIngestionServiceProvider;
 import '../services/engagement_scheduler.dart';
 import '../services/display_name_resolver.dart';
 import '../services/notification_service.dart';
@@ -191,4 +196,16 @@ final badgeServiceProvider = Provider<BadgeService>((ref) {
   return service;
 });
 
-
+/// Owners of box-backed in-memory mirrors that must be quiesced before an
+/// external mutation (sign-out clear, backup restore) touches their boxes
+/// (#3773).
+///
+/// Lives in this wiring hub (not in a feature provider) so no feature needs to
+/// import another feature just to compose the backup service. The owners are
+/// only read when a clear/restore actually runs, so ordinary settings reads
+/// and widget tests never build the executor/ingestion services.
+final boxMemoryOwnersProvider = Provider<List<BoxMemoryOwner>>((ref) => [
+      ref.read(llmUsageMeterProvider),
+      ref.read(idleExecutorProvider),
+      ref.read(bulkIngestionServiceProvider),
+    ]);
