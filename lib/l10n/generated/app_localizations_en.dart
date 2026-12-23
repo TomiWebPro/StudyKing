@@ -7431,6 +7431,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Preparation budget is off — prep tasks are paused';
 
   @override
+  String prepBudgetBarDetail(String cost, String remaining) {
+    return '$cost · $remaining tokens remaining';
+  }
+
+  @override
+  String get prepBudgetOverBudget => 'Over budget';
+
+  @override
   String prepBudgetTotalShare(int percent) {
     return 'Total allocated: $percent% of the preparation budget';
   }
