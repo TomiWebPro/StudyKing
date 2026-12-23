@@ -261,12 +261,16 @@ class SyllabusBreakdown {
 class ChecklistProgress {
   final bool hasSubjects;
   final bool hasSources;
+
+  /// Without one there is nothing to practise, whatever has been uploaded.
+  final bool hasQuestions;
   final bool hasPracticeSessions;
   final bool hasScheduledLessons;
 
   const ChecklistProgress({
     this.hasSubjects = false,
     this.hasSources = false,
+    this.hasQuestions = false,
     this.hasPracticeSessions = false,
     this.hasScheduledLessons = false,
   });
