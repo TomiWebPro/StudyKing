@@ -235,7 +235,7 @@ class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> _questions;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async =>
@@ -256,7 +256,7 @@ class _FakeSourceRepository extends SourceRepository {
   final List<Source> _sources;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success(_sources);
@@ -326,7 +326,7 @@ class _FakeSettingsRepository extends SettingsRepository {
 
 class _FakeStudentIdService extends StudentIdService {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Result<String> getStudentId() => Result.success('test-student');
@@ -417,7 +417,7 @@ class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Lesson?>> get(String id) async =>
@@ -642,9 +642,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ScreenGoldenEntry(
     name: 'subject_list_screen',
     directionSensitive: true,
-    // Pre-existing layout limit: the subject card's title Row
-    // (subject_list_screen.dart:218) overflows by ~1.3px at 2.0x text scale.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -714,10 +711,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'session_tracker_screen',
-    // Pre-existing layout limit: the tracker's header rows overflow at
-    // 1.5x/2.0x text scale on a 375px surface. The golden captures the
-    // overflow stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -956,7 +949,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       theme,
       ProviderScope(
         overrides: [
-          localeProvider.overrideWith((ref) => const Locale('en')),
+          localeProvider.overrideWith((ref) => Locale(locale.languageCode)),
           settingsRepositoryProvider.overrideWithValue(
             _FakeSettingsRepository(),
           ),
@@ -973,10 +966,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'topic_detail_screen',
-    // Pre-existing layout limit: the topic header row overflows at 2.0x text
-    // scale in es on a 375px surface. The golden captures the overflow
-    // stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
