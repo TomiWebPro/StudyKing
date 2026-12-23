@@ -153,7 +153,7 @@ class MasteryProgressCard extends StatelessWidget {
                 color: daysSinceUpdate >= 7
                     ? Theme.of(context).colorScheme.errorContainer
                     : Theme.of(context).colorScheme.tertiaryContainer,
-                borderRadius: BorderRadius.circular(AppRadius.sm),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -212,7 +212,7 @@ class MasteryProgressCard extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         ClipRRect(
-          borderRadius: BorderRadius.circular(AppRadius.xs),
+          borderRadius: AppRadius.circularXs,
           child: LinearProgressIndicator(
             value: masteryPercent,
             minHeight: AppTheme.regularProgressHeight,

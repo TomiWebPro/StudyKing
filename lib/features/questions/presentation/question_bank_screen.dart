@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/source_filter_chip.dart';
@@ -959,6 +960,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                     onChanged: (v) {
                       selectedSubjectId = v ?? '';
                       selectedTopicId = '';
+                      // Source ids belong to the previous subject: keep them
+                      // out of the saved question (matches the create dialog).
+                      selectedSourceIds.clear();
                       setInnerState(() {});
                     },
                   ),
@@ -2483,7 +2487,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: AppRadius.circularXs,
       ),
       child: Text(
         label,
@@ -2509,7 +2513,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               prefixIcon: const Icon(Icons.search, size: 20),
               isDense: true,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
@@ -2598,68 +2602,69 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     );
   }
 
-  void _showSubjectFilter(AppLocalizations l10n) {
+  /// Shows a filter bottom sheet whose option list scrolls when it does not
+  /// fit the sheet's capped height (long type/subject/source lists overflowed
+  /// a plain Column, #2517).
+  void _showFilterSheet({
+    required List<Widget> Function(BuildContext sheetContext) tiles,
+  }) {
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allSubjects),
-            selected: _subjectFilter.isEmpty,
-            trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _subjectFilter = '');
-            },
-          ),
-          ..._subjects.map(
-            (s) => ListTile(
-              title: Text(s.name),
-              selected: _subjectFilter == s.id,
-              trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _subjectFilter = s.id);
-              },
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: tiles(ctx),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  void _showTypeFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allTypes),
-            selected: _typeFilter.isEmpty,
-            trailing: _typeFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _typeFilter = '');
-            },
-          ),
-          ...QuestionType.values.map(
-            (t) => ListTile(
-              title: Text(questionTypeLabel(t, l10n)),
-              selected: _typeFilter == t.index.toString(),
-              trailing: _typeFilter == t.index.toString()
-                  ? const Icon(Icons.check)
-                  : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _typeFilter = t.index.toString());
-              },
-            ),
-          ),
-        ],
+  void _showSubjectFilter(AppLocalizations l10n) {
+    _showFilterSheet(tiles: (ctx) => [
+      ListTile(
+        title: Text(l10n.allSubjects),
+        selected: _subjectFilter.isEmpty,
+        trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
+        onTap: () {
+          Navigator.pop(ctx);
+          setState(() => _subjectFilter = '');
+        },
       ),
-    );
+      ..._subjects.map((s) => ListTile(
+        title: Text(s.name),
+        selected: _subjectFilter == s.id,
+        trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
+        onTap: () { Navigator.pop(ctx); setState(() => _subjectFilter = s.id); },
+      )),
+    ]);
+  }
+
+  void _showTypeFilter(AppLocalizations l10n) {
+    _showFilterSheet(tiles: (ctx) => [
+      ListTile(
+        title: Text(l10n.allTypes),
+        selected: _typeFilter.isEmpty,
+        trailing: _typeFilter.isEmpty ? const Icon(Icons.check) : null,
+        onTap: () {
+          Navigator.pop(ctx);
+          setState(() => _typeFilter = '');
+        },
+      ),
+      ...QuestionType.values.map((t) => ListTile(
+        title: Text(questionTypeLabel(t, l10n)),
+        selected: _typeFilter == t.index.toString(),
+        trailing: _typeFilter == t.index.toString() ? const Icon(Icons.check) : null,
+        onTap: () { Navigator.pop(ctx); setState(() => _typeFilter = t.index.toString()); },
+      )),
+    ]);
   }
 
   void _showModelFilter(AppLocalizations l10n) {
@@ -2701,33 +2706,22 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
   }
 
   void _showSourceFilter(AppLocalizations l10n) {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(l10n.allSources),
-            selected: _sourceFilter.isEmpty,
-            trailing: _sourceFilter.isEmpty ? const Icon(Icons.check) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              setState(() => _sourceFilter = '');
-            },
-          ),
-          ..._allSources.map(
-            (s) => ListTile(
-              title: Text(s.title),
-              selected: _sourceFilter == s.id,
-              trailing: _sourceFilter == s.id ? const Icon(Icons.check) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => _sourceFilter = s.id);
-              },
-            ),
-          ),
-        ],
+    _showFilterSheet(tiles: (ctx) => [
+      ListTile(
+        title: Text(l10n.allSources),
+        selected: _sourceFilter.isEmpty,
+        trailing: _sourceFilter.isEmpty ? const Icon(Icons.check) : null,
+        onTap: () {
+          Navigator.pop(ctx);
+          setState(() => _sourceFilter = '');
+        },
       ),
-    );
+      ..._allSources.map((s) => ListTile(
+        title: Text(s.title),
+        selected: _sourceFilter == s.id,
+        trailing: _sourceFilter == s.id ? const Icon(Icons.check) : null,
+        onTap: () { Navigator.pop(ctx); setState(() => _sourceFilter = s.id); },
+      )),
+    ]);
   }
 }
