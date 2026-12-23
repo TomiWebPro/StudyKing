@@ -144,8 +144,11 @@ class SettingsRepository {
       map=map..removeWhere((k,v)=>secret(k)&&reads[k]?.isSuccess==true);
       await box.put(_settingsKey,map);
     }
-    // Only migrated (valid) top-level secrets are removed; corrupt ones stay.
-    await box.deleteAll(names.where((name)=>reads[name]?.isSuccess==true).toList());
+    // Only a top-level secret whose own value was the migrated one is removed.
+    // When the record shadows it (even with an empty String) nothing of it was
+    // migrated, and deleting it would lose a valid legacy credential (#1162).
+    // Corrupt values are failures and stay too.
+    await box.deleteAll(names.where((name)=>reads[name]?.isSuccess==true && values[name]==box.get(name)).toList());
     await box.compact();
     return Result.success(null);
   }

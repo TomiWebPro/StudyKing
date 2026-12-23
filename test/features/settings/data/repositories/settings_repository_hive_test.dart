@@ -214,6 +214,39 @@ void main() {
 
         expect(result.isSuccess, isTrue);
       });
+
+      test('valid legacy secret survives an empty-String record entry, then migrates', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-top-level-valid');
+        await box.put('settings', <String, dynamic>{'apiKey': ''});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        // The record's empty entry migrates nothing (secure storage skips
+        // empty values), so the top-level credential must not be deleted.
+        expect(box.get('apiKey'), 'sk-top-level-valid');
+        expect((await repository.getApiKey(service: 'default')).data, anyOf(isNull, isEmpty));
+
+        // Convergence on the next init: the empty record entry is dropped, so
+        // the legacy value becomes the merged one and is migrated normally.
+        await repository.init();
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-top-level-valid');
+        expect(box.get('apiKey'), isNull);
+      });
+
+      test('valid legacy secret survives a corrupt record entry', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-top-level-valid');
+        await box.put('settings', <String, dynamic>{'apiKey': 42});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect(box.get('apiKey'), 'sk-top-level-valid');
+        final stored = box.get('settings') as Map;
+        expect(stored['apiKey'], 42);
+      });
     });
 
     group('uninitialized operations return failure', () {
