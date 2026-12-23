@@ -139,6 +139,7 @@ class _FakeMeter extends LlmUsageMeter {
       bool success = true,
       String? taskType,
       String? sessionId,
+      String? provider,
       DateTime? timestamp}) =>
       throw UnimplementedError();
 

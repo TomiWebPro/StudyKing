@@ -2228,6 +2228,7 @@ class LlmService {
 
   void _completeTask(
     String taskId, {
+    required String modelId,
     int tokensUsed = 0,
     int inputTokens = 0,
     int outputTokens = 0,
@@ -2237,7 +2238,13 @@ class LlmService {
     final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
+        : UsageRecord.calculateTotalCostForModel(
+            modelId,
+            inputTokens,
+            outputTokens,
+            0,
+            provider: config.provider.name,
+          );
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
@@ -2262,6 +2269,7 @@ class LlmService {
   }) {
     _completeTask(
       taskId,
+      modelId: modelId,
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
@@ -2274,6 +2282,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      provider: config.provider.name,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
       success: success,
@@ -2373,6 +2382,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      provider: config.provider.name,
       success: false,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,

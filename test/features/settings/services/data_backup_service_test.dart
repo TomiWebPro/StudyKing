@@ -19,6 +19,7 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -1059,6 +1060,88 @@ void main() {
           timestamp.millisecondsSinceEpoch,
         );
       });
+
+      test(
+        'round trips the usage aggregates sentinel (#2422 restore)',
+        () async {
+          final usage = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+          final aggregates = <String, dynamic>{
+            'version': 1,
+            'buckets': {
+              '20000': {
+                'tokensByTaskType': {'tutor': 120},
+                'costByTaskType': {'tutor': 0.5},
+                'tokensByFeature': {'practice': 120},
+                'costByFeature': {'practice': 0.5},
+              },
+            },
+          };
+          final record = LlmUsageRecord(
+            id: 'usage-1',
+            feature: 'practice',
+            modelId: 'test-model',
+            inputTokens: 100,
+            outputTokens: 20,
+            cost: 0.5,
+            timestamp: DateTime.utc(2026, 1, 2, 3),
+            taskType: 'tutor',
+          );
+          await usage.put(LlmUsageMeter.aggregatesBoxKey, aggregates);
+          await usage.put(record.id, record.toJson());
+
+          final data = service.collectAllBoxData().data!.boxData;
+          // Both the sentinel and the record are part of the backup.
+          expect(data[HiveBoxNames.llmUsageRecords], hasLength(2));
+
+          await usage.clear();
+          // Mirrors SettingsScreen: the restore decodes through
+          // decodeBackupRecord. Previously the sentinel reached
+          // LlmUsageRecord.fromJson and aborted the whole restore.
+          final applied = await service.applyRestore(
+            data,
+            merge: false,
+            deserialize: DataBackupService.decodeBackupRecord,
+          );
+
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(usage.get(LlmUsageMeter.aggregatesBoxKey), aggregates);
+          expect(usage.get('usage-1'), isA<Map>());
+
+          // Lifetime totals survive: a fresh meter reads the aggregates back.
+          final meter = LlmUsageMeter();
+          addTearDown(meter.dispose);
+          await meter.init();
+          expect(meter.getTotalTokens(), 120);
+          expect(meter.getTotalCost(), 0.5);
+        },
+      );
+
+      test(
+        'merge restore keeps the usage aggregates sentinel',
+        () async {
+          final usage = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+          final aggregates = <String, dynamic>{
+            'version': 1,
+            'buckets': {
+              '20000': {
+                'tokensByFeature': {'tutor': 10},
+              },
+            },
+          };
+          final applied = await service.applyRestore(
+            {
+              HiveBoxNames.llmUsageRecords: [
+                {...aggregates, '_backupKey': LlmUsageMeter.aggregatesBoxKey},
+              ],
+            },
+            merge: true,
+            deserialize: DataBackupService.decodeBackupRecord,
+          );
+
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(usage.get(LlmUsageMeter.aggregatesBoxKey), aggregates);
+        },
+      );
 
       test('rejects a multi-byte String key over 255 bytes (#2389)', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);

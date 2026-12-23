@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/llm_model_service.dart';
@@ -1079,6 +1080,122 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data![0].id, 'local-model');
+      });
+    });
+
+    group('pricing registration (#2424)', () {
+      tearDown(TokenPricingResolver.instance.reset);
+
+      test('OpenRouter listing prices are registered per model', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 'or/cheap',
+                'name': 'Cheap',
+                'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+              },
+            ],
+          }),
+          200,
+        );
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.openRouter,
+        );
+
+        await service.fetchAvailableModels();
+
+        // $1/M input + $2/M output: 1M + 1M tokens = $3.
+        final cost = TokenPricingResolver.instance.calculateCost(
+          'or/cheap',
+          1000000,
+          1000000,
+        );
+        expect(cost, closeTo(3.0, 1e-9));
+      });
+
+      test('Ollama listing models are registered as local', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'models': [
+              {'name': 'llama3.2'},
+            ],
+          }),
+          200,
+        );
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.ollama,
+        );
+
+        await service.fetchAvailableModels();
+
+        expect(
+          TokenPricingResolver.instance.calculateCost(
+            'llama3.2',
+            1000000,
+            1000000,
+          ),
+          0,
+        );
+      });
+
+      test('sentinel and NaN listing prices keep fallback pricing', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 'openrouter/auto',
+                'name': 'Auto',
+                'pricing': {'prompt': '-1', 'completion': '-1'},
+              },
+              {
+                'id': 'weird/model',
+                'name': 'Weird',
+                'pricing': {'prompt': 'NaN', 'completion': '0.000001'},
+              },
+              {
+                'id': 'ok/model',
+                'name': 'Ok',
+                'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+              },
+            ],
+          }),
+          200,
+        );
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.openRouter,
+        );
+
+        await service.fetchAvailableModels();
+
+        // A dynamic-router sentinel or a NaN quote is skipped, so the model
+        // keeps the global fallback instead of a negative or non-finite rate.
+        for (final id in ['openrouter/auto', 'weird/model']) {
+          final cost = TokenPricingResolver.instance
+              .calculateCost(id, 500, 500);
+          expect(cost.isFinite, isTrue, reason: id);
+          expect(cost, greaterThanOrEqualTo(0), reason: id);
+          expect(
+            TokenPricingResolver.instance.resolve(id).inputCostPerToken,
+            const TokenPricingConfig().inputCostPerToken,
+            reason: id,
+          );
+        }
+        // The valid sibling in the same listing is still registered.
+        expect(
+          TokenPricingResolver.instance
+              .calculateCost('ok/model', 1000000, 1000000),
+          closeTo(3.0, 1e-9),
+        );
       });
     });
   });

@@ -80,7 +80,8 @@ import '../../../core/errors/result.dart';
 import '../../../core/services/prep_budget.dart' show PrepCategory;
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/services/llm_task_manager.dart' show LlmTask;
-import '../../../core/services/llm_usage_meter.dart' show LlmUsageRecord;
+import '../../../core/services/llm_usage_meter.dart'
+    show LlmUsageMeter, LlmUsageRecord;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/secret_redaction.dart';
 import '../../../core/utils/share_outcome.dart';
@@ -1019,6 +1020,11 @@ class DataBackupService {
       case HiveBoxNames.llmTasks:
         return LlmTask.fromJson(json).toJson();
       case HiveBoxNames.llmUsageRecords:
+        // The usage box also stores the aggregates sentinel under a reserved
+        // key (LlmUsageMeter.aggregatesBoxKey). It is not a usage record:
+        // keep it verbatim so a restore round-trips lifetime totals instead
+        // of aborting on LlmUsageRecord.fromJson.
+        if (LlmUsageMeter.isAggregatesPayload(json)) return json;
         return LlmUsageRecord.fromJson(json).toJson();
       case HiveBoxNames.answers:
         // Answers are stored as raw Map<String, dynamic>

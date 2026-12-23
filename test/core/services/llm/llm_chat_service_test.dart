@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart'
     show DebugPrintCallback, debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:http/http.dart' as http;
@@ -185,14 +186,16 @@ class _GatedStreamHttpClient extends http.BaseClient {
   bool streamCancelled = false;
   int callCount = 0;
   late final StreamController<List<int>> controller;
+  final String _line;
 
-  _GatedStreamHttpClient() {
+  static String get _defaultLine =>
+      'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n';
+
+  _GatedStreamHttpClient({String? line}) : _line = line ?? _defaultLine {
     controller = StreamController<List<int>>(
       onListen: () {
-        final line =
-            'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n';
         scheduleMicrotask(() {
-          if (!controller.isClosed) controller.add(utf8.encode(line));
+          if (!controller.isClosed) controller.add(utf8.encode(_line));
         });
       },
       onCancel: () {
@@ -1847,6 +1850,84 @@ void main() {
         expect(usageMeter.getRecords().first.outputTokens, 20);
       });
 
+      test('records zero cost for a local Ollama completion (#2424)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'message': {'content': 'OK'},
+              'prompt_eval_count': 1000000,
+              'eval_count': 500000,
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(provider: LlmProvider.ollama);
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        await service.chat(message: 'Hi', modelId: 'llama3', feature: 'test');
+
+        expect(usageMeter.getRecords().single.cost, 0);
+        await usageMeter.persistenceComplete;
+      });
+
+      test('records cost at the registered per-model price (#2424)',
+          () async {
+        addTearDown(TokenPricingResolver.instance.reset);
+        TokenPricingResolver.instance.registerModel(
+          'priced-model',
+          TokenPricingConfig.fromPerMillionTokens(
+            inputPrice: 1,
+            outputPrice: 2,
+          ),
+        );
+
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'OK'}}
+              ],
+              'usage': {'prompt_tokens': 1000000, 'completion_tokens': 1000000},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        await service.chat(
+          message: 'Hi',
+          modelId: 'priced-model',
+          feature: 'test',
+        );
+
+        // $1/M input + $2/M output for 1M + 1M tokens = $3.
+        expect(usageMeter.getRecords().single.cost, closeTo(3.0, 1e-9));
+        await usageMeter.persistenceComplete;
+      });
+
       test('200 with null content meters the call and returns a failure (#1834)',
           () async {
         final client = _FakeHttpClient();
@@ -2581,6 +2662,49 @@ void main() {
         expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
       });
 
+      test(
+          'an abandoned Ollama stream meters free tokens '
+          'without a listing fetch', () async {
+        TokenPricingResolver.instance.reset();
+        addTearDown(TokenPricingResolver.instance.reset);
+        // Ollama streams newline-delimited JSON instead of SSE.
+        final client = _GatedStreamHttpClient(
+          line: '${jsonEncode({
+                "message": {"content": "Hello"},
+                "done": false
+              })}\n',
+        );
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(provider: LlmProvider.ollama);
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = <String>[];
+        await for (final chunk in service.chatStream(
+          message: 'Hi',
+          modelId: 'llama3.2',
+          feature: 'abandon-ollama',
+        )) {
+          chunks.add(chunk);
+          if (chunks.length == 1) break;
+        }
+        expect(chunks, ['Hello']);
+
+        // No Ollama listing ran, so the local rate must come from the
+        // abandoned stream's own provider id, not from the global fallback.
+        expect(usageMeter.getRecords(), hasLength(1));
+        final record = usageMeter.getRecords().first;
+        expect(record.outputTokens, greaterThan(0));
+        expect(record.cost, 0);
+      });
+
       test('portal cancel aborts an in-flight non-streaming request', () async {
         final client = _FakeHttpClient();
         final never = Completer<http.Response>();
@@ -2698,7 +2822,9 @@ void main() {
 
         final task = taskManager.tasks.first;
         expect(task.tokensUsed, 13);
-        expect(task.estimatedCost, greaterThan(0.0));
+        // Local Ollama inference is free (#2424): the task carries the real
+        // token count but no billable cost.
+        expect(task.estimatedCost, 0);
       });
 
       test('falls back to chars/4 estimate when no usage payload is present', () async {

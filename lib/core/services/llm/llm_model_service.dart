@@ -52,7 +52,12 @@ class AiModel {
   /// when the id carries no vendor prefix.
   final String vendor;
   final String? contextLength;
+
+  /// Prompt price per token as quoted by the provider listing, if any.
   final String? pricing;
+
+  /// Completion price per token as quoted by the provider listing, if any.
+  final String? completionPricing;
 
   /// Whether this model can serve chat/completion calls.
   ///
@@ -69,6 +74,7 @@ class AiModel {
     this.vendor = '',
     this.contextLength,
     this.pricing,
+    this.completionPricing,
     this.isChatCapable = true,
   });
 
@@ -112,7 +118,9 @@ class AiModel {
         ? providers?.values.first['id'] as String?
         : null;
     String? contextLength = data['context_length']?.toString();
-    String? pricing = (data['pricing'] as Map?)?['prompt'] as String?;
+    final pricingMap = data['pricing'] as Map?;
+    String? pricing = pricingMap?['prompt'] as String?;
+    String? completionPricing = pricingMap?['completion'] as String?;
 
     id ??= 'unknown';
     final identity = ModelIdentity.parse(id);
@@ -134,6 +142,7 @@ class AiModel {
       vendor: identity.vendor,
       contextLength: contextLength,
       pricing: pricing,
+      completionPricing: completionPricing,
       isChatCapable: isChatCapableId(id),
     );
   }
@@ -272,6 +281,7 @@ class ModelListingService {
     required String listKey,
     required AiModel Function(dynamic model) parse,
     Map<String, String>? headers,
+    void Function(List<AiModel> models)? onParsed,
   }) async {
     final request = http.Request('GET', Uri.parse(url));
     if (headers != null) request.headers.addAll(headers);
@@ -308,7 +318,9 @@ class ModelListingService {
         return Result.failure(message,
             errorKind: ResultErrorKind.malformedResponse);
       }
-      return Result.success(models.map(parse).toList());
+      final parsed = models.map(parse).toList();
+      onParsed?.call(parsed);
+      return Result.success(parsed);
     } catch (e) {
       _logger.w('Malformed $providerName models response', e);
       return Result.failure('Malformed $providerName models response: $e',
@@ -322,6 +334,7 @@ class ModelListingService {
       providerName: 'OpenRouter',
       listKey: 'data',
       parse: AiModel.fromOpenRouter,
+      onParsed: _registerListedPricing,
       headers: {
         if (_apiKey.isNotEmpty)
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
@@ -336,7 +349,45 @@ class ModelListingService {
       providerName: 'Ollama',
       listKey: 'models',
       parse: AiModel.fromOllama,
+      onParsed: _registerLocalModels,
     );
+  }
+
+  /// Feeds the provider listing into the shared [TokenPricingResolver]
+  /// (#2424) so recorded usage is billed at the listed per-model rate
+  /// instead of the flat global fallback.
+  ///
+  /// Listings may quote sentinel prices (`-1` for a dynamic router) or
+  /// `NaN`; registering those would make the record cost negative or
+  /// non-finite and permanently poison the usage aggregates, so such a
+  /// model is skipped and keeps fallback pricing instead.
+  void _registerListedPricing(List<AiModel> models) {
+    for (final model in models) {
+      final inputPerToken = double.tryParse(model.pricing ?? '');
+      if (inputPerToken == null ||
+          !inputPerToken.isFinite ||
+          inputPerToken < 0) {
+        continue;
+      }
+      final outputPerToken =
+          double.tryParse(model.completionPricing ?? '') ?? inputPerToken;
+      if (!outputPerToken.isFinite || outputPerToken < 0) continue;
+      TokenPricingResolver.instance.registerModel(
+        model.id,
+        TokenPricingConfig.fromPerMillionTokens(
+          inputPrice: inputPerToken * 1000000,
+          outputPrice: outputPerToken * 1000000,
+        ),
+      );
+    }
+  }
+
+  /// Local inference costs the student nothing (#2424), even when the
+  /// provider id is not passed at record time.
+  void _registerLocalModels(List<AiModel> models) {
+    for (final model in models) {
+      TokenPricingResolver.instance.registerLocalModel(model.id);
+    }
   }
 
   Future<Result<List<AiModel>>> _fetchOpenAIModels(String requestBaseUrl) {

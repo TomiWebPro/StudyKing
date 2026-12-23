@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
@@ -124,6 +125,33 @@ void main() {
         );
         expect(record.promptTokensDetails, isNull);
         expect(record.completionTokensDetails, isNull);
+      });
+
+      test('prices a local Ollama response at zero (#2424)', () {
+        final record = UsageRecord.fromResponse(
+          id: 'local', timestamp: DateTime.now(),
+          provider: 'ollama', modelId: 'llama3',
+          usage: {'prompt_tokens': 1000000, 'completion_tokens': 500000},
+        );
+        expect(record.totalCost, 0);
+      });
+
+      test('prices a response at the registered per-model rate (#2424)', () {
+        addTearDown(TokenPricingResolver.instance.reset);
+        TokenPricingResolver.instance.registerModel(
+          'priced-model',
+          TokenPricingConfig.fromPerMillionTokens(
+            inputPrice: 2,
+            outputPrice: 4,
+          ),
+        );
+        final record = UsageRecord.fromResponse(
+          id: 'priced', timestamp: DateTime.now(),
+          provider: 'openrouter', modelId: 'priced-model',
+          usage: {'prompt_tokens': 1000000, 'completion_tokens': 1000000},
+        );
+        // $2/M input + $4/M output for 1M + 1M tokens = $6.
+        expect(record.totalCost, closeTo(6.0, 1e-9));
       });
     });
 
@@ -317,6 +345,21 @@ void main() {
         model.setModelPricing('test-model', updatedPricing);
         expect(model.modelPricing.length, 1);
         expect(model.modelPricing['test-model'], updatedPricing);
+      });
+
+      test('setModelPricing feeds the shared pricing resolver (#2424)', () {
+        addTearDown(TokenPricingResolver.instance.reset);
+        final model = LLMSettingsModel();
+        model.setModelPricing('meter-model', testPricing);
+
+        // The meter bills through the same resolver, so a price set on the
+        // settings store must be visible there: $1/M in, $2/M out.
+        final cost = TokenPricingResolver.instance.calculateCost(
+          'meter-model',
+          1000000,
+          1000000,
+        );
+        expect(cost, closeTo(3.0, 1e-9));
       });
     });
 
