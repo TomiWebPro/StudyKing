@@ -1100,6 +1100,10 @@ void main() {
         feature: 'lesson_prep',
         taskType: 'lesson_prep',
       );
+      // Master's #1643 made _persist() complete synchronously when no box is
+      // attached, so the fire-and-forget run can outlive the enqueue future:
+      // drain it before asserting (same pattern as the rest of this file).
+      await pumpEventQueue();
 
       // The run's parent is finished with the real spend even though the
       // idle task itself stays queued for a later poll.
@@ -1144,6 +1148,7 @@ void main() {
         feature: 'lesson_prep',
         taskType: 'lesson_prep',
       );
+      await pumpEventQueue();
 
       final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
       expect(parent.status, LlmTaskStatus.failed);
