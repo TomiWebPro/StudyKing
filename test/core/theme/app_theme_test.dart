@@ -94,6 +94,17 @@ void main() {
         final b = surface.computeLuminance() + 0.05;
         expect(a > b ? a / b : b / a, greaterThanOrEqualTo(minimum));
       }
+      final label = bar.labelTextStyle!;
+      for (final states in [<WidgetState>{}, {WidgetState.selected}]) {
+        final ink = label.resolve(states)!.color!;
+        final a = ink.computeLuminance() + 0.05;
+        final b = bar.backgroundColor!.computeLuminance() + 0.05;
+        expect(
+          a > b ? a / b : b / a,
+          greaterThanOrEqualTo(minimum < 4.5 ? 4.5 : minimum),
+          reason: 'navigation label $states must stay readable',
+        );
+      }
     }
   });
 
@@ -258,6 +269,17 @@ void main() {
         theme.navigationBarTheme.indicatorColor,
         theme.colorScheme.primary,
       );
+      final label = theme.navigationBarTheme.labelTextStyle!;
+      expect(label.resolve({})!.color, theme.colorScheme.onSurfaceVariant);
+      expect(
+        label.resolve({WidgetState.selected})!.color,
+        theme.colorScheme.onSurface,
+      );
+      expect(
+        label.resolve({WidgetState.disabled})!.color,
+        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+      expect(label.resolve({})!.fontSize, theme.textTheme.labelSmall!.fontSize);
     });
 
     test('navigationRail theme contains configured values', () {
@@ -431,6 +453,17 @@ void main() {
         theme.navigationBarTheme.indicatorColor,
         theme.colorScheme.primary,
       );
+      final label = theme.navigationBarTheme.labelTextStyle!;
+      expect(label.resolve({})!.color, theme.colorScheme.onSurfaceVariant);
+      expect(
+        label.resolve({WidgetState.selected})!.color,
+        theme.colorScheme.onSurface,
+      );
+      expect(
+        label.resolve({WidgetState.disabled})!.color,
+        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+      expect(label.resolve({})!.fontSize, theme.textTheme.labelSmall!.fontSize);
     });
 
     test('navigationRail theme contains configured values', () {

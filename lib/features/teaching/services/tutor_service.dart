@@ -784,7 +784,7 @@ class TutorService {
   /// Only exercises the evaluator actually graded count: an evaluator failure
   /// is recorded with a neutral 0.5 placeholder and `evaluable: false`, and
   /// averaging that placeholder would drag the learning-method outcome toward
-  /// a score the student never earned (#2183). Falls back to the binary
+  /// a score the student never earned (#2183, #1010). Falls back to the binary
   /// session accuracy when no per-exercise grade exists (legacy/offline path),
   /// so the learning-method signal still records something meaningful.
   double _lessonOutcomeScore(TutorSession session) {
@@ -1073,7 +1073,14 @@ class TutorService {
       // TaskReconstructor can rebuild this closure after a restart (closures
       // are not serialised to Hive).
       payload: jsonEncode({'kind': 'adherence_check', 'studentId': studentId}),
-    );
+    ).then((result) {
+      if (result.isFailure) {
+        _logger.w(
+          'Post-lesson adherence prep task could not be persisted: '
+          '${result.error}',
+        );
+      }
+    });
   }
 
   void _enqueueWeakTopicAnalysis(String studentId) {
@@ -1094,7 +1101,14 @@ class TutorService {
       // Vision Next-Term §4.1: payload carries the task kind + studentId so the
       // TaskReconstructor can rebuild this closure after a restart.
       payload: jsonEncode({'kind': 'weak_topic_reanalysis', 'studentId': studentId}),
-    );
+    ).then((result) {
+      if (result.isFailure) {
+        _logger.w(
+          'Weak-topic reanalysis prep task could not be persisted: '
+          '${result.error}',
+        );
+      }
+    });
   }
 
   /// Generates a pre-built lesson as an off-period prep task (Vision
@@ -1271,8 +1285,28 @@ class TutorService {
       return result;
     }
 
-    final linked = scheduled.copyWith(
-      lessonIds: [lessonId],
+    // The generation call above can take minutes: the student may have
+    // started, finished or rescheduled the booked lesson meanwhile. Re-read
+    // before linking and never save the pre-call snapshot back over a live
+    // row (#4003) - the planner's linker guards the same way.
+    final currentResult = await _database.sessionRepository.get(scheduled.id);
+    final current = currentResult.data;
+    if (currentResult.isFailure ||
+        current == null ||
+        current.status != SessionStatus.planned ||
+        current.completed ||
+        current.endTime != null) {
+      _logger.w(
+        'Skipping link of prepared lesson $lessonId to scheduled session '
+        '${scheduled.id}: the session is no longer planned '
+        '(${currentResult.error ?? current?.status.name ?? 'missing'})',
+      );
+      return result;
+    }
+    final lessonIds = [...current.lessonIds];
+    if (!lessonIds.contains(lessonId)) lessonIds.add(lessonId);
+    final linked = current.copyWith(
+      lessonIds: lessonIds,
       lessonReady: true,
     );
     final saveResult =
@@ -1337,7 +1371,14 @@ class TutorService {
         'kind': 'next_topic_lesson_prep',
         'studentId': session.studentId,
       }),
-    );
+    ).then((result) {
+      if (result.isFailure) {
+        _logger.w(
+          'Next-topic lesson prep task could not be persisted: '
+          '${result.error}',
+        );
+      }
+    });
   }
 
   void _resetState() {

@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../../core/constants/app_api_config.dart';
+import '../../../../core/constants/app_runtime_config.dart';
 import '../models/settings_box.dart';
 import '../models/settings_update.dart';
 import '../models/user_profile_model.dart';
@@ -323,7 +324,11 @@ class SettingsRepository {
         apiBaseUrl: box.get('apiBaseUrl', defaultValue: ApiConfig.openRouterBaseUrlString),
         selectedModel: box.get('selectedModel', defaultValue: ''),
         themeMode: box.get('themeMode', defaultValue: 0),
-        fontSize: box.get('fontSize', defaultValue: SettingsBox.defaultFontSize),
+        fontSize: ((box.get('fontSize', defaultValue: SettingsBox.defaultFontSize) as num?)
+                ?.toDouble() ??
+            SettingsBox.defaultFontSize)
+            .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
+            .toDouble(),
         totalSessionCount: box.get('totalSessionCount', defaultValue: 0),
         totalStudyTimeMs: box.get('totalStudyTimeMs', defaultValue: 0),
         totalQuestions: box.get('totalQuestions', defaultValue: 0),
