@@ -154,6 +154,11 @@ class TutorArgs {
   /// this id, so the detail screen can read it back (#1853).
   final String? lessonId;
 
+  /// Optional id of an interrupted [TutorSession] to resume instead of
+  /// starting a new lesson (#4156). The tutor reopens the same session id and
+  /// reloads its persisted conversation, so the class record is not lost.
+  final String? resumeSessionId;
+
   final bool byCall;
 
   const TutorArgs({
@@ -166,6 +171,7 @@ class TutorArgs {
     this.initialPrompt,
     this.contextQuestionId,
     this.lessonId,
+    this.resumeSessionId,
   });
 }
 
@@ -304,6 +310,7 @@ Route<dynamic>? onGenerateRoute(
             initialPrompt: args.initialPrompt,
             contextQuestionId: args.contextQuestionId,
             lessonId: args.lessonId,
+            resumeSessionId: args.resumeSessionId,
           ),
           routeSettings,
         );

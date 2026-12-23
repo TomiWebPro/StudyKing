@@ -663,6 +663,7 @@ class _FakeTutorService extends TutorService {
     int durationMinutes = 45,
     String? scheduledSessionId,
     String? openedLessonId,
+    String? resumeSessionId,
     String localeName = 'en',
   }) async {
     lastOpenedLessonId = openedLessonId;
@@ -683,6 +684,11 @@ class _FakeTutorService extends TutorService {
       intentResolver: FakeConversationIntentResolver(),
     );
     await manager.initialize();
+    if (resumeSessionId != null) {
+      // A resumed lesson already has persisted turns; the screen must not
+      // greet again (#4156).
+      await manager.recordCall([(student: true, text: 'prior question')]);
+    }
     lastManager = manager;
     managers.add(manager);
     return Result.success(manager);
@@ -782,6 +788,7 @@ class _FailOnceTutorService extends _FakeTutorService {
     int durationMinutes = 45,
     String? scheduledSessionId,
     String? openedLessonId,
+    String? resumeSessionId,
     String localeName = 'en',
   }) async {
     _startLessonCalls++;
@@ -794,6 +801,7 @@ class _FailOnceTutorService extends _FakeTutorService {
       durationMinutes: durationMinutes,
       scheduledSessionId: scheduledSessionId,
       openedLessonId: openedLessonId,
+      resumeSessionId: resumeSessionId,
       localeName: localeName,
     );
   }
@@ -885,6 +893,7 @@ class _GatedPersistTutorService extends _FakeTutorService {
     int durationMinutes = 45,
     String? scheduledSessionId,
     String? openedLessonId,
+    String? resumeSessionId,
     String localeName = 'en',
   }) async {
     final manager = _GatedPersistConversationManager(
@@ -1106,6 +1115,24 @@ void main() {
       expect(guard.startChecks, 1);
       expect(find.textContaining('Mock tutor response'), findsNothing,
           reason: 'the lesson must not start while the cap dialog is up');
+    });
+
+    testWidgets('a resumed lesson skips the initial greeting (#4156)', (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+          resumeSessionId: 'tutor_resume_1',
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.textContaining('Mock tutor response'), findsNothing,
+          reason: 'the persisted conversation continues without a greeting');
+      expect(find.text('prior question'), findsOneWidget);
     });
 
     testWidgets('declining the cap warning leaves the tutor screen', (tester) async {

@@ -319,6 +319,7 @@ class TutorService {
     int durationMinutes = 0,
     String? scheduledSessionId,
     String? openedLessonId,
+    String? resumeSessionId,
     required String localeName,
   }) async {
     // A previous lesson may still be active when startLesson is called
@@ -338,51 +339,98 @@ class TutorService {
         return Result.failure(cancelResult.error);
       }
     }
-    final actualDuration = durationMinutes > 0 ? durationMinutes : _getDefaultDurationMinutes();
-    final sessionId = 'tutor_${_clock.now().millisecondsSinceEpoch}';
-
-    final session = TutorSession(
-      id: sessionId,
-      studentId: studentId,
-      subjectId: subjectId,
-      topicId: topicId,
-      topicTitle: topicTitle,
-      status: SessionStatus.inProgress,
-      startTime: _clock.now(),
-      plannedDurationMinutes: actualDuration,
-    );
-    // The in-progress row is the only durable trace of a running lesson: the
-    // startup orphan recovery reads it, so teaching must not begin without it
-    // (#4077). Retry once (the repository overwrites by id, so a retry is
-    // idempotent), then fail closed like focus mode and lesson persistence.
-    var initialSaveResult =
-        await _database.tutorSessionRepository.saveSession(session);
-    if (initialSaveResult.isFailure) {
-      _logger.w(
-        'Failed to persist tutor session ${session.id} at lesson start; '
-        'retrying once',
-        initialSaveResult.error,
-      );
-      initialSaveResult =
-          await _database.tutorSessionRepository.saveSession(session);
+    // Resuming an interrupted lesson (#4156): reopen the persisted session
+    // instead of starting a new one. Its id keys the conversation already in
+    // storage, so the manager reloads the prior messages on initialize().
+    TutorSession? resumedSession;
+    if (resumeSessionId != null) {
+      final resumeResult =
+          await _database.tutorSessionRepository.getSession(resumeSessionId);
+      resumedSession = resumeResult.data;
+      if (resumeResult.isFailure || resumedSession == null) {
+        final message =
+            resumeResult.error ?? 'Tutor session $resumeSessionId not found';
+        _logger.w('Cannot resume tutor session $resumeSessionId', message);
+        return Result.failure(message);
+      }
     }
-    if (initialSaveResult.isFailure) {
-      _logger.w(
-        'Failed to persist tutor session ${session.id} at lesson start',
-        initialSaveResult.error,
-      );
-      return Result.failure(
-        initialSaveResult.error ??
-            'Failed to persist tutor session at lesson start',
-      );
-    }
+    // A resumed lesson keeps the identity persisted on its session row: the
+    // caller only carries what the dialog knew, the row is authoritative.
+    final lessonSubjectId = resumedSession?.subjectId ?? subjectId;
+    final lessonTopicId = resumedSession?.topicId ?? topicId;
+    final lessonTopicTitle = resumedSession?.topicTitle ?? topicTitle;
     _localeName = localeName;
-    _scheduledSessionId = scheduledSessionId;
+    _scheduledSessionId = resumedSession == null ? scheduledSessionId : null;
+    final actualDuration = resumedSession != null &&
+            resumedSession.plannedDurationMinutes > 0
+        ? resumedSession.plannedDurationMinutes
+        : durationMinutes > 0
+            ? durationMinutes
+            : _getDefaultDurationMinutes();
+    final sessionId =
+        resumedSession?.id ?? 'tutor_${_clock.now().millisecondsSinceEpoch}';
+
+    TutorSession? session;
+    if (resumedSession != null) {
+      // Restart the clock so the lesson countdown and the credited study
+      // time cover the resumed lesson, not the dead interval while the app
+      // was closed (an orphan from yesterday would otherwise end instantly
+      // and credit a whole day of study time).
+      final restarted = resumedSession.copyWith(startTime: _clock.now());
+      final restartResult =
+          await _database.tutorSessionRepository.saveSession(restarted);
+      if (restartResult.isFailure) {
+        _logger.w(
+          'Failed to persist resumed tutor session ${restarted.id}',
+          restartResult.error,
+        );
+        return Result.failure(restartResult.error);
+      }
+      resumedSession = restarted;
+    } else {
+      session = TutorSession(
+        id: sessionId,
+        studentId: studentId,
+        subjectId: subjectId,
+        topicId: topicId,
+        topicTitle: topicTitle,
+        status: SessionStatus.inProgress,
+        startTime: _clock.now(),
+        plannedDurationMinutes: actualDuration,
+      );
+      // The in-progress row is the only durable trace of a running lesson: the
+      // startup orphan recovery reads it, so teaching must not begin without it
+      // (#4077). Retry once (the repository overwrites by id, so a retry is
+      // idempotent), then fail closed like focus mode and lesson persistence.
+      var initialSaveResult =
+          await _database.tutorSessionRepository.saveSession(session);
+      if (initialSaveResult.isFailure) {
+        _logger.w(
+          'Failed to persist tutor session ${session.id} at lesson start; '
+          'retrying once',
+          initialSaveResult.error,
+        );
+        initialSaveResult =
+            await _database.tutorSessionRepository.saveSession(session);
+      }
+      if (initialSaveResult.isFailure) {
+        _logger.w(
+          'Failed to persist tutor session ${session.id} at lesson start',
+          initialSaveResult.error,
+        );
+        return Result.failure(
+          initialSaveResult.error ??
+              'Failed to persist tutor session at lesson start',
+        );
+      }
+    }
 
     // Capture the scheduled session so startLesson can check whether a
     // pre-generated lesson is ready to consume (Vision Next-Term §4.3).
+    // A resumed session owns no live booking: its original scheduled link
+    // was not persisted on the TutorSession row.
     Session? scheduledSession;
-    if (scheduledSessionId != null) {
+    if (resumedSession == null && scheduledSessionId != null) {
       try {
         final existingResult = await _database.sessionRepository.get(scheduledSessionId);
         if (existingResult.isSuccess && existingResult.data != null) {
@@ -393,7 +441,7 @@ class TutorService {
           // instead of leaving it inProgress forever.
           final updatedSession = scheduledSession!.copyWith(
             status: SessionStatus.inProgress,
-            tutorSessionId: session.id,
+            tutorSessionId: session!.id,
           );
           final scheduledSaveResult = await _database.sessionRepository
               .save(updatedSession.id, updatedSession);
@@ -434,10 +482,10 @@ class TutorService {
       intentModelId: _intentModelId,
       sessionId: sessionId,
       studentId: studentId,
-      topicTitle: topicTitle,
-      subjectId: subjectId,
-      topicId: topicId,
-      scheduledSessionId: scheduledSessionId,
+      topicTitle: lessonTopicTitle,
+      subjectId: lessonSubjectId,
+      topicId: lessonTopicId,
+      scheduledSessionId: resumedSession == null ? scheduledSessionId : null,
       availableSyllabi: availableSyllabi,
       plannedDurationMinutes: actualDuration,
       exerciseEvaluator: _exerciseEvaluator,
@@ -476,7 +524,7 @@ class TutorService {
       // "no data" (#1747). Either way this never blocks lesson start.
       // Awaited so the context is set before the lesson is handed off to
       // the tutor UI.
-      await _injectMasteryContext(manager, studentId, subjectId);
+      await _injectMasteryContext(manager, studentId, lessonSubjectId);
 
       // #1853: when the student opened an existing lesson (lesson detail
       // screen) and started the tutor from it, reuse that lesson instead of
@@ -515,7 +563,10 @@ class TutorService {
         final message =
             preGeneratedResult.error ?? 'Failed to load pre-generated lesson';
         _logger.w('Pre-generated lesson load failed for scheduled session', message);
-        await _rollbackFailedLessonStart(session, scheduledSessionId, StateError(message));
+        if (session != null) {
+          await _rollbackFailedLessonStart(
+              session, scheduledSessionId, StateError(message));
+        }
         return Result.failure(message);
       }
       final preGenerated = preGeneratedResult.data;
@@ -532,9 +583,19 @@ class TutorService {
         _currentLessonBlocks = preGenerated.blocks;
         _currentManager = manager;
       } else {
-        final lessonPlanResult = await manager.generateLessonPlan(
-          durationMinutes: actualDuration,
-        );
+        // A resumed lesson already has a persisted plan: reload it instead
+        // of paying for a fresh LLM plan (#4156).
+        final storedPlan = resumedSession == null
+            ? null
+            : LessonPlan.fromJson(resumedSession.lessonPlanJson);
+        if (storedPlan != null) {
+          manager.lessonPlan = storedPlan;
+        }
+        final lessonPlanResult = storedPlan != null
+            ? Result<LessonPlan>.success(storedPlan)
+            : await manager.generateLessonPlan(
+                durationMinutes: actualDuration,
+              );
         // generateLessonPlan falls back to a default plan on LLM failure, so
         // a failure here means no plan could be built at all.
         if (lessonPlanResult.isFailure) {
@@ -543,13 +604,14 @@ class TutorService {
         } else {
           final lessonPlan = lessonPlanResult.data!;
 
+          final planOwner = session ?? resumedSession!;
           final planSaveResult =
               await _database.tutorSessionRepository.saveSession(
-            session.copyWith(lessonPlanJson: lessonPlan.toJsonString()),
+            planOwner.copyWith(lessonPlanJson: lessonPlan.toJsonString()),
           );
           if (planSaveResult.isFailure) {
             _logger.w(
-              'Failed to persist lesson plan JSON for session ${session.id}',
+              'Failed to persist lesson plan JSON for session ${planOwner.id}',
               planSaveResult.error,
             );
           }
@@ -565,10 +627,10 @@ class TutorService {
           }
           final lesson = Lesson(
             id: const Uuid().v4(),
-            subjectId: subjectId,
-            title: topicTitle,
-            topicId: topicId,
-            blocks: _lessonPlanToBlocks(lessonPlan, subjectId, topicId),
+            subjectId: lessonSubjectId,
+            title: lessonTopicTitle,
+            topicId: lessonTopicId,
+            blocks: _lessonPlanToBlocks(lessonPlan, lessonSubjectId, lessonTopicId),
             difficulty: 3,
             generatedBy: GeneratedBy.ai,
             createdAt: _clock.now(),
@@ -587,6 +649,22 @@ class TutorService {
             _currentLessonId = lesson.id;
             _currentLessonBlocks = lesson.blocks;
 
+            if (resumedSession != null) {
+              // Keep the link on the session row so the next resume reuses
+              // this lesson instead of creating another one.
+              final linkResult =
+                  await _database.tutorSessionRepository.saveSession(
+                resumedSession.copyWith(lessonId: lesson.id),
+              );
+              if (linkResult.isFailure) {
+                _logger.w(
+                  'Failed to link lesson ${lesson.id} to resumed session '
+                  '${resumedSession.id}',
+                  linkResult.error,
+                );
+              }
+            }
+
             _currentManager = manager;
           }
         }
@@ -601,7 +679,9 @@ class TutorService {
         _injectLessonPlanContext(manager, _currentLessonBlocks!);
       }
     } catch (e) {
-      await _rollbackFailedLessonStart(session, scheduledSessionId, e);
+      if (session != null) {
+        await _rollbackFailedLessonStart(session, scheduledSessionId, e);
+      }
       return Result.failure(e.toString());
     }
     if (lessonPlanError != null) {
@@ -609,12 +689,14 @@ class TutorService {
       // persisted; roll the session back and return the
       // failure to the caller.
       final error = StateError(lessonPlanError);
-      await _rollbackFailedLessonStart(session, scheduledSessionId, error);
+      if (session != null) {
+        await _rollbackFailedLessonStart(session, scheduledSessionId, error);
+      }
       return Result.failure(lessonPlanError);
     }
     // The lesson is live from here: measure active time through the shared
     // seam until endLesson (or a lifecycle pause) stops it.
-    _elapsedSessionId = session.id;
+    _elapsedSessionId = sessionId;
     _lessonElapsed.start();
     return Result.success(manager);
   }
