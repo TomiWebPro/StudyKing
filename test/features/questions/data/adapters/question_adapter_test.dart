@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 import '../../../../helpers/hive_test_utils.dart';
 
@@ -245,6 +246,33 @@ void main() {
         expect(box.get(question.id)!.type, type, reason: type.name);
       }
       await box.close();
+    });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(8); // number of fields
+      writer.writeByte(0);
+      writer.write('q1');
+      writer.writeByte(1);
+      writer.write('What is 2+2?');
+      writer.writeByte(2);
+      writer.write(QuestionType.typedAnswer);
+      writer.writeByte(4);
+      writer.write('math');
+      writer.writeByte(5);
+      writer.write('arithmetic');
+      writer.writeByte(16);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(17);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(21);
+      writer.write(99); // out-of-range ValidationStatus index
+
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'q1');
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
 
     test('write persists field 2 as the int index, not the enum', () {

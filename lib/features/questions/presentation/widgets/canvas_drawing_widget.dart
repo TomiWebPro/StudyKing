@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../../../../core/utils/logger.dart';
@@ -59,6 +60,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   static final Logger _logger = const Logger('CanvasDrawingWidget');
   final GlobalKey _paintKey = GlobalKey();
   final DrawingHistoryController _history = DrawingHistoryController();
+  final TextEditingController _textController = TextEditingController();
+  final FocusNode _textFocusNode = FocusNode();
   List<Stroke> get _strokes => _history.strokes;
   bool _isDrawing = false;
   bool _isSaving = false;
@@ -131,6 +134,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   @override
   void dispose() {
     _recognitionService?.dispose();
+    _textController.dispose();
+    _textFocusNode.dispose();
     super.dispose();
   }
 
@@ -138,6 +143,10 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final isEmpty = _strokes.isEmpty;
+    final typedAnswer = _effectiveInputMode == CanvasInputMode.draw ? '' : _textController.text.trim();
+    final canSubmit = !widget.isSubmitted &&
+        !_isSaving &&
+        (!isEmpty || (typedAnswer.isNotEmpty && widget.onTextRecognized != null));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -180,7 +189,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
                   // editor chrome and must never end up in the PNG.
                   Positioned.fill(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                       child: RepaintBoundary(
                         key: _paintKey,
                         child: Stack(
@@ -208,7 +217,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
                           color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(4),
+                          borderRadius: AppRadius.circularXs,
                           border: Border.all(color: Theme.of(context).colorScheme.outline),
                         ),
                         child: Column(
@@ -291,7 +300,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
                                 : Theme.of(context).colorScheme.outline,
                             width: _isDrawing ? 2 : 1,
                           ),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: AppRadius.circularSm,
                         ),
                       ),
                     ),
@@ -301,8 +310,28 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
             ),
           ),
         ),
+        if (_effectiveInputMode != CanvasInputMode.draw)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: TextField(
+              key: const Key('canvas-typed-answer'),
+              controller: _textController,
+              focusNode: _textFocusNode,
+              enabled: !_isSaving && !widget.isSubmitted,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) async {
+                if (canSubmit) await _handleSave();
+              },
+              decoration: InputDecoration(
+                hintText: l10n.typeYourAnswerHere,
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ),
+        // Not a live region: it changes with every stroke (#3863).
         Semantics(
-          liveRegion: true,
           child: Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
@@ -316,7 +345,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
           children: [
             Expanded(
               child: ElevatedButton(
-                onPressed: (isEmpty || _isSaving || widget.isSubmitted) ? null : _handleSave,
+                onPressed: canSubmit ? _handleSave : null,
                 child: _isSaving
                     ? ResponsiveUtils.loaderInTouchTarget(size: 16)
                     : Text(_effectiveInputMode == CanvasInputMode.draw
@@ -435,10 +464,10 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
       label: label,
       child: Material(
         color: isSelected ? Theme.of(context).colorScheme.primaryContainer : Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         child: InkWell(
           onTap: () => setState(() => _currentTool = tool),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: const EdgeInsets.all(8),
             child: Icon(icon, size: 20, color: isSelected ? Theme.of(context).colorScheme.onPrimaryContainer : Theme.of(context).colorScheme.onSurfaceVariant),
@@ -454,10 +483,10 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
       button: true,
       child: Material(
         color: isSelected ? Theme.of(context).colorScheme.primaryContainer : Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         child: InkWell(
           onTap: () => setState(() => _currentStrokeWidth = width),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: const EdgeInsets.all(8),
             child: Icon(icon, size: 20, color: isSelected ? Theme.of(context).colorScheme.onPrimaryContainer : Theme.of(context).colorScheme.onSurfaceVariant),
@@ -520,11 +549,11 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
       label: label,
       child: Material(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         elevation: 2,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: EdgeInsets.all(effectivePadding),
             child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
@@ -615,17 +644,23 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   void _handleClear() {
     setState(() {
       _history.clear();
+      _textController.clear();
     });
   }
 
   Future<void> _handleSave() async {
-    if (widget.isSubmitted) return;
+    if (widget.isSubmitted || _isSaving) return;
+    final typedAnswer = _effectiveInputMode == CanvasInputMode.draw ? '' : _textController.text.trim();
     setState(() {
       _isSaving = true;
       _saveSucceeded = null;
     });
     try {
-      if (_effectiveInputMode == CanvasInputMode.draw) {
+      if (typedAnswer.isNotEmpty && widget.onTextRecognized != null) {
+        // Keyboard-only path: the answer was typed instead of drawn, so no
+        // strokes or repaint capture are involved.
+        widget.onTextRecognized!(typedAnswer);
+      } else if (_effectiveInputMode == CanvasInputMode.draw) {
         if (!await _emitDrawingData()) return;
       } else {
         // #646: use the fresh recognition result exactly once instead of the

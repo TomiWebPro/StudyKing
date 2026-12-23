@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -383,7 +384,9 @@ class _DeterministicExamSessionService extends ExamSessionService {
         tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
       );
       await _repo.save(session.id, session);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
     return Result.success(result);
   }
 }
@@ -748,6 +751,47 @@ void main() {
       expect(examService.capturedStartConfig!.easyCount, greaterThan(0));
     });
 
+    testWidgets(
+        'lowering question count after raising difficulty slider does not crash (#1886)',
+        (tester) async {
+      final examService = _captureService();
+      await tester.pumpWidget(_buildStartCaptureApp(
+        questions: [_createQuestion(id: 'q1')],
+        examService: examService,
+      ));
+      await tester.pumpAndSettle();
+
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(3));
+      // Drag the easy slider far past the end so it saturates at the
+      // default question count (10), then lower the count to 5. Before
+      // the fix this built Slider(value: 10, max: 5) and asserted.
+      await tester.drag(sliders.at(0), const Offset(600, 0));
+      await tester.pumpAndSettle();
+      final raisedValue =
+          tester.widget<Slider>(find.byType(Slider).at(0)).value;
+      expect(raisedValue, greaterThan(5));
+
+      await tester.ensureVisible(find.text('5'));
+      await tester.pump();
+      await tester.tap(find.text('5'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      for (var i = 0; i < 3; i++) {
+        final slider = tester.widget<Slider>(find.byType(Slider).at(i));
+        expect(slider.value, lessThanOrEqualTo(slider.max));
+        expect(slider.value, lessThanOrEqualTo(5));
+      }
+
+      // The clamped count is what reaches the started exam.
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+      expect(examService.capturedStartConfig, isNotNull);
+      expect(examService.capturedStartConfig!.easyCount,
+          inInclusiveRange(1, 5));
+    });
+
     testWidgets('starts exam when Start Exam is tapped', (tester) async {
       await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion(id: 'q1')]));
       await tester.pumpAndSettle();
@@ -801,6 +845,44 @@ void main() {
       // Continuing at the second question, not from zero.
       expect(find.bySemanticsLabel('Exam progress: 2 of 3'), findsOneWidget);
       expect(find.text('Submit Answer'), findsOneWidget);
+    });
+
+    testWidgets('a resumed, answered question keeps its verdict (#3902)',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final startedAt = DateTime(2024, 6, 15, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: DateTime(2024, 6, 15, 11, 55),
+        currentIndex: 0,
+        questionIds: const ['q1'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: true,
+            userAnswer: 'Answer q1',
+            timeSpentMs: 1000,
+          ),
+        ],
+        examConfig: const {'durationMinutes': 30, 'questionCount': 1},
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1')],
+        draftRepo: draftRepo,
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final feedback = tester.widget<PracticeFeedbackWidget>(
+          find.byType(PracticeFeedbackWidget));
+      expect(feedback.isCorrect, isTrue);
     });
 
     testWidgets(
@@ -1312,6 +1394,104 @@ void main() {
       expect(retried.map((r) => r.question.id).toList(), ['q1', 'q2']);
       expect(retried.every((r) => r.wasSkipped), isTrue);
       expect(find.text('Practice Complete!'), findsOneWidget);
+    });
+  });
+
+  group('double-tap Next (#1728) and empty answer (#1727)', () {
+    Widget buildAppWithCapturingService(
+      _CapturingExamSessionService service,
+      List<Question> questions,
+    ) {
+      return ProviderScope(
+        overrides: [
+          questionRepositoryProvider.overrideWithValue(
+            _FakeQuestionRepository(questions),
+          ),
+          examSessionServiceProvider.overrideWithValue(service),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+          masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+          studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+          // Grading needs a model verdict (#3589); the real evaluator has no
+          // LLM in tests, so provide the standard deterministic grader.
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: const ExamSessionScreen(subjectId: 'sub1', subjectName: 'Mathematics'),
+        ),
+      );
+    }
+
+    _CapturingExamSessionService capturingService() =>
+        _CapturingExamSessionService(
+          sessionRepo: _FakeSessionRepository(),
+          studentIdService: _FakeStudentIdService(),
+          clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+        );
+
+    testWidgets(
+        'double-tapping Next before rebuild advances once and saves one result per question',
+        (tester) async {
+      final examService = capturingService();
+      await tester.pumpWidget(buildAppWithCapturingService(
+        examService,
+        [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+          _typedQuestion(id: 'q3'),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await _answerQuestion(tester, 'Answer q1');
+      await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Next'));
+      await tester.pump();
+
+      // Two taps dispatched in the same frame, no pump between: the
+      // synchronous re-entry guard must ignore the second one.
+      final nextButton =
+          tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Next'));
+      nextButton.onPressed!();
+      nextButton.onPressed!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.bySemanticsLabel('Exam progress: 2 of 3'), findsOneWidget);
+
+      // Completing the rest single-tap yields exactly one saved result
+      // per question (q2 is not dropped from the persisted results).
+      await _answerQuestion(tester, 'Answer q2');
+      await _goNext(tester);
+      await _answerQuestion(tester, 'Answer q3');
+      await _goNext(tester);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final results = examService.capturedResults!;
+      expect(results.map((r) => r.question.id).toList(), ['q1', 'q2', 'q3']);
+      expect(results.where((r) => r.wasSkipped), isEmpty);
+    });
+
+    testWidgets('whitespace-only answer cannot be submitted in exam',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+
+      final submit = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Submit Answer'),
+      );
+      expect(submit.onPressed, isNull);
     });
   });
 

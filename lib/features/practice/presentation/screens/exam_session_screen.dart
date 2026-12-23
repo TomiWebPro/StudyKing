@@ -79,6 +79,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   // _autoSubmitExam and appends the remaining questions as skipped a
   // second time.
   bool _isFinishingExam = false;
+  // Synchronous re-entry guard for _nextQuestion: the Next button stays
+  // hit-testable until the next frame rebuilds, so a second tap in the
+  // same frame must not advance twice and drop a question from the
+  // persisted results. Cleared in a post-frame callback.
+  bool _isAdvancing = false;
   bool _isFeedbackVisible = false;
   bool _isCorrect = false;
   bool _examFinished = false;
@@ -401,6 +406,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           ? (currentResult.isNotEmpty ? currentResult.last.userAnswer : null)
           : draft.pendingAnswers[current.id];
       _isSubmitted = alreadySubmitted;
+      _isCorrect = alreadySubmitted &&
+          currentResult.isNotEmpty &&
+          currentResult.last.isCorrect;
       _isFeedbackVisible = alreadySubmitted;
       _isSubmitting = false;
       _isFinishingExam = false;
@@ -516,22 +524,23 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
 
   void _showNoQuestionsDialog() {
     final l10n = AppLocalizations.of(context)!;
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(l10n.noQuestionsAvailable),
         content: Text(l10n.noQuestionsForSelectedSubject),
         actions: [
           TextButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
+              if (!mounted) return;
               Navigator.pushNamed(context, AppRoutes.upload,
                   arguments: widget.subjectId);
             },
             child: Text(l10n.uploadMaterials),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(l10n.ok),
           ),
         ],
@@ -610,7 +619,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       await inFlight;
       return;
     }
-    if (_currentAnswer == null ||
+    // '' / whitespace is not an answer: never record it as an attempt.
+    if (_currentAnswer?.trim().isNotEmpty != true ||
         _questions.isEmpty ||
         _isSubmitting ||
         _isSubmitted) {
@@ -677,6 +687,24 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
     setState(() => _isCorrect = isCorrect);
+    // Checkpoint before the mastery commit (#3860): if the process dies in
+    // between, resuming loses at most this attempt instead of asking again
+    // and counting it twice.
+    final result = ExamQuestionResult(
+      question: question,
+      userAnswer: answerForHistory(question, userAnswer),
+      isCorrect: isCorrect,
+      timeSpentMs: timeSpentMs,
+      wasSkipped: false,
+    );
+    _results.add(result);
+    await _persistExamDraft();
+    // Nothing was committed, so take the checkpoint back.
+    Future<void> discardCheckpoint() {
+      _results.remove(result);
+      return _persistExamDraft();
+    }
+
     Result<void> recordResult;
     try {
       recordResult = await _masteryRecorder.recordAttempt(
@@ -691,6 +719,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       );
     } catch (e) {
       _logger.w('Failed to record mastery attempt', e);
+      await discardCheckpoint();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
@@ -698,6 +727,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       setState(() => _isSubmitting = false);
       return;
     }
+
+    if (recordResult.isFailure) await discardCheckpoint();
 
     // The mastery write performs several sequential repository
     // writes, so the screen may be disposed (parent pop, routed
@@ -718,23 +749,27 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
 
-    _results.add(ExamQuestionResult(
-      question: question,
-      userAnswer: answerForHistory(question, userAnswer),
-      isCorrect: isCorrect,
-      timeSpentMs: timeSpentMs,
-      wasSkipped: false,
-    ));
-
     setState(() {
       _isSubmitted = true;
       _isFeedbackVisible = true;
       _isSubmitting = false;
     });
+    // Again, now that the draft no longer lists this answer as pending.
     unawaited(_persistExamDraft());
   }
 
   void _nextQuestion() {
+    // One tap, one navigation. The first call clears _isSubmitted
+    // synchronously (setState runs immediately) and sets _isAdvancing,
+    // so a second tap dispatched before the rebuild — while the old
+    // Next button is still hit-testable — is ignored instead of
+    // skipping a question out of _results. _isAdvancing is cleared
+    // post-frame, once the new question's buttons are on screen.
+    if (_isAdvancing || !_isSubmitted) return;
+    _isAdvancing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _isAdvancing = false;
+    });
     if (_currentIndex < _questions.length - 1) {
       setState(() {
         _currentIndex++;
@@ -947,7 +982,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                     _buildConfidenceSelector(),
                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                     FilledButton(
-                      onPressed: _currentAnswer != null && !_isSubmitting
+                      onPressed: _currentAnswer?.trim().isNotEmpty == true && !_isSubmitting
                           ? _submitAnswer
                           : null,
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
@@ -1022,7 +1057,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     );
     if (!mounted || _isFinishingExam || !_isExamActive) return false;
     if (result == true) {
-      if (_currentAnswer != null && !_isSubmitted && !_gradingUnavailable) {
+      if (_currentAnswer?.trim().isNotEmpty == true &&
+          !_isSubmitted &&
+          !_gradingUnavailable) {
         // Await the in-flight submit (or start one now) before deciding
         // the current question's outcome. Previously this returned
         // immediately while a submit was pending, or after a failed
@@ -1229,7 +1266,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           ),
           Expanded(
             child: Slider(
-              value: value.toDouble(),
+              // Defensive clamp: a difficulty count must never exceed the
+              // selected question count or the Slider(value > max) assert
+              // fires. The question-count selector clamps the state too.
+              value: value.clamp(0, _questionCount).toDouble(),
               min: 0,
               max: _questionCount.toDouble(),
               divisions: _questionCount,
@@ -1239,7 +1279,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           ),
           SizedBox(
             width: 32,
-            child: Text(formatDecimal(value.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+            child: Text(formatDecimal(value.clamp(0, _questionCount).toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.emphasis)),
           ),
         ],
@@ -1263,6 +1303,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
             onSelected: (_) => {
               setState(() {
                 _questionCount = c;
+                // Clamp difficulty counts so none exceeds the new total;
+                // otherwise the sliders build with value > max and crash.
+                _easyCount = _easyCount.clamp(0, c);
+                _mediumCount = _mediumCount.clamp(0, c);
+                _hardCount = _hardCount.clamp(0, c);
                 _isReloadingQuestions = true;
               }),
               _loadQuestions(),

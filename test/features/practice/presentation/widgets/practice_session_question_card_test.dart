@@ -238,6 +238,65 @@ void main() {
       expect(tileFor('D').value, isTrue);
     });
 
+    testWidgets(
+        'joins two multi-choice selections with the canonical comma separator',
+        (tester) async {
+      // #1887: the widget must emit the shared codec's encoding, not the
+      // legacy '||' join, so grading decodes the same selection.
+      String? captured;
+      Widget card(String? currentAnswer) => PracticeSessionQuestionCard(
+            question: question(
+              type: QuestionType.multiChoice,
+              options: ['Alpha', 'Beta', 'Gamma'],
+              correctAnswer: 'Alpha,Beta',
+            ),
+            currentAnswer: currentAnswer,
+            isSubmitted: false,
+            isFeedbackVisible: false,
+            onAnswerSelected: (v) => captured = v,
+          );
+
+      await tester.pumpWidget(buildApp(card(null)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alpha'));
+      expect(captured, 'Alpha');
+
+      // Rebuild as the controlled parent would, with the new answer.
+      await tester.pumpWidget(buildApp(card(captured)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Beta'));
+      expect(captured, 'Alpha,Beta');
+    });
+
+    testWidgets('restores a legacy ||-joined draft and heals option case',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['Alpha', 'Beta', 'Gamma'],
+            correctAnswer: 'Alpha,Beta',
+          ),
+          // Stored by an older widget: legacy separator + case drift.
+          currentAnswer: 'alpha||BETA',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [true, true, false]);
+
+      await tester.tap(find.text('Gamma'));
+      expect(captured, 'Alpha,Beta,Gamma');
+    });
+
     testWidgets('does not call onAnswerSelected when submitted for multi choice', (tester) async {
       String? captured;
       await tester.pumpWidget(buildApp(
@@ -378,6 +437,46 @@ void main() {
 
       await tester.enterText(find.byType(TextField), 'my answer');
       expect(captured, 'my answer');
+    });
+
+    // #1727: clearing a typed answer must emit null, not ''. Emitting ''
+    // enabled Submit (and hid Skip) and recorded an empty wrong attempt.
+    testWidgets('clearing a typed answer emits null', (tester) async {
+      final calls = <String?>[];
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: calls.add,
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), 'my answer');
+      await tester.pump();
+      expect(calls.last, 'my answer');
+
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      expect(calls.last, isNull);
+    });
+
+    testWidgets('whitespace-only typed answer emits null', (tester) async {
+      final calls = <String?>[];
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.essay),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: calls.add,
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+      expect(calls.last, isNull);
     });
 
     testWidgets('shows selected answer for single choice', (tester) async {

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 
 class SectionHeader extends StatelessWidget {
   const SectionHeader({
@@ -29,6 +31,23 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final archive = R99Style.maybeOf(context);
+    if (archive != null) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: spacing + 4),
+        child: R99Heading(
+          style: archive,
+          title: title,
+          headingLevel: headingLevel,
+          leading: Icon(
+            icon,
+            size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+            color: archive.textMuted,
+          ),
+          trailing: trailing,
+        ),
+      );
+    }
     final style = theme.textTheme.titleMedium!;
     final painter = TextPainter(
       text: TextSpan(style: style),
