@@ -206,6 +206,7 @@ class HiveInitializer {
     visit<ConceptMap>(HiveBoxNames.conceptMaps);
     visit<LearningPreference>(HiveBoxNames.learningPreferences);
     visit<Map>(HiveBoxNames.llmResponseCache);
+    visit<Map>(HiveBoxNames.webScraperCache);
     visit<LessonFeedbackModel>(HiveBoxNames.lessonFeedback);
     visit<LessonRecapModel>(HiveBoxNames.lessonRecaps);
     visit<dynamic>(HiveBoxNames.idleTasks);

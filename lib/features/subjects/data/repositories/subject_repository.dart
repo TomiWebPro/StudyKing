@@ -332,8 +332,9 @@ class SubjectRepository extends Repository<Subject> {
         masteryStates: masteryStates.values
             .where((m) => m.subjectId == subjectId)
             .length,
-        sessions:
-            sessions.values.where((s) => s.subjectId == subjectId).length,
+        sessions: sessions.values
+            .where((s) => s.allSubjectIds.contains(subjectId))
+            .length,
         attempts:
             attempts.values.where((a) => a.subjectId == subjectId).length,
       ));

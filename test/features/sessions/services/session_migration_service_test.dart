@@ -48,7 +48,8 @@ void main() {
     setUp(() async {
       hivePath = (await Directory.systemTemp.createTemp(
         'migration_test_',
-      )).path;
+      ))
+          .path;
       Hive.init(hivePath);
       if (!Hive.isAdapterRegistered(36)) {
         Hive.registerAdapter(SessionAdapter());
@@ -161,6 +162,144 @@ void main() {
 
       await SessionMigrationService.migrateIfNeeded();
       expect(sessionsBox.length, 3);
+    });
+
+    group('real FocusSession payloads (#2411)', () {
+      test('keeps subject attribution and recorded duration', () async {
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+        final focusSession = FocusSession(
+          id: 'focus-real',
+          studentId: 'student-1',
+          startTime: DateTime(2025, 2, 1, 9, 0),
+          // Wall clock is 30 minutes, the recorded duration 25: the
+          // recorded value must win over end - start.
+          endTime: DateTime(2025, 2, 1, 9, 30),
+          durationMinutes: 25,
+          subjectIds: const ['subject-1'],
+        );
+        await Hive.box<String>(
+          HiveBoxNames.focusSessions,
+        ).put('focus-real', jsonEncode(focusSession.toJson()));
+
+        final result = await SessionMigrationService.migrateIfNeeded();
+
+        expect(result.isSuccess, isTrue);
+        final migrated = Hive.box<Session>(
+          HiveBoxNames.sessionsTyped,
+        ).get('focus-real')!;
+        expect(migrated.subjectId, 'subject-1');
+        expect(migrated.actualDurationMs, 25 * msPerMinute);
+        expect(migrated.status, SessionStatus.completed);
+      });
+
+      test(
+        'retains every subject id when the session spans subjects',
+        () async {
+          await Hive.openBox<String>(HiveBoxNames.focusSessions);
+          await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+          final focusSession = FocusSession(
+            id: 'focus-multi',
+            studentId: 'student-1',
+            startTime: DateTime(2025, 2, 1, 9, 0),
+            durationMinutes: 20,
+            subjectIds: const ['subject-1', 'subject-2'],
+          );
+          await Hive.box<String>(
+            HiveBoxNames.focusSessions,
+          ).put('focus-multi', jsonEncode(focusSession.toJson()));
+
+          await SessionMigrationService.migrateIfNeeded();
+
+          final migrated = Hive.box<Session>(
+            HiveBoxNames.sessionsTyped,
+          ).get('focus-multi')!;
+          expect(migrated.subjectId, 'subject-1');
+          // Both subjects survive in the dedicated field; sourceIds keeps
+          // its own meaning (source documents) and is not overloaded.
+          expect(migrated.subjectIds, ['subject-1', 'subject-2']);
+          expect(migrated.allSubjectIds, ['subject-1', 'subject-2']);
+          expect(migrated.sourceIds, isEmpty);
+          expect(migrated.actualDurationMs, 20 * msPerMinute);
+        },
+      );
+
+      test(
+        'prefers legacy actualDurationSeconds over durationMinutes',
+        () async {
+          await Hive.openBox<String>(HiveBoxNames.focusSessions);
+          await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+          await Hive.box<String>(HiveBoxNames.focusSessions).put(
+            'legacy',
+            jsonEncode({
+              'id': 'legacy',
+              'studentId': 'student-1',
+              'startTime': '2025-02-01T09:00:00',
+              'actualDurationSeconds': 90,
+              'durationMinutes': 10,
+            }),
+          );
+
+          await SessionMigrationService.migrateIfNeeded();
+
+          final migrated = Hive.box<Session>(
+            HiveBoxNames.sessionsTyped,
+          ).get('legacy')!;
+          expect(migrated.actualDurationMs, 90 * msPerSecond);
+        },
+      );
+    });
+
+    group('legacy status inference (#2412)', () {
+      test('unified store row without status migrates as completed', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await sessions.put(
+          'unified-1',
+          jsonEncode({
+            'id': 'unified-1',
+            'studentId': 'student-1',
+            'startTime': '2025-01-15T10:00:00',
+            'endTime': '2025-01-15T10:30:00',
+            'completed': true,
+          }),
+        );
+
+        await SessionMigrationService.migrateIfNeeded();
+
+        final migrated = Hive.box<Session>(
+          HiveBoxNames.sessionsTyped,
+        ).get('unified-1')!;
+        expect(migrated.status, SessionStatus.completed);
+        expect(migrated.completed, isTrue);
+      });
+
+      test(
+        'focus store row without completed flag migrates as inProgress',
+        () async {
+          await Hive.openBox<String>(HiveBoxNames.focusSessions);
+          await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+          await Hive.box<String>(HiveBoxNames.focusSessions).put(
+            'focus-open',
+            jsonEncode({
+              'id': 'focus-open',
+              'studentId': 'student-1',
+              'startTime': '2025-01-15T10:00:00',
+            }),
+          );
+
+          await SessionMigrationService.migrateIfNeeded();
+
+          final migrated = Hive.box<Session>(
+            HiveBoxNames.sessionsTyped,
+          ).get('focus-open')!;
+          expect(migrated.status, SessionStatus.inProgress);
+          expect(migrated.completed, isFalse);
+        },
+      );
     });
 
     test(

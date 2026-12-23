@@ -115,10 +115,21 @@ class SessionAnalyticsWidget extends StatelessWidget {
   Map<String, Duration> _studyTimeBySubject(List<Session> studiedSessions) {
     final bySubject = <String, Duration>{};
     for (final s in studiedSessions) {
-      final subjectId = s.subjectId;
-      if (subjectId == null || subjectId.isEmpty) continue;
-      bySubject[subjectId] =
-          (bySubject[subjectId] ?? Duration.zero) + s.actualDuration;
+      final subjects =
+          s.allSubjectIds.where((id) => id.isNotEmpty).toList();
+      if (subjects.isEmpty) continue;
+      // Split the time of a multi-subject session instead of counting it
+      // twice, so per-subject totals still add up to the study total.
+      final shareMs = s.actualDuration.inMilliseconds ~/ subjects.length;
+      for (var i = 0; i < subjects.length; i++) {
+        final subjectId = subjects[i];
+        final ms = i == 0
+            ? s.actualDuration.inMilliseconds -
+                shareMs * (subjects.length - 1)
+            : shareMs;
+        bySubject[subjectId] =
+            (bySubject[subjectId] ?? Duration.zero) + Duration(milliseconds: ms);
+      }
     }
     return bySubject;
   }

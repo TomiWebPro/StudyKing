@@ -67,6 +67,9 @@ class SessionAdapter extends TypeAdapter<Session> {
         hasEndTime: fields[6] != null,
       ),
       reminderScheduled: fields[21] as bool? ?? false,
+      subjectIds: fields[25] != null
+          ? List<String>.from(fields[25] as List)
+          : const [],
     );
   }
 
@@ -83,7 +86,11 @@ class SessionAdapter extends TypeAdapter<Session> {
         ? SessionStatus.completed
         : completed
             ? SessionStatus.inProgress
-            : SessionStatus.planned;
+            // An end time without the completed flag still means the
+            // session ran.
+            : hasEndTime
+                ? SessionStatus.inProgress
+                : SessionStatus.planned;
     return AdapterDecodeUtils.enumByIndex(
       SessionStatus.values,
       index,
@@ -121,7 +128,7 @@ class SessionAdapter extends TypeAdapter<Session> {
 
   @override
   void write(BinaryWriter writer, Session obj) {
-    writer.writeByte(25);
+    writer.writeByte(26);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -176,5 +183,7 @@ class SessionAdapter extends TypeAdapter<Session> {
     writer.write(obj.endTime != null && DateTimeCodec.encodeIsUtc(obj.endTime!));
     writer.writeByte(24);
     writer.write(DateTimeCodec.encodeIsUtc(obj.createdAt));
+    writer.writeByte(25);
+    writer.write(obj.subjectIds);
   }
 }

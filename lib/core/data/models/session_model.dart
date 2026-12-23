@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 enum SessionType { practice, focus, tutoring, manual }
 enum SessionStatus { planned, inProgress, completed, cancelled }
@@ -95,7 +96,14 @@ class TutorMetadata {
 class Session {
   final String id;
   final String studentId;
+  /// Primary subject of the session (legacy single-value field).
+  ///
+  /// A session can cover several subjects; the full list lives in
+  /// [subjectIds]. This stays the first/primary id for readers that have not
+  /// moved to the list yet, and for records written before it existed.
   final String? subjectId;
+  /// Every subject the session covered, in order. Empty for legacy records.
+  final List<String> subjectIds;
   final String? topicId;
   final SessionType type;
   final DateTime startTime;
@@ -126,6 +134,7 @@ class Session {
     required this.id,
     required this.studentId,
     this.subjectId,
+    this.subjectIds = const [],
     this.topicId,
     this.type = SessionType.practice,
     required this.startTime,
@@ -154,10 +163,19 @@ class Session {
           ? Duration(minutes: plannedDurationMinutes!)
           : null;
 
+  /// All subjects covered by this session.
+  ///
+  /// Falls back to the legacy single [subjectId] so aggregation can switch to
+  /// this getter without losing attribution for old records.
+  List<String> get allSubjectIds => subjectIds.isNotEmpty
+      ? subjectIds
+      : (subjectId != null ? [subjectId!] : const []);
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'studentId': studentId,
     'subjectId': subjectId,
+    'subjectIds': subjectIds,
     'topicId': topicId,
     'type': type.name,
     'startTime': startTime.toUtc().toIso8601String(),
@@ -179,12 +197,48 @@ class Session {
     'reminderScheduled': reminderScheduled,
   };
 
+  /// Status for records written before the status field existed (Hive field
+  /// 20 / JSON `status`): infer it from the legacy completion markers instead
+  /// of reporting finished history as `planned`.
+  static SessionStatus legacyStatus({
+    required bool completed,
+    DateTime? endTime,
+  }) {
+    if (completed) return SessionStatus.completed;
+    if (endTime != null) return SessionStatus.inProgress;
+    return SessionStatus.planned;
+  }
+
+  static SessionStatus _readStatus(Map<String, dynamic> json) {
+    final name = json['status'];
+    if (name is String) {
+      for (final status in SessionStatus.values) {
+        if (status.name == name) return status;
+      }
+    }
+    return legacyStatus(
+      completed: json['completed'] as bool? ?? false,
+      // Same tolerant parse as the endTime field above: a malformed date must
+      // not abort a restore (#1845).
+      endTime: json['endTime'] != null
+          ? _parseJsonDate(
+              json['endTime'],
+              DateTime.fromMillisecondsSinceEpoch(0),
+            )
+          : null,
+    );
+  }
+
   factory Session.fromJson(Map<String, dynamic> json) => Session(
     // A persisted record may be missing or have mistyped required fields;
     // restore must not abort because one session row is malformed (#1845).
     id: json['id'] is String ? json['id'] as String : '',
     studentId: json['studentId'] ?? '',
     subjectId: json['subjectId'],
+    subjectIds: AdapterDecodeUtils.filterTypedList<String>(
+      json['subjectIds'],
+      context: 'Session.subjectIds',
+    ),
     topicId: json['topicId'],
     type: json['type'] != null
         ? SessionType.values.firstWhere(
@@ -205,11 +259,7 @@ class Session {
     completed: json['completed'] ?? false,
     sourceId: json['sourceId'],
     tutorSessionId: json['tutorSessionId'],
-    status: json['status'] != null
-        ? SessionStatus.values.firstWhere(
-            (e) => e.name == json['status'],
-            orElse: () => SessionStatus.planned)
-        : SessionStatus.planned,
+    status: _readStatus(json),
     sourceIds: json['sourceIds'] != null ? List<String>.from(json['sourceIds']) : [],
     lessonIds: json['lessonIds'] != null ? List<String>.from(json['lessonIds']) : [],
     lessonReady: json['lessonReady'] as bool? ?? true,
@@ -235,6 +285,7 @@ class Session {
     String? id,
     String? studentId,
     String? subjectId,
+    List<String>? subjectIds,
     String? topicId,
     SessionType? type,
     DateTime? startTime,
@@ -266,6 +317,7 @@ class Session {
       id: id ?? this.id,
       studentId: studentId ?? this.studentId,
       subjectId: clearSubjectId ? null : (subjectId ?? this.subjectId),
+      subjectIds: subjectIds ?? this.subjectIds,
       topicId: clearTopicId ? null : (topicId ?? this.topicId),
       type: type ?? this.type,
       startTime: startTime ?? this.startTime,

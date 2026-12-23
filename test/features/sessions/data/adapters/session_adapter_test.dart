@@ -75,6 +75,7 @@ void main() {
         completed: true,
         sourceId: 'source-abc',
         sourceIds: ['src-1', 'src-2'],
+        subjectIds: ['subject-math', 'subject-physics'],
         lessonIds: ['lesson-1', 'lesson-2'],
         tags: ['algebra', 'equations'],
         createdAt: createdAt,
@@ -111,6 +112,7 @@ void main() {
       expect(restored.completed, isTrue);
       expect(restored.sourceId, 'source-abc');
       expect(restored.sourceIds, ['src-1', 'src-2']);
+      expect(restored.subjectIds, ['subject-math', 'subject-physics']);
       expect(restored.lessonIds, ['lesson-1', 'lesson-2']);
       expect(restored.tags, ['algebra', 'equations']);
       expect(restored.createdAt.millisecondsSinceEpoch, createdAt.millisecondsSinceEpoch);
@@ -635,6 +637,16 @@ void main() {
       expect(restored.status, SessionStatus.planned);
       expect(restored.lessonReady, isTrue);
       expect(restored.tutorSessionId, isNull);
+    });
+
+    test('legacy frame without status reads inProgress from endTime', () {
+      final restored = _readLegacySession(
+        completed: false,
+        endTimeMs: DateTime(2025, 6, 15, 11).millisecondsSinceEpoch,
+      );
+
+      expect(restored.completed, isFalse);
+      expect(restored.status, SessionStatus.inProgress);
     });
 
     test('reading a record with an out-of-range status index falls back to planned', () {

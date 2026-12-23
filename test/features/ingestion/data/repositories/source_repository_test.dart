@@ -95,6 +95,14 @@ class FailingSaveSourceRepository extends SourceRepository {
       Result.failure('simulated write failure');
 }
 
+class FailingInitSourceRepository extends SourceRepository {
+  FailingInitSourceRepository();
+
+  @override
+  Future<Result<void>> init() async =>
+      Result.failure('simulated box open failure');
+}
+
 Source createTestSource({
   String id = 'src-1',
   String title = 'Test Source',
@@ -745,6 +753,16 @@ void main() {
       );
       expect(result.isFailure, isTrue);
       expect(result.error, 'simulated write failure');
+    });
+
+    test('create returns failure instead of throwing when init fails',
+        () async {
+      final repo = FailingInitSourceRepository();
+      final result = await repo.create(
+        Source(id: 's1', title: 'Test', type: SourceType.pdf),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated box open failure'));
     });
   });
 

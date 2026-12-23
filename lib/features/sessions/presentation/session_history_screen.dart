@@ -187,7 +187,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     }
 
     if (_selectedSubject != null && _selectedSubject!.isNotEmpty) {
-      result = result.where((s) => s.subjectId == _selectedSubject).toList();
+      result = result
+          .where((s) => s.allSubjectIds.contains(_selectedSubject))
+          .toList();
     }
 
     if (mounted) {
@@ -211,7 +213,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
   /// IDs (#1119). Unknown subjects are simply absent from the map and
   /// the PDF falls back to the ID. CSV stays invariant raw-ID data.
   Future<Map<String, String>> _loadSubjectNames(List<Session> sessions) async {
-    final subjectIds = sessions.map((s) => s.subjectId).nonNulls.toSet();
+    final subjectIds =
+        sessions.expand((s) => s.allSubjectIds).toSet();
     if (subjectIds.isEmpty) return const {};
     try {
       final subjectRepo = widget.subjectRepository ?? SubjectRepository();
@@ -1111,7 +1114,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
 
   Future<void> _showSubjectFilter() async {
     final l10n = AppLocalizations.of(context)!;
-    final subjectIds = _allSessions.map((s) => s.subjectId).nonNulls.toSet().toList()..sort();
+    final subjectIds =
+        _allSessions.expand((s) => s.allSubjectIds).toSet().toList()..sort();
     if (subjectIds.isEmpty) return;
 
     final subjectRepo = widget.subjectRepository ?? SubjectRepository();

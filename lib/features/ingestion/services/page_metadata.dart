@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -152,18 +153,20 @@ class HiveScrapeCache implements ScrapeCache {
   final String boxName;
   final Duration ttl;
 
-  Box? _box;
+  Box<Map>? _box;
   bool _unavailable = false;
 
   HiveScrapeCache({
-    this.boxName = 'web_scraper_cache',
+    this.boxName = HiveBoxNames.webScraperCache,
     this.ttl = const Duration(hours: 24),
   });
 
-  Future<Box> _ensureBox() async {
+  Future<Box<Map>> _ensureBox() async {
     if (_unavailable) throw StateError('cache unavailable');
     if (_box != null && _box!.isOpen) return _box!;
-    _box = await HiveInitializer.box<dynamic>(boxName);
+    // Must match the type registered in HiveInitializer.visitBoxes: Hive
+    // rejects a second open with a different T for the same box.
+    _box = await HiveInitializer.box<Map>(boxName);
     return _box!;
   }
 

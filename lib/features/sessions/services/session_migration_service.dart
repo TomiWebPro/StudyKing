@@ -132,16 +132,28 @@ class SessionMigrationService {
     DateTime? date(dynamic value) =>
         value is String ? DateTime.tryParse(value) : null;
     final end = date(row['endTime']);
-    final subjectIds = row['subjectIds'];
-    final subjectId = subjectIds is List && subjectIds.isNotEmpty
-        ? subjectIds.first?.toString()
-        : null;
+    // `FocusSession.toJson` writes `subjectIds` (a list) and
+    // `durationMinutes`; older rows wrote a single `subjectId` and
+    // `actualDurationSeconds`. Reading only the old keys silently dropped
+    // subject attribution and the recorded duration for every migrated
+    // focus session.
+    final subjectIds = row['subjectIds'] is List
+        ? (row['subjectIds'] as List).whereType<String>().toList()
+        : const <String>[];
+    final legacySubjectId = row['subjectId'] as String?;
+    final allSubjectIds = subjectIds.isNotEmpty
+        ? subjectIds
+        : (legacySubjectId != null ? [legacySubjectId] : const <String>[]);
+    final subjectId = legacySubjectId ??
+        (allSubjectIds.isNotEmpty ? allSubjectIds.first : null);
     final breakdown = row['topicBreakdown'];
     final topicId = breakdown is Map && breakdown.isNotEmpty
         ? breakdown.keys.first.toString()
         : null;
-    final minutes = row['durationMinutes'];
-    final completed = end != null;
+    final plannedMinutes = row['plannedDurationMinutes'];
+    final elapsedMinutes = row['durationMinutes'];
+    final seconds = row['actualDurationSeconds'];
+    final completed = row['completed'] as bool? ?? end != null;
     return Session(
       id: id,
       studentId: row['studentId'] as String? ?? '',
@@ -150,11 +162,19 @@ class SessionMigrationService {
       type: SessionType.focus,
       startTime: start,
       endTime: end,
-      actualDurationMs: minutes is int && minutes >= 0
-          ? minutes * msPerMinute
+      plannedDurationMinutes: plannedMinutes is int && plannedMinutes >= 0
+          ? plannedMinutes
+          : null,
+      actualDurationMs: seconds is int && seconds >= 0
+          ? seconds * msPerSecond
+          : elapsedMinutes is int && elapsedMinutes >= 0
+          ? elapsedMinutes * msPerMinute
           : end != null && end.isAfter(start)
           ? end.difference(start).inMilliseconds
           : 0,
+      // A focus session can span several subjects: keep the full list in the
+      // dedicated subject field and the first as the primary/legacy value.
+      subjectIds: allSubjectIds,
       questionsAnswered: row['questionsAnswered'] as int? ?? 0,
       correctAnswers: row['correctAnswers'] as int? ?? 0,
       completed: completed,

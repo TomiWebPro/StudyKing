@@ -93,8 +93,9 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
     }
     final sessions = result.data ?? [];
     return sessions
-        .where(
-            (s) => s.subjectId == widget.subjectId && s.studentId == studentId)
+        .where((s) =>
+            s.allSubjectIds.contains(widget.subjectId) &&
+            s.studentId == studentId)
         .toList();
   }
 
