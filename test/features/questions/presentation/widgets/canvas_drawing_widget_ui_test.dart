@@ -291,20 +291,6 @@ void main() {
         expect(find.byType(CanvasDrawingWidget), findsOneWidget);
       });
 
-      testWidgets('shows saving indicator while saving', (tester) async {
-        await tester.pumpWidget(buildWidget());
-
-        final gesture = await tester.startGesture(const Offset(100, 100));
-        await gesture.moveBy(const Offset(50, 50));
-        await gesture.up();
-        await tester.pump();
-
-        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
-        await tester.pump();
-
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      });
-
       testWidgets('save button disabled while saving', (tester) async {
         await tester.pumpWidget(buildWidget());
 

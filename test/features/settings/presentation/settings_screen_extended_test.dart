@@ -10,6 +10,9 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
+import 'package:studyking/features/onboarding/services/onboarding_service.dart';
+import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 import 'settings_screen_test_helpers.dart';
 
 class _FailingSignOutBackup extends FakeDataBackupService {
@@ -663,6 +666,33 @@ void main() {
       await scrollToWidget(tester, find.text('Show onboarding tour'));
       expect(find.text('Show onboarding tour'), findsOneWidget);
     });
+
+    testWidgets(
+      'opening the onboarding tour does not clear a persisted completion',
+      (tester) async {
+        final service = OnboardingService(
+          storage: InMemoryOnboardingStorage(),
+        );
+        await service.markCompleted();
+        expect((await service.isOnboardingNeeded()).data, isFalse);
+        await pumpWithSettings(tester, onboardingService: service);
+
+        await scrollToWidget(tester, find.text('Show onboarding tour'));
+        await tester.tap(find.text('Show onboarding tour'));
+        await tester.pumpAndSettle();
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+
+        // Dismiss the way back/Escape would: maybePop consults the
+        // dialog PopScope, which vetoes the pop before completion.
+        final navigator =
+            Navigator.of(tester.element(find.byType(OnboardingDialog)));
+        await navigator.maybePop();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        expect((await service.isOnboardingNeeded()).data, isFalse);
+      },
+    );
   });
 
   group('SettingsScreen - Auto Backup Dialog', () {

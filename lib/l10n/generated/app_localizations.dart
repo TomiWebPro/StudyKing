@@ -78,7 +78,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +87,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -8795,6 +8798,18 @@ abstract class AppLocalizations {
   /// **'All sessions'**
   String get allSessions;
 
+  /// Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager
+  ///
+  /// In en, this message translates to:
+  /// **'Session Usage'**
+  String get sessionUsageTitle;
+
+  /// Shown when the selected teaching session has no metered LLM usage records
+  ///
+  /// In en, this message translates to:
+  /// **'No metered usage recorded for this session yet.'**
+  String get sessionUsageEmpty;
+
   /// Filter label showing all sources
   ///
   /// In en, this message translates to:
@@ -12025,6 +12040,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Background Queue'**
   String get backgroundQueue;
+
+  /// Warning shown when the durable background job list could not be opened; retry action follows
+  ///
+  /// In en, this message translates to:
+  /// **'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'**
+  String get bulkQueuePersistenceWarning;
 
   /// Empty state for the background queue section
   ///

@@ -5410,6 +5410,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get allSessions => 'Todas las sesiones';
 
   @override
+  String get sessionUsageTitle => 'Uso de la sesión';
+
+  @override
+  String get sessionUsageEmpty =>
+      'Todavía no hay uso medido registrado para esta sesión.';
+
+  @override
   String get allSources => 'Todas las fuentes';
 
   @override
@@ -7488,6 +7495,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backgroundQueue => 'Cola de segundo plano';
+
+  @override
+  String get bulkQueuePersistenceWarning =>
+      'Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.';
 
   @override
   String get noBackgroundJobs => 'No hay trabajos en segundo plano en progreso';
