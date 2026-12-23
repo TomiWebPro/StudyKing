@@ -532,7 +532,7 @@ class _PendingFetchPipeline extends _FakeContentPipeline {
 /// real delays.
 class _SyncIdleExecutor extends IdleExecutor {
   @override
-  Future<void> enqueue(
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
@@ -540,6 +540,24 @@ class _SyncIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     await task();
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) async {
+    await task();
+    return Result.success(null);
   }
 }
 

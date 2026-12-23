@@ -325,6 +325,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
+                  direction:
+                      ResponsiveUtils.breakpointOf(context).isXs ||
+                              MediaQuery.textScalerOf(context).scale(14) > 21
+                          ? Axis.vertical
+                          : Axis.horizontal,
                   selected: {ref.watch(ocrModeProvider)},
                   onSelectionChanged: (selected) async {
                     if (selected.isEmpty) return;
@@ -739,9 +744,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showFontSizeDialog(double currentSize) {
     final l10n = AppLocalizations.of(context)!;
+    // Clamped so a persisted out-of-range value cannot assert the Slider (#2704).
+    final initialSize = currentSize
+        .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
+        .toDouble();
     // Kept outside the StatefulBuilder so a tick does not re-initialise it
     // from the dialog-open value and snap the thumb/label back (#2641).
-    var localSize = currentSize;
+    var localSize = initialSize;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -759,8 +768,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   value: localSize.round().toString(),
                   child: Slider(
                     value: localSize,
-                    min: 10,
-                    max: 30,
+                    min: UiConfig.minFontSize,
+                    max: UiConfig.maxFontSize,
                     divisions: 20,
                     onChanged: (value) {
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
@@ -770,7 +779,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
                       final saved = await _persistSettings(SettingsUpdate(fontSize: validSize), l10n);
                       if (!saved && context.mounted) {
-                        setInnerState(() => localSize = currentSize);
+                        setInnerState(() => localSize = initialSize);
                       }
                     },
                   ),
@@ -1351,6 +1360,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final includeSensitive = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.exportBackup),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2246,6 +2256,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setInnerState) => AlertDialog(
+          scrollable: true,
           title: Text(l10n.signOut),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2266,9 +2277,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         children: [
                           Icon(Icons.info_outline, size: 16, color: Theme.of(ctx).colorScheme.tertiary),
                           const SizedBox(width: 8),
-                          Text(
-                            l10n.signOutClearList,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
+                          Expanded(
+                            child: Text(
+                              l10n.signOutClearList,
+                              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
+                            ),
                           ),
                         ],
                       ),
@@ -2282,10 +2295,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         children: [
                           Icon(Icons.check_circle_outline, size: 16, color: Theme.of(ctx).colorScheme.primary),
                           const SizedBox(width: 8),
-                          Text(
-                            l10n.signOutPreservesStudyData,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(ctx).colorScheme.primary,
+                          Expanded(
+                            child: Text(
+                              l10n.signOutPreservesStudyData,
+                              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(ctx).colorScheme.primary,
+                              ),
                             ),
                           ),
                         ],
@@ -2503,7 +2518,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = models.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
+      final items = models
+          .where((m) => m.isChatCapable)
+          .map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id))
+          .toList();
       setState(() {
         _models = items;
         _isLoading = false;
