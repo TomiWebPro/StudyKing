@@ -698,10 +698,18 @@ void main() {
       });
 
       test('a negative reconcile gap never reduces elapsed time', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        service.reconcileElapsedMs(5000);
-        service.reconcileElapsedMs(-3000);
-        expect(service.elapsedMs, 5000);
+        // A stopped clock keeps the total exact: with the real clock the
+        // running segment adds drift between start and the assertion
+        // (observed 5016 ms), which made this test flaky.
+        final svc = StudyTimerService(
+          repository: repository,
+          clock: _FakeClock(DateTime(2026, 1, 1, 10)),
+        );
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        svc.reconcileElapsedMs(5000);
+        svc.reconcileElapsedMs(-3000);
+        expect(svc.elapsedMs, 5000);
       });
 
       test('reports completion when the boundary is reached', () async {
