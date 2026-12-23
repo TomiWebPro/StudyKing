@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -746,14 +747,35 @@ class ChunkedContentProcessor {
   }
 
   bool _cancelled = false;
+  Completer<void>? _cancelSignal;
 
   void cancel() {
     _cancelled = true;
+    final signal = _cancelSignal;
+    if (signal != null && !signal.isCompleted) signal.complete();
   }
 
   void reset() {
     _cancelled = false;
+    _cancelSignal = null;
     failedChunkCount = 0;
+  }
+
+  /// Waits for [delay] unless the student cancels first, so a cancel is
+  /// observed during the backoff instead of after it (#2595).
+  ///
+  /// One signal is shared by every concurrent chunk of a run: chunks are
+  /// processed in parallel batches, and a per-wait completer would let the
+  /// last chunk to enter its backoff overwrite the others, so a cancel would
+  /// wake only that one and the rest would sleep the full delay.
+  Future<void> _waitForRetryDelay(Duration delay) {
+    if (_cancelled) return Future<void>.value();
+    final signal = _cancelSignal ??= Completer<void>();
+    if (_cancelled) signal.complete();
+    return Future.any<void>([
+      Future<void>.delayed(delay),
+      signal.future,
+    ]);
   }
 
   /// Calls the LLM with exponential-backoff retry for transient failures
@@ -766,11 +788,13 @@ class ChunkedContentProcessor {
     String? systemPrompt,
     required String feature,
   }) async {
-    Result<String> result;
+    Result<String>? result;
     var attempt = 0;
     var delay = _retryInitialDelay;
 
     while (true) {
+      // A cancel during backoff must not spend one more LLM call.
+      if (_cancelled) break;
       result = await _llmService.chat(
         message: message,
         modelId: modelId,
@@ -788,11 +812,11 @@ class ChunkedContentProcessor {
         'LLM call failed for feature=$feature, attempt $attempt/$_maxRetryAttempts',
         result.error,
       );
-      await Future.delayed(delay);
+      await _waitForRetryDelay(delay);
       delay *= 2;
     }
 
-    return result;
+    return result ?? Result.failure('Cancelled before the first LLM call');
   }
 }
 

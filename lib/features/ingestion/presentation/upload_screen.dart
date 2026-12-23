@@ -585,6 +585,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _processingStageIndex = 0;
       _processingTotalStages = 6;
       _error = null;
+      // _userCancelled is already reset above; master's inline form-error
+      // state must be cleared too when a new upload starts.
       _showMissing = false;
       _uploadSucceeded = false;
       _lastSourceId = null;

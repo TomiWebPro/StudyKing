@@ -618,6 +618,71 @@ void main() {
       expect(fake.chatCallCount, 3);
     });
 
+    test('cancel during backoff issues no further LLM call (#2595)', () async {
+      final fake = _RetryingLlmService(failuresBeforeSuccess: 100);
+      final processor = ChunkedContentProcessor(
+        llmService: fake,
+        localeName: 'en',
+        maxRetryAttempts: 5,
+        // Long enough that only an interruptible backoff can finish the
+        // test quickly.
+        retryInitialDelay: const Duration(seconds: 5),
+      );
+
+      final stopwatch = Stopwatch()..start();
+      final future = processor.classifyChunks(
+        chunks: [SourceChunk(chunkIndex: 0, text: 'content')],
+        possibleTopics: ['Biology'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      // Let the first attempt fail and the retry backoff start.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      processor.cancel();
+      await future;
+      stopwatch.stop();
+
+      // The cancelled chunk must not spend one more billable LLM call...
+      expect(fake.chatCallCount, 1);
+      // ...and the cancel is observed inside the 5s delay, not after it.
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
+
+    test('cancel during backoff wakes every concurrent chunk (#2595)',
+        () async {
+      final fake = _RetryingLlmService(failuresBeforeSuccess: 100);
+      final processor = ChunkedContentProcessor(
+        llmService: fake,
+        localeName: 'en',
+        maxRetryAttempts: 5,
+        retryInitialDelay: const Duration(seconds: 5),
+      );
+
+      final stopwatch = Stopwatch()..start();
+      final future = processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'one'),
+          SourceChunk(chunkIndex: 1, text: 'two'),
+        ],
+        possibleTopics: ['Biology'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      // Both chunks of the batch fail and enter the retry backoff.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      processor.cancel();
+      await future;
+      stopwatch.stop();
+
+      // Each chunk spent exactly one call before its backoff...
+      expect(fake.chatCallCount, 2);
+      // ...and a single cancel woke both: with a per-wait signal the last
+      // chunk overwrote the first, which slept the whole 5s delay.
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
+
     test('increments failedChunkCount when all retries are exhausted', () async {
       final processor = ChunkedContentProcessor(
         llmService: _FailingLlmService(),

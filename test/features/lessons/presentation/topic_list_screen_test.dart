@@ -43,8 +43,10 @@ Widget _buildTestApp({
 }) {
   final repo = topicRepo ?? _FakeTopicRepository(topics: topics);
   if (repo is _FakeTopicRepository) {
-    repo.shouldThrow = shouldThrow;
-    repo.shouldFail = shouldFail;
+    // Only apply the requested failure mode: an explicitly passed repo keeps
+    // the flags its test already set (a false default must not clear them).
+    if (shouldThrow) repo.shouldThrow = true;
+    if (shouldFail) repo.shouldFail = true;
   }
   return ProviderScope(
     overrides: [
@@ -126,6 +128,28 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No topics yet - add some!'), findsOneWidget);
+    });
+
+    testWidgets('shows error with retry, not empty state, when read fails',
+        (tester) async {
+      final repo = _FakeTopicRepository(topics: [
+        Topic(id: 't1', subjectId: 's1', title: 'Algebra', description: '', syllabusText: ''),
+      ]);
+      repo.shouldFail = true;
+      await tester.pumpWidget(_buildTestApp(topicRepo: repo));
+      await tester.pumpAndSettle();
+
+      // A failed read is an error, never the "No topics yet" empty state.
+      expect(find.text('Could not load topics.'), findsOneWidget);
+      expect(find.text('No topics yet - add some!'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+
+      repo.shouldFail = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(repo.getAllCallCount, 2);
+      expect(find.text('Algebra'), findsOneWidget);
     });
 
     testWidgets('displays folder and chevron icons for each topic', (tester) async {

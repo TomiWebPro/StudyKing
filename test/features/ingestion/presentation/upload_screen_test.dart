@@ -1423,6 +1423,29 @@ void main() {
             reason: 'the final error band is announced exactly once');
         handle.dispose();
       });
+
+      // #2538: a deliberate cancel must not be rendered as a failure.
+      testWidgets('cancelling an upload shows no failure banner',
+          (tester) async {
+        final pipeline = _CancellablePipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pump();
+
+        expect(find.text('Uploading...'), findsOneWidget);
+
+        await tester.ensureVisible(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pump();
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pumpAndSettle();
+
+        // The pipeline's "Pipeline cancelled" failure is not an upload error.
+        expect(find.textContaining('Upload failed'), findsNothing);
+        expect(find.byIcon(Icons.error_outline), findsNothing);
+      });
     });
 
     group('URL fetch', () {
