@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/hive_type_ids.dart';
@@ -18,7 +19,12 @@ class SessionAdapter extends TypeAdapter<Session> {
       studentId: fields[1] as String,
       subjectId: fields[2] as String?,
       topicId: fields[3] as String?,
-      type: _readType(fields[4] as int?),
+      type: AdapterDecodeUtils.enumByIndex(
+        SessionType.values,
+        fields[4],
+        fallback: SessionType.practice,
+        context: 'Session.type',
+      ),
       startTime: DateTimeCodec.decode(
         fields[5] as int,
         isUtc: fields[22] as bool? ?? false,
@@ -69,28 +75,23 @@ class SessionAdapter extends TypeAdapter<Session> {
     required bool completed,
     required bool hasEndTime,
   }) {
-    if (index != null && index >= 0 && index < SessionStatus.values.length) {
-      return SessionStatus.values[index];
-    }
     // Legacy records written before the status field existed have no
     // field 20. Derive the status from the persisted completed flag
     // (and end time) instead of defaulting to planned, which would make
     // finished sessions reappear as scheduled lessons.
-    if (completed && hasEndTime) return SessionStatus.completed;
-    if (completed) return SessionStatus.inProgress;
-    return SessionStatus.planned;
+    final derived = completed && hasEndTime
+        ? SessionStatus.completed
+        : completed
+            ? SessionStatus.inProgress
+            : SessionStatus.planned;
+    return AdapterDecodeUtils.enumByIndex(
+      SessionStatus.values,
+      index,
+      fallback: derived,
+      context: 'Session.status',
+    );
   }
 
-  /// Bounds-checked [SessionType] decode (#2069): a corrupt frame or an
-  /// index written by a newer enum must not turn every session read into
-  /// a `RangeError`. Mirrors [_readStatus], falling back to
-  /// [SessionType.practice].
-  SessionType _readType(int? index) {
-    if (index == null || index < 0 || index >= SessionType.values.length) {
-      return SessionType.practice;
-    }
-    return SessionType.values[index];
-  }
 
   TutorMetadata _readTutorMetadata(Map fields) {
     return TutorMetadata(

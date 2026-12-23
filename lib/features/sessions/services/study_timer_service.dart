@@ -46,6 +46,7 @@ class StudyTimerService {
   static const int _maxAutoCompleteRetries = 3;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
+  final List<void Function()> _onChange = [];
 
   StudyTimerService({
     required SessionRepository repository,
@@ -86,6 +87,18 @@ class StudyTimerService {
 
   void removeOnTick(void Function(int elapsedMs) callback) {
     _onTick.remove(callback);
+  }
+
+  /// Calls [callback] when a session starts, rests, goes on or is over, so
+  /// nobody has to notice that a tick did not come.
+  void addOnChange(void Function() callback) => _onChange.add(callback);
+
+  void removeOnChange(void Function() callback) => _onChange.remove(callback);
+
+  void _tellChange() {
+    for (final callback in [..._onChange]) {
+      callback();
+    }
   }
 
   /// Credits [expectedMs] of foreground-active time the periodic tick could
@@ -277,6 +290,7 @@ class StudyTimerService {
       _isPaused = false;
       _lifecyclePaused = false;
       _startTimer();
+      _tellChange();
       _logger.i('Session started: ${session.id} type: ${type.name}');
       return Result.success(session);
     } catch (e) {
@@ -335,6 +349,7 @@ class StudyTimerService {
     final paused = session.copyWith(actualDurationMs: elapsedMs);
     _currentSession = paused;
     _persistPausedElapsed(paused);
+    _tellChange();
     _logger.i('Session paused');
     return Result.success(null);
   }
@@ -377,6 +392,7 @@ class StudyTimerService {
     // Do not restart the clock while the app is still in the background:
     // the lifecycle pause owns the measurement until it is lifted.
     if (!_lifecyclePaused) _activeElapsed.resume();
+    _tellChange();
     _logger.i('Session resumed');
     return Result.success(null);
   }
@@ -389,6 +405,7 @@ class StudyTimerService {
     if (_lifecyclePaused) return Result.success(null);
     _lifecyclePaused = true;
     _activeElapsed.pause();
+    _tellChange();
     _logger.i('Session paused by lifecycle');
     return Result.success(null);
   }
@@ -401,6 +418,7 @@ class StudyTimerService {
     if (!_lifecyclePaused) return Result.success(null);
     _lifecyclePaused = false;
     if (!_isPaused) _activeElapsed.resume();
+    _tellChange();
     _logger.i('Session resumed from lifecycle');
     return Result.success(null);
   }
@@ -592,6 +610,7 @@ class StudyTimerService {
       _activeElapsed.reset();
       _isPaused = false;
       _lifecyclePaused = false;
+      _tellChange();
     }
     // The completion succeeded: drop any pending backoff retry (#2253).
     _autoCompleteRetryTimer?.cancel();
@@ -693,6 +712,7 @@ class StudyTimerService {
       _activeElapsed.reset();
       _isPaused = false;
       _lifecyclePaused = false;
+      _tellChange();
     }
     // Cancelled: drop any pending backoff retry (#2253).
     _autoCompleteRetryTimer?.cancel();

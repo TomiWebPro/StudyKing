@@ -63,7 +63,7 @@ class ReportedFeedbackPanel extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             reportedAsync.when(
-              loading: () => const LinearProgressIndicator(
+              loading: () => LinearProgressIndicator(
                 minHeight: AppTheme.thinProgressHeight,
                 borderRadius: AppTheme.progressRadius,
               ),

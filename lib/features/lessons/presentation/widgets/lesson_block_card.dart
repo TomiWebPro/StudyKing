@@ -558,7 +558,9 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                 onChanged: (v) => setState(() => _exerciseAnswer = v),
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
                 children: [
                   if (_grading)
                     Semantics(
@@ -592,7 +594,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: cs.secondaryContainer.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

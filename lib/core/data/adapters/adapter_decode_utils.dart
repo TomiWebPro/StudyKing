@@ -187,4 +187,47 @@ abstract final class AdapterDecodeUtils {
     if (value is T) return value;
     throw AdapterDecodeException(adapter, field, index: index, value: value);
   }
+
+  /// Reads an optional enum persisted as its [index] into [values].
+  ///
+  /// Returns `null` when [raw] is not a valid index, instead of throwing a
+  /// `RangeError` out of the whole box read. Used where "no value" is a
+  /// meaningful state (e.g. an absent slide type) and an out-of-range index
+  /// must not be guessed as an unrelated enum entry.
+  static T? enumOrNull<T extends Enum>(
+    List<T> values,
+    dynamic raw, {
+    String context = '',
+  }) {
+    if (raw is T) return raw;
+    if (raw is int && raw >= 0 && raw < values.length) return values[raw];
+    if (raw != null) {
+      _logger.w(
+        'Unrecognised enum value $raw (${raw.runtimeType}) for $context; '
+        'falling back to null.',
+      );
+    }
+    return null;
+  }
+
+  /// Returns [raw] as a [String], or [fallback] when it is `null` or not a
+  /// [String].
+  ///
+  /// A wrong-typed value is logged with [context] rather than throwing a
+  /// cast error out of the whole box read; a missing (`null`) legacy field
+  /// silently uses [fallback].
+  static String safeString(
+    dynamic raw, {
+    required String fallback,
+    required String context,
+  }) {
+    if (raw is String) return raw;
+    if (raw != null) {
+      _logger.w(
+        'Expected a String for $context but found ${raw.runtimeType}; '
+        'falling back to "$fallback".',
+      );
+    }
+    return fallback;
+  }
 }

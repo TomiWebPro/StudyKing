@@ -168,54 +168,68 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final hasRecording = _localAnswer != null && _localAnswer!.isNotEmpty;
-    return Semantics(
-      button: true,
-      label: _isRecording ? l10n.recordingInProgress : l10n.recordAudio,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          OutlinedButton.icon(
-            onPressed: widget.isSubmitted || isInFlight(_toggleKey)
-                ? null
-                : _toggleRecording,
-            icon: _isRecording
-                ? const Icon(Icons.stop)
-                : Icon(hasRecording ? Icons.mic : Icons.mic_none),
-            label: Text(
-              _isRecording
-                  ? l10n.stopRecording
-                  : hasRecording
-                      ? l10n.recordingComplete
-                      : l10n.startRecording,
+    // Announced by the live region below when the recorder state changes.
+    final statusLabel = _isRecording
+        ? l10n.recordingInProgress
+        : hasRecording
+            ? l10n.recordingComplete
+            : '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          onPressed: widget.isSubmitted || isInFlight(_toggleKey)
+              ? null
+              : _toggleRecording,
+          icon: _isRecording
+              ? const Icon(Icons.stop)
+              : Icon(hasRecording ? Icons.mic : Icons.mic_none),
+          label: Text(
+            _isRecording
+                ? l10n.stopRecording
+                : hasRecording
+                    ? l10n.recordingComplete
+                    : l10n.startRecording,
+          ),
+        ),
+        // The button already exposes its own label and tap action; a second
+        // button annotation here would only duplicate it with a conflicting
+        // name. This separate, always-mounted live region instead announces
+        // the recorder state transitions (start, stop/complete) (#3784).
+        // It is a 1px strip: a zero-size node is pruned from the semantics
+        // tree, while this node stays mounted so every label change is a
+        // live-region update. It renders nothing visible.
+        Semantics(
+          liveRegion: true,
+          label: statusLabel,
+          child: const SizedBox(width: double.infinity, height: 1),
+        ),
+        if (_isRecording)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                Icon(Icons.waves, size: 16, color: Theme.of(context).colorScheme.error),
+                const SizedBox(width: 8),
+                Text(
+                  l10n.recordingInProgress,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ],
             ),
           ),
-          if (_isRecording)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  Icon(Icons.waves, size: 16, color: Theme.of(context).colorScheme.error),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n.recordingInProgress,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-              ),
+        if (hasRecording)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _localAnswer!.split('/').last,
+              style: Theme.of(context).textTheme.bodySmall,
+              overflow: TextOverflow.ellipsis,
             ),
-          if (hasRecording)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                _localAnswer!.split('/').last,
-                style: Theme.of(context).textTheme.bodySmall,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
