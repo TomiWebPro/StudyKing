@@ -37,7 +37,6 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
-import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
@@ -100,7 +99,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final backupService = ref.read(dataBackupServiceProvider);
       // The settings box is part of the backup (preferences + prep budget);
       // collectAutoBackupBoxData strips only credential material and
-      // bookkeeping (#1568, #2077).
+      // bookkeeping and leaves the profile PII box out (#1568, #2077, #2262).
       final snapshot = backupService.collectAutoBackupBoxData();
       if (snapshot.isFailure) {
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
@@ -326,6 +325,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
+                  direction:
+                      ResponsiveUtils.breakpointOf(context).isXs ||
+                              MediaQuery.textScalerOf(context).scale(14) > 21
+                          ? Axis.vertical
+                          : Axis.horizontal,
                   selected: {ref.watch(ocrModeProvider)},
                   onSelectionChanged: (selected) async {
                     if (selected.isEmpty) return;
@@ -740,9 +744,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showFontSizeDialog(double currentSize) {
     final l10n = AppLocalizations.of(context)!;
+    // Clamped so a persisted out-of-range value cannot assert the Slider (#2704).
+    final initialSize = currentSize
+        .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
+        .toDouble();
     // Kept outside the StatefulBuilder so a tick does not re-initialise it
     // from the dialog-open value and snap the thumb/label back (#2641).
-    var localSize = currentSize;
+    var localSize = initialSize;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -760,8 +768,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   value: localSize.round().toString(),
                   child: Slider(
                     value: localSize,
-                    min: 10,
-                    max: 30,
+                    min: UiConfig.minFontSize,
+                    max: UiConfig.maxFontSize,
                     divisions: 20,
                     onChanged: (value) {
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
@@ -771,7 +779,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
                       final saved = await _persistSettings(SettingsUpdate(fontSize: validSize), l10n);
                       if (!saved && context.mounted) {
-                        setInnerState(() => localSize = currentSize);
+                        setInnerState(() => localSize = initialSize);
                       }
                     },
                   ),
@@ -1352,6 +1360,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final includeSensitive = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.exportBackup),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1422,7 +1431,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var snapshot = _collectAllBoxData();
+      var snapshot = _collectAllBoxData(excludeSensitive: includeSensitive == true);
       if (snapshot.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1437,12 +1446,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       var boxData = snapshot.data!.boxData;
 
-      // If user chose to exclude sensitive data, strip only credential
-      // material: dropping the whole settings box also lost theme, font,
-      // accessibility and prep-budget preferences on restore (#2077).
-      if (includeSensitive == true) {
-        DataBackupService.stripSensitiveSettings(boxData);
-      } else {
+      // Excluding sensitive data is handled by the service: the profile PII
+      // box is dropped and credential material is stripped from the settings
+      // box, whose preferences (theme, font, accessibility, prep budget)
+      // stay restorable (#2262, #2077).
+      if (includeSensitive != true) {
         final proceed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -2175,9 +2183,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Result<BackupSnapshot> _collectAllBoxData() {
+  Result<BackupSnapshot> _collectAllBoxData({bool excludeSensitive = false}) {
     final service = ref.read(dataBackupServiceProvider);
-    return service.collectAllBoxData();
+    return service.collectAllBoxData(excludeSensitive: excludeSensitive);
   }
 
   void _showTokenUsageDetails() {
@@ -2247,6 +2255,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setInnerState) => AlertDialog(
+          scrollable: true,
           title: Text(l10n.signOut),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2267,9 +2276,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         children: [
                           Icon(Icons.info_outline, size: 16, color: Theme.of(ctx).colorScheme.tertiary),
                           const SizedBox(width: 8),
-                          Text(
-                            l10n.signOutClearList,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
+                          Expanded(
+                            child: Text(
+                              l10n.signOutClearList,
+                              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
+                            ),
                           ),
                         ],
                       ),
@@ -2283,10 +2294,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         children: [
                           Icon(Icons.check_circle_outline, size: 16, color: Theme.of(ctx).colorScheme.primary),
                           const SizedBox(width: 8),
-                          Text(
-                            l10n.signOutPreservesStudyData,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(ctx).colorScheme.primary,
+                          Expanded(
+                            child: Text(
+                              l10n.signOutPreservesStudyData,
+                              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(ctx).colorScheme.primary,
+                              ),
                             ),
                           ),
                         ],
@@ -2384,9 +2397,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Future<void> _showOnboardingTour(BuildContext context) async {
-    await ref.read(onboardingServiceProvider).resetOnboarding();
-    if (!context.mounted) return;
-    await showDialog(
+    // Do not reset the persisted flags first: dismissing the tour
+    // (back/Escape is vetoed by the dialog's PopScope, but a failed
+    // write or a future cancel path must also be safe) would otherwise
+    // silently clear a completion the student already earned and
+    // re-show onboarding on the next launch (#424). The dialog's own
+    // Skip/Get Started actions re-record the flags when used.
+    // Onboarding pops with `true` on completion, returning here to
+    // Settings instead of pushing a Dashboard route.
+    await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const OnboardingDialog(),
@@ -2500,7 +2519,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = models.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
+      final items = models
+          .where((m) => m.isChatCapable)
+          .map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id))
+          .toList();
       setState(() {
         _models = items;
         _isLoading = false;
