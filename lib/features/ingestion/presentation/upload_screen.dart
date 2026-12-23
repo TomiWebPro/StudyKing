@@ -10,6 +10,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/ocr_provider.dart';
@@ -22,6 +23,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/presentation/widgets/ingestion_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class UploadScreen extends ConsumerStatefulWidget {
@@ -295,6 +297,23 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   ContentPipeline _getPipeline() {
     if (widget.pipeline != null) return widget.pipeline!;
     return ref.read(contentPipelineProvider);
+  }
+
+  /// Cancels the running upload pipeline. Keeps the upload in flight until
+  /// the run actually ends (#484): only then does its continuation clear the
+  /// progress card.
+  void _cancelProcessing() {
+    setState(() {
+      _userCancelled = true;
+      _isCancelling = true;
+    });
+    final runToken = _runToken;
+    final pipeline = _getPipeline();
+    if (runToken != null) {
+      pipeline.cancelRun(runToken);
+    } else {
+      pipeline.cancel();
+    }
   }
 
   BulkIngestionService? _getBulkIngestionService() {
@@ -630,7 +649,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         }
 
         List<String> possibleTopics = [];
-        if (_selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
+        // Syllabus uploads extract their own topics in the pipeline (#935);
+        // passing the subject's existing topics would classify the whole
+        // document into a single existing topic instead.
+        if (!_isSyllabus && _selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
           try {
             final topicRepo = TopicRepository();
             await topicRepo.init();
@@ -855,6 +877,25 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final subjectDropdown = safeDropdown<String>(
+      items: [
+        DropdownMenuItem(value: '', child: Text(l10n.none)),
+        // While a failed load preserves a preselection that is not in the
+        // (not yet loaded) list, keep a placeholder item so the dropdown
+        // value stays valid instead of silently falling back to None.
+        if (_selectedSubjectId != null &&
+            _selectedSubjectId!.isNotEmpty &&
+            !_subjects.any((s) => s.id == _selectedSubjectId))
+          DropdownMenuItem(
+            value: _selectedSubjectId,
+            child: Text(_selectedSubjectId!),
+          ),
+        ..._subjects.map(
+          (s) => DropdownMenuItem(value: s.id, child: Text(s.name)),
+        ),
+      ],
+      current: _selectedSubjectId ?? '',
+    );
     // Watch the provider-backed bulk service (a ChangeNotifierProvider) so
     // the screen rebuilds when jobs transition, even when the service was
     // not constructor-injected. A constructor-injected service is covered
@@ -946,30 +987,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               FocusTraversalOrder(
                 order: const NumericFocusOrder(2),
                 child: DropdownButtonFormField<String>(
-                  initialValue: _selectedSubjectId ?? '',
+                  initialValue: subjectDropdown.value,
                   decoration: InputDecoration(
                     labelText: l10n.subjectOptional,
                     border: const OutlineInputBorder(),
                   ),
-                  items: [
-                    DropdownMenuItem(
-                        value: '', child: Text(l10n.none)),
-                    // While a failed load preserves a preselection that is
-                    // not in the (not yet loaded) list, keep a placeholder
-                    // item so the dropdown value stays valid instead of
-                    // silently falling back to None.
-                    if (_selectedSubjectId != null &&
-                        _selectedSubjectId!.isNotEmpty &&
-                        !_subjects.any((s) => s.id == _selectedSubjectId))
-                      DropdownMenuItem(
-                        value: _selectedSubjectId,
-                        child: Text(_selectedSubjectId!),
-                      ),
-                    ..._subjects.map((s) => DropdownMenuItem(
-                          value: s.id,
-                          child: Text(s.name),
-                        )),
-                  ],
+                  items: subjectDropdown.items,
                   onChanged: (val) {
                     setState(() {
                       _selectedSubjectId = val;
@@ -1287,73 +1310,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               if (_isUploading && _processingStage != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 16),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          LinearProgressIndicator(
-                            value: _processingTotalStages > 0
-                                ? (_processingStageIndex + 1) / _processingTotalStages
-                                : null,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '${l10n.progressStageLabel(_processingStageIndex + 1, _processingTotalStages)} — $_processingStageDescription',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            l10n.processingElapsed(_processingStopwatch.elapsed.inSeconds),
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              ResponsiveUtils.loaderInTouchTarget(size: 16),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  _processingStageDescription,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                              ),
-                              TextButton.icon(
-                                icon: const Icon(Icons.close, size: 18),
-                                label: Text(
-                                  _isCancelling ? l10n.cancelling : l10n.cancel,
-                                ),
-                                onPressed: _isCancelling
-                                    ? null
-                                    : () {
-                                        // Keep the upload in flight until the
-                                        // run actually ends (#484): only then
-                                        // does its continuation clear the
-                                        // progress card.
-                                        setState(() {
-                                          _userCancelled = true;
-                                          _isCancelling = true;
-                                        });
-                                        final runToken = _runToken;
-                                        final pipeline = _getPipeline();
-                                        if (runToken != null) {
-                                          pipeline.cancelRun(runToken);
-                                        } else {
-                                          pipeline.cancel();
-                                        }
-                                      },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                  child: IngestionProgressCard(
+                    stageIndex: _processingStageIndex,
+                    totalStages: _processingTotalStages,
+                    stageDescription: _processingStageDescription,
+                    elapsedSeconds: _processingStopwatch.elapsed.inSeconds,
+                    isCancelling: _isCancelling,
+                    onCancel: _isCancelling ? null : _cancelProcessing,
                   ),
                 ),
               // Background ingestion jobs — always visible when a service
@@ -1373,7 +1336,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (service == null) return const SizedBox.shrink();
 
     final jobs = service.jobs;
-    if (jobs.isEmpty) return const SizedBox.shrink();
+    final persistenceFailed =
+        service.persistenceInitResult?.isFailure ?? false;
+    if (jobs.isEmpty && !persistenceFailed) return const SizedBox.shrink();
 
     final l10n = AppLocalizations.of(context)!;
     return Container(
@@ -1381,20 +1346,62 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            l10n.backgroundQueue,
-            style: Theme.of(context).textTheme.titleMedium,
+          if (persistenceFailed) ...[
+            _buildPersistenceWarning(service),
+            if (jobs.isNotEmpty) const SizedBox(height: 8),
+          ],
+          if (jobs.isNotEmpty) ...[
+            Text(
+              l10n.backgroundQueue,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: jobs.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final job = jobs[index];
+                return _buildJobTile(job);
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Persistent warning shown while the durable job list could not be
+  /// opened (#4120): queued jobs still run, but they will not survive a
+  /// restart. Retry re-attempts the box open without rebuilding the service.
+  Widget _buildPersistenceWarning(BulkIngestionService service) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final foreground = theme.colorScheme.onErrorContainer;
+    return Container(
+      key: const Key('bulk-ingestion-persistence-warning'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber, color: foreground),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              l10n.bulkQueuePersistenceWarning,
+              style: theme.textTheme.bodySmall?.copyWith(color: foreground),
+            ),
           ),
-          const SizedBox(height: 8),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: jobs.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final job = jobs[index];
-              return _buildJobTile(job);
+          TextButton(
+            onPressed: () async {
+              await service.retryPersistenceInit();
             },
+            child: Text(l10n.retry),
           ),
         ],
       ),

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
@@ -26,13 +27,17 @@ import 'package:studyking/features/lessons/providers/lesson_providers.dart'
     show slideDeckGeneratorProvider;
 import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/idle_executor_providers.dart';
+import 'package:studyking/core/providers/prep_budget_providers.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/prep_budget_repository.dart';
+import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show TaskModelConfig;
 import 'package:studyking/core/providers/app_providers.dart' show selectedModelProvider;
-import 'package:studyking/core/providers/shared_providers.dart' show initSettingsRepository;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show initSettingsRepository, localeProvider;
 import 'package:studyking/core/constants/app_config.dart';
-import 'package:studyking/core/constants/app_api_config.dart';
-import 'package:studyking/core/constants/app_build_config.dart';
-import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -120,6 +125,7 @@ class _FailingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.failure('LLM service failure');
   }
@@ -150,10 +156,12 @@ class _ModelCapturingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     capturedFeatures.add(feature);
-    return Result.success('transcribed');
+    // The extractor validates the structured transcription contract (#1102).
+    return Result.success('{"transcript": "transcribed"}');
   }
 }
 
@@ -197,6 +205,42 @@ class _FakeSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async => Result.success(null);
+}
+
+class _FakeTaskManager extends LlmTaskManager {
+  @override
+  Future<void> init() async {}
+}
+
+class _FakeUsageMeter extends LlmUsageMeter {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Map<String, int> getTotalTokensPerTaskType() => {};
+
+  @override
+  Map<String, double> getTotalCostPerTaskType() => {};
+}
+
+/// Hand-written in-memory budget repository (no Hive I/O) so the prep-budget
+/// providers resolve deterministically in provider tests.
+class _SeededBudgetRepository extends PrepBudgetRepository {
+  _SeededBudgetRepository(this.budget);
+
+  PrepBudget budget;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Result<PrepBudget> load() => Result.success(budget);
+
+  @override
+  Future<Result<void>> save(PrepBudget updated) async {
+    budget = updated;
+    return Result.success(null);
+  }
 }
 
 /// [HttpClient] that only records [close], so a test can observe that a
@@ -871,29 +915,90 @@ void main() {
         expect(created.every((c) => c.closed), isTrue);
       });
 
-      test('container dispose disposes the whisper engine owned by '
-          'whisperAsrEngineProvider', () {
-        AppConstants.injectForTesting(AppConfig(
-          environment: AppEnvironment.development,
-          apiConfig: ApiConfig.forEnvironment(AppEnvironment.development),
-          secrets: const ApiSecrets(
-            openRouterApiKey: 'openrouter-test-key',
-            googleApiKey: null,
-            whisperApiKey: 'whisper-test-key',
+    });
+
+    group('bulkIngestionServiceProvider', () {
+      ProviderContainer buildContainer({List<Override> overrides = const []}) {
+        final meter = _FakeUsageMeter();
+        final repository = _SeededBudgetRepository(PrepBudget.defaults);
+        return ProviderContainer(
+          overrides: [
+            ...overrides,
+            llmServiceProvider.overrideWithValue(
+              LlmService(
+                config: const LlmConfiguration(
+                  provider: LlmProvider.openRouter,
+                  apiKey: 'test-key',
+                ),
+              ),
+            ),
+            llmTaskManagerProvider.overrideWithValue(_FakeTaskManager()),
+            llmUsageMeterProvider.overrideWithValue(meter),
+            systemMonitorServiceProvider
+                .overrideWithValue(const NoopSystemMonitorService()),
+            prepBudgetRepositoryProvider.overrideWithValue(repository),
+            prepBudgetServiceProvider.overrideWithValue(
+              PrepBudgetService(meter: meter, budget: PrepBudget.defaults),
+            ),
+          ],
+        );
+      }
+
+      test(
+          'locale change keeps the service and the shared IdleExecutor alive '
+          '(#1983)', () async {
+        final container = buildContainer();
+        addTearDown(container.dispose);
+
+        final executorBefore = container.read(idleExecutorProvider);
+        final serviceBefore = container.read(bulkIngestionServiceProvider);
+
+        // A language switch rebuilds contentPipelineProvider (it watches
+        // localeProvider). That used to rebuild this provider too, disposing
+        // the app-wide IdleExecutor out from under every prep producer.
+        container.read(localeProvider.notifier).state = const Locale('es');
+
+        expect(
+          identical(container.read(idleExecutorProvider), executorBefore),
+          isTrue,
+          reason: 'the shared executor must survive a locale change',
+        );
+        expect(
+          identical(
+            container.read(bulkIngestionServiceProvider),
+            serviceBefore,
           ),
-        ));
-        addTearDown(AppConstants.resetForTesting);
+          isTrue,
+          reason: 'locale changes must not recreate the bulk ingestion service',
+        );
+      });
 
-        final created = runInRecordingZone((created) {
-          final container = ProviderContainer();
-          final engine = container.read(whisperAsrEngineProvider);
-          expect(engine, isA<WhisperApiAsrEngine>());
-          expect(created, hasLength(1));
-          expect(created.single.closed, isFalse);
-          container.dispose();
-        });
+      test(
+          'a failed jobs-box open is exposed on the stable service '
+          '(#4120, #1983)', () async {
+        final container = buildContainer(overrides: [
+          bulkIngestionBoxOpenerProvider.overrideWithValue(
+            (name) => Future<Box<dynamic>>.error(StateError('box unavailable')),
+          ),
+        ]);
+        addTearDown(container.dispose);
 
-        expect(created.single.closed, isTrue);
+        final service = container.read(bulkIngestionServiceProvider);
+        // The provider is synchronous and fires init() unawaited; let the
+        // failed open settle before inspecting the exposed state.
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+        expect(
+          service.persistenceInitResult!.error,
+          contains('box unavailable'),
+        );
+        expect(
+          identical(container.read(bulkIngestionServiceProvider), service),
+          isTrue,
+          reason: 'a persistence failure must not recreate the service',
+        );
       });
     });
   });
