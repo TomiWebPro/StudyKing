@@ -3598,6 +3598,9 @@ void main() {
       await executor.enqueue('retryable task', () async {
         runs++;
       });
+      // enqueue() returns the persistence future, not the run; flush the
+      // fire-and-forget execution before asserting on its terminal state.
+      await pumpEventQueue();
 
       expect(runs, 1);
       expect(executor.queue.first.attempts, 1);
