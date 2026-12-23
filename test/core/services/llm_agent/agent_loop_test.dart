@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -1837,7 +1839,7 @@ void main() {
     });
 
     test(
-        'runStream cancelled at the fallback yield still records the cancel reason',
+        'runStream cancelled at a yield still records the cancel reason',
         () async {
       await Hive.openBox(HiveBoxNames.llmTasks);
       await Hive.box(HiveBoxNames.llmTasks).clear();
@@ -1848,7 +1850,7 @@ void main() {
         await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
-      final fakeLlm = _StreamingFakeLlmService(['', '']);
+      final fakeLlm = _StreamingFakeLlmService(['Hello there']);
       final loop = AgentLoop(
         llmService: fakeLlm,
         modelId: 'test-model',
@@ -1856,18 +1858,30 @@ void main() {
         taskManager: taskManager,
       );
 
-      // Consume only the fallback chunk, then cancel the subscription at that
-      // yield: the consumer really did cancel, so the finally block must
-      // still record it.
-      await loop
+      // Pause synchronously on the first chunk so the generator stays
+      // suspended at that yield, then cancel for real: the consumer really
+      // did cancel, so the finally block must still record it. (An
+      // unpaused cancel can arrive after the generator already resumed
+      // past the yield, and at the empty-reply fallback the first failure
+      // is deliberately kept - #170 - so the cancel is only observable on
+      // a yield reached before any failure.)
+      late StreamSubscription<String> sub;
+      final firstChunk = Completer<String>();
+      sub = loop
           .runStream(
             userMessage: 'Hello',
             studentId: 's1',
             systemPrompt: 'You are a tutor.',
             feature: 'mentor',
           )
-          .take(1)
-          .toList();
+          .listen((chunk) {
+        if (!firstChunk.isCompleted) {
+          firstChunk.complete(chunk);
+          sub.pause();
+        }
+      });
+      await firstChunk.future;
+      await sub.cancel();
 
       final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
       expect(agentTask.endTime, isNotNull);
