@@ -541,7 +541,9 @@ void main() {
       await tester.dragUntilVisible(
         find.widgetWithText(ListTile, 'Export Backup'),
         find.byType(Scrollable).first,
-        const Offset(0, -1000),
+        // Less than the window shows, or the row is jumped over.
+        const Offset(0, -300),
+        maxIteration: 200,
       );
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));

@@ -520,6 +520,116 @@ void main() {
     });
   });
 
+  group('acceptPendingAction stale reschedule (#3834)', () {
+    late DateTime originalStart;
+    late PendingActionModel action;
+
+    Future<void> seedReschedule({
+      Duration sessionStartShift = Duration.zero,
+      bool completed = false,
+      SessionStatus status = SessionStatus.planned,
+      bool saveSession = true,
+    }) async {
+      originalStart = DateTime.now().add(const Duration(days: 1));
+      final session = Session(
+        id: 'sess-3834',
+        studentId: 'test-student',
+        startTime: originalStart.add(sessionStartShift),
+        completed: completed,
+        status: status,
+      );
+      if (saveSession) await sessionRepo.save(session.id, session);
+      action = PendingActionModel(
+        id: 'resched_sess-3834',
+        studentId: 'test-student',
+        actionType: PendingActionType.reschedule.name,
+        topicTitle: 'Kinematics',
+        sessionId: session.id,
+        payload: {
+          'sessionId': session.id,
+          'topicId': 'topic-1',
+          'subjectId': 'sub_physics',
+          'scheduledTime': DateTime.now()
+              .add(const Duration(days: 2))
+              .toIso8601String(),
+          'durationMinutes': 30,
+          'originalSessionStart': originalStart.toIso8601String(),
+        },
+      );
+      pendingActionRepo.addAction(action);
+    }
+
+    test('moved session: accept rejects the action instead of leaving it '
+        'pending forever', () async {
+      await seedReschedule(
+        sessionStartShift: const Duration(hours: 2),
+      );
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.rescheduleChangedSinceProposal);
+      final after = (await pendingActionRepo.get(action.id)).data!;
+      expect(after.status, 'rejected');
+      expect(after.status, isNot('pending'));
+    });
+
+    test('completed session: accept rejects the action', () async {
+      await seedReschedule(
+        completed: true,
+        status: SessionStatus.completed,
+      );
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'rejected');
+    });
+
+    test('cancelled session: accept rejects the action', () async {
+      await seedReschedule(status: SessionStatus.cancelled);
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'rejected');
+    });
+
+    test('missing session: accept rejects the action', () async {
+      await seedReschedule(saveSession: false);
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.mentorRescheduleNotFound);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'rejected');
+    });
+
+    test('session read failure: accept keeps the action pending for retry',
+        () async {
+      await seedReschedule();
+      sessionRepo.returnFailureOnGet = true;
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'pending');
+    });
+
+    test('matching session start: accept still executes the reschedule',
+        () async {
+      await seedReschedule();
+      final target =
+          DateTime.parse(action.payload['scheduledTime'] as String);
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.data, isTrue);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'completed');
+      expect((await sessionRepo.get('sess-3834')).data!.startTime, target);
+    });
+  });
+
   group('getScheduledLessons edge cases', () {
     test('returns failure list when getAll throws', () async {
       sessionRepo.throwOnGetAll = true;
@@ -574,6 +684,61 @@ void main() {
       final lessons = (await service2.getScheduledLessons()).data!;
       expect(lessons, hasLength(1));
       expect(lessons.first.id, 'planned-1');
+    });
+
+    test('what a student does on their own is no lesson', () async {
+      final now = DateTime.now();
+      final sessions = FakeSessionRepository();
+      for (final type in SessionType.values) {
+        for (final (time, start) in [
+          ('soon', now.add(const Duration(hours: 1))),
+          ('missed', now.subtract(const Duration(days: 1))),
+        ]) {
+          final session = Session(
+            id: '${type.name}-$time',
+            studentId: 'test-student',
+            subjectId: 'sub_physics',
+            topicId: 'topic-1',
+            startTime: start,
+            type: type,
+            status: SessionStatus.planned,
+          );
+          await sessions.save(session.id, session);
+        }
+      }
+      // Practice that was begun, not booked.
+      final begun = Session(
+        id: 'practice-begun',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-1',
+        startTime: now,
+        type: SessionType.practice,
+        status: SessionStatus.inProgress,
+      );
+      await sessions.save(begun.id, begun);
+      final service2 = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessions,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+      );
+
+      final lessons = [
+        for (final type in SessionType.values)
+          if (type != SessionType.focus) type.name,
+      ];
+      expect(
+        (await service2.getScheduledLessons()).data!.map((s) => s.id),
+        unorderedEquals([for (final name in lessons) '$name-soon']),
+      );
+      expect(
+        (await service2.getMissedLessons()).data!.map((s) => s.id),
+        unorderedEquals([for (final name in lessons) '$name-missed']),
+      );
     });
 
     test('filters out sessions with endTime', () async {

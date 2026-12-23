@@ -14,7 +14,6 @@ library;
 
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 
 /// Diagram families StudyKing can render from a Mermaid spec.
