@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
-import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// A usage record for a single LLM response.
@@ -55,7 +54,6 @@ class UsageRecord {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cachedInputTokens: cachedTokens,
-      fallback: UsageRecord.pricingConfig,
     );
 
     return UsageRecord(
@@ -71,12 +69,6 @@ class UsageRecord {
       promptTokens: inputTokens,
       completionTokens: outputTokens,
     );
-  }
-
-  static TokenPricingConfig pricingConfig = TokenPricingConfig();
-
-  static double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokensCost) {
-    return pricingConfig.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
   }
 
   String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);
@@ -103,22 +95,12 @@ class UsageRecord {
 /// API keys are deliberately not stored here: secrets live in
 /// `SecureApiKeyService` and are never serialized by settings models.
 class LLMSettingsModel extends ChangeNotifier {
-  final Map<String, ModelPrice> _modelPricing = {};
   final List<UsageRecord> _usageHistory = [];
-  String? _lastCost;
 
-  Map<String, ModelPrice> get modelPricing => Map.unmodifiable(_modelPricing);
   List<UsageRecord> get usageHistory => List.unmodifiable(_usageHistory);
-  String? get lastCost => _lastCost;
 
   void addUsageRecord(UsageRecord record) {
     _usageHistory.insert(0, record);
-    notifyListeners();
-  }
-
-  void setModelPricing(String modelId, ModelPrice pricing) {
-    _modelPricing[modelId] = pricing;
-    _lastCost = '${pricing.inputPrice}/${pricing.outputPrice}';
     notifyListeners();
   }
 

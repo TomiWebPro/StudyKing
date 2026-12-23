@@ -142,13 +142,6 @@ void main() {
     });
   });
 
-  group('UsageRecord.calculateTotalCost', () {
-    test('uses pricingConfig for calculation', () {
-      final cost = UsageRecord.calculateTotalCost(100, 50, 10);
-      expect(cost, greaterThanOrEqualTo(0));
-    });
-  });
-
   group('UsageRecord.toString', () {
     test('includes UsageRecord marker', () {
       final str = record.toString();

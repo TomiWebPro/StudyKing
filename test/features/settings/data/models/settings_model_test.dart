@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
 void main() {
@@ -127,17 +126,6 @@ void main() {
       });
     });
 
-    group('calculateTotalCost', () {
-      test('returns zero for zero tokens', () {
-        expect(UsageRecord.calculateTotalCost(0, 0, 0), 0);
-      });
-
-      test('calculates positive cost for non-zero tokens', () {
-        final cost = UsageRecord.calculateTotalCost(1000, 500, 100);
-        expect(cost, greaterThan(0));
-      });
-    });
-
     group('display helpers', () {
       test('priceDisplayWithLocale formats to 4 decimal places', () {
         final record = UsageRecord(
@@ -191,11 +179,9 @@ void main() {
   });
 
   group('LLMSettingsModel', () {
-    test('initial state has empty history and no pricing', () {
+    test('initial state has empty history', () {
       final model = LLMSettingsModel();
       expect(model.usageHistory, isEmpty);
-      expect(model.modelPricing, isEmpty);
-      expect(model.lastCost, isNull);
       expect(model.getTotalTokens(), 0);
       expect(model.getTotalCost(), 0.0);
       expect(model.avgCostPer1000Tokens, 0.0);
@@ -270,56 +256,6 @@ void main() {
       });
     });
 
-    group('pricing', () {
-      const testPricing = ModelPrice(
-        modelId: 'test-model',
-        inputPrice: 1.0,
-        outputPrice: 2.0,
-        cacheReadPrice: 0.1,
-        contextWindow: 4096,
-      );
-
-      test('setModelPricing stores pricing and updates lastCost', () {
-        final model = LLMSettingsModel();
-        expect(model.lastCost, isNull);
-        model.setModelPricing('test-model', testPricing);
-        expect(model.modelPricing['test-model'], testPricing);
-        expect(model.lastCost, '1.0/2.0');
-        expect(model.lastCost, isNot(contains('Instance of')));
-      });
-
-      test('setModelPricing notifies listeners', () {
-        final model = LLMSettingsModel();
-        var notifyCount = 0;
-        model.addListener(() => notifyCount++);
-
-        model.setModelPricing('test-model', testPricing);
-        expect(notifyCount, 1);
-      });
-
-      test('modelPricing returns unmodifiable map', () {
-        final model = LLMSettingsModel();
-        model.setModelPricing('test-model', testPricing);
-        final pricingMap = model.modelPricing;
-        expect(() => pricingMap['new'] = testPricing, throwsUnsupportedError);
-      });
-
-      test('setModelPricing overwrites existing pricing', () {
-        final model = LLMSettingsModel();
-        const updatedPricing = ModelPrice(
-          modelId: 'test-model',
-          inputPrice: 2.0,
-          outputPrice: 3.0,
-          cacheReadPrice: 0.2,
-          contextWindow: 8192,
-        );
-        model.setModelPricing('test-model', testPricing);
-        model.setModelPricing('test-model', updatedPricing);
-        expect(model.modelPricing.length, 1);
-        expect(model.modelPricing['test-model'], updatedPricing);
-      });
-    });
-
     group('aggregation calculations', () {
       UsageRecord record(String id, {int inTk = 100, int outTk = 50, double cost = 0.01}) {
         return UsageRecord(
@@ -381,9 +317,10 @@ void main() {
           provider: 'p', modelId: 'm',
           inputTokens: 100, outputTokens: 50, totalCost: 0.01,
         ));
-        model.setModelPricing('m', const ModelPrice(
-          modelId: 'm', inputPrice: 0.5, outputPrice: 1.0,
-          cacheReadPrice: 0.1, contextWindow: 8192,
+        model.addUsageRecord(UsageRecord(
+          id: 'r2', timestamp: DateTime.now(),
+          provider: 'p', modelId: 'm',
+          inputTokens: 10, outputTokens: 5, totalCost: 0.001,
         ));
 
         expect(notifications.length, 2);

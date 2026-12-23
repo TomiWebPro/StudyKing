@@ -8,7 +8,6 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/utils/json_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/settings/data/models/settings_model.dart';
 
 class LlmUsageRecord {
   final String id;
@@ -431,7 +430,6 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       inputTokens: input,
       outputTokens: output,
       cachedInputTokens: cached,
-      fallback: UsageRecord.pricingConfig,
     );
     final record = LlmUsageRecord(
       id: id,
