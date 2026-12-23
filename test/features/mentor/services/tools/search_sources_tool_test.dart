@@ -250,6 +250,20 @@ void main() {
         expect((result['results'] as List)[0]['sourceId'], 'bio-1');
       });
 
+      test('normalizes mixed-case subjectId before filtering (#2061)', () async {
+        final tool = SearchSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({
+          'query': 'respiration',
+          'subjectId': ' BIO ',
+        });
+
+        expect(result['matchCount'], 1);
+        expect((result['results'] as List)[0]['sourceId'], 'bio-1');
+      });
+
       test('returns empty results when no match', () async {
         final tool = SearchSourcesTool(
           sourceRepo: sourceRepo,
@@ -350,6 +364,32 @@ void main() {
 
         expect(result['success'], isFalse);
         expect(result['error'], isNotEmpty);
+      });
+
+      test('accepts a numeric query without throwing (#739)', () async {
+        final tool = SearchSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'query': 12345});
+
+        expect(result['success'], isTrue);
+        expect(result['matchCount'], 0);
+      });
+
+      test('accepts a numeric subjectId without throwing (#739)', () async {
+        final tool = SearchSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({
+          'query': 'aldol',
+          'subjectId': 42,
+        });
+
+        // Numeric subjectId coerces to "42", which matches no source.
+        expect(result['success'], isTrue);
+        expect(result['matchCount'], 0);
       });
 
       test('handles sources with malformed chunks JSON', () async {

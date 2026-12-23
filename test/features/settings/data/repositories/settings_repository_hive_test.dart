@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
@@ -15,6 +16,84 @@ import 'package:studyking/features/settings/data/models/user_profile_model.dart'
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 
 final _logger = Logger('SettingsRepoHiveTest');
+
+/// In-memory fake profile box for #1130/#1131 tests: can fail selected
+/// puts and delay puts to expose interleavings.
+class _FakeProfileBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> storage;
+  final Set<String> failPutKeys;
+  final Set<String> failDeleteKeys;
+  final bool failAllPuts;
+  final Duration putDelay;
+  int putAttempts = 0;
+
+  _FakeProfileBox({
+    Map<dynamic, dynamic>? initial,
+    this.failPutKeys = const {},
+    this.failDeleteKeys = const {},
+    this.failAllPuts = false,
+    this.putDelay = Duration.zero,
+  }) : storage = initial ?? {};
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  String get name => 'profile';
+
+  @override
+  Iterable<dynamic> get keys => storage.keys;
+
+  @override
+  Iterable<dynamic> get values => storage.values;
+
+  @override
+  int get length => storage.length;
+
+  @override
+  bool get isEmpty => storage.isEmpty;
+
+  @override
+  bool get isNotEmpty => storage.isNotEmpty;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      storage.containsKey(key) ? storage[key] : defaultValue;
+
+  @override
+  bool containsKey(dynamic key) => storage.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    putAttempts++;
+    if (putDelay > Duration.zero) await Future.delayed(putDelay);
+    if (failAllPuts || failPutKeys.contains('$key')) {
+      throw StateError('put failed for $key');
+    }
+    storage[key] = value;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    if (failDeleteKeys.contains('$key')) {
+      throw StateError('delete failed for $key');
+    }
+    storage.remove(key);
+  }
+
+  @override
+  Future<int> clear() async {
+    final count = storage.length;
+    storage.clear();
+    return count;
+  }
+
+  @override
+  Stream<BoxEvent> watch({dynamic key}) => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   late String hivePath;
@@ -94,16 +173,6 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('saveApiKey before init', () async {
-        final result = await repository.saveApiKey(service: 'default', key: 'key');
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getApiKey before init', () async {
-        final result = await repository.getApiKey(service: 'default');
-        expect(result.isFailure, isTrue);
-      });
-
       test('getProfileData before init', () async {
         final result = await repository.getProfileData();
         expect(result.isFailure, isTrue);
@@ -133,15 +202,23 @@ void main() {
         final result = await repository.clearProfile();
         expect(result.isFailure, isTrue);
       });
+    });
 
-      test('saveProvider before init', () async {
-        final result = await repository.saveProvider(LlmProvider.openRouter);
-        expect(result.isFailure, isTrue);
+    group('API keys do not require the settings box (#2082)', () {
+      test('saveApiKey and getApiKey work before init', () async {
+        final save = await repository.saveApiKey(service: 'default', key: 'key');
+        expect(save.isSuccess, isTrue);
+
+        final read = await repository.getApiKey(service: 'default');
+        expect(read.isSuccess, isTrue);
+        expect(read.data, equals('key'));
       });
 
-      test('getProvider before init', () async {
-        final result = await repository.getProvider();
-        expect(result.isFailure, isTrue);
+      test('service keys work while the settings box stays closed', () async {
+        await repository.saveApiKey(service: 'openai', key: 'sk-openai');
+        final result = await repository.getApiKey(service: 'openai');
+        expect(result.isSuccess, isTrue);
+        expect(result.data, equals('sk-openai'));
       });
     });
 
@@ -177,9 +254,13 @@ void main() {
         expect(result.data, isNull);
       });
 
-      test('saves both default and service-specific keys', () async {
+      test('keeps default and service-specific keys isolated', () async {
+        // A per-service credential (e.g. Jev's key) must never overwrite the
+        // active primary key: that conflation is why Jev needed a bespoke
+        // accessor pair before (#3304).
+        await repository.saveApiKey(service: 'default', key: 'sk-default');
         await repository.saveApiKey(service: 'ollama', key: 'sk-ollama');
-        expect((await repository.getApiKey(service: 'default')).data, equals('sk-ollama'));
+        expect((await repository.getApiKey(service: 'default')).data, equals('sk-default'));
         expect((await repository.getApiKey(service: 'ollama')).data, equals('sk-ollama'));
       });
 
@@ -211,15 +292,36 @@ void main() {
       });
     });
 
-    group('saveProvider and getProvider', () {
+    group('llm provider persistence (settings map, #2634)', () {
       setUp(() async {
         await repository.init();
       });
 
-      test('defaults to openRouter when no provider saved', () async {
-        final result = await repository.getProvider();
-        expect(result.isSuccess, isTrue);
-        expect(result.data, LlmProvider.openRouter);
+      test('saved provider survives a simulated restart', () async {
+        final saved = await repository.updateSettings(
+          SettingsUpdate(llmProviderName: LlmProvider.ollama.name),
+        );
+        expect(saved.isSuccess, isTrue);
+
+        // Simulated restart: a fresh repository instance reads the same box.
+        final restarted = SettingsRepository();
+        await restarted.init();
+        final settings = (await restarted.getSettings()).data!;
+        expect(settings.llmProviderName, equals(LlmProvider.ollama.name));
+
+        // Exactly one source of truth: no top-level Hive key is written.
+        final box = Hive.box(HiveBoxNames.settings);
+        expect(box.get('llmProvider'), isNull);
+      });
+
+      test('saving a provider keeps the rest of the settings map', () async {
+        await repository.updateSettings(SettingsUpdate(fontSize: 22.0));
+        await repository.updateSettings(
+          SettingsUpdate(llmProviderName: LlmProvider.openAI.name),
+        );
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals(LlmProvider.openAI.name));
+        expect(settings.fontSize, equals(22.0));
       });
 
       test('saves and retrieves openRouter provider', () async {
@@ -243,11 +345,90 @@ void main() {
         expect((await repository.getProvider()).data, LlmProvider.openAI);
       });
 
-      test('falls back to openRouter for unknown stored provider name', () async {
+      test('fails closed for an unknown stored provider name (#977)', () async {
         final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('llmProvider', 'non_existent_provider');
+        final settings = (await repository.getSettings()).data!;
+        await box.put(
+          'settings',
+          settings.copyWith(llmProviderName: 'non_existent_provider').toJson(),
+        );
         final result = await repository.getProvider();
-        expect(result.data, LlmProvider.openRouter);
+        expect(result.isFailure, isTrue,
+            reason: 'an unknown stored name must not select the paid default');
+      });
+
+      test('saveProvider persists into the settings record startup reads (#977)', () async {
+        await repository.saveProvider(LlmProvider.ollama);
+
+        // Startup initializes llmProviderProvider from
+        // settings.llmProviderName, so that record must carry the choice.
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals('ollama'));
+        expect((await repository.getProvider()).data, LlmProvider.ollama);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        expect(box.containsKey('llmProvider'), isFalse,
+            reason: 'the record is the single source of truth (#977)');
+      });
+
+      test('updateSettings llmProviderName is the single source for getProvider (#977)', () async {
+        await repository.updateSettings(
+          const SettingsUpdate(llmProviderName: 'openAI'),
+        );
+        expect((await repository.getProvider()).data, LlmProvider.openAI);
+        expect(
+          (await repository.getSettings()).data!.llmProviderName,
+          equals('openAI'),
+        );
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        expect(box.containsKey('llmProvider'), isFalse);
+      });
+
+      test('legacy llmProvider key migrates into the settings record and is removed (#977)', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('settings');
+        await box.put('llmProvider', 'ollama');
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals('ollama'));
+        expect(box.containsKey('llmProvider'), isFalse,
+            reason: 'migrate once: the legacy key must not survive the record');
+        expect((await repository.getProvider()).data, LlmProvider.ollama);
+      });
+
+      test('record and legacy key disagree: the record wins and init removes the legacy key (#977)', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        final settings = (await repository.getSettings()).data!;
+        await box.put(
+          'settings',
+          settings.copyWith(llmProviderName: 'ollama').toJson(),
+        );
+        await box.put('llmProvider', 'openRouter');
+
+        // A second init runs the stale-legacy-key cleanup.
+        await repository.init();
+        expect(box.containsKey('llmProvider'), isFalse);
+        expect((await repository.getProvider()).data, LlmProvider.ollama);
+      });
+
+      test('a failed API-key write rolls back with no legacy/record mismatch (#977)', () async {
+        final repo = SettingsRepository(keys: _FailingSecureApiKeyService());
+        await repo.init();
+        await repo.saveProvider(LlmProvider.ollama);
+
+        final result = await repo.updateSettings(
+          const SettingsUpdate(llmProviderName: 'openAI', apiKey: 'sk-new'),
+        );
+        expect(result.isFailure, isTrue);
+
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        expect(box.containsKey('llmProvider'), isFalse);
+        // The rollback restored the record, so the reader still sees the
+        // pre-update provider and there is no second copy to disagree with.
+        expect((await repo.getProvider()).data, LlmProvider.ollama);
+        expect(
+          (await repo.getSettings()).data!.llmProviderName,
+          equals('ollama'),
+        );
       });
     });
 
@@ -402,6 +583,50 @@ void main() {
     group('updateSettings', () {
       setUp(() async {
         await repository.init();
+      });
+
+      test('concurrent updateSettings calls do not lose each other (#2611)', () async {
+        await Future.wait([
+          repository.updateSettings(const SettingsUpdate(boldText: true)),
+          repository.updateSettings(const SettingsUpdate(fontSize: 24.0)),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.boldText, isTrue);
+        expect(settings.fontSize, equals(24.0));
+      });
+
+      test('concurrent updateStats and updateSettings do not clobber each other (#2611)', () async {
+        await Future.wait([
+          repository.updateSettings(const SettingsUpdate(themeMode: ThemeMode.dark)),
+          repository.updateStats(sessionCount: 7, questions: 12),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.themeModeEnum, equals(ThemeMode.dark));
+        expect(settings.totalSessionCount, equals(7));
+        expect(settings.totalQuestions, equals(12));
+      });
+
+      test('auxiliary values round-trip through the repository', () async {
+        final saveResult = await repository.saveAuxiliaryValue('dailyCapMinutes', 30);
+        expect(saveResult.isSuccess, isTrue);
+
+        final readResult =
+            repository.readAuxiliaryValue<int>('dailyCapMinutes', defaultValue: 0);
+        expect(readResult.data, equals(30));
+        expect(Hive.box(HiveBoxNames.settings).get('dailyCapMinutes'), equals(30));
+      });
+
+      test('auxiliary write and settings update both survive (#2611)', () async {
+        await Future.wait([
+          repository.saveAuxiliaryValue('dailyCapMinutes', 60),
+          repository.updateSettings(const SettingsUpdate(fontSize: 26.0)),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(26.0));
+        expect(
+          repository.readAuxiliaryValue<int>('dailyCapMinutes', defaultValue: 0).data,
+          equals(60),
+        );
       });
 
       test('persists OCR mode across reads', () async {
@@ -629,6 +854,17 @@ void main() {
     });
 
     group('saveProfileData and getProfileData', () {
+      test('unreadable records are a failure, not "no profile" (#653)',
+          () async {
+        await repository.init();
+        final box = Hive.box<dynamic>(HiveBoxNames.profile);
+        await box.put('default_profile', {'name': 'left over'});
+
+        final result = await repository.getProfileData();
+
+        expect(result.isFailure, isTrue);
+      });
+
       setUp(() async {
         await repository.init();
       });
@@ -744,11 +980,10 @@ void main() {
         expect(result.data!.id, equals('fallback'));
       });
 
-      test('returns null when box has keys but no UserProfile values', () async {
+      test('returns null when the box holds only the current-profile pointer',
+          () async {
         final box = await Hive.openBox(HiveBoxNames.profile);
-        await box.put('key1', 'string1');
-        await box.put('key2', 42);
-        await box.put('key3', true);
+        await box.put('current_profile', 'gone');
 
         final result = await repository.getProfileData();
         expect(result.isSuccess, isTrue);
@@ -776,6 +1011,114 @@ void main() {
         final result = await repository.getProfileData();
         expect(result.data, isNotNull);
         expect(result.data!.id, equals('scanned'));
+      });
+
+      // #1130: a read must not persist an adopted pointer.
+      test('dangling pointer is returned but never rewritten by a read', () async {
+        final box = await Hive.openBox(HiveBoxNames.profile);
+        await box.put('current_profile', 'nonexistent_key');
+        final profile = UserProfile(id: 'scanned', name: 'Fallback');
+        await box.put('scanned', profile);
+
+        final result = await repository.getProfileData();
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.id, equals('scanned'));
+        expect(box.get('current_profile'), equals('nonexistent_key'));
+      });
+    });
+
+    group('profile write-on-read and save atomicity (fake box)', () {
+      test('#1130 getProfileData performs no put, even when put would fail', () async {
+        final profile = UserProfile(id: 'scanned', name: 'Found by scan');
+        final box = _FakeProfileBox(
+          initial: {
+            'current_profile': 'nonexistent_key',
+            'scanned': profile,
+          },
+          failAllPuts: true,
+        );
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        final result = await repo.getProfileData();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.id, equals('scanned'));
+        expect(box.putAttempts, equals(0));
+        expect(box.storage['current_profile'], equals('nonexistent_key'));
+      });
+
+      test('#1131 pointer failure leaves no orphan record and returns failure', () async {
+        final oldProfile = UserProfile(id: 'old', name: 'Old');
+        final box = _FakeProfileBox(
+          initial: {'old': oldProfile, 'current_profile': 'old'},
+          failPutKeys: {'current_profile'},
+        );
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        final result = await repo.saveProfileData(UserProfile(id: 'new', name: 'New'));
+
+        expect(result.isFailure, isTrue);
+        expect(box.storage.containsKey('new'), isFalse);
+        expect(box.storage['current_profile'], equals('old'));
+      });
+
+      test('#1131 pointer failure restores the previous record for the same id', () async {
+        final original = UserProfile(id: 'p1', name: 'Original');
+        final box = _FakeProfileBox(
+          initial: {'p1': original, 'current_profile': 'p1'},
+          failPutKeys: {'current_profile'},
+        );
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        final result = await repo.saveProfileData(UserProfile(id: 'p1', name: 'Updated'));
+
+        expect(result.isFailure, isTrue);
+        final stored = box.storage['p1'] as UserProfile;
+        expect(stored.name, equals('Original'));
+        expect(box.storage['current_profile'], equals('p1'));
+      });
+
+      test('#1131 rollback failure is logged and the original failure is returned', () async {
+        final box = _FakeProfileBox(
+          failPutKeys: {'current_profile'},
+          failDeleteKeys: {'new'},
+        );
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        final result = await repo.saveProfileData(UserProfile(id: 'new', name: 'New'));
+
+        expect(result.isFailure, isTrue);
+        // The compensating delete failed too, so the orphan record stays,
+        // but the pointer was never advanced.
+        expect(box.storage.containsKey('new'), isTrue);
+        expect(box.storage.containsKey('current_profile'), isFalse);
+      });
+
+      test('#1131 record put failure is caught and returned as failure', () async {
+        final box = _FakeProfileBox(failPutKeys: {'boom'});
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        final result = await repo.saveProfileData(UserProfile(id: 'boom', name: 'Boom'));
+
+        expect(result.isFailure, isTrue);
+        expect(box.storage, isEmpty);
+      });
+
+      test('#1131 concurrent saves leave pointer on the last saved profile', () async {
+        final box = _FakeProfileBox(putDelay: const Duration(milliseconds: 2));
+        final repo = SettingsRepository()..attachBoxes(profile: box);
+
+        final results = await Future.wait([
+          repo.saveProfileData(UserProfile(id: 'first', name: 'First')),
+          repo.saveProfileData(UserProfile(id: 'second', name: 'Second')),
+        ]);
+
+        expect(results.every((r) => r.isSuccess), isTrue);
+        expect(box.storage['current_profile'], equals('second'));
+        expect((box.storage['second'] as UserProfile).name, equals('Second'));
+
+        final current = await repo.getProfileData();
+        expect(current.data!.id, equals('second'));
       });
     });
 
@@ -914,28 +1257,14 @@ void main() {
         await repository.init();
       });
 
-      test('saveApiKey handles Hive error gracefully', () async {
+      test('saveApiKey and getApiKey do not depend on Hive (#2082)', () async {
         await Hive.close();
-        final result = await repository.saveApiKey(service: 'default', key: 'key');
-        expect(result.isFailure, isTrue);
-      });
+        final save = await repository.saveApiKey(service: 'default', key: 'key');
+        expect(save.isSuccess, isTrue);
 
-      test('getApiKey handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.getApiKey(service: 'default');
-        expect(result.isFailure, isTrue);
-      });
-
-      test('saveProvider handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.saveProvider(LlmProvider.openRouter);
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getProvider handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.getProvider();
-        expect(result.isFailure, isTrue);
+        final read = await repository.getApiKey(service: 'default');
+        expect(read.isSuccess, isTrue);
+        expect(read.data, equals('key'));
       });
 
       test('getSettings handles Hive error gracefully', () async {
@@ -1062,4 +1391,223 @@ void main() {
       });
     });
   });
+
+  // #2819: a failed box write/clear must leave secure-storage
+  // credentials untouched; a failed key save must roll the box and
+  // any already-written key back. Uses a fake box + fake key service
+  // injected via attachBoxes so failures can be forced per-call.
+  group('SettingsRepository atomic credential writes (#2819)', () {
+    _FakeSettingsBox boxWithSettings() => _FakeSettingsBox(storage: {
+          'settings': SettingsBox(fontSize: 18.0).toJson(),
+        });
+
+    SettingsRepository repoWith(
+      _FakeSettingsBox box,
+      _FakeSecureKeys keys,
+    ) =>
+        SettingsRepository(keys: keys)..attachBoxes(settings: box);
+
+    test('a failed settings box write leaves previous API keys intact',
+        () async {
+      final box = boxWithSettings()..failPut = true;
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.updateSettings(SettingsUpdate(
+        apiKey: 'new-key',
+        backupApiKey: 'new-backup',
+        fontSize: 20.0,
+      ));
+
+      expect(result.isFailure, isTrue);
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+      expect(
+        (box.storage['settings'] as Map<String, dynamic>)['fontSize'],
+        18.0,
+      );
+    });
+
+    test('a failed backup key save rolls back box and primary key',
+        () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys()..failBackupSave = true;
+      final repo = repoWith(box, keys);
+
+      final result = await repo.updateSettings(SettingsUpdate(
+        apiKey: 'new-key',
+        backupApiKey: 'new-backup',
+        fontSize: 20.0,
+      ));
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated backup save failure'));
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+      expect((await repo.getSettings()).data!.fontSize, 18.0);
+    });
+
+    test('an unreadable previous key aborts the update without overwriting it',
+        () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys()..failPrimaryRead = true;
+      final repo = repoWith(box, keys);
+
+      final result = await repo.updateSettings(SettingsUpdate(
+        apiKey: 'new-key',
+        fontSize: 20.0,
+      ));
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated key read failure'));
+      expect(keys.primary, 'old-key');
+      expect(
+        (box.storage['settings'] as Map<String, dynamic>)['fontSize'],
+        18.0,
+      );
+    });
+
+    test('a failed key clear restores the keys and the settings box',
+        () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys()..failClearAll = true;
+      final repo = repoWith(box, keys);
+
+      final result = await repo.clearSettings();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated clear failure'));
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+      expect(
+        (box.storage['settings'] as Map<String, dynamic>)['fontSize'],
+        18.0,
+      );
+    });
+
+    test('a failed settings clear leaves the API keys intact', () async {
+      final box = boxWithSettings()..failClear = true;
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.clearSettings();
+
+      expect(result.isFailure, isTrue);
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+    });
+
+    test('a successful clear empties both the box and the keys', () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.clearSettings();
+
+      expect(result.isSuccess, isTrue);
+      expect(keys.primary, '');
+      expect(keys.backup, '');
+      expect(box.storage, isEmpty);
+    });
+  });
+}
+
+/// In-memory fake secure-storage service with forced-failure switches.
+class _FakeSecureKeys extends SecureApiKeyService {
+  String primary = 'old-key';
+  String backup = 'old-backup';
+  bool failBackupSave = false;
+  bool failPrimaryRead = false;
+
+  /// Simulates a clearAll that wiped the keys before failing: the
+  /// transaction must restore them.
+  bool failClearAll = false;
+
+  @override
+  Future<Result<void>> saveApiKey(String key) async {
+    primary = key;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<String>> getApiKey() async => failPrimaryRead
+      ? Result.failure('simulated key read failure')
+      : Result.success(primary);
+
+  @override
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    if (failBackupSave) {
+      return Result.failure('simulated backup save failure');
+    }
+    backup = key;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<String>> getBackupApiKey() async => Result.success(backup);
+
+  @override
+  Future<Result<void>> clearAll() async {
+    primary = '';
+    backup = '';
+    if (failClearAll) {
+      return Result.failure('simulated clear failure');
+    }
+    return Result.success(null);
+  }
+}
+
+/// In-memory fake `Box<dynamic>` with forced put/clear failures.
+class _FakeSettingsBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> storage;
+  bool failPut = false;
+  bool failClear = false;
+
+  _FakeSettingsBox({Map<dynamic, dynamic>? storage})
+      : storage = Map<dynamic, dynamic>.of(storage ?? {});
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      storage[key] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    if (failPut) {
+      throw Exception('simulated put failure');
+    }
+    storage[key] = value;
+  }
+
+  @override
+  Future<int> clear() async {
+    if (failClear) {
+      throw Exception('simulated clear failure');
+    }
+    final count = storage.length;
+    storage.clear();
+    return count;
+  }
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.of(storage);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Secure storage whose key writes always fail, to drive the
+/// [SettingsRepository.updateSettings] rollback (#1489, #977).
+class _FailingSecureApiKeyService extends SecureApiKeyService {
+  _FailingSecureApiKeyService() : super();
+
+  @override
+  Future<Result<void>> saveApiKey(String key) async =>
+      Result.failure('Simulated secure save failure');
+
+  @override
+  Future<Result<void>> saveBackupApiKey(String key) async =>
+      Result.failure('Simulated secure backup save failure');
 }
