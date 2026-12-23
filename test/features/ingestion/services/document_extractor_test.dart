@@ -364,6 +364,7 @@ void main() {
 
       final resultOutcome = await extractor.extractText(
         rawContent: 'file:///x.png',
+        pickedFilePath: '/x.png',
         sourceType: SourceType.image,
       );
       expect(resultOutcome.isSuccess, isTrue);
@@ -388,6 +389,7 @@ void main() {
 
         final resultOutcome = await extractor.extractText(
           rawContent: 'file:///x.png',
+          pickedFilePath: '/x.png',
           sourceType: SourceType.image,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -455,6 +457,7 @@ void main() {
 
         final resultOutcome = await extractor.extractText(
           rawContent: 'file:///x.png',
+          pickedFilePath: '/x.png',
           sourceType: SourceType.image,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -486,6 +489,7 @@ void main() {
       try {
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
 
@@ -521,6 +525,7 @@ void main() {
       try {
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
 
@@ -642,6 +647,7 @@ void main() {
 
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
 
@@ -669,6 +675,7 @@ void main() {
 
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
 
@@ -700,6 +707,7 @@ void main() {
           ]) {
             final result = (await extractor.extractText(
               rawContent: 'file://$path',
+              pickedFilePath: path,
               sourceType: sourceType,
             )).data!;
 
@@ -745,6 +753,7 @@ void main() {
         await File(belowPath).writeAsString(below);
         final belowResult = (await extractor.extractText(
           rawContent: 'file://$belowPath',
+          pickedFilePath: belowPath,
           sourceType: SourceType.externalResource,
         )).data!;
         expect(belowResult.isError, isFalse, reason: belowResult.errorMessage);
@@ -755,6 +764,7 @@ void main() {
         await File(atPath).writeAsString('y' * 1024);
         final atResult = (await extractor.extractText(
           rawContent: 'file://$atPath',
+          pickedFilePath: atPath,
           sourceType: SourceType.externalResource,
         )).data!;
         expect(atResult.isError, isFalse, reason: atResult.errorMessage);
@@ -795,6 +805,7 @@ void main() {
           );
           final result = (await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.externalResource,
           )).data!;
 
@@ -1067,6 +1078,7 @@ void main() {
         );
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -1236,6 +1248,7 @@ void main() {
 
       final resultOutcome = await extractor.extractText(
         rawContent: 'file:///path/to/video.mp4',
+        pickedFilePath: '/path/to/video.mp4',
         sourceType: SourceType.video,
       );
       expect(resultOutcome.isSuccess, isTrue);
@@ -1272,6 +1285,7 @@ void main() {
 
       final resultOutcome = await extractor.extractText(
         rawContent: 'file:///path/to/audio.mp3',
+        pickedFilePath: '/path/to/audio.mp3',
         sourceType: SourceType.audio,
       );
       expect(resultOutcome.isSuccess, isTrue);
@@ -1402,6 +1416,7 @@ void main() {
 
       final resultOutcome = await extractor.extractText(
         rawContent: 'file:///tmp/clip.mp4',
+        pickedFilePath: '/tmp/clip.mp4',
         sourceType: SourceType.video,
       );
       expect(resultOutcome.isSuccess, isTrue);
@@ -1419,6 +1434,7 @@ void main() {
 
       final resultOutcome = await extractor.extractText(
         rawContent: 'file:///tmp/clip.mp4',
+        pickedFilePath: '/tmp/clip.mp4',
         sourceType: SourceType.video,
       );
       expect(resultOutcome.isSuccess, isTrue);
@@ -1442,6 +1458,7 @@ void main() {
 
       final resultOutcome = await extractor.extractText(
         rawContent: 'file:///tmp/audio.mp3',
+        pickedFilePath: '/tmp/audio.mp3',
         sourceType: SourceType.audio,
       );
       expect(resultOutcome.isSuccess, isTrue);
@@ -1459,6 +1476,7 @@ void main() {
 
       final resultOutcome = await extractor.extractText(
         rawContent: 'file:///tmp/audio.mp3',
+        pickedFilePath: '/tmp/audio.mp3',
         sourceType: SourceType.audio,
       );
       expect(resultOutcome.isSuccess, isTrue);
@@ -1750,6 +1768,7 @@ void main() {
       try {
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -1818,6 +1837,7 @@ void main() {
         );
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -1902,6 +1922,7 @@ void main() {
       try {
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -1998,6 +2019,7 @@ void main() {
 
           final resultOutcome = await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.document,
           );
           expect(resultOutcome.isSuccess, isTrue);
@@ -2063,6 +2085,7 @@ void main() {
 
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -2100,6 +2123,7 @@ void main() {
         );
         final outcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(outcome.isSuccess, isTrue);
@@ -2241,6 +2265,7 @@ void main() {
         );
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -2368,6 +2393,7 @@ void main() {
       try {
         final outcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
         expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
@@ -2483,6 +2509,7 @@ void main() {
         );
         final outcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
@@ -2559,6 +2586,7 @@ void main() {
       try {
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -2611,6 +2639,7 @@ void main() {
         );
         final outcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
@@ -2680,6 +2709,7 @@ void main() {
         );
         final outcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
@@ -2784,6 +2814,7 @@ void main() {
         );
         return (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: sourceType,
         )).data!;
       } finally {
@@ -2860,6 +2891,7 @@ void main() {
 
       final result = (await extractor.extractText(
         rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
+        pickedFilePath: '/definitely/missing/sk-notes-2327.txt',
         sourceType: SourceType.externalResource,
       )).data!;
 
@@ -2877,6 +2909,7 @@ void main() {
 
         final result = (await extractor.extractText(
           rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
+          pickedFilePath: '/definitely/missing/sk-notes-2327.txt',
           sourceType: SourceType.document,
         )).data!;
 
@@ -3003,6 +3036,7 @@ void main() {
         );
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
         expect(result.isError, isFalse, reason: result.errorMessage);
@@ -3098,6 +3132,7 @@ void main() {
         );
         return (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
       } finally {
@@ -3184,6 +3219,7 @@ void main() {
         );
         return (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
       } finally {
@@ -3315,6 +3351,7 @@ void main() {
         );
         return (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
       } finally {
@@ -3457,6 +3494,7 @@ void main() {
         );
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
         expect(result.isError, isFalse, reason: result.errorMessage);
@@ -3508,6 +3546,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(result.isSuccess, isTrue, reason: result.error);
@@ -3617,6 +3656,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(result.isSuccess, isTrue, reason: result.error);
@@ -3761,6 +3801,7 @@ void main() {
         );
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
         expect(result.isError, isFalse, reason: result.errorMessage);
@@ -3825,6 +3866,7 @@ void main() {
           );
           return (await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.document,
           )).data!;
         } finally {
@@ -3873,6 +3915,7 @@ void main() {
           );
           return (await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.document,
           )).data!;
         } finally {
@@ -3922,6 +3965,7 @@ void main() {
           );
           return (await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.externalResource,
           )).data!;
         } finally {
@@ -4159,6 +4203,7 @@ void main() {
 
       final result = (await buildExtractorWithRealPdf().extractText(
         rawContent: 'file://$path',
+        pickedFilePath: path,
         sourceType: SourceType.pdf,
       )).data!;
 
@@ -4183,6 +4228,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.pdf,
         )).data!;
 
@@ -4214,6 +4260,7 @@ void main() {
         );
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
 
@@ -4260,6 +4307,7 @@ void main() {
         );
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.textbook,
         )).data!;
 
@@ -4282,6 +4330,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
 
@@ -4305,6 +4354,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
 
@@ -4332,6 +4382,7 @@ void main() {
           final extractor = buildExtractorWithRealPdf();
           final result = (await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.pdf,
           )).data!;
 
@@ -4364,6 +4415,7 @@ void main() {
           final extractor = buildExtractorWithRealPdf();
           final result = (await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.pdf,
           )).data!;
 
@@ -4386,6 +4438,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
 
@@ -4409,6 +4462,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
 
@@ -4436,6 +4490,7 @@ void main() {
           final extractor = buildExtractorWithRealPdf();
           final result = (await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.pdf,
           )).data!;
 
@@ -4457,6 +4512,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.pdf,
         )).data!;
 
@@ -4481,6 +4537,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = (await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         )).data!;
 
@@ -4510,6 +4567,7 @@ void main() {
           final extractor = buildExtractorWithRealPdf();
           final result = (await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.document,
           )).data!;
 
@@ -4635,6 +4693,7 @@ void main() {
           );
           final resultOutcome = await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.document,
           );
           expect(resultOutcome.isSuccess, isTrue);
@@ -4720,6 +4779,7 @@ void main() {
         );
         final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(resultOutcome.isSuccess, isTrue);
@@ -4754,6 +4814,7 @@ void main() {
       try {
         final outcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
         final result = outcome.data!;
@@ -4777,6 +4838,7 @@ void main() {
       try {
         final outcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
         final result = outcome.data!;
@@ -4798,6 +4860,7 @@ void main() {
       try {
         final outcome = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
         final result = outcome.data!;
@@ -4856,6 +4919,7 @@ void main() {
         );
         final outcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         final result = outcome.data!;
@@ -4917,6 +4981,7 @@ void main() {
         );
         final outcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         final result = outcome.data!;
@@ -4984,6 +5049,7 @@ void main() {
               );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -5126,6 +5192,7 @@ void main() {
           );
           final resultOutcome = await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.document,
           );
           expect(resultOutcome.isSuccess, isTrue);
@@ -5255,6 +5322,7 @@ void main() {
         );
         final outcome = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(outcome.isSuccess, isTrue, reason: outcome.error);
