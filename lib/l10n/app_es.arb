@@ -9469,6 +9469,10 @@
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
   },
+  "bulkQueuePersistenceWarning": "Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.",
+  "@bulkQueuePersistenceWarning": {
+    "description": "Warning shown when the durable background job list could not be opened; retry action follows"
+  },
   "noBackgroundJobs": "No hay trabajos en segundo plano en progreso",
   "@noBackgroundJobs": {
     "description": "Empty state for the background queue section"

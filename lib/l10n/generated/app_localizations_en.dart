@@ -7404,6 +7404,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backgroundQueue => 'Background Queue';
 
   @override
+  String get bulkQueuePersistenceWarning =>
+      'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.';
+
+  @override
   String get noBackgroundJobs => 'No background jobs in progress';
 
   @override
