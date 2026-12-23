@@ -25,22 +25,28 @@ void showAppSnackBar(
   Duration? duration,
 }) {
   final colorScheme = Theme.of(context).colorScheme;
-  final (background, foreground, icon, markColor) = switch (kind) {
+  // The archive keeps the established R99 paper marks (pinned by
+  // test/core/widgets/r99/r99_paper_test.dart); the Material variant carries
+  // the semantic icon.
+  final (background, foreground, icon, markIcon, markColor) = switch (kind) {
     AppSnackBarKind.success => (
       colorScheme.primaryContainer,
       colorScheme.onPrimaryContainer,
       Icons.check_circle_outline,
+      Icons.check,
       R99Style.paperDay.positive,
     ),
     AppSnackBarKind.error => (
       colorScheme.errorContainer,
       colorScheme.onErrorContainer,
       Icons.error_outline,
+      Icons.error_outline,
       R99Style.paperDay.alarm,
     ),
     AppSnackBarKind.info => (
       colorScheme.tertiaryContainer,
       colorScheme.onTertiaryContainer,
+      Icons.info_outline,
       Icons.info_outline,
       R99Style.rustOnPaper,
     ),
@@ -77,7 +83,7 @@ void showAppSnackBar(
             content: Row(
               spacing: 12,
               children: [
-                Icon(icon, color: markColor, size: 20),
+                Icon(markIcon, color: markColor, size: 20),
                 Expanded(child: Text(message)),
               ],
             ),
