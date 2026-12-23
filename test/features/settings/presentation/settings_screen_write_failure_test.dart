@@ -123,7 +123,7 @@ void main() {
 
       await scrollToWidget(tester, find.text('Min interval'));
       expect(tester.takeException(), isNull);
-      expect(find.text('1 Days'), findsOneWidget);
+      expect(find.text('1 day'), findsOneWidget);
     });
 
     testWidgets('failing SR config write is surfaced and keeps the sheet open',
@@ -139,13 +139,13 @@ void main() {
       await tester.tap(find.text('Min interval'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('2 Days').last);
+      await tester.tap(find.text('2 days').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.text('Something went wrong'), findsOneWidget);
       // Sheet did not close as if saved.
-      expect(find.text('2 Days'), findsOneWidget);
+      expect(find.text('2 days'), findsOneWidget);
     });
   });
 }

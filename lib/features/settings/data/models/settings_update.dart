@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 
 class SettingsUpdate {
   final String? apiKey;
@@ -36,6 +37,8 @@ class SettingsUpdate {
   final int? srMaxIntervalDays;
   final int? srDailyReviewLimit;
   final double? srMinEaseFactor;
+  final bool? experimentalModeEnabled;
+  final AppUiStyle? uiStyle;
 
   const SettingsUpdate({
     this.apiKey,
@@ -73,6 +76,8 @@ class SettingsUpdate {
     this.srMaxIntervalDays,
     this.srDailyReviewLimit,
     this.srMinEaseFactor,
+    this.experimentalModeEnabled,
+    this.uiStyle,
   });
 
   SettingsUpdate copyWith({
@@ -111,6 +116,8 @@ class SettingsUpdate {
     int? srMaxIntervalDays,
     int? srDailyReviewLimit,
     double? srMinEaseFactor,
+    bool? experimentalModeEnabled,
+    AppUiStyle? uiStyle,
   }) {
     return SettingsUpdate(
       apiKey: apiKey ?? this.apiKey,
@@ -148,6 +155,9 @@ class SettingsUpdate {
       srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
       srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
       srMinEaseFactor: srMinEaseFactor ?? this.srMinEaseFactor,
+      experimentalModeEnabled:
+          experimentalModeEnabled ?? this.experimentalModeEnabled,
+      uiStyle: uiStyle ?? this.uiStyle,
     );
   }
 
@@ -194,6 +204,10 @@ class SettingsUpdate {
     if (srMaxIntervalDays != null) map['srMaxIntervalDays'] = srMaxIntervalDays;
     if (srDailyReviewLimit != null) map['srDailyReviewLimit'] = srDailyReviewLimit;
     if (srMinEaseFactor != null) map['srMinEaseFactor'] = srMinEaseFactor;
+    if (experimentalModeEnabled != null) {
+      map['experimentalModeEnabled'] = experimentalModeEnabled;
+    }
+    if (uiStyle != null) map['uiStyle'] = uiStyle!.storageKey;
     return map;
   }
 }

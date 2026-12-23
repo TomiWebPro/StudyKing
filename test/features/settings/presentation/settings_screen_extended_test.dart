@@ -458,14 +458,14 @@ void main() {
     testWidgets('shows default SR min interval label', (tester) async {
       await pumpWithSettings(tester);
 
-      expect(find.text('1 Days'), findsOneWidget);
+      expect(find.text('1 day'), findsOneWidget);
     });
 
     testWidgets('shows default SR max interval label', (tester) async {
       await pumpWithSettings(tester);
 
       expect(
-        find.text('${SrConfig.defaultMaxIntervalDays} Days'),
+        find.text('${SrConfig.defaultMaxIntervalDays} days'),
         findsOneWidget,
       );
     });

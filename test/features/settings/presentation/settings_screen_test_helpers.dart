@@ -121,6 +121,9 @@ class FakeSettingsRepository implements SettingsRepository {
       srDailyReviewLimit:
           update.srDailyReviewLimit ?? settings.srDailyReviewLimit,
       srMinEaseFactor: update.srMinEaseFactor ?? settings.srMinEaseFactor,
+      experimentalModeEnabled:
+          update.experimentalModeEnabled ?? settings.experimentalModeEnabled,
+      uiStyle: update.uiStyle?.storageKey ?? settings.uiStyle,
     );
     return Result.success(null);
   }
@@ -294,7 +297,8 @@ class FakeDataBackupService extends DataBackupService {
   List<String> skippedBoxes = const [];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
+      Result.success(
         BackupSnapshot(boxData: {}, skippedBoxes: skippedBoxes),
       );
 
