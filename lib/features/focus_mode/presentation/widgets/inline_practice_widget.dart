@@ -14,6 +14,7 @@ import 'package:studyking/features/practice/data/models/practice_models.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
+import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -320,6 +321,12 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
               Text(l10n.addSubjectsAndQuestionsToStartPracticing,
                 style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
+                icon: const Icon(Icons.upload),
+                label: Text(l10n.uploadMaterials),
+              ),
             ],
           ),
         ),

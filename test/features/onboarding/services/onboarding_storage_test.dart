@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 
 void main() {
@@ -61,6 +62,12 @@ void main() {
     });
 
     group('setBool', () {
+      test('returns success after writing', () async {
+        final result = await storage.setBool('flag', true);
+        expect(result.isSuccess, isTrue);
+        expect(result, isA<Result<void>>());
+      });
+
       test('overwrites existing value', () async {
         await storage.setBool('flag', true);
         await storage.setBool('flag', false);
