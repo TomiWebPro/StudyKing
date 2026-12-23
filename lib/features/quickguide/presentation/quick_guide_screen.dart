@@ -465,7 +465,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _showSuggestions = true;
       _hasInteracted = false;
     });
-    _memory?.clear();
+    // Clear the memory actually in use: an injected memory lives on
+    // widget.memory, and _memory stays null in that case.
+    (widget.memory ?? _memory)?.clear();
   }
 
   @override
