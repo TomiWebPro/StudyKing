@@ -334,6 +334,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 
   bool returnFailureForAdherence = false;
   bool returnFailureForCheck = false;
+  AdherenceDeviation deviationValue = const AdherenceDeviation();
   PersonalLearningPlan? _regeneratedPlan;
 
   void setRegeneratedPlan(PersonalLearningPlan p) => _regeneratedPlan = p;
@@ -341,7 +342,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   @override
   Future<Result<AdherenceDeviation>> checkAdherence(String studentId) async {
     if (returnFailureForCheck) return Result.failure('adherence check failed');
-    return Result.success(const AdherenceDeviation());
+    return Result.success(deviationValue);
   }
 
   @override
@@ -494,7 +495,7 @@ class RecordingIdleExecutor extends IdleExecutor {
   RecordingIdleExecutor() : super();
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -520,6 +521,7 @@ class RecordingIdleExecutor extends IdleExecutor {
         payload: payload,
       ),
     );
+    return Result.success(null);
   }
 }
 
@@ -558,6 +560,7 @@ class RecordingNotificationService extends NotificationService {
       scheduled = [];
   final List<String> cancelled = [];
   bool failCancels = false;
+  bool failSchedules = false;
 
   /// IDs the fake OS still holds, fed to [pendingNotificationIds].
   final Set<int> pendingIds = {};
@@ -572,6 +575,9 @@ class RecordingNotificationService extends NotificationService {
     required String lessonTitle,
     required DateTime startTime,
   }) async {
+    if (failSchedules) {
+      return Result.failure('simulated lesson reminder schedule failure');
+    }
     scheduled.add(
       (sessionId: sessionId, lessonTitle: lessonTitle, startTime: startTime),
     );

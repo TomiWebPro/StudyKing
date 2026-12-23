@@ -128,7 +128,8 @@ class _FakeBackupService extends DataBackupService {
   final exportedBoxData = <Map<String, List<Map<String, dynamic>>>>[];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
+      Result.success(
         BackupSnapshot(
           boxData: {
             HiveBoxNames.settings: [

@@ -217,7 +217,7 @@ class _SyncIdleExecutor extends IdleExecutor {
   final List<_EnqueuedPrepTool> enqueuedPrepTools = [];
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -242,6 +242,7 @@ class _SyncIdleExecutor extends IdleExecutor {
       payload: payload,
     ));
     await task();
+    return Result.success(null);
   }
 }
 
@@ -265,7 +266,7 @@ class _CapturingIdleExecutor extends IdleExecutor {
   final List<Future<Map<String, dynamic>> Function()> capturedTasks = [];
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -278,6 +279,7 @@ class _CapturingIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     capturedTasks.add(task);
+    return Result.success(null);
   }
 }
 
@@ -595,6 +597,34 @@ void main() {
         expect(service.failedCount, 1);
         expect(service.jobs.first.error, contains('Invalid API key'));
       });
+
+      test('does not retry a completed-source DUPLICATE error', () async {
+        // Only a completed source produces DUPLICATE (content_pipeline
+        // reuses failed/pending sources for retry instead): it is a
+        // permanent outcome, never a transient one worth retrying.
+        pipeline.failCount = 100; // always fails
+        pipeline.failureError = 'DUPLICATE:src_old:Old Title';
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/duplicate.pdf',
+              fileName: 'duplicate.pdf',
+              title: 'Duplicate',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.isFailed, isTrue);
+        expect(service.jobs.first.retryCount, 0);
+        expect(service.failedCount, 1);
+        expect(service.jobs.first.error, contains('DUPLICATE'));
+      });
     });
 
     group('status counters', () {
@@ -788,6 +818,37 @@ void main() {
         expect(job.isCompleted, isFalse);
         expect(job.isFailed, isFalse);
         expect(job.isPending, isFalse);
+      });
+
+      test('a run that finishes after dispose still ends cleanly', () async {
+        final disposable = BulkIngestionService(
+          pipeline: pipeline,
+          idleExecutor: executor,
+        );
+        pipeline.processGate = Completer<void>();
+        final enqueued = disposable.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/late.pdf',
+              fileName: 'late.pdf',
+              title: 'Late',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+        await Future.delayed(Duration.zero);
+        final job = disposable.jobs.single;
+        expect(job.isRunning, isTrue);
+
+        disposable.dispose();
+        pipeline.processGate!.complete();
+        await enqueued;
+
+        expect(job.isCompleted, isTrue);
       });
 
       test('a running job cancel hits only that run, and the next job starts '
@@ -1140,6 +1201,9 @@ void main() {
         expect(ran, isTrue,
             reason: 'the shared executor must still execute tasks after '
                 'the bulk service that borrowed it was disposed');
+        // enqueue reports persistence only; drain the run's trailing
+        // microtasks (listener notification happens in the task's finally).
+        await pumpEventQueue();
         expect(notifications, greaterThan(0),
             reason: 'executor listeners must not be cleared by the service');
 
@@ -1681,6 +1745,39 @@ void main() {
       await service.persistenceComplete;
       await executor.persistenceComplete;
     });
+
+    for (final opens in [true, false]) {
+      test(
+          'a jobs box that ${opens ? 'opens' : 'fails to open'} after dispose '
+          'is reported and touches nothing', () async {
+        final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+        await executor.init();
+        final boxGate = Completer<Box<dynamic>>();
+        final service = BulkIngestionService(
+          pipeline: FakeContentPipeline(),
+          idleExecutor: executor,
+          boxOpener: (_) => boxGate.future,
+        );
+        var notified = 0;
+        service.addListener(() => notified++);
+
+        // The provider fires init() unawaited, so its container can be
+        // disposed while the box is still opening.
+        final opening = service.init();
+        service.dispose();
+        if (opens) {
+          boxGate.complete(Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs));
+        } else {
+          boxGate.completeError(StateError('box unavailable'));
+        }
+
+        expect((await opening).isFailure, isTrue);
+        expect(service.persistenceInitResult?.isFailure, isTrue);
+        expect(notified, 0);
+        await service.persistenceComplete;
+        await executor.persistenceComplete;
+      });
+    }
 
     test(
         'job state mutated just before dispose reaches the box (#1902)',

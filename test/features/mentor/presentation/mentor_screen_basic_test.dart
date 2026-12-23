@@ -539,4 +539,49 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
   });
+
+  // #3342: the help and progress-report dialog titles were plain Row
+  // children, so their Text painted a RenderFlex overflow at 2.0x (in es the
+  // help title overflows already at 1.5x). Both are Flexible now.
+  group('text scale (#3342)', () {
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets(
+        'help and progress dialogs fit at 2.0x (${locale.languageCode})',
+        (tester) async {
+          tester.view.physicalSize = const Size(375, 800);
+          tester.view.devicePixelRatio = 1.0;
+          tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+          addTearDown(tester.view.reset);
+          addTearDown(
+            tester.platformDispatcher.clearTextScaleFactorTestValue,
+          );
+          final l10n = await AppLocalizations.delegate.load(locale);
+
+          await tester.pumpWidget(buildMentorTestApp(locale: locale));
+          await tester.pumpAndSettle();
+
+          // At 2.0x the app bar keeps only the overflow target, so every
+          // command is reached through the popup menu.
+          Future<void> openCommand(String label) async {
+            await tester.tap(find.byIcon(Icons.more_vert).first);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text(label).last);
+            await tester.pumpAndSettle();
+          }
+
+          // Help dialog.
+          await openCommand(l10n.mentorHelpTitle);
+          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+          await tester.pumpAndSettle();
+
+          // Progress report dialog.
+          await openCommand(l10n.progressReport);
+          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
 }

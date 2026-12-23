@@ -3,6 +3,7 @@ import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
@@ -447,6 +448,25 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Fail closed (#1543): never send the key to an unvalidated endpoint.
+    // A custom provider with no base URL has no safe default host, so it
+    // must not fall back to another provider's endpoint.
+    final endpoint = (baseUrl.isEmpty ? _defaultUrlFor(provider) : baseUrl)
+        .replaceFirst(RegExp(r'/+$'), '');
+    if (endpoint.isEmpty ||
+        !isAllowedEndpoint(endpoint,
+            ollama: isOllama, localService: provider == LlmProvider.custom)) {
+      _logger.w('Connection test blocked: disallowed endpoint', endpoint);
+      await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(l10n.secureEndpointRequired),
+            backgroundColor: errorColor),
+      );
+      return;
+    }
+
     setState(() => _isTesting = true);
 
     // The probe goes through LlmService so the API key never travels through
@@ -523,7 +543,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
       }
-      final models = List<AiModel>.from(result.data ?? [])
+      final models = List<AiModel>.from(
+        (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
+      )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       setState(() => _availableModels = models);
     } catch (e) {
@@ -589,9 +611,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
           FilledButton(
             onPressed: () {
+              ref.read(apiKeyProvider.notifier).state =
+                  ApiCredential(_initialApiKey);
               ref.read(llmProviderProvider.notifier).state = _initialProvider;
               ref.read(selectedModelProvider.notifier).state = _initialSelectedModel;
               ref.read(apiBaseUrlProvider.notifier).state = _initialBaseUrl;
+              ref.read(backupLlmProviderProvider.notifier).state =
+                  _initialBackupProvider;
+              ref.read(backupApiKeyProvider.notifier).state =
+                  ApiCredential(_initialBackupApiKey);
+              ref.read(backupBaseUrlProvider.notifier).state =
+                  _initialBackupBaseUrl;
+              ref.read(backupModelProvider.notifier).state =
+                  _initialBackupModel;
               Navigator.pop(ctx, true);
             },
             child: Text(l10n.discard),
@@ -823,7 +855,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: AppRadius.circularXs,
                   ),
                   child: Text(
                     l10n.recommended,
@@ -860,7 +892,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
                 color: theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 l10n.recommended,
@@ -956,7 +988,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
@@ -1187,7 +1219,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(

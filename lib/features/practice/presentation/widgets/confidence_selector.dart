@@ -76,7 +76,7 @@ class ConfidenceSelector extends StatelessWidget {
                 selected: isSelected,
                 child: InkWell(
                   onTap: () => onChanged(rating),
-                  borderRadius: BorderRadius.circular(AppRadius.xl),
+                  borderRadius: AppRadius.circularXl,
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
                     width: (MediaQuery.sizeOf(context).width / 6).clamp(
