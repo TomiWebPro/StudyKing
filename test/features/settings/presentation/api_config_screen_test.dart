@@ -744,6 +744,61 @@ class _CountingHttpClient extends _FakeHttpClient {
   }
 }
 
+/// Records every opened URL and emulates dart:io redirect following: when the
+/// request allows redirects, a 302 opens the Location target like the real
+/// client would; when redirects are disabled, the 302 itself is returned.
+/// Lets a test prove no request ever reaches the unvalidated host (#3692).
+class _RedirectHttpOverride extends HttpOverrides {
+  final List<Uri> opened = [];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _RedirectHttpClient(this);
+}
+
+class _RedirectHttpClient extends _FakeHttpClient {
+  final _RedirectHttpOverride overrides;
+
+  _RedirectHttpClient(this.overrides);
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    overrides.opened.add(url);
+    return _RedirectHttpClientRequest(overrides);
+  }
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) => openUrl('POST', url);
+}
+
+class _RedirectHttpClientRequest extends _FakeHttpClientRequest {
+  _RedirectHttpClientRequest(this.overrides);
+
+  final _RedirectHttpOverride overrides;
+
+  @override
+  Future<HttpClientResponse> close() async {
+    if (followRedirects) {
+      await overrides
+          .createHttpClient(null)
+          .openUrl('GET', Uri.parse('http://127.0.0.1:8080/admin'));
+      return _FakeHttpClientResponse();
+    }
+    return _RedirectHttpClientResponse();
+  }
+}
+
+class _RedirectHttpClientResponse extends _FakeHttpClientResponse {
+  @override
+  int get statusCode => 302;
+
+  @override
+  String get reasonPhrase => 'Found';
+
+  @override
+  bool get isRedirect => true;
+}
+
 /// Records each outgoing request's URL and headers so a test can prove which
 /// credential was sent to which host (#417).
 class _RecordingHttpOverride extends HttpOverrides {
@@ -2034,6 +2089,36 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(fakeApiRepo.settings.lastLlmError, equals('HTTP 401'));
+      });
+
+      // #3692: the endpoint guard validates only the first URL, so a redirect
+      // from the provider must never be followed to an unvalidated host.
+      testWidgets('a provider redirect is surfaced, not followed (#3692)',
+          (tester) async {
+        final redirects = _RedirectHttpOverride();
+        HttpOverrides.global = redirects;
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(
+          redirects.opened,
+          hasLength(1),
+          reason: 'exactly one request, to the validated provider host',
+        );
+        expect(redirects.opened.single.host, isNot('127.0.0.1'));
+        expect(fakeApiRepo.settings.lastLlmError, equals('HTTP 302'));
       });
 
       testWidgets(
