@@ -11,22 +11,32 @@ import 'settings_screen_test_helpers.dart';
 /// touches the platform share channel.
 class _RecordingBackupService extends FakeDataBackupService {
   Map<String, List<Map<String, dynamic>>>? lastBoxData;
+  final List<bool> excludeSensitiveRequests = [];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
-    BackupSnapshot(
-      boxData: {
-        HiveBoxNames.settings: [
-          {'_backupKey': 'apiKey', 'value': 'sk-secret'},
-          {'_backupKey': 'themeMode', 'value': 1},
-        ],
-        HiveBoxNames.subjects: [
-          {'_backupKey': 'subject-1', 'name': 'Algebra'},
-        ],
-      },
-      skippedBoxes: const [],
-    ),
-  );
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) {
+    excludeSensitiveRequests.add(excludeSensitive);
+    final settings = <Map<String, dynamic>>[
+      {'_backupKey': 'apiKey', 'value': 'sk-secret'},
+      {'_backupKey': 'themeMode', 'value': 1},
+    ];
+    // Mirror DataBackupService: the safe export strips credential material
+    // itself (#2077, #2262) - the screen only requests it.
+    if (excludeSensitive) {
+      settings.removeWhere((r) => r['_backupKey'] == 'apiKey');
+    }
+    return Result.success(
+      BackupSnapshot(
+        boxData: {
+          HiveBoxNames.settings: settings,
+          HiveBoxNames.subjects: [
+            {'_backupKey': 'subject-1', 'name': 'Algebra'},
+          ],
+        },
+        skippedBoxes: const [],
+      ),
+    );
+  }
 
   @override
   Future<Result<String>> exportAllData({
@@ -84,6 +94,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(backup.exportAllDataCalled, isTrue);
+      expect(
+        backup.excludeSensitiveRequests,
+        [true],
+        reason: 'the primary action must request the service-side exclusion',
+      );
       final settingsRecords = backup.lastBoxData![HiveBoxNames.settings]!;
       expect(
         settingsRecords.where((r) => r['_backupKey'] == 'apiKey'),
@@ -125,6 +140,11 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(backup.exportAllDataCalled, isTrue);
+        expect(
+          backup.excludeSensitiveRequests,
+          everyElement(isFalse),
+          reason: 'the explicit opt-in must not request the safe export',
+        );
         final settingsRecords = backup.lastBoxData![HiveBoxNames.settings]!;
         expect(
           settingsRecords.where((r) => r['_backupKey'] == 'apiKey'),

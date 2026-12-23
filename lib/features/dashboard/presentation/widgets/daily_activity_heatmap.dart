@@ -134,8 +134,9 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
       l10n.localeName,
     ).dateSymbols.NARROWWEEKDAYS;
     final dayLabels = [
-      for (var i = 1; i <= 7; i++)
-        i == 1 || i == 3 || i == 5 ? weekdays[i] : '',
+      // Row 0 is Monday; the symbols start at Sunday (#257).
+      for (var row = 0; row < 7; row++)
+        row == 0 || row == 2 || row == 4 ? weekdays[row + 1] : '',
     ];
     final days = columns
         .expand((week) => week)

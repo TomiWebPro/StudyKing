@@ -101,10 +101,35 @@ class _TopicDetailScreenState extends ConsumerState<TopicDetailScreen> {
       final state = allMastery
           .where((s) => s.topicId == widget.topicId)
           .firstOrNull;
-      if (state == null) return;
+      if (state == null) {
+        // The Play button is reachable from the empty state too: give
+        // feedback instead of silently doing nothing (#2554).
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.noTopicDataYet)),
+        );
+        return;
+      }
       final questionRepo = ref.read(questionRepositoryProvider);
-      final allQuestions = (await questionRepo.getAll()).data ?? [];
+      final questionsResult = await questionRepo.getAll();
       if (!mounted) return;
+      if (questionsResult.isFailure) {
+        // A failed read must not look like an empty question bank (#2554).
+        _logger.w(
+          'Failed to load questions for topic practice',
+          questionsResult.error,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.failedToLoadQuestions),
+            action: SnackBarAction(
+              label: l10n.retry,
+              onPressed: _startPractice,
+            ),
+          ),
+        );
+        return;
+      }
+      final allQuestions = questionsResult.data ?? [];
       final topicQuestions =
           allQuestions.where((q) => q.topicId == widget.topicId).toList();
       if (topicQuestions.isEmpty) {
@@ -217,9 +242,13 @@ class _TopicDetailBody extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          _buildInfoRow(context, l10n.lastAttempted,
-              formatDate(state.lastAttempt, l10n: l10n)),
-          const SizedBox(height: 4),
+          // A never-attempted topic has no attempt date to show: the state's
+          // lastAttempt is the epoch sentinel (#2450), not a real attempt.
+          if (state.totalAttempts > 0) ...[
+            _buildInfoRow(context, l10n.lastAttempted,
+                formatDate(state.lastAttempt, l10n: l10n)),
+            const SizedBox(height: 4),
+          ],
           _buildInfoRow(context, l10n.lastUpdated,
               formatDate(state.lastUpdated, l10n: l10n)),
           if (state.recentAccuracy.length >= 2) ...[
@@ -325,7 +354,7 @@ class _TopicDetailBody extends StatelessWidget {
 
   Widget _buildInfoRow(BuildContext context, String label, String value) {
     final theme = Theme.of(context);
-    return Row(
+    return Wrap(
       children: [
         Text('$label: ', style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
