@@ -21,6 +21,7 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/settings/presentation/api_config_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import 'settings_screen_test_helpers.dart' show FakeSettingsHttpOverride;
 
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox _settings = SettingsBox();
@@ -3124,6 +3125,53 @@ void main() {
         'sk-backup-or',
         reason: 'switching back restores the backup key',
       );
+    });
+  });
+
+  group('ApiConfigScreen - Non-chat model filtering (#2580)', () {
+    testWidgets('refreshed model list excludes embedding models', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {'id': 'gpt-4o'},
+            {'id': 'text-embedding-3-small'},
+          ],
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialApiKey: 'sk-test-key',
+        initialSelectedModel: 'gpt-4o-mini',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.byIcon(Icons.refresh));
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      // The model dropdown is the one in the same column as the refresh
+      // button; open it and inspect the offered entries.
+      final modelSelectorColumn =
+          find.ancestor(of: find.byIcon(Icons.refresh), matching: find.byType(Column)).first;
+      final modelDropdown = find.descendant(
+        of: modelSelectorColumn,
+        matching: find.byType(DropdownButtonFormField<String>),
+      );
+      expect(modelDropdown, findsOneWidget);
+      await tester.tap(modelDropdown);
+      await tester.pumpAndSettle();
+
+      expect(find.text('gpt-4o'), findsWidgets);
+      expect(find.text('text-embedding-3-small'), findsNothing,
+          reason: 'embedding models must not be selectable as the chat model');
     });
   });
 }
