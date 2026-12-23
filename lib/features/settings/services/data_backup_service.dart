@@ -25,6 +25,8 @@ import 'package:studyking/core/data/models/student_attempt_model.dart'
     show StudentAttempt;
 import 'package:studyking/core/data/models/subject_model.dart' show Subject;
 import 'package:studyking/core/data/models/topic_model.dart' show Topic;
+import 'package:studyking/core/services/llm/model_pricing_store.dart'
+    show ModelPricingStore;
 import 'package:studyking/core/services/settings_service.dart'
     show SettingsService;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart'
@@ -80,7 +82,8 @@ import '../../../core/errors/result.dart';
 import '../../../core/services/prep_budget.dart' show PrepCategory;
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/services/llm_task_manager.dart' show LlmTask;
-import '../../../core/services/llm_usage_meter.dart' show LlmUsageRecord;
+import '../../../core/services/llm_usage_meter.dart'
+    show LlmUsageMeter, LlmUsageRecord;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/secret_redaction.dart';
 import '../../../core/utils/share_outcome.dart';
@@ -495,6 +498,19 @@ class DataBackupService {
             }
             return Result.failure('Duplicate backup key in ${entry.key}');
           }
+          if (_opaqueEntryKeys[entry.key]?.contains(key) ?? false) {
+            // Bookkeeping aggregates are stored as plain maps beside the
+            // box's records: keep them verbatim so a restore neither aborts
+            // on them (replace) nor loses them (merge).
+            final value = Map<String, dynamic>.from(record);
+            if (!target.accepts(key, value)) {
+              return Result.failure(
+                'Invalid backup record in ${entry.key} ($key)',
+              );
+            }
+            records[key] = value;
+            continue;
+          }
           Object? value;
           try {
             value = record.containsKey('_backupValue')
@@ -798,6 +814,9 @@ class DataBackupService {
     // Written by PrepBudgetRepository.save as List<String> and read back as
     // a List filtered to Strings (prep_budget_repository.dart).
     'prepBudgetDisabledSubjects': _isStringList,
+    // JSON-encoded {modelId: {input, output, cache}} map persisted by
+    // ModelPricingStore (#393) and decoded back into a Map on restore.
+    ModelPricingStore.storageKey: _isString,
   };
 
   static bool _isInt(Object? _, Object? value) => value is int;
@@ -820,6 +839,21 @@ class DataBackupService {
       value is bool ||
       value is DateTime ||
       value is Map;
+
+  /// Fixed storage keys under which a box keeps bookkeeping entries beside
+  /// its records. They are aggregates, not records, so restore writes the
+  /// persisted map back verbatim instead of decoding it as a record.
+  ///
+  /// [LlmUsageMeter] persists lifetime and rolling-window totals under these
+  /// keys so prep-budget caps survive raw-record eviction (#394); decoding
+  /// them as [LlmUsageRecord] would abort a replace restore and silently
+  /// drop them in merge mode.
+  static const Map<String, Set<String>> _opaqueEntryKeys = {
+    HiveBoxNames.llmUsageRecords: {
+      LlmUsageMeter.lifetimeAggregatesKey,
+      LlmUsageMeter.windowAggregatesKey,
+    },
+  };
 
   /// The single source of truth for what a box opened as `Box<dynamic>` may
   /// contain. Hive carries no element type for those boxes, so without this

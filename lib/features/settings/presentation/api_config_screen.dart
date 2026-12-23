@@ -585,6 +585,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
       )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      // Teach the single pricing table the catalog prices of the listing we
+      // just fetched (and remember them for the next launch), so usage of a
+      // configured model is recorded at its real rate instead of the meter's
+      // default fallback (#393).
+      await learnCatalogPricing(models);
+      if (!mounted || !isCurrentRequest()) return;
       setState(() => _availableModels = models);
     } catch (e) {
       _logger.w('Failed to load models', e);
