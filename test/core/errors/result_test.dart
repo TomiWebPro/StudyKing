@@ -1,3 +1,5 @@
+import 'dart:async' show TimeoutException;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 
@@ -228,6 +230,142 @@ void main() {
       final result = Result.captureSync(() => {'key': 'value'});
       expect(result.isSuccess, isTrue);
       expect(result.data, equals({'key': 'value'}));
+    });
+  });
+
+  group('ResultErrorKind classification (#1099)', () {
+    test('failure carries a structured errorKind independent of message', () {
+      final result = Result<int>.failure(
+        'localized display text',
+        errorKind: ResultErrorKind.rateLimited,
+      );
+      expect(result.errorKind, ResultErrorKind.rateLimited);
+      expect(result.errorKind!.isTransient, isTrue);
+    });
+
+    test('classifyResultError maps raw errors by type and technical markers',
+        () {
+      expect(
+        classifyResultError(TimeoutException('slow')),
+        ResultErrorKind.timeout,
+      );
+      expect(
+        classifyResultError(Exception('429 Too many requests')),
+        ResultErrorKind.rateLimited,
+      );
+      expect(
+        classifyResultError(Exception('SocketException: Failed host lookup')),
+        ResultErrorKind.network,
+      );
+      expect(
+        classifyResultError(Exception('401 invalid API key')),
+        ResultErrorKind.auth,
+      );
+      expect(
+        classifyResultError(Exception('boom')),
+        ResultErrorKind.unknown,
+      );
+      expect(ResultErrorKind.timeout.isTransient, isTrue);
+      expect(ResultErrorKind.network.isTransient, isTrue);
+      expect(ResultErrorKind.auth.isTransient, isFalse);
+      expect(ResultErrorKind.unknown.isTransient, isFalse);
+    });
+
+    test('capture stamps the classified kind on failure', () {
+      final result = Result.captureSync<int>(
+        () => throw TimeoutException('timed out'),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.errorKind, ResultErrorKind.timeout);
+    });
+
+    test('map preserves errorKind on failure', () {
+      final result =
+          Result<int>.failure('x', errorKind: ResultErrorKind.timeout)
+              .map((v) => v.toString());
+      expect(result.errorKind, ResultErrorKind.timeout);
+    });
+  });
+
+  group('ResultReadX.resolveRead', () {
+    test('propagates a failed read with its original error and kind', () {
+      final resolved = Result<int>.failure(
+        'HiveError: box is closed',
+        errorKind: ResultErrorKind.unreadableFile,
+      ).resolveRead(onMissing: () => 'not found');
+
+      expect(resolved.isFailure, isTrue);
+      expect(resolved.error, 'HiveError: box is closed');
+      expect(resolved.errorKind, ResultErrorKind.unreadableFile);
+      // A storage failure is never reported as a domain "not found".
+      expect(resolved.error, isNot('not found'));
+    });
+
+    test('maps a successful null read to the caller missing error', () {
+      final resolved = Result<String?>.success(
+        null,
+      ).resolveRead(onMissing: () => 'Question_not_found: q1');
+
+      expect(resolved.isFailure, isTrue);
+      expect(resolved.error, 'Question_not_found: q1');
+    });
+
+    test('returns the value of a successful read', () {
+      final resolved =
+          Result<int>.success(7).resolveRead(onMissing: () => 'missing');
+
+      expect(resolved.isSuccess, isTrue);
+      expect(resolved.data, 7);
+    });
+  });
+
+  group('ResultReadX.requireData', () {
+    test('returns the value of a successful read', () {
+      expect(Result<int>.success(7).requireData(), 7);
+    });
+
+    test('keeps a legitimate null payload for a nullable success', () {
+      expect(Result<String?>.success(null).requireData(), isNull);
+    });
+
+    test('turns a failed read into an error carrying message and kind', () {
+      final result = Result<int>.failure(
+        'HiveError: box is closed',
+        errorKind: ResultErrorKind.unreadableFile,
+      );
+
+      expect(
+        () => result.requireData(),
+        throwsA(
+          isA<ResultReadError>()
+              .having((e) => e.message, 'message', 'HiveError: box is closed')
+              .having(
+                (e) => e.errorKind,
+                'errorKind',
+                ResultErrorKind.unreadableFile,
+              ),
+        ),
+      );
+    });
+
+    test('stays a StateError so existing error classification still applies',
+        () {
+      final result = Result<int>.failure('boom');
+
+      expect(() => result.requireData(), throwsA(isA<StateError>()));
+    });
+
+    test('falls back to a generic message for an unlabelled failure', () {
+      final result = Result<int>.failure(null, errorKind: ResultErrorKind.timeout);
+
+      expect(
+        () => result.requireData(),
+        throwsA(
+          isA<ResultReadError>()
+              .having((e) => e.message, 'message', 'Unknown error')
+              .having((e) => e.errorKind, 'errorKind', ResultErrorKind.timeout),
+        ),
+      );
     });
   });
 }

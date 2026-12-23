@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 enum AppLocale {
   en(Locale('en'), 'English'),
@@ -27,5 +28,24 @@ enum AppLocale {
       if (supported.languageCode == locale.languageCode) return supported;
     }
     return supportedLocales.first;
+  }
+
+  /// Resolves a persisted or raw language tag to a supported app locale.
+  ///
+  /// Region variants resolve to their base language (`es-MX` → `es`,
+  /// `en_US` → `en`) because [AppLocalizations] looks translations up by
+  /// language code only. Unsupported or malformed tags resolve to English.
+  /// The returned locale is always one of [supportedLocales], so it is safe
+  /// to hand to `lookupAppLocalizations` (which throws for anything else).
+  static Locale resolveSupportedLocale(String? rawLanguageCode) {
+    final normalized = rawLanguageCode?.normalized ?? '';
+    if (normalized.isEmpty) return en.locale;
+    final baseLanguage = normalized.replaceAll('_', '-').split('-').first;
+    for (final appLocale in values) {
+      if (appLocale.locale.languageCode == baseLanguage) {
+        return appLocale.locale;
+      }
+    }
+    return en.locale;
   }
 }

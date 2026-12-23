@@ -2,11 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -34,6 +37,31 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Claude 3'), findsOneWidget);
+    });
+
+    testWidgets('non-chat models are not offered in the AI model picker (#2580)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: '{"data": ['
+            '{"id": "anthropic/claude-3", "name": "Claude 3", "providers": {"openrouter": {"id": "openrouter"}}},'
+            '{"id": "openai/text-embedding-3-small", "name": "Embedding Small", "providers": {"openrouter": {"id": "openrouter"}}}'
+            ']}',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Embedding Small'), findsNothing,
+          reason: 'embedding models must not be selectable as the chat model');
     });
 
     testWidgets('empty model list handled gracefully', (tester) async {
@@ -66,6 +94,28 @@ void main() {
       expect(find.text('Please configure your API key first.'), findsOneWidget);
       expect(find.text('OK'), findsOneWidget);
     });
+
+    testWidgets('tapping AI model with keyless Ollama and empty key opens the sheet',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: '{"data": []}',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(
+        tester,
+        apiKey: '',
+        selectedModel: '',
+        provider: LlmProvider.ollama,
+      );
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('API Key Required'), findsNothing);
+    });
   });
 
   group('SettingsScreen - Network Error Handling', () {
@@ -88,6 +138,61 @@ void main() {
 
       expect(find.text('Retry'), findsOneWidget);
       expect(find.byType(TextButton), findsWidgets);
+    });
+
+    testWidgets('401 from the models endpoint shows an error with Retry', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 401,
+        responseBody: 'Unauthorized',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unable to load models. Please try again.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('Retry after a failed model load recovers the list', (tester) async {
+      HttpOverrides.global = SequenceSettingsHttpOverride([
+        const MapEntry(401, 'Unauthorized'),
+        MapEntry(
+          200,
+          jsonEncode({
+            'data': [
+              {'id': 'recovered/model', 'name': 'Recovered Model'},
+            ],
+          }),
+        ),
+      ]);
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Recovered Model'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
     });
 
     testWidgets('shows timeout error message after network timeout', (tester) async {
@@ -175,13 +280,13 @@ void main() {
       expect(find.text('Gemini Pro'), findsNothing);
     });
 
-    testWidgets('search is case-insensitive', (tester) async {
+    testWidgets('search is case- and accent-insensitive', (tester) async {
       HttpOverrides.global = FakeSettingsHttpOverride(
         responseStatusCode: 200,
         responseBody: jsonEncode({
           'data': [
             {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
-            {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
+            {'id': 'anthropic/claude-3', 'name': 'Cláude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
           ]
         }),
       );
@@ -200,7 +305,7 @@ void main() {
       await tester.enterText(searchField, 'CLAUDE');
       await tester.pumpAndSettle();
 
-      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Cláude 3'), findsOneWidget);
       expect(find.text('GPT-4'), findsNothing);
     });
 
@@ -266,6 +371,130 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Claude 3'), findsOneWidget);
+    });
+
+    testWidgets('reopening the sheet starts from an empty search (#2388)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
+            {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
+          ]
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      // Filter the list down to a single model.
+      final searchField = find.byType(TextField).first;
+      await tester.enterText(searchField, 'gpt');
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'GPT-4'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Claude 3'), findsNothing);
+
+      // Close the sheet through the navigator (simulates back/close).
+      Navigator.of(tester.element(searchField)).pop();
+      await tester.pumpAndSettle();
+
+      // Reopening must not keep the previous filter.
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        isEmpty,
+      );
+      expect(find.widgetWithText(ListTile, 'GPT-4'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Claude 3'), findsOneWidget);
+    });
+
+    testWidgets('no-match search shows an empty state (#2388)', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
+          ]
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'no-such-model');
+      await tester.pumpAndSettle();
+
+      expect(find.text('No models match your search'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'GPT-4'), findsNothing);
+    });
+  });
+
+  group('SettingsScreen - AI task monitor (#1559)', () {
+    testWidgets('badge and subtitle follow task lifecycle changes',
+        (tester) async {
+      final taskManager = FakeLlmTaskManager();
+      await pumpWithSettings(tester, taskManager: taskManager);
+
+      await scrollToWidget(tester, find.text('AI Task Monitor'));
+      final tile = find.widgetWithText(ListTile, 'AI Task Monitor');
+      expect(find.text('No active AI tasks'), findsOneWidget);
+      expect(
+        find.descendant(of: tile, matching: find.byType(Badge)),
+        findsNothing,
+      );
+
+      // A task starts: the tile must react without reopening Settings.
+      final started = LlmTask(
+        id: 'task_1',
+        feature: 'tutor',
+        modelId: 'test-model',
+        status: LlmTaskStatus.running,
+        startTime: DateTime(2026, 1, 1),
+      );
+      taskManager.setTasks(activeTasks: [started]);
+      await tester.pump();
+
+      expect(
+        find.text('View active AI inference tasks and token usage'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tile, matching: find.text('1')),
+        findsOneWidget,
+      );
+
+      // The task fails: still one problem to surface, no longer active.
+      taskManager.setTasks(
+        tasks: [started.copyWith(status: LlmTaskStatus.failed, error: 'boom')],
+        activeTasks: [],
+      );
+      await tester.pump();
+
+      expect(
+        find.text('View active AI inference tasks and token usage'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tile, matching: find.text('1')),
+        findsOneWidget,
+      );
     });
   });
 }

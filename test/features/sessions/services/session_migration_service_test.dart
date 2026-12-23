@@ -5,33 +5,40 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 
 Map<String, dynamic> createFocusSessionJson({
   String id = 'focus-1',
   String studentId = 'student-1',
-  String? subjectId = 'subject-1',
-  String? topicId = 'topic-1',
+  List<String> subjectIds = const ['subject-1'],
   String startTime = '2025-01-15T10:00:00',
   String? endTime = '2025-01-15T10:25:00',
-  int actualDurationSeconds = 1500,
-  int plannedDurationMinutes = 25,
-  bool completed = true,
+  int durationMinutes = 25,
   String? createdAt,
+  Map<String, dynamic> topicBreakdown = const {},
+  Map<String, double> masteryChanges = const {},
 }) {
-  return {
-    'id': id,
-    'studentId': studentId,
-    'subjectId': subjectId,
-    'topicId': topicId,
-    'startTime': startTime,
-    'endTime': endTime,
-    'actualDurationSeconds': actualDurationSeconds,
-    'plannedDurationMinutes': plannedDurationMinutes,
-    'completed': completed,
-    if (createdAt != null) 'createdAt': createdAt,
-  };
+  // Exactly what FocusSessionRepository.save persists: FocusSession.toJson.
+  final json = FocusSession(
+    id: id,
+    studentId: studentId,
+    startTime: DateTime.parse(startTime),
+    endTime: endTime == null ? null : DateTime.parse(endTime),
+    durationMinutes: durationMinutes,
+    subjectIds: subjectIds,
+    masteryChanges: masteryChanges,
+    topicBreakdown: topicBreakdown.map(
+      (topic, stats) => MapEntry(
+        topic,
+        TopicPerformance.fromJson(stats as Map<String, dynamic>),
+      ),
+    ),
+  ).toJson();
+  if (createdAt != null) json['createdAt'] = createdAt;
+  return json;
 }
 
 void main() {
@@ -95,25 +102,22 @@ void main() {
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
 
-      focusBox.put(
+      await focusBox.put(
         's1',
         jsonEncode(
           createFocusSessionJson(
             id: 'f1',
             studentId: 'stu-1',
-            subjectId: 'sub-1',
-            topicId: 'topic-1',
+            subjectIds: const ['sub-1'],
             startTime: '2025-01-15T10:00:00',
             endTime: '2025-01-15T10:45:00',
-            actualDurationSeconds: 2700,
-            plannedDurationMinutes: 45,
-            completed: true,
+            durationMinutes: 45,
           ),
         ),
       );
-      focusBox.put('corrupt', 'not-json');
+      await focusBox.put('corrupt', 'not-json');
 
-      sessionsBox.put(
+      await sessionsBox.put(
         'f2',
         Session(
           id: 'f2',
@@ -122,17 +126,12 @@ void main() {
           type: SessionType.focus,
         ),
       );
-      focusBox.put('dup', jsonEncode(createFocusSessionJson(id: 'f2')));
+      await focusBox.put('dup', jsonEncode(createFocusSessionJson(id: 'f2')));
 
-      focusBox.put(
+      await focusBox.put(
         's3',
         jsonEncode(
-          createFocusSessionJson(
-            id: 'f3',
-            endTime: null,
-            actualDurationSeconds: 0,
-            completed: false,
-          ),
+          createFocusSessionJson(id: 'f3', endTime: null, durationMinutes: 0),
         ),
       );
 
@@ -147,12 +146,12 @@ void main() {
       expect(migrated.id, 'f1');
       expect(migrated.studentId, 'stu-1');
       expect(migrated.subjectId, 'sub-1');
-      expect(migrated.topicId, 'topic-1');
+      expect(migrated.topicId, isNull);
       expect(migrated.type, SessionType.focus);
       expect(migrated.startTime, DateTime(2025, 1, 15, 10, 0, 0));
       expect(migrated.endTime, DateTime(2025, 1, 15, 10, 45, 0));
       expect(migrated.actualDurationMs, 2700000);
-      expect(migrated.plannedDurationMinutes, 45);
+      expect(migrated.plannedDurationMinutes, isNull);
       expect(migrated.completed, isTrue);
 
       final migratedIncomplete = sessionsBox.get('f3')!;
@@ -187,7 +186,7 @@ void main() {
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-      focusBox.put('corrupt', 'not-valid-json-at-all{{{');
+      await focusBox.put('corrupt', 'not-valid-json-at-all{{{');
 
       await SessionMigrationService.migrateIfNeeded();
 
@@ -195,12 +194,40 @@ void main() {
       expect(sessionsBox.isEmpty, isTrue);
     });
 
+    test('skips a non-String legacy frame and migrates the rest', () async {
+      // An older build could open the legacy box untyped, leaving one frame
+      // with a non-String value. Box<String>.toMap() would cast it eagerly
+      // and abort the whole migration.
+      final legacy = await Hive.openBox(HiveBoxNames.focusSessions);
+      await legacy.put('mistyped', 42);
+      await legacy.put('valid', jsonEncode(createFocusSessionJson(id: 'ok-1')));
+      await Hive.close();
+
+      // Reopen typed (opening reads no values) and keep the handle open, as
+      // the running app does, so the migration works on this box directly.
+      final source = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+
+      final result = await SessionMigrationService.migrateIfNeeded();
+
+      expect(result.isSuccess, isTrue);
+      final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+      expect(sessionsBox.containsKey('ok-1'), isTrue);
+      expect(sessionsBox.length, 1);
+      expect(source.containsKey('valid'), isFalse);
+      expect(source.containsKey('mistyped'), isTrue);
+      // The pass completed, so a later startup does not retry and fail.
+      expect(
+        (await SessionMigrationService.migrateIfNeeded()).isSuccess,
+        isTrue,
+      );
+    });
+
     test('handles missing required fields in JSON gracefully', () async {
       await Hive.openBox<String>(HiveBoxNames.focusSessions);
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-      focusBox.put(
+      await focusBox.put(
         'partial',
         jsonEncode({'id': 'partial-1', 'studentId': 'stu-1'}),
       );
@@ -216,7 +243,7 @@ void main() {
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-      focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'f1')));
+      await focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'f1')));
 
       await SessionMigrationService.migrateIfNeeded();
       await SessionMigrationService.migrateIfNeeded();
@@ -225,13 +252,219 @@ void main() {
       expect(sessionsBox.length, 1);
     });
 
+    test(
+      'focus rows with empty breakdown maps are deleted after migration',
+      () async {
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+        final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+        final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+
+        // A row exactly as FocusSession.toJson emits it in production:
+        // both per-topic keys present but empty.
+        await focusBox.put(
+          'prod',
+          jsonEncode(
+            FocusSession(
+              id: 'prod-1',
+              studentId: 'stu-1',
+              startTime: DateTime(2025, 1, 15, 10),
+              endTime: DateTime(2025, 1, 15, 10, 25),
+            ).toJson(),
+          ),
+        );
+        await focusBox.put(
+          'empty',
+          jsonEncode(createFocusSessionJson(id: 'empty-1')),
+        );
+
+        final result = await SessionMigrationService.migrateIfNeeded();
+
+        expect(result.isSuccess, isTrue);
+        expect(sessionsBox.containsKey('prod-1'), isTrue);
+        expect(sessionsBox.containsKey('empty-1'), isTrue);
+        expect(focusBox.containsKey('prod'), isFalse);
+        expect(focusBox.containsKey('empty'), isFalse);
+      },
+    );
+
+    test('focus rows with non-empty per-topic data are retained', () async {
+      await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+      final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+      final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+
+      await focusBox.put(
+        'keep-breakdown',
+        jsonEncode(
+          createFocusSessionJson(
+            id: 'keep-1',
+            topicBreakdown: {
+              'topic-1': {
+                'topicId': 'topic-1',
+                'correct': 3,
+                'total': 4,
+                'accuracyPercent': 75.0,
+                'masteryDelta': 0.1,
+              },
+            },
+          ),
+        ),
+      );
+      await focusBox.put(
+        'keep-mastery',
+        jsonEncode(
+          createFocusSessionJson(
+            id: 'keep-2',
+            masteryChanges: {'topic-1': 0.2},
+          ),
+        ),
+      );
+
+      final result = await SessionMigrationService.migrateIfNeeded();
+
+      expect(result.isSuccess, isTrue);
+      expect(sessionsBox.containsKey('keep-1'), isTrue);
+      expect(sessionsBox.containsKey('keep-2'), isTrue);
+      expect(focusBox.containsKey('keep-breakdown'), isTrue);
+      expect(focusBox.containsKey('keep-mastery'), isTrue);
+    });
+
+    test('focus rows migrate the production FocusSession schema', () async {
+      await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+      final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+      final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+      await focusBox.put(
+        'prod',
+        jsonEncode(
+          createFocusSessionJson(
+            id: 'prod-1',
+            studentId: 'stu-1',
+            subjectIds: const ['sub-1', 'sub-2'],
+            startTime: '2025-01-15T10:00:00',
+            endTime: '2025-01-15T10:45:00',
+            durationMinutes: 20,
+            topicBreakdown: {
+              'topic-1': {
+                'topicId': 'topic-1',
+                'correct': 3,
+                'total': 4,
+                'accuracyPercent': 75.0,
+                'masteryDelta': 0.1,
+              },
+            },
+          ),
+        ),
+      );
+
+      final result = await SessionMigrationService.migrateIfNeeded();
+
+      expect(result.isSuccess, isTrue);
+      final migrated = sessionsBox.get('prod-1')!;
+      expect(migrated.subjectId, 'sub-1');
+      expect(migrated.topicId, 'topic-1');
+      // The recorded 20 minutes win over the 45-minute wall clock.
+      expect(migrated.actualDurationMs, 20 * msPerMinute);
+      // FocusSession has no planned duration; none is fabricated.
+      expect(migrated.plannedDurationMinutes, isNull);
+      expect(migrated.completed, isTrue);
+    });
+
+    test('incomplete focus rows stay in progress', () async {
+      await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+      final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+      final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+      await focusBox.put(
+        'open',
+        jsonEncode(
+          createFocusSessionJson(
+            id: 'open-1',
+            endTime: null,
+            durationMinutes: 0,
+            subjectIds: const [],
+          ),
+        ),
+      );
+
+      final result = await SessionMigrationService.migrateIfNeeded();
+
+      expect(result.isSuccess, isTrue);
+      final migrated = sessionsBox.get('open-1')!;
+      expect(migrated.endTime, isNull);
+      expect(migrated.completed, isFalse);
+      expect(migrated.status, SessionStatus.inProgress);
+      expect(migrated.actualDurationMs, 0);
+      expect(migrated.subjectId, isNull);
+      expect(migrated.topicId, isNull);
+    });
+
+    test('legacy rows are deleted only after the target is flushed', () async {
+      final source = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      final target = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+      await source.put(
+        'legacy-1',
+        jsonEncode(
+          FocusSession(
+            id: 'migrated-1',
+            studentId: 'stu-1',
+            startTime: DateTime(2025, 1, 15, 10),
+            endTime: DateTime(2025, 1, 15, 10, 25),
+          ).toJson(),
+        ),
+      );
+      final events = <String>[];
+
+      final result = await SessionMigrationService.moveLegacyRows(
+        _RecordingSourceBox(source, events),
+        _RecordingTargetBox(target, events),
+      );
+
+      expect(result.isSuccess, isTrue);
+      // ...and the delete is flushed too, before the one-shot flag (#3935).
+      expect(events, ['put', 'flush', 'delete', 'flush']);
+      expect(source.isEmpty, isTrue);
+      expect(target.containsKey('migrated-1'), isTrue);
+    });
+
+    test('a failed target flush keeps the legacy row', () async {
+      final source = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      final target = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+      await source.put(
+        'legacy-1',
+        jsonEncode(
+          FocusSession(
+            id: 'migrated-1',
+            studentId: 'stu-1',
+            startTime: DateTime(2025, 1, 15, 10),
+          ).toJson(),
+        ),
+      );
+
+      final result = await SessionMigrationService.moveLegacyRows(
+        _RecordingSourceBox(source, <String>[]),
+        _FlushFailingTargetBox(target),
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(source.containsKey('legacy-1'), isTrue);
+    });
+
     group('error-state: result return values', () {
       test('migrateIfNeeded returns success on clean migration', () async {
         await Hive.openBox<String>(HiveBoxNames.focusSessions);
         await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
         final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-        focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'ok-1')));
+        await focusBox.put(
+          's1',
+          jsonEncode(createFocusSessionJson(id: 'ok-1')),
+        );
 
         final result = await SessionMigrationService.migrateIfNeeded();
         expect(result.isSuccess, isTrue);
@@ -263,7 +496,7 @@ void main() {
           await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
           final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-          focusBox.put(
+          await focusBox.put(
             's1',
             jsonEncode(createFocusSessionJson(id: 'f1', createdAt: null)),
           );
@@ -276,6 +509,126 @@ void main() {
           expect(migrated.createdAt, migrated.startTime);
         },
       );
+
+      test('migrateIfNeeded flushes the migration flag', () async {
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
+        final events = <String>[];
+
+        final result = await SessionMigrationService.migrateIfNeeded(
+          versionsBox: _RecordingVersionsBox(versions, events),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(events, ['put', 'flush']);
+        expect(versions.get(SessionMigrationService.flag), 1);
+      });
     });
   });
+}
+
+class _RecordingSourceBox implements Box<String> {
+  _RecordingSourceBox(this._inner, this.events);
+
+  final Box<String> _inner;
+  final List<String> events;
+
+  @override
+  Iterable<dynamic> get keys => _inner.keys;
+
+  @override
+  String? get(dynamic key, {String? defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
+
+  @override
+  Map<dynamic, String> toMap() => _inner.toMap();
+
+  @override
+  Future<void> delete(dynamic key) async {
+    events.add('delete');
+    await _inner.delete(key);
+  }
+
+  @override
+  Future<void> flush() async {
+    events.add('flush');
+    await _inner.flush();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+class _RecordingTargetBox implements Box<Session> {
+  _RecordingTargetBox(this._inner, this.events);
+
+  final Box<Session> _inner;
+  final List<String> events;
+
+  @override
+  bool containsKey(dynamic key) => _inner.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, Session value) async {
+    events.add('put');
+    await _inner.put(key, value);
+  }
+
+  @override
+  Future<void> flush() async {
+    events.add('flush');
+    await _inner.flush();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+class _FlushFailingTargetBox implements Box<Session> {
+  _FlushFailingTargetBox(this._inner);
+
+  final Box<Session> _inner;
+
+  @override
+  bool containsKey(dynamic key) => _inner.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, Session value) => _inner.put(key, value);
+
+  @override
+  Future<void> flush() async => throw StateError('flush failed');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+class _RecordingVersionsBox implements Box<int> {
+  _RecordingVersionsBox(this._inner, this.events);
+
+  final Box<int> _inner;
+  final List<String> events;
+
+  @override
+  int? get(dynamic key, {int? defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
+
+  @override
+  Future<void> put(dynamic key, int value) async {
+    events.add('put');
+    await _inner.put(key, value);
+  }
+
+  @override
+  Future<void> flush() async {
+    events.add('flush');
+    await _inner.flush();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
 }
