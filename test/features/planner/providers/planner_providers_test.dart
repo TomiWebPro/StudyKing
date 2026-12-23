@@ -10,7 +10,6 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
-import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -718,7 +717,6 @@ PlannerService _createService({
   );
   return PlannerService(
     planRepo: pRepo,
-    planContextRepo: _FakePlanContextRepository(),
     masteryService: _FakeMasteryGraphService(),
     repository: mRepo,
     topicRepository: tRepo,
