@@ -60,6 +60,7 @@ class FakePlannerService extends PlannerService {
   String? lastRescheduleSessionId;
   DateTime? lastRescheduleTime;
   int lastRescheduleDurationMinutes = 30;
+  DateTime? lastExpectedStartTime;
   bool rescheduleResult = true;
   bool rescheduleShouldFail = false;
   bool throwOnReschedule = false;
@@ -75,6 +76,14 @@ class FakePlannerService extends PlannerService {
           fixedStudentId: 'student-1',
           topicRepository: topicRepository,
         );
+
+  final List<String> deletedPlanIds = [];
+
+  @override
+  Future<Result<void>> deletePlan(String planId) async {
+    deletedPlanIds.add(planId);
+    return Result.success(null);
+  }
 
   @override
   Future<Result<bool>> scheduleLesson({
@@ -121,9 +130,21 @@ class FakePlannerService extends PlannerService {
     required String sessionId,
     required DateTime newStartTime,
     int durationMinutes = 30,
+    DateTime? expectedStartTime,
   }) async {
     if (throwOnReschedule) throw Exception('Reschedule failed');
     if (rescheduleShouldFail) return Result.failure('reschedule failed result');
+    lastExpectedStartTime = expectedStartTime;
+    final currentStart = sessionTimes[sessionId];
+    if (expectedStartTime != null &&
+        currentStart != null &&
+        !currentStart.isAtSameMomentAs(expectedStartTime)) {
+      // Mirrors the stale-original guard (#363): nothing is moved.
+      return Result.failure(
+        'Session $sessionId changed since this reschedule was proposed; '
+        'nothing was moved',
+      );
+    }
     rescheduleCalled = true;
     rescheduleCallCount++;
     lastRescheduleSessionId = sessionId;
@@ -494,6 +515,73 @@ void main() {
           expect(result.isSuccess, isTrue);
           expect(plannerService.rescheduleCalled, isTrue);
           expect(plannerService.lastRescheduleSessionId, 'session-model');
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
+          expect(plannerService.lastExpectedStartTime, isNull,
+              reason: 'legacy payloads have no original start to match');
+        });
+
+        test('passes the proposal start to rescheduleLesson', () async {
+          final originalStart = DateTime(2026, 6, 1, 10);
+          plannerService.sessionTimes['session-1'] = originalStart;
+          final action = createAction(
+            actionType: 'reschedule',
+            sessionId: 'session-1',
+            payload: {
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': _futureIso(),
+              'durationMinutes': 45,
+              'originalSessionStart': originalStart.toIso8601String(),
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          expect(plannerService.lastExpectedStartTime, equals(originalStart));
+        });
+
+        test('stale originalSessionStart fails without moving the original',
+            () async {
+          final movedTime = DateTime.now().add(const Duration(days: 2));
+          plannerService.sessionTimes['session-1'] = movedTime;
+          final action = createAction(
+            actionType: 'reschedule',
+            sessionId: 'session-1',
+            payload: {
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': _futureIso(),
+              'durationMinutes': 45,
+              'originalSessionStart':
+                  DateTime(2026, 6, 1, 10).toIso8601String(),
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('changed'));
+          expect(plannerService.sessionTimes['session-1'], equals(movedTime),
+              reason: 'the session was moved after the proposal; leave it');
+          expect(plannerService.rescheduleCalled, isFalse);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
+        test('invalid originalSessionStart fails before touching the original',
+            () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            sessionId: 'session-1',
+            payload: {
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': _futureIso(),
+              'durationMinutes': 45,
+              'originalSessionStart': 'not-a-date',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.rescheduleCalled, isFalse);
           expect(plannerService.cancelCalled, isFalse);
           expect(plannerService.scheduleCalled, isFalse);
         });
@@ -927,6 +1015,29 @@ void main() {
             },
           );
         }
+
+        test('a confirmed replacement deletes the plan it replaces', () async {
+          final result = await executor.execute(createPlanAction(
+            args: {
+              'course': 'Mathematics',
+              'daysValue': 7,
+              'hoursValue': 2,
+              'replaceExisting': true,
+            },
+            expectedActivePlanId: 'old-plan',
+          ));
+
+          expect(result.data, isTrue);
+          expect(plannerService.deletedPlanIds, ['old-plan']);
+        });
+
+        test('keeps the existing plan when not asked to replace it', () async {
+          await executor.execute(
+            createPlanAction(expectedActivePlanId: 'old-plan'),
+          );
+
+          expect(plannerService.deletedPlanIds, isEmpty);
+        });
 
         test('executes the confirmed proposal through generatePlan', () async {
           final result = await executor.execute(createPlanAction());
