@@ -171,6 +171,8 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     setState(() => _messages.add(placeholder));
 
     final buffer = StringBuffer();
+    // What the model itself said, when the stream broke off.
+    String? interruptedAnswer;
     try {
       final llm = _getLlmService();
       if (!_canUseProvider) {
@@ -260,6 +262,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
+      interruptedAnswer = buffer.toString();
       _appendStreamError(buffer, l10n);
     }
 
@@ -288,7 +291,10 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       if (userResult.isFailure) {
         _logger.w('Failed to persist quick guide message: ${userResult.error}');
       }
-      await _getMemory().addAssistantMessage(buffer.toString());
+      // The fallback text and the interruption note are interface text,
+      // not tutor turns (#614).
+      final answer = interruptedAnswer ?? buffer.toString();
+      if (answer.isNotEmpty) await _getMemory().addAssistantMessage(answer);
     }
     _scrollToBottom();
   }
@@ -565,8 +571,6 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           TextButton(
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onPressed: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
             child: Text(l10n.configureNow, style: const TextStyle(fontSize: 12)),

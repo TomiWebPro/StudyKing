@@ -254,16 +254,22 @@ void main() {
     tempDir = Directory.systemTemp.createTempSync('exam_rich_widget_test_');
     try {
       Hive.init(tempDir.path);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
     try {
       await Hive.openBox('exam_results');
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
   tearDownAll(() async {
     await Hive.deleteFromDisk();
     try {
       tempDir.deleteSync(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   group('ExamSessionScreen rich grading (#2420)', () {
