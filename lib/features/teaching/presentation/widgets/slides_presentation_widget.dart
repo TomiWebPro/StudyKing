@@ -372,7 +372,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 : Theme.of(context).dividerColor,
             width: isSelected ? 3 : (isFocused ? 2 : 1),
           ),
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           color: Theme.of(context).colorScheme.surfaceContainerLow,
         ),
         child: Column(
@@ -390,8 +390,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(AppRadius.sm),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(AppRadius.resolve(AppRadius.sm)),
                   ),
                 ),
                 child: Column(
@@ -422,8 +422,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 color: isSelected
                     ? Theme.of(context).colorScheme.primaryContainer
                     : null,
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(AppRadius.sm),
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(AppRadius.resolve(AppRadius.sm)),
                 ),
               ),
               child: Text(

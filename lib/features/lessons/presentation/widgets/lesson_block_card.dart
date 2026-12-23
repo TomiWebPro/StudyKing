@@ -645,7 +645,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: cs.secondaryContainer.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

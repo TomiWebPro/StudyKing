@@ -213,7 +213,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.tertiaryContainer,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: AppRadius.circularMd,
       ),
       child: Row(
         children: [
@@ -486,7 +486,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       bottomNavigationBar: BottomAppBar(
         child: FocusTraversalGroup(
           child: Padding(
-            padding: ResponsiveUtils.screenPadding(context),
+            // The bar has its own space above and below: more of it would
+            // squash the button.
+            padding: EdgeInsets.symmetric(
+              horizontal: ResponsiveUtils.screenPadding(context).left,
+            ),
             child: Row(
               children: [
                 Text(
@@ -622,7 +626,7 @@ class _RecapMetric extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
