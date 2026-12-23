@@ -3067,6 +3067,44 @@ void main() {
       expect(cells[26], 'lastcol');
     });
 
+    test('rejects column references beyond the XLSX limit (#3954)', () async {
+      // XFE is one column past the format maximum (XFD = 16384): the
+      // reference is malformed, so it must fall back to sequential
+      // placement instead of sizing the row to 16385 columns.
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="XFE1"><v>overflow</v></c><c r="B1"><v>second</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      expect(text.split('\t'), ['overflow', 'second'], reason: text);
+    });
+
+    test('accepts the last valid column (XFD) (#3954)', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>first</v></c><c r="XFD1"><v>edge</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final cells = text.split('\t');
+      expect(cells.length, 16384, reason: 'cells=${cells.length}');
+      expect(cells.first, 'first');
+      expect(cells.last, 'edge');
+    });
+
+    test('crafted huge column reference cannot size the row (#3954)', () async {
+      // `ZZZZZZZZZZ1` parses to ~1.4e14 without a cap: generating that
+      // many row cells would OOM the app from a few KB of XML.
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="ZZZZZZZZZZ1"><v>crafted</v></c><c r="B1"><v>kept</v></c>'
+        '</row></sheetData></worksheet>',
+      );
+
+      expect(text.split('\t'), ['crafted', 'kept'], reason: text);
+    });
+
     test('entirely empty rows are skipped', () async {
       final text = await extractXlsx(
         '<worksheet><sheetData>'
@@ -4127,6 +4165,30 @@ void main() {
       });
 
       expect(text.split('\n').first.trim(), '| A |  | B |');
+    });
+
+    test('caps an oversized DOCX w:gridSpan (#3954)', () async {
+      // A billion-column span used as a loop bound would OOM the app; the
+      // per-row padding budget caps each cell and does not reset between
+      // cells, and both real cell texts survive.
+      final text = await extractOffice('span-huge.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr>'
+          '<w:tc><w:tcPr><w:gridSpan w:val="1000000000"/></w:tcPr>'
+          '<w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:tcPr><w:gridSpan w:val="1000000000"/></w:tcPr>'
+          '<w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>'
+          '</w:tr></w:tbl>',
+        ),
+      });
+
+      final firstRow = text.split('\n').first.trim();
+      final cells = firstRow.split('|').length - 2;
+      // 1024 budgeted padding columns plus the two real cells; the lower
+      // bound proves padding still happens for the first span.
+      expect(cells, inInclusiveRange(1001, 1026), reason: 'cells=$cells');
+      expect(firstRow, contains('A'));
+      expect(firstRow, contains('B'));
     });
   });
   // --- Binary-container fallback (issue: failed PDF extraction persists

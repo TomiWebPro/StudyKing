@@ -719,7 +719,7 @@ Widget _stackedNavigator(Widget top) {
   );
 }
 
-Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, String studentIdValue = 'test-student'}) {
+Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, Future<FocusSessionRepository>? focusSessionRepoFuture, String studentIdValue = 'test-student'}) {
   return ProviderScope(
     overrides: [
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
@@ -728,7 +728,10 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       else
         studyTimerServiceProvider.overrideWithValue(FakeStudyTimerService()),
       subjectsRepositoryProvider.overrideWith(() => _TestSubjectsNotifier(_FakeSubjectRepo())),
-      focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
+      if (focusSessionRepoFuture != null)
+        focusSessionRepositoryProvider.overrideWith((ref) => focusSessionRepoFuture)
+      else
+        focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
       settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => _FakeMasteryGraphService()),
@@ -749,6 +752,26 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       ),
     ),
   );
+}
+
+/// Host route that pushes [FocusTimerScreen] so a test can dispose its route
+/// while initialization is still awaiting dependencies (#2652).
+class _PushFocusHost extends StatelessWidget {
+  const _PushFocusHost();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const FocusTimerScreen()),
+          ),
+          child: const Text('open-focus'),
+        ),
+      ),
+    );
+  }
 }
 
 /// Like [_wrapApp], but hosts the screen inside a per-tab nested
@@ -1141,7 +1164,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('25 00'), findsOneWidget);
+      expect(find.text('25:00'), findsOneWidget);
       expect(find.text('Pause'), findsOneWidget);
       expect(find.text('End'), findsOneWidget);
     });
@@ -1255,7 +1278,7 @@ void main() {
 
       final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Break remaining')));
       expect(after.label, isNot(before), reason: 'the readable countdown still updates');
-      expect(after.label, contains('04 58'), reason: 'two fake ticks decrement the readable value');
+      expect(after.label, contains('04:58'), reason: 'two fake ticks decrement the readable value');
       expect(after.flagsCollection.isLiveRegion, isFalse);
       expect(liveLabels().where((l) => l.isNotEmpty), initialLive,
           reason: 'the live label stays constant while the countdown ticks');
@@ -2438,6 +2461,55 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'popping the route while init awaits the focus repository does not use ref after dispose (#2652)',
+      (tester) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          final repoCompleter = Completer<FocusSessionRepository>();
+          await tester.pumpWidget(_wrapApp(
+            const _PushFocusHost(),
+            focusSessionRepoFuture: repoCompleter.future,
+          ));
+          await tester.pump();
+          await tester.tap(find.text('open-focus'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.byType(FocusTimerScreen), findsOneWidget);
+
+          // Remove the route while _initService is still awaiting the
+          // repository future, disposing the State mid-load (the same
+          // disposal a pop causes, without waiting for the pop animation).
+          final screenContext =
+              tester.element(find.byType(FocusTimerScreen));
+          Navigator.of(screenContext)
+              .removeRoute(ModalRoute.of(screenContext)!);
+          await tester.pump();
+          expect(find.byType(FocusTimerScreen), findsNothing);
+
+          // The awaited dependency resolves after disposal. Without the
+          // mounted guard the continuation reads ref and Riverpod throws
+          // "Cannot use ref after the widget was disposed".
+          repoCompleter.complete(_FakeFocusSessionRepo());
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+
+          expect(tester.takeException(), isNull);
+          expect(
+            logs.where((l) =>
+                l.contains('Cannot use "ref" after the widget was disposed')),
+            isEmpty,
+          );
+        } finally {
+          debugPrint = original;
+        }
       },
     );
   });

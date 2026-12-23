@@ -21,14 +21,30 @@ const landscape = Size(800, 375);
 const desktop = Size(1200, 800);
 const visualLocales = [Locale('en'), Locale('es')];
 
+typedef GoldenTheme = ThemeData Function(
+  ThemeMode mode, {
+  bool largeTouchTargets,
+});
+
+ThemeData regularGoldenTheme(
+  ThemeMode mode, {
+  bool largeTouchTargets = false,
+}) => mode == ThemeMode.dark
+    ? AppTheme.darkTheme(largeTouchTargets: largeTouchTargets)
+    : AppTheme.lightTheme(largeTouchTargets: largeTouchTargets);
+
+/// The theme every golden builder uses. A test of another interface style may
+/// replace it for its own run and must put it back.
+GoldenTheme goldenTheme = regularGoldenTheme;
+
 Widget visualApp(Widget child, Locale locale, ThemeMode mode, double scale) {
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
-    theme: AppTheme.lightTheme(),
-    darkTheme: AppTheme.darkTheme(),
+    theme: goldenTheme(ThemeMode.light),
+    darkTheme: goldenTheme(ThemeMode.dark),
     themeMode: mode,
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(
@@ -64,9 +80,7 @@ Widget screenGoldenApp(
   Map<String, WidgetBuilder> routes = const <String, WidgetBuilder>{},
   String? initialRoute,
 }) {
-  final resolvedTheme =
-      themeData ??
-      (theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme());
+  final resolvedTheme = themeData ?? goldenTheme(theme);
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,
