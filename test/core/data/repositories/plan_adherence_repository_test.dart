@@ -338,8 +338,31 @@ void main() {
           (await repository.getConsecutiveLowAdherenceDaysForPlan(
                   's1', 'plan-b'))
               .data,
-          2,
+          1,
+          reason: 'complete-day semantics: the partial today is excluded, '
+              'the finished low day 6-02 counts',
         );
+      });
+
+      test('getConsecutiveLowAdherenceDaysForPlan does not count a partial today',
+          () async {
+        // Fake clock is fixed at 2024-06-03: today is still accumulating.
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 3), adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 2), adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a3', studentId: 's1', planId: 'plan-a',
+          date: DateTime(2024, 6, 1), adherenceScore: 0.2));
+
+        expect(
+            (await repository
+                    .getConsecutiveLowAdherenceDaysForPlan('s1', 'plan-a'))
+                .data,
+            2,
+            reason: 'today is partial; only the two finished low days count');
       });
 
       test('getConsecutiveLowAdherenceDaysForPlan treats rest days as neutral',
@@ -347,21 +370,21 @@ void main() {
         // Fake clock is fixed at 2024-06-03.
         await repository.create(createTestAdherence(
           id: 'a1', studentId: 's1', planId: 'plan-a',
-          date: DateTime(2024, 6, 3), adherenceScore: 0.2));
+          date: DateTime(2024, 6, 2), adherenceScore: 0.2));
         await repository.create(createTestAdherence(
           id: 'a2', studentId: 's1', planId: 'plan-a',
-          date: DateTime(2024, 6, 1), adherenceScore: 0.3));
+          date: DateTime(2024, 5, 31), adherenceScore: 0.3));
 
         expect(
             (await repository
                     .getConsecutiveLowAdherenceDaysForPlan('s1', 'plan-a'))
                 .data,
             1,
-            reason: '6-02 is a missing day without rest data');
+            reason: '6-01 is a missing day without rest data');
         expect(
             (await repository.getConsecutiveLowAdherenceDaysForPlan(
                     's1', 'plan-a',
-                    restDays: {DateTime(2024, 6, 2)}))
+                    restDays: {DateTime(2024, 6, 1)}))
                 .data,
             2,
             reason: 'the rest day bridges the run without being counted');

@@ -127,15 +127,20 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
               PlanAdherenceRepository.matchesPlan(m, planId),
         )
         .toList();
-    int consecutive = 0;
-    for (final metric in metrics) {
-      if (metric.adherenceScore < threshold) {
-        consecutive++;
-      } else {
-        break;
-      }
-    }
-    return Result.success(consecutive);
+    final rest = restDays.map((d) => d.dateOnly).toSet();
+    // Mirror of the real implementation: complete-day shared walk
+    // (#2303) - a partial today never extends the low run.
+    final dayScores = meanScoreByDay(metrics
+        .where((m) => !rest.contains(m.date.dateOnly))
+        .map((m) => (date: m.date, score: m.adherenceScore)));
+    return Result.success(
+      lowAdherenceStreakDays(
+        dayScores,
+        DateTime.now(),
+        threshold: threshold,
+        restDays: rest,
+      ).length,
+    );
   }
 
   @override
@@ -550,6 +555,72 @@ void main() {
             result.data!.missedMinutes,
             20,
             reason: 'both low days are summed across the rest day',
+          );
+        },
+      );
+
+      test(
+        'a partial low today neither extends the low run nor regenerates '
+        '(#2303)',
+        () async {
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: now,
+            dailyPlans: const [],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 0,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0.0,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          // Two finished low days plus one partial low session today.
+          for (var offset = 1; offset <= 2; offset++) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_finished_$offset',
+                studentId: 'student-1',
+                date: today.subtract(Duration(days: offset)),
+                plannedMinutes: 60,
+                actualMinutes: 10,
+                adherenceScore: 0.2,
+              ),
+            );
+          }
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_partial_today',
+              studentId: 'student-1',
+              date: today,
+              plannedMinutes: 60,
+              actualMinutes: 5,
+              adherenceScore: 0.2,
+            ),
+          );
+
+          final result = await adapter.checkAdherence('student-1');
+
+          expect(result.isSuccess, true);
+          expect(
+            result.data!.consecutiveLowDays,
+            2,
+            reason: 'the partial today never extends the run',
+          );
+          expect(
+            result.data!.requiresRegeneration,
+            false,
+            reason: 'two finished low days stay below the 3-day threshold',
+          );
+          expect(
+            result.data!.missedMinutes,
+            100,
+            reason: 'both finished low days sum their own shortfall; the '
+                'partial today is outside the window',
           );
         },
       );
