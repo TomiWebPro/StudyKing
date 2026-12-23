@@ -1531,7 +1531,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           .isOnboardingNeeded();
       final isFirst = result.data ?? false;
       if (isFirst && mounted) {
-        await showDialog(
+        // Onboarding pops with `true` on completion; stay on this
+        // shell (its dashboard tab is already underneath) instead of
+        // pushing a second Dashboard route.
+        await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => const OnboardingDialog(),

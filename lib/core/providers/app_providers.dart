@@ -53,8 +53,6 @@ final shellTabReselectedProvider = StateProvider<ShellTabRequest?>(
 
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
-final fontSizeProvider = StateProvider<double>((ref) => 16.0);
-
 final apiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final apiBaseUrlProvider = StateProvider<String>((ref) => ApiConfig.openRouterBaseUrlString);
