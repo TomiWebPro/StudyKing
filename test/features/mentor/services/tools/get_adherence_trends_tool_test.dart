@@ -105,8 +105,11 @@ void main() {
 
       expect(result['averageAdherence'], isA<double>());
       expect(result['trend'], equals('improving'));
-      expect(result['totalDays'], equals(8));
-      expect(result['missedDays'], equals(0));
+      expect(result['totalDays'], equals(14),
+          reason: 'the whole window is reported, studied or not');
+      expect(result['activeDays'], equals(8));
+      expect(result['missedDays'], equals(6),
+          reason: 'days with no session are missed days, not absent ones');
       expect(result['lowAdherenceDays'], isA<List>());
       expect(result['perDayBreakdown'], isA<List>());
       expect(result['weeklyAdherence'], isA<List>());
@@ -115,6 +118,107 @@ void main() {
       final breakdown = result['perDayBreakdown'] as List;
       expect(breakdown.length, equals(8));
       expect(breakdown.first['adherence'], equals(0.9));
+    });
+
+    test('counts unstudied days in the window as missed', () async {
+      // Two studied days inside a 14-day window: the twelve days without
+      // sessions are missed days, and the average covers all fourteen.
+      final records = <PlanAdherenceModel>[
+        _recordAt(
+          'a',
+          DateTime.now().subtract(const Duration(days: 1)),
+          0.9,
+        ),
+        _recordAt(
+          'b',
+          DateTime.now().subtract(const Duration(days: 3)),
+          0.9,
+        ),
+      ];
+      repo = FakePlanAdherenceRepository(records);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'days': 14});
+
+      expect(result['totalDays'], equals(14));
+      expect(result['activeDays'], equals(2));
+      expect(result['missedDays'], equals(12));
+      final dayScore = calculateAdherenceScore(
+        plannedQuestions: 10,
+        actualQuestions: 9,
+        plannedMinutes: 60,
+        actualMinutes: 54,
+      );
+      expect(
+        result['averageAdherence'],
+        equals(double.parse(((dayScore * 2) / 14).toStringAsFixed(2))),
+        reason: 'the average is over the full window, not the two studied days',
+      );
+    });
+
+    test('includes a record exactly on the window start boundary', () async {
+      // The repository query is half-open [start, end): a record exactly at
+      // the first window midnight belongs to the window.
+      final windowStart = addCalendarDays(DateTime.now().dateOnly, -13);
+      final records = <PlanAdherenceModel>[
+        _recordAt('boundary', windowStart, 0.9),
+      ];
+      repo = FakePlanAdherenceRepository(records);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'days': 14});
+
+      expect(result['activeDays'], equals(1));
+      expect(result['missedDays'], equals(13));
+    });
+
+    test('trend sees a stopped streak as declining', () async {
+      // Four good days 8-11 days ago and nothing since: the recent half of
+      // the window is empty, so the trend must decline - with only studied
+      // days it looked steady.
+      final records = <PlanAdherenceModel>[
+        _recordAt(
+          'p1',
+          DateTime.now().subtract(const Duration(days: 8)),
+          0.9,
+        ),
+        _recordAt(
+          'p2',
+          DateTime.now().subtract(const Duration(days: 9)),
+          0.9,
+        ),
+        _recordAt(
+          'p3',
+          DateTime.now().subtract(const Duration(days: 10)),
+          0.9,
+        ),
+        _recordAt(
+          'p4',
+          DateTime.now().subtract(const Duration(days: 11)),
+          0.9,
+        ),
+      ];
+      repo = FakePlanAdherenceRepository(records);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'days': 14});
+
+      expect(result['trend'], equals('declining'));
     });
 
     test('locks the 2-decimal rounding behavior for averageAdherence',
@@ -144,7 +248,10 @@ void main() {
             actualMinutes: m.actualMinutes,
           ));
       final trueAvg = dayScores.reduce((a, b) => a + b) / dayScores.length;
-      final expectedRounded = double.parse(trueAvg.toStringAsFixed(2));
+      // The average covers the whole 14-day window: studied days are
+      // diluted by the unstudied days instead of being averaged alone.
+      final windowAvg = dayScores.reduce((a, b) => a + b) / 14;
+      final expectedRounded = double.parse(windowAvg.toStringAsFixed(2));
       expect(result['averageAdherence'], equals(expectedRounded));
       expect(result['averageAdherence'], isNot(equals(trueAvg)));
     });
@@ -221,11 +328,13 @@ void main() {
 
       final result = await tool.execute({});
 
-      // One day, not two records.
-      expect(result['totalDays'], equals(1));
+      // One active day, not two records, inside the default 14-day window.
+      expect(result['activeDays'], equals(1));
+      expect(result['totalDays'], equals(14));
       // The day's actuals are summed before scoring: across the two
-      // sessions the student completed the full day plan.
-      expect(result['averageAdherence'], equals(1.0));
+      // sessions the student completed the full day plan, and the window
+      // average dilutes that single perfect day (1 / 14 -> 0.07).
+      expect(result['averageAdherence'], equals(0.07));
       final breakdown = result['perDayBreakdown'] as List;
       expect(breakdown.length, equals(1));
       expect(breakdown.first['actualQuestions'], equals(10));
@@ -335,8 +444,12 @@ void main() {
 
       final result = await tool.execute({});
 
-      expect(result['missedDays'], equals(2));
-      expect(result['totalDays'], equals(3));
+      // Two zero-score studied days plus the eleven days without any
+      // session inside the 14-day window.
+      expect(result['missedDays'], equals(13));
+      expect(result['totalDays'], equals(14));
+      expect(result['activeDays'], equals(1),
+          reason: 'only the 0.9 day scored above zero');
     });
 
     test('weekly buckets never straddle a calendar-week boundary',
@@ -395,7 +508,10 @@ void main() {
 
       expect(result['averageAdherence'], equals(0.0));
       expect(result['trend'], equals('insufficient_data'));
-      expect(result['totalDays'], equals(0));
+      expect(result['totalDays'], equals(14));
+      expect(result['missedDays'], equals(14),
+          reason: 'an empty window is fourteen missed days, not zero days');
+      expect(result['activeDays'], equals(0));
       expect(result['perDayBreakdown'], equals([]));
       expect(result['recommendation'], contains('No adherence data'));
     });
@@ -404,7 +520,7 @@ void main() {
         () async {
       final recent = _recordAt(
         'recent',
-        DateTime.now().subtract(const Duration(hours: 3)),
+        DateTime.now(),
         0.9,
       );
       final older = _recordAt(
@@ -452,7 +568,8 @@ void main() {
       // so both records are in range instead of the tool throwing.
       final result = await tool.execute({'days': 'not-a-number'});
 
-      expect(result['totalDays'], equals(2));
+      expect(result['totalDays'], equals(14));
+      expect(result['activeDays'], equals(2));
     });
 
     test('propagates a failed adherence read as an error, not "no data"',
@@ -479,7 +596,7 @@ void main() {
       test('clamps days=$badDays to a one-day window', () async {
         final recent = _recordAt(
           'recent',
-          DateTime.now().subtract(const Duration(hours: 3)),
+          DateTime.now(),
           0.9,
         );
         final older = _recordAt(
@@ -525,7 +642,9 @@ void main() {
 
       final result = await tool.execute({'days': 100000});
 
-      expect(result['totalDays'], equals(1),
+      expect(result['totalDays'], equals(365),
+          reason: 'the window is the clamped 365 days');
+      expect(result['activeDays'], equals(1),
           reason: 'the 400-day-old record is outside the 365-day cap');
 
       // The empty branch must echo the clamped window, never the raw value.
