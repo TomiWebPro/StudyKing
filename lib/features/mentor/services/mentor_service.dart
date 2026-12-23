@@ -146,6 +146,15 @@ class MentorService {
       masteryService: _masteryService,
       localeName: _localeName,
       studentId: _studentId,
+      restDaysLoader: () async {
+        final planResult = await _plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(planResult.error);
+        }
+        return Result.success(
+          planResult.data?.restDays ?? const <DateTime>{},
+        );
+      },
     );
     _scheduleHandler = MentorScheduleHandler(
       database: _database,
@@ -173,10 +182,22 @@ class MentorService {
     final result = await Result.capture(() async {
       await _memory.loadFromRepository();
       await _nudgeRepo.init();
+      final ltmInitResult = await _longTermMemory?.init();
+      if (ltmInitResult != null && ltmInitResult.isFailure) {
+        _logger.w(
+          'LongTermMemory.init failed during MentorService.initialize',
+          ltmInitResult.error,
+        );
+      }
+      // The agent's own memory store backs the wellbeing/profile reads in
+      // MentorContextBuilder, so it must be open before the first chat turn
+      // (issue #2436: initMemory had no production caller). This await also
+      // joins the open AgentFactory.create starts fire-and-forget, so mentor
+      // tools that recall/own facts see a ready store (issue #1038).
       try {
-        await _longTermMemory?.init();
+        await _agent?.initMemory();
       } catch (e) {
-        _logger.w('LongTermMemory.init failed during MentorService.initialize', e);
+        _logger.w('LlmAgent.initMemory failed during MentorService.initialize', e);
       }
     }, context: 'MentorService.initialize');
     if (result.isFailure) {
@@ -232,11 +253,26 @@ class MentorService {
     _pendingPlan = null;
     _pendingRescheduleSessionId = null;
 
+    // Scrub key-shaped text once at entry (#2500) so a pasted API key never
+    // reaches conversation memory, the agent prompt, or any downstream
+    // consumer of this turn.
+    final safeMessage = redactKeyShapedText(message);
+
     final hasDataResult = await hasMeaningfulData();
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    { final memResult = await _memory.addUserMessage(message); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
+    // A retry of a turn that never got a reply is already stored (#3674).
+    final turns = _memory.getHistory().where((m) => m.role != MessageRole.system);
+    final unanswered = turns.isNotEmpty &&
+        turns.last.role == MessageRole.student &&
+        turns.last.content == safeMessage;
+    if (!unanswered) {
+      final memResult = await _memory.addUserMessage(safeMessage);
+      if (memResult.isFailure) {
+        _logger.w('Failed to persist mentor message: ${memResult.error}');
+      }
+    }
 
     final memoryContext = await _buildLongTermMemoryContext();
 
@@ -249,7 +285,7 @@ class MentorService {
 
     if (_agent != null) {
       final contextResult = await _contextBuilder.buildContextPrompt(
-        userMessage: message,
+        userMessage: safeMessage,
       );
       if (contextResult.isFailure) {
         _logger.w('Failed to build mentor context: ${contextResult.error}');
@@ -268,14 +304,14 @@ class MentorService {
       // next-term §2.1 + agent_must_read.md conversational mentor mode).
       final buffer = StringBuffer();
       await for (final chunk in _agent.chatStream(
-        message: message,
+        message: safeMessage,
         systemPrompt: systemPrompt,
         feature: 'mentor',
         history: history,
         onToolCall: (call) async {
           // Tool results are persisted to conversation memory: redact any key
-          // material (notably the switch_provider API key) so secrets never
-          // reach long-term storage outside the secure credential store.
+          // material so secrets never reach long-term storage outside the
+          // secure credential store (defense in depth behind #2500).
           final toolMsg = '[${call.toolName}] '
               '${redactApiKeyValues(call.result ?? 'executed')}';
           await _memory.addSystemMessage(toolMsg);
@@ -306,7 +342,7 @@ class MentorService {
       yield guidedMessage;
       await _memory.addAssistantMessage(guidedMessage);
       await _storeMentorSessionSummary(guidedMessage);
-      final clarification = await _checkAndHandlePlanningIntent(message);
+      final clarification = await _checkAndHandlePlanningIntent(safeMessage);
       if (clarification != null) {
         yield clarification;
         await _memory.addAssistantMessage(clarification);
@@ -315,13 +351,13 @@ class MentorService {
     }
 
     final contextResult2 = await _contextBuilder.buildContextPrompt(
-      userMessage: message,
+      userMessage: safeMessage,
     );
     if (contextResult2.isFailure) {
       _logger.w('Failed to build mentor context: ${contextResult2.error}');
     }
     final context2 = contextResult2.data ?? '';
-    final fullPrompt = '$context2\n\n$memoryContext\n\n$emptyStartContext\n\nStudent: $message';
+    final fullPrompt = '$context2\n\n$memoryContext\n\n$emptyStartContext\n\nStudent: $safeMessage';
 
     final buffer = StringBuffer();
     try {
@@ -349,7 +385,7 @@ class MentorService {
     await _memory.addAssistantMessage(buffer.toString());
     await _storeMentorSessionSummary(buffer.toString());
 
-    final clarification = await _checkAndHandlePlanningIntent(message);
+    final clarification = await _checkAndHandlePlanningIntent(safeMessage);
     if (clarification != null) {
       yield clarification;
       await _memory.addAssistantMessage(clarification);
@@ -421,7 +457,14 @@ class MentorService {
     final ltm = _longTermMemory;
     if (ltm == null) return '';
     try {
-      await ltm.init();
+      final initResult = await ltm.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Long-term memory init failed; skipping memory context',
+          initResult.error,
+        );
+        return '';
+      }
       return await ltm.buildMemoryContext(_studentId);
     } catch (e) {
       _logger.w('Failed to build long-term memory context', e);

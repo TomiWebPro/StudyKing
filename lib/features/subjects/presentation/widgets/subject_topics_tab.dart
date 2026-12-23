@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -132,8 +133,13 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     final result = dialogResult.copyWith(subjectId: widget.subjectId);
 
     try {
+      // The tab is subject-scoped: the persisted topic must carry the
+      // owning subjectId or getBySubject will never list it after reload.
+      final topicToCreate = result.subjectId.isEmpty
+          ? result.copyWith(subjectId: widget.subjectId)
+          : result;
       final topicRepo = ref.read(topicRepositoryProvider);
-      final createResult = await topicRepo.create(result);
+      final createResult = await topicRepo.create(topicToCreate);
       if (createResult.isFailure) {
         _logger.w('Topic creation failed: ${createResult.error}');
         if (mounted) {
@@ -148,10 +154,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
       final subjectRepoResult = await ref.read(subjectsRepositoryProvider.future);
       final linkResult = await subjectRepoResult.addTopicToSubject(
-          widget.subjectId, result.id);
+          widget.subjectId, topicToCreate.id);
       if (linkResult.isFailure) {
         _logger.w(
-            'Failed to link topic ${result.id} to subject: ${linkResult.error}');
+            'Failed to link topic ${topicToCreate.id} to subject: ${linkResult.error}');
         await _loadTopics();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -166,7 +172,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.topicCreated(result.title))),
+          SnackBar(content: Text(l10n.topicCreated(topicToCreate.title))),
         );
       }
     } catch (e) {
@@ -725,17 +731,36 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
                   child: ListTile(
                     leading: ReorderableDragStartListener(
                       index: index,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (dep != null && dep.prerequisites.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 4),
-                              child: Icon(Icons.subdirectory_arrow_right,
-                                size: 16, color: theme.colorScheme.primary.withValues(alpha: 0.6)),
-                            ),
-                          const Icon(Icons.drag_handle),
-                        ],
+                      child: Semantics(
+                        label: l10n.reorderTopic,
+                        button: true,
+                        // Screen-reader alternative to the pointer drag:
+                        // the same handler the drag uses (#3494).
+                        customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
+                          if (index > 0)
+                            CustomSemanticsAction(label: l10n.moveTopicUp):
+                                () => _onReorderItem(index, index - 1),
+                          if (index < _topics.length - 1)
+                            CustomSemanticsAction(label: l10n.moveTopicDown):
+                                () => _onReorderItem(index, index + 1),
+                        },
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (dep != null && dep.prerequisites.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(end: 4),
+                                  child: Icon(Icons.subdirectory_arrow_right,
+                                    size: 16, color: theme.colorScheme.primary.withValues(alpha: 0.6)),
+                                ),
+                              const Icon(Icons.drag_handle),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                     title: Row(
@@ -760,6 +785,14 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
                     trailing: PopupMenuButton<String>(
                       onSelected: (value) {
                         switch (value) {
+                          case 'move_up':
+                            // Reuses the drag handler so ordering and the
+                            // serialized save queue stay identical (#3494).
+                            _onReorderItem(index, index - 1);
+                            break;
+                          case 'move_down':
+                            _onReorderItem(index, index + 1);
+                            break;
                           case 'edit':
                             _editTopic(topic);
                             break;
@@ -772,6 +805,24 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
                         }
                       },
                       itemBuilder: (ctx) => [
+                        PopupMenuItem(value: 'move_up',
+                          enabled: index > 0,
+                          child: ListTile(
+                            leading: Icon(Icons.arrow_upward, size: 18),
+                            title: Text(l10n.moveTopicUp),
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                        PopupMenuItem(value: 'move_down',
+                          enabled: index < _topics.length - 1,
+                          child: ListTile(
+                            leading: Icon(Icons.arrow_downward, size: 18),
+                            title: Text(l10n.moveTopicDown),
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
                         PopupMenuItem(value: 'edit',
                           child: ListTile(
                             leading: Icon(Icons.edit, size: 18),

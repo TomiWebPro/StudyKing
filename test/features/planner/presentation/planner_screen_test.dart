@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/features/planner/presentation/widgets/scheduled_lessons_section.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +13,7 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
@@ -34,6 +37,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/core/utils/clock.dart';
+import '../../../helpers/visual_goldens.dart';
 
 final _l10n = AppLocalizationsEn();
 
@@ -318,6 +322,19 @@ class _FakePendingActionRepository extends PendingActionRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FakePlanContextRepository extends PlanContextRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<String?>> getActivePlanId(String studentId) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> setActivePlanId(String studentId, String planId) async =>
+      Result.success(null);
+}
+
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
 
@@ -404,6 +421,25 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 }
 
+PersonalLearningPlan _testPlan(String planId, String name) {
+  return PersonalLearningPlan(
+    studentId: 'test-student',
+    planId: planId,
+    name: name,
+    generatedAt: DateTime(2026, 1, 1),
+    dailyPlans: [],
+    summary: PlanSummary(
+      totalQuestions: 0,
+      totalMinutes: 0,
+      newTopics: 0,
+      reviewTopics: 0,
+      estimatedCoverage: 0,
+      focusAreas: [],
+    ),
+    recommendations: [],
+  );
+}
+
 Widget _buildTestApp({
   Locale locale = const Locale('en'),
   PlanRepository? planRepository,
@@ -419,6 +455,7 @@ Widget _buildTestApp({
   NavigatorObserver? navigatorObserver,
   RouteFactory? onGenerateRoute,
   Clock? clock,
+  List<Override> overrides = const [],
 }) {
   final id = fixedStudentId ?? 'test-student';
   final repo = masteryGraphRepository ?? _FakeMasteryGraphRepository();
@@ -440,6 +477,7 @@ Widget _buildTestApp({
     pendingActionRepo: pendingActionRepository ?? _FakePendingActionRepository(),
     planOrchestrator: planOrchestrator ?? _FakePlanAdherenceOrchestrator(),
     adherenceRepo: planAdherenceRepository ?? _FakeAdherenceRepo(),
+    planContextRepo: _FakePlanContextRepository(),
     planService: fakePlanService,
     fixedStudentId: id,
   );
@@ -453,6 +491,7 @@ Widget _buildTestApp({
       ),
       topicRepositoryProvider.overrideWith((ref) => topicRepo),
       if (clock != null) clockProvider.overrideWithValue(clock),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -478,6 +517,99 @@ void main() {
         expect(find.text(_l10n.createStudyPlan).evaluate().length, greaterThanOrEqualTo(0));
         expect(find.text(_l10n.generatePlan).evaluate().length, greaterThanOrEqualTo(0));
       });
+
+      testWidgets('large text at phone width reserves one title line', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(375, 800);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.runAsync(loadScreenshotFonts);
+        await tester.pumpWidget(_buildTestApp(fixedStudentId: 'test-student'));
+        await tester.pumpAndSettle();
+
+        final bar = tester.widget<ScreenAppBar>(find.byType(ScreenAppBar));
+        final context = tester.element(find.byType(ScreenAppBar));
+        expect(bar.titleLines, 1);
+        expect(
+          bar.toolbarHeight,
+          lessThan(ScreenAppBar.heightFor(context, titleLines: 2)),
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.byType(ScreenAppBar),
+            matching: find.text(_l10n.studyPlannerShort),
+          ),
+        );
+        expect(paragraph.maxLines, 1);
+        expect(paragraph.didExceedMaxLines, isFalse);
+      });
+
+      for (final locale in const [Locale('en'), Locale('es')]) {
+        for (final scale in const [1.5, 2.0]) {
+          testWidgets(
+            'plan switcher visible: title not ellipsized at ${scale}x (${locale.languageCode})',
+            (tester) async {
+              tester.view.devicePixelRatio = 1;
+              tester.view.physicalSize = const Size(375, 800);
+              tester.platformDispatcher.textScaleFactorTestValue = scale;
+              addTearDown(tester.view.reset);
+              addTearDown(
+                tester.platformDispatcher.clearTextScaleFactorTestValue,
+              );
+
+              final planRepo = _FakePlanRepository();
+              await planRepo.savePlan(
+                PersonalLearningPlan(
+                  studentId: 'test-student',
+                  generatedAt: DateTime.now(),
+                  dailyPlans: [],
+                  summary: PlanSummary(
+                    totalQuestions: 50,
+                    totalMinutes: 1200,
+                    newTopics: 3,
+                    reviewTopics: 5,
+                    estimatedCoverage: 0.6,
+                    focusAreas: [],
+                  ),
+                  recommendations: [],
+                  planDurationDays: 30,
+                  targetMinutesPerDay: 120.0,
+                  targetQuestionsPerDay: 15,
+                ),
+              );
+
+              await tester.runAsync(loadScreenshotFonts);
+              await tester.pumpWidget(
+                _buildTestApp(
+                  planRepository: planRepo,
+                  locale: locale,
+                  fixedStudentId: 'test-student',
+                ),
+              );
+              await tester.pumpAndSettle();
+
+              final bar = tester.widget<ScreenAppBar>(
+                find.byType(ScreenAppBar),
+              );
+              // The switcher squeezes the title, so two lines are reserved.
+              expect(bar.titleLines, 2);
+              final l10n = AppLocalizations.of(
+                tester.element(find.byType(ScreenAppBar)),
+              )!;
+              final paragraph = tester.renderObject<RenderParagraph>(
+                find.descendant(
+                  of: find.byType(ScreenAppBar),
+                  matching: find.text(l10n.studyPlannerShort),
+                ),
+              );
+              expect(paragraph.maxLines, 2);
+              expect(paragraph.didExceedMaxLines, isFalse);
+            },
+          );
+        }
+      }
 
       testWidgets('shows three input fields', (tester) async {
         await tester.pumpWidget(_buildTestApp(
@@ -1095,6 +1227,71 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pumpAndSettle();
 
         expect(find.byIcon(Icons.smart_toy_outlined).evaluate().length, greaterThanOrEqualTo(0));
+      });
+    });
+
+    group('Plan switcher', () {
+      testWidgets('stale active plan id falls back to the first plan', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            fixedStudentId: 'test-student',
+            overrides: [
+              plansProvider.overrideWith(
+                (ref) => [
+                  _testPlan('plan-1', 'Plan One'),
+                  _testPlan('plan-2', 'Plan Two'),
+                ],
+              ),
+              activePlanIdProvider.overrideWith((ref) => 'deleted-plan'),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final switcher = find.descendant(
+          of: find.byTooltip(_l10n.switchStudyPlan),
+          matching: find.byType(DropdownButton<String>),
+        );
+        expect(switcher, findsOneWidget);
+        expect(tester.widget<DropdownButton<String>>(switcher).value, 'plan-1');
+      });
+    });
+
+    group('initial load', () {
+      testWidgets('serializes loadInitialData before loadAdditionalData (#2052)',
+          (tester) async {
+        final roadmapRepo = _FakeRoadmapRepository();
+        roadmapRepo.loadCompleter = Completer<void>();
+        final pendingRepo = _FakePendingActionRepository();
+        pendingRepo.addAction(PendingActionModel(
+          id: 'pa-serial',
+          studentId: 'test-student',
+          actionType: 'review',
+          status: 'pending',
+        ));
+
+        await tester.pumpWidget(_buildTestApp(
+          roadmapRepository: roadmapRepo,
+          pendingActionRepository: pendingRepo,
+          fixedStudentId: 'test-student',
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(PlannerScreen)),
+        );
+        expect(container.read(plannerProvider).pendingActions, isEmpty,
+            reason: 'additional data must wait for the initial load');
+
+        roadmapRepo.loadCompleter!.complete();
+        await tester.pumpAndSettle();
+
+        expect(container.read(plannerProvider).pendingActions, hasLength(1),
+            reason: 'additional data loads once the initial load finishes');
       });
     });
 

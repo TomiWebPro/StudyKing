@@ -13,6 +13,8 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 
+import 'csv_utils_test.dart' show parseCsvRow;
+
 /// Captures the [ShareParams] the export utilities hand to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
@@ -136,6 +138,17 @@ void main() {
       expect(lines[2], contains('q_ai_2'));
     });
 
+    test('buildCsv serializes timestamps as explicit UTC (Z)', () {
+      final csv = QuestionExportUtils.buildCsv([sampleQuestion]);
+      final row = parseCsvRow(csv.trim().split('\n')[1]);
+      // nextReview, createdAt and updatedAt are the last three columns.
+      final timestamps = row.sublist(row.length - 3);
+      expect(timestamps, hasLength(3));
+      for (final ts in timestamps) {
+        expect(ts, endsWith('Z'), reason: 'offsetless export timestamp: $ts');
+      }
+    });
+
     test('buildJson produces a decodable JSON array', () {
       final decoded =
           jsonDecode(QuestionExportUtils.buildJson([sampleQuestion])) as List;
@@ -246,6 +259,38 @@ void main() {
       expect(result.isSuccess, true);
       final content = await File(result.data!.path!).readAsString();
       expect(content, contains('"Hello, world"'));
+    });
+
+    test('exportAsCsv neutralizes formula injection in text cells', () async {
+      final q = Question(
+        id: 'q_evil',
+        text: '=HYPERLINK("http://evil","x")',
+        type: QuestionType.typedAnswer,
+        subjectId: '',
+        topicId: '',
+        tags: ['=evil', '+plus', '-minus', '@at'],
+        explanation: '+cmd|\'/C calc\'!A0',
+        model: '@malicious',
+        difficultyText: '-hard',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      final result = await QuestionExportUtils.exportAsCsv([q], directory: tmpDir);
+      expect(result.isSuccess, true);
+      final content = await File(result.data!.path!).readAsString();
+      final row = content.trim().split('\n')[1];
+      final cells = parseCsvRow(row);
+      // text(1), explanation(11), tags(12), model(13), difficultyText(14)
+      // parse back to the original text with a leading quote only.
+      expect(cells[1], "'=HYPERLINK(\"http://evil\",\"x\")");
+      expect(cells[11], "'+cmd|'/C calc'!A0");
+      expect(cells[12], "'=evil;+plus;-minus;@at");
+      expect(cells[13], "'@malicious");
+      expect(cells[14], "'-hard");
+      // No raw cell still starts with a formula trigger.
+      for (final c in [cells[1], cells[11], cells[12], cells[13], cells[14]]) {
+        expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+      }
     });
 
     test('exportAsCsv returns failure for a nonexistent directory', () async {
