@@ -5350,6 +5350,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get allSessions => 'All sessions';
 
   @override
+  String get sessionUsageTitle => 'Session Usage';
+
+  @override
+  String get sessionUsageEmpty =>
+      'No metered usage recorded for this session yet.';
+
+  @override
   String get allSources => 'All sources';
 
   @override
@@ -7403,6 +7410,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backgroundQueue => 'Background Queue';
+
+  @override
+  String get bulkQueuePersistenceWarning =>
+      'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.';
 
   @override
   String get noBackgroundJobs => 'No background jobs in progress';
