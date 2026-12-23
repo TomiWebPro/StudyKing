@@ -63,10 +63,16 @@ String? extractYouTubeVideoId(String value) {
   if (_youTubeDomains.any((domain) => _matchesDomain(host, domain))) {
     final v = uri.queryParameters['v'];
     if (v != null && v.isNotEmpty) return v;
-    // /shorts/<id>, /embed/<id>, /live/<id>
+    // /shorts/<id>, /embed/<id>, /live/<id>, /v/<id>, /e/<id>
     final segments = uri.pathSegments;
     if (segments.length >= 2 &&
-        const {'shorts', 'embed', 'live'}.contains(segments.first.normalized) &&
+        const {
+          'shorts',
+          'embed',
+          'live',
+          'v',
+          'e',
+        }.contains(segments.first.normalized) &&
         segments[1].isNotEmpty) {
       return segments[1];
     }

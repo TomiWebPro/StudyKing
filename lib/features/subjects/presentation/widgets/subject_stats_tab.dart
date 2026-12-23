@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -264,7 +265,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(l10n.overallScore),
+                          Expanded(child: Text(l10n.overallScore)),
                           Text(
                             formatPercent(avgScore, l10n.localeName),
                             style: TextStyle(
@@ -374,7 +375,22 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('${l10n.mastered} ${data.masteredCount} / ${data.totalTopics}'),
+                        Expanded(
+                          child: Text(
+                            l10n.masteredOfTotal(
+                              formatDecimal(
+                                data.masteredCount.toDouble(),
+                                l10n.localeName,
+                                maxFractionDigits: 0,
+                              ),
+                              formatDecimal(
+                                data.totalTopics.toDouble(),
+                                l10n.localeName,
+                                maxFractionDigits: 0,
+                              ),
+                            ),
+                          ),
+                        ),
                         Text(
                           formatPercent(progress * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                           style: TextStyle(
@@ -386,7 +402,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     ),
                     const SizedBox(height: 8),
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: AppRadius.circularXs,
                       child: LinearProgressIndicator(
                         value: progress,
                         minHeight: 6,
