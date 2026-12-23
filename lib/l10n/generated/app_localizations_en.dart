@@ -1975,6 +1975,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get studentIdUnavailable =>
+      'Could not load your student profile. Please try again.';
+
+  @override
   String selectedFilesCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -7329,6 +7333,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String pipelineErrorDuplicateTitle(String title) {
     return 'This content was already uploaded as \"$title\". It was not uploaded again.';
   }
+
+  @override
+  String get pipelineErrorUnexpected =>
+      'Something went wrong while processing this upload. Please try again.';
 
   @override
   String get pipelineErrorCancelled => 'Processing was cancelled.';
