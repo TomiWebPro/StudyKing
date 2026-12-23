@@ -368,12 +368,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final chunk = SourceChunk(chunkIndex: 5, text: 'hash test');
-        expect(chunk.hashCode, chunk.hashCode);
-        expect(chunk.hashCode, isNotNull);
-      });
-
       test('different instances have different hashCodes', () {
         final a = SourceChunk(chunkIndex: 1, text: 'a');
         final b = SourceChunk(chunkIndex: 2, text: 'b');
@@ -389,22 +383,37 @@ void main() {
     });
 
     group('parse', () {
-      test('returns empty list for empty string', () {
-        expect(SourceChunk.parse(''), isEmpty);
+      test('returns no chunks and no corruption for empty string', () {
+        final parsed = SourceChunk.parse('');
+
+        expect(parsed.chunks, isEmpty);
+        expect(parsed.hasCorruption, isFalse);
+        expect(parsed.firstError, isNull);
       });
 
-      test('returns empty list for malformed JSON', () {
-        expect(SourceChunk.parse('not valid json'), isEmpty);
+      test('reports malformed JSON as corruption instead of empty success', () {
+        final parsed = SourceChunk.parse('not valid json');
+
+        expect(parsed.chunks, isEmpty);
+        expect(parsed.hasCorruption, isTrue);
+        expect(parsed.corruptCount, 1);
+        expect(parsed.firstError, contains('unreadable chunks JSON'));
       });
 
-      test('returns empty list for non-list JSON', () {
-        expect(SourceChunk.parse('{"key": "value"}'), isEmpty);
+      test('reports non-list JSON as corruption', () {
+        final parsed = SourceChunk.parse('{"key": "value"}');
+
+        expect(parsed.chunks, isEmpty);
+        expect(parsed.hasCorruption, isTrue);
+        expect(parsed.firstError, contains('not a list'));
       });
 
       test('parses a single chunk with all fields', () {
         final json = '[{"chunkIndex":0,"pageStart":1,"pageEnd":5,"text":"Intro","heading":"Introduction"}]';
-        final chunks = SourceChunk.parse(json);
+        final parsed = SourceChunk.parse(json);
+        final chunks = parsed.chunks;
 
+        expect(parsed.isComplete, isTrue);
         expect(chunks.length, 1);
         expect(chunks[0].chunkIndex, 0);
         expect(chunks[0].pageStart, 1);
@@ -417,7 +426,7 @@ void main() {
         final json = '[{"chunkIndex":0,"text":"A","heading":"First"},'
             '{"chunkIndex":1,"text":"B","pageStart":3,"pageEnd":4},'
             '{"chunkIndex":2,"text":"C"}]';
-        final chunks = SourceChunk.parse(json);
+        final chunks = SourceChunk.parse(json).chunks;
 
         expect(chunks.length, 3);
         expect(chunks[0].text, 'A');
@@ -435,7 +444,7 @@ void main() {
           SourceChunk(chunkIndex: 1, text: 'Second', pageStart: 4, pageEnd: 6),
         ];
         final json = jsonEncode(original.map((c) => c.toJson()).toList());
-        final parsed = SourceChunk.parse(json);
+        final parsed = SourceChunk.parse(json).chunks;
 
         expect(parsed.length, 2);
         expect(parsed[0].chunkIndex, 0);
@@ -449,18 +458,44 @@ void main() {
         expect(parsed[1].pageEnd, 6);
       });
 
-      test('ignores non-map elements in the JSON list', () {
+      test('keeps valid chunks and counts non-map elements as corrupt', () {
         final json = '[42, "string", {"chunkIndex":0,"text":"valid"}]';
         final parsed = SourceChunk.parse(json);
 
-        expect(parsed.length, 1);
-        expect(parsed[0].chunkIndex, 0);
-        expect(parsed[0].text, 'valid');
+        expect(parsed.chunks.length, 1);
+        expect(parsed.chunks[0].chunkIndex, 0);
+        expect(parsed.chunks[0].text, 'valid');
+        expect(parsed.corruptCount, 2);
+        expect(parsed.hasCorruption, isTrue);
+        expect(parsed.firstError, contains('entry 0'));
+      });
+
+      test('mixed valid/corrupt entries returns every valid chunk (#1964)', () {
+        // Middle entry has pageStart stored as a double, which fromJson
+        // rejects; the surrounding valid entries must survive.
+        final json = '[{"chunkIndex":0,"text":"A"},'
+            '{"chunkIndex":1,"pageStart":2.5,"text":"B"},'
+            '{"chunkIndex":2,"text":"C"}]';
+        final parsed = SourceChunk.parse(json);
+
+        expect(parsed.chunks.map((c) => c.text).toList(), ['A', 'C']);
+        expect(parsed.chunks.map((c) => c.chunkIndex).toList(), [0, 2]);
+        expect(parsed.corruptCount, 1);
+        expect(parsed.hasCorruption, isTrue);
+        expect(parsed.firstError, contains('entry 1'));
+      });
+
+      test('entry missing a required field is skipped, not fatal', () {
+        final json = '[{"text":"no index"},{"chunkIndex":1,"text":"ok"}]';
+        final parsed = SourceChunk.parse(json);
+
+        expect(parsed.chunks.single.text, 'ok');
+        expect(parsed.corruptCount, 1);
       });
 
       test('handles chunks with empty text', () {
         final json = '[{"chunkIndex":0,"text":""}]';
-        final chunks = SourceChunk.parse(json);
+        final chunks = SourceChunk.parse(json).chunks;
 
         expect(chunks.length, 1);
         expect(chunks[0].text, '');
@@ -468,7 +503,7 @@ void main() {
 
       test('handles chunks with empty heading', () {
         final json = '[{"chunkIndex":0,"text":"t","heading":""}]';
-        final chunks = SourceChunk.parse(json);
+        final chunks = SourceChunk.parse(json).chunks;
 
         expect(chunks.length, 1);
         expect(chunks[0].heading, '');
@@ -477,31 +512,35 @@ void main() {
 
     group('parseWithFallback', () {
       test('falls back to a single chunk from extractedText when chunks empty (#2026)', () {
-        final chunks = SourceChunk.parseWithFallback('', 'abc legacy material');
+        final parsed = SourceChunk.parseWithFallback('', 'abc legacy material');
 
-        expect(chunks.length, 1);
-        expect(chunks[0].chunkIndex, 0);
-        expect(chunks[0].text, 'abc legacy material');
+        expect(parsed.chunks.length, 1);
+        expect(parsed.chunks[0].chunkIndex, 0);
+        expect(parsed.chunks[0].text, 'abc legacy material');
+        expect(parsed.hasCorruption, isFalse);
       });
 
       test('falls back when chunks JSON is malformed but fallback text present', () {
-        final chunks = SourceChunk.parseWithFallback('not valid json', 'abc');
+        final parsed = SourceChunk.parseWithFallback('not valid json', 'abc');
 
-        expect(chunks.length, 1);
-        expect(chunks[0].text, 'abc');
+        expect(parsed.chunks.length, 1);
+        expect(parsed.chunks[0].text, 'abc');
+        // The corruption is preserved so callers can still warn (#1964).
+        expect(parsed.hasCorruption, isTrue);
       });
 
       test('real chunks win over the fallback text', () {
         const json = '[{"chunkIndex":0,"text":"chunk text"}]';
-        final chunks = SourceChunk.parseWithFallback(json, 'extracted text');
+        final parsed = SourceChunk.parseWithFallback(json, 'extracted text');
 
-        expect(chunks.length, 1);
-        expect(chunks[0].text, 'chunk text');
+        expect(parsed.chunks.length, 1);
+        expect(parsed.chunks[0].text, 'chunk text');
       });
 
       test('returns empty when both chunks and fallback are empty', () {
-        expect(SourceChunk.parseWithFallback('', ''), isEmpty);
-        expect(SourceChunk.parseWithFallback('not valid json', ''), isEmpty);
+        expect(SourceChunk.parseWithFallback('', '').chunks, isEmpty);
+        expect(SourceChunk.parseWithFallback('not valid json', '').chunks, isEmpty);
+        expect(SourceChunk.parseWithFallback('not valid json', '').hasCorruption, isTrue);
       });
     });
   });

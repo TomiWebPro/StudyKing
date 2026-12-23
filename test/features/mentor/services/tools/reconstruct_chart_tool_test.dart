@@ -30,6 +30,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     lastMessage = message;
     lastFeature = feature;
@@ -138,6 +139,33 @@ void main() {
         expect(result['blockType'], 'diagram');
         expect(result['mermaidSpec'], contains('mermaid'));
         expect(result['description'], 'A flowchart showing the process');
+      });
+
+      test('returns failure when the LLM returns empty content (#2028)',
+          () async {
+        final llm = FakeLlmService(Result.success(''));
+        final tool = ReconstructChartTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({
+          'chartDescription': 'A bar chart showing sales',
+        });
+        expect(result['success'], isFalse);
+        expect(result['mermaidSpec'], isNull,
+            reason: 'an empty LLM reply must never be reported as a diagram');
+        expect(result['blockType'], isNull);
+        expect(result['error'], isA<String>());
+        expect(result['chartDescription'], 'A bar chart showing sales');
+      });
+
+      test('returns failure when the LLM returns whitespace-only content (#2028)',
+          () async {
+        final llm = FakeLlmService(Result.success('  \n\t '));
+        final tool = ReconstructChartTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({
+          'chartDescription': 'A pie chart of market share',
+        });
+        expect(result['success'], isFalse);
+        expect(result['mermaidSpec'], isNull);
+        expect(result['error'], isA<String>());
       });
 
       test('default chartType is empty string and blockType is diagram', () async {

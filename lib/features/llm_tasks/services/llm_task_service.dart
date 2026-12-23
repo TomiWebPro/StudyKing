@@ -161,6 +161,13 @@ class LlmTaskService {
 
   String retryTask(String taskId) => _manager.retryTask(taskId);
 
+  /// Whether a retry handler is registered. When false, Retry could not
+  /// re-run the work, so the portal hides the affordance (#2127).
+  bool get canRetry => _manager.canRetry;
+
+  /// Whether Retry would do anything for [task].
+  bool canRetryTask(LlmTask task) => _manager.canRetryTask(task);
+
   void addListener(VoidCallback listener) => _manager.addListener(listener);
 
   void removeListener(VoidCallback listener) => _manager.removeListener(listener);
