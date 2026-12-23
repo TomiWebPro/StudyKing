@@ -560,12 +560,17 @@ void main() {
           await tester.pumpWidget(buildMentorTestApp(locale: locale));
           await tester.pumpAndSettle();
 
-          // At 2.0x the app bar keeps only the overflow target, so every
-          // command is reached through the popup menu.
+          // At 2.0x the app bar keeps whichever actions still fit beside the
+          // title as icons; the rest are reached through the popup menu.
           Future<void> openCommand(String label) async {
-            await tester.tap(find.byIcon(Icons.more_vert).first);
-            await tester.pumpAndSettle();
-            await tester.tap(find.text(label).last);
+            final direct = find.byTooltip(label);
+            if (direct.evaluate().isNotEmpty) {
+              await tester.tap(direct.first);
+            } else {
+              await tester.tap(find.byIcon(Icons.more_vert).first);
+              await tester.pumpAndSettle();
+              await tester.tap(find.text(label).last);
+            }
             await tester.pumpAndSettle();
           }
 
