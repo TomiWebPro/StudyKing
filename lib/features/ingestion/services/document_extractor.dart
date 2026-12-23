@@ -73,6 +73,20 @@ class _OdtExpansionBudget {
   }
 }
 
+/// Thrown when an EPUB spine item is listed in `META-INF/encryption.xml`
+/// (DRM/encryption), so its bytes are ciphertext and must never be decoded
+/// as text (#2227). Caught in [DocumentExtractor._extractPdfOrDocument] and
+/// surfaced as an explicit extraction error.
+class _EpubEncryptedException implements Exception {
+  final String path;
+
+  const _EpubEncryptedException(this.path);
+
+  @override
+  String toString() =>
+      'EPUB spine item "$path" is encrypted (DRM-protected)';
+}
+
 class DocumentExtractor {
   static final Logger _logger = const Logger('DocumentExtractor');
 
@@ -956,6 +970,19 @@ class DocumentExtractor {
                       'Use a text-based version or paste the text directly.',
                 );
               }
+            } on _EpubEncryptedException catch (e) {
+              // #2227: never persist ciphertext as a successful extraction.
+              _logger.w(
+                'EPUB is encrypted/DRM-protected; refusing to decode it as text',
+                e,
+              );
+              return ExtractionResult(
+                text: '',
+                extractionMethod: 'epub_encrypted',
+                errorMessage:
+                    'EPUB is encrypted/DRM-protected, so its text cannot be '
+                    'extracted. Please use an unencrypted copy.',
+              );
             } catch (e) {
               _logger.w('Failed to parse $extension archive: $e');
               return ExtractionResult(
@@ -2506,6 +2533,39 @@ class DocumentExtractor {
         }
       }
 
+      // #2227: DRM/encrypted EPUBs list their ciphertext resources in
+      // META-INF/encryption.xml. Decoding those bytes as (malformed) UTF-8
+      // yields U+FFFD garbage that used to be persisted as a successful
+      // extraction. Collect the encrypted entry paths and refuse any spine
+      // item among them; obfuscated fonts and other non-spine resources are
+      // ignored so a merely font-obfuscated EPUB still extracts.
+      final encryptedPaths = <String>{};
+      final encryptionXmlBytes =
+          readFileBytes(archive, 'META-INF/encryption.xml');
+      final encryptionXml = encryptionXmlBytes == null
+          ? ''
+          : _decodeEpubContent(
+              encryptionXmlBytes,
+              path: 'META-INF/encryption.xml',
+            );
+      if (encryptionXml.isNotEmpty) {
+        try {
+          final encryption = XmlDocument.parse(encryptionXml);
+          for (final ref
+              in encryption.findAllElements('CipherReference', namespace: '*')) {
+            final uri = ref.getAttribute('URI');
+            if (uri != null && uri.isNotEmpty) {
+              encryptedPaths.add(_resolveEpubHref('', uri));
+            }
+          }
+        } on XmlException catch (e) {
+          _logger.w(
+            'EPUB encryption.xml is unreadable; assuming no encryption',
+            e,
+          );
+        }
+      }
+
       final buffer = StringBuffer();
       for (final ref in spineItemRefs) {
         final href = manifestItems[ref];
@@ -2517,6 +2577,9 @@ class DocumentExtractor {
         }
 
         final fullPath = _resolveEpubHref(opfDir, href);
+        if (encryptedPaths.contains(fullPath)) {
+          throw _EpubEncryptedException(fullPath);
+        }
         // #822: one bad spine item must never discard the chapters already
         // accumulated. Each item is read, decoded and stripped in isolation;
         // a failing item is logged and skipped, and the buffer is always
@@ -2602,6 +2665,10 @@ class DocumentExtractor {
       }
 
       return (buffer.toString().trim(), figures);
+    } on _EpubEncryptedException {
+      // #2227: encryption is an explicit failure, not a parse error to
+      // swallow into an empty extraction.
+      rethrow;
     } catch (e) {
       _logger.w('EPUB extraction failed: $e');
       return ('', const []);

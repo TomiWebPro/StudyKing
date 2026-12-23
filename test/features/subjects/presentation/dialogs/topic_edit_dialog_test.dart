@@ -314,6 +314,55 @@ void main() {
       expect(result!.sortOrder, 3);
     });
 
+    testWidgets(
+        'dangling parentId falls back to root and saves without assertion',
+        (tester) async {
+      Topic? result;
+      final orphanTopic = Topic(
+        id: 't-3',
+        subjectId: 'sub-1',
+        title: 'Orphan',
+        description: 'Parent was deleted',
+        syllabusText: 'Orphan syllabus',
+        parentId: 'deleted-parent',
+        sortOrder: 2,
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          return ElevatedButton(
+            onPressed: () async {
+              result = await showDialog<Topic>(
+                context: context,
+                builder: (_) => TopicEditDialog(
+                  title: 'Edit Topic',
+                  topic: orphanTopic,
+                  existingTopics: existingTopics,
+                  existingDependencies: const [],
+                ),
+              );
+            },
+            child: const Text('Open'),
+          );
+        }),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      // Without the fallback, DropdownButtonFormField asserts because no
+      // item matches the dangling value.
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.parentId, isNull);
+    });
+
     testWidgets('parent topic dropdown selection sets parentId on save',
         (tester) async {
       Topic? result;
