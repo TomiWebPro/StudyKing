@@ -2513,7 +2513,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = models.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
+      final items = models
+          .where((m) => m.isChatCapable)
+          .map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id))
+          .toList();
       setState(() {
         _models = items;
         _isLoading = false;
