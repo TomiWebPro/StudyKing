@@ -798,6 +798,44 @@ void main() {
       executor.dispose();
     });
 
+    test('retryOwnedTask grants a fresh attempt budget to a capped task',
+        () async {
+      final executor = IdleExecutor();
+      var runs = 0;
+      await executor.enqueuePrepTool(
+        'capped prep',
+        () async {
+          runs++;
+          return runs == 1
+              ? {'success': false, 'error': 'transient failure'}
+              : {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'background',
+        taskType: 'background',
+      );
+      await pumpEventQueue();
+
+      final idleTask = executor.queue.single;
+      // A task that crashed on every run comes back from disk at the cap.
+      idleTask.attempts = IdleExecutor.maxAttempts;
+      idleTask.isCompleted = true;
+
+      await executor.retryOwnedTask(LlmTask(
+        id: 'task_retry',
+        feature: 'background',
+        modelId: 'background',
+        status: LlmTaskStatus.failed,
+        startTime: DateTime.now(),
+        sourceId: idleTask.id,
+      ));
+
+      expect(runs, 2, reason: 'an explicit retry must actually run again');
+      expect(idleTask.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
     test('retryOwnedTask ignores a task with no idle owner', () async {
       final manager = LlmTaskManager();
       final executor = IdleExecutor(llmTaskManager: manager);
@@ -3673,6 +3711,49 @@ void main() {
       expect(task.attempts, 0);
 
       executor.dispose();
+    });
+
+    test('a deferral refunds only its own attempt, keeping crash history',
+        () async {
+      final executor = IdleExecutor();
+      var runs = 0;
+      var crash = false;
+      await executor.enqueuePrepTool(
+        'flaky prep job',
+        () async {
+          runs++;
+          if (crash) throw StateError('crashed mid-run');
+          return {'success': false, 'deferrable': true, 'error': 'budget low'};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+      final task = executor.queue.single;
+      // The enqueue-started run settles before we stage the crash history.
+      await pumpEventQueue();
+      // Two crashes were persisted across earlier restarts.
+      task.attempts = 2;
+
+      await executor.processNext();
+
+      expect(runs, 2);
+      expect(task.attempts, 2,
+          reason: 'the deferral must refund its own attempt, not the history');
+      expect(task.isCompleted, isFalse);
+
+      crash = true;
+      await executor.processNext();
+
+      expect(task.attempts, IdleExecutor.maxAttempts,
+          reason: 'the crash after the deferral still spends the budget');
+      expect(task.isCompleted, isTrue);
+
+      await executor.processNext();
+      expect(runs, 3, reason: 'a task at the cap is never selected again');
+
+      executor.dispose();
+      await executor.persistenceComplete;
     });
   });
 }
