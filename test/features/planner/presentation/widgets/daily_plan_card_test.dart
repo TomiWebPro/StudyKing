@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/daily_plan_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/text_dimming.dart';
 
 void main() {
   Widget buildApp(Widget widget) {
@@ -18,12 +19,14 @@ void main() {
     int dayNumber = 1,
     String? focus,
     bool isRestDay = false,
+    bool isCompleted = false,
+    DateTime? date,
     List<PlannedTopic> topics = const [],
     int targetQuestions = 10,
     int targetMinutes = 30,
   }) {
     return DailyPlan(
-      date: DateTime.now(),
+      date: date ?? DateTime.now(),
       dayNumber: dayNumber,
       priorityTopics: topics,
       reviewQuestionIds: const [],
@@ -32,6 +35,7 @@ void main() {
       targetMinutes: targetMinutes,
       focus: focus,
       isRestDay: isRestDay,
+      isCompleted: isCompleted,
     );
   }
 
@@ -259,6 +263,73 @@ void main() {
 
       expect(find.byIcon(Icons.smart_toy_outlined), findsNothing);
       expect(find.byIcon(Icons.school), findsNothing);
+    });
+
+    testWidgets(
+        'completed past day keeps its text at AA contrast instead of dimming it',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        DailyPlanCard(
+          day: plan(
+            date: DateTime.now().subtract(const Duration(days: 1)),
+            isCompleted: true,
+            topics: [topic()],
+          ),
+          onStartTutoring: (_, __, ___) {},
+        ),
+      ));
+
+      expectNoDimmedText(tester);
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+    });
+  });
+
+  group('DailyPlanCard topic row layout', () {
+    Future<void> pumpCard(
+      WidgetTester tester, {
+      required double textScale,
+      double width = 375,
+    }) async {
+      tester.view.physicalSize = Size(width, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(buildApp(
+        MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+          child: DailyPlanCard(
+            day: plan(topics: [topic()]),
+            onStartTutoring: (_, __, ___) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('topic row reserves the two-line tile height at 1x', (tester) async {
+      await pumpCard(tester, textScale: 1.0);
+
+      final tileFinder = find.byType(ListTile).first;
+      expect(tester.getSize(tileFinder).height, greaterThanOrEqualTo(72));
+    });
+
+    testWidgets('topic row grows at 2x text instead of clamping to 48dp',
+        (tester) async {
+      await pumpCard(tester, textScale: 2.0, width: 800);
+
+      final tileFinder = find.byType(ListTile).first;
+      final tileRect = tester.getRect(tileFinder);
+      final tile = tester.widget<ListTile>(tileFinder);
+      final subtitleRect = tester.getRect(find.byWidget(tile.subtitle!));
+      final trailingRect = tester.getRect(find.byWidget(tile.trailing!));
+
+      expect(tileRect.height, greaterThan(48),
+          reason: 'the row must grow with its content, not clamp to 48dp');
+      expect(subtitleRect.bottom, lessThanOrEqualTo(tileRect.bottom + 0.5),
+          reason: 'subtitle must paint inside the row bounds');
+      expect(trailingRect.bottom, lessThanOrEqualTo(tileRect.bottom + 0.5),
+          reason: 'trailing action must paint inside the row bounds');
+      expect(trailingRect.top, greaterThanOrEqualTo(tileRect.top - 0.5),
+          reason: 'trailing action must paint inside the row bounds');
     });
   });
 }

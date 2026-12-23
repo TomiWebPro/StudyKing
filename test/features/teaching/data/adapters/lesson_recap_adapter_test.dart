@@ -114,5 +114,17 @@ void main() {
       expect(restored.providerName, isNull);
       expect(restored.generatedAt, model.generatedAt);
     });
+
+    test('fromFields without generatedAt uses epoch sentinel, not now', () {
+      final restored = LessonRecapAdapter.fromFields({
+        0: 'r-missing',
+        1: 's1',
+        3: 'student-1',
+        4: 'subj-1',
+        5: 'topic-1',
+        6: 'Photosynthesis',
+      });
+      expect(restored.generatedAt, DateTime.fromMillisecondsSinceEpoch(0));
+    });
   });
 }
