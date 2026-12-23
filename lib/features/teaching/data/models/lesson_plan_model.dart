@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../../../core/services/llm_agent/agent_tool.dart';
 import '../../../../core/utils/logger.dart';
 
 enum LessonSectionType { explanation, exercise, review, summary, quiz }
@@ -23,7 +24,14 @@ class LessonSection {
   factory LessonSection.fromJson(Map<String, dynamic> json) {
     return LessonSection(
       title: json['title'] as String? ?? '',
-      durationMinutes: json['duration'] as int? ?? 10,
+      // LLMs emit durations as integral doubles (10.0) or numeric strings;
+      // the shared codec accepts every spelling the gate and tools accept,
+      // and logs a raw value it replaces with the default (#2405, #2618).
+      // `durationMinutes` is the legacy alias this PR's acceptance keeps.
+      durationMinutes:
+          LlmNum.intOrNull(json['duration'] ?? json['durationMinutes'],
+                  field: 'duration') ??
+              10,
       type: LessonSectionType.values.firstWhere(
         (t) => t.name == json['type'],
         orElse: () => LessonSectionType.explanation,
@@ -61,7 +69,9 @@ class LessonPlan {
         goals: List<String>.from(data['goals']),
         sections: sections,
         checkpoints: List<String>.from(data['checkpoints'] ?? []),
-        estimatedDifficulty: data['estimatedDifficulty'] as int? ?? 3,
+        estimatedDifficulty: data['estimatedDifficulty'] is num
+            ? (data['estimatedDifficulty'] as num).toInt()
+            : 3,
       );
     } catch (e) {
       _logger.w('Failed to parse lesson plan JSON', e);

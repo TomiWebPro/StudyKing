@@ -36,6 +36,11 @@ class SettingsService {
     }
   }
 
+  /// Settings-box key holding the ISO timestamp of the last mentor
+  /// wellbeing check attempt. Persisted so the check-in cadence survives
+  /// restarts instead of re-running on every daily tick.
+  static const String mentorLastCheckinKey = 'mentor_last_checkin';
+
   static int getMentorCheckinFrequency() {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 1;
     try {
@@ -47,34 +52,99 @@ class SettingsService {
     }
   }
 
-  static int getScheduleDurationMinutes() {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return defaultSessionDurationMinutes;
+  /// Persists the mentor check-in frequency in days (0 disables it).
+  /// Returns false when the settings box is unavailable or the write fails.
+  static Future<bool> setMentorCheckinFrequency(int days) async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final stored = box.get('defaultScheduleDuration', defaultValue: defaultSessionDurationMinutes) as int;
-      return stored > 0 && stored <= 480 ? stored : defaultSessionDurationMinutes;
+      await box.put('mentorCheckinFrequencyDays', days);
+      return true;
     } catch (e) {
-      _logger.w('getScheduleDurationMinutes failed, defaulting to $defaultSessionDurationMinutes', e);
-      return defaultSessionDurationMinutes;
+      _logger.w('setMentorCheckinFrequency failed', e);
+      return false;
     }
   }
 
-  static int getTeachingDurationMinutes() {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 45;
+  /// The last mentor wellbeing check attempt, or null when it never ran or
+  /// the stored value is unreadable.
+  static DateTime? getMentorLastCheckin() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return null;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final stored = box.get('defaultTeachingDuration', defaultValue: 45) as int;
-      return stored > 0 && stored <= 480 ? stored : 45;
+      final raw = box.get(mentorLastCheckinKey);
+      if (raw is! String) return null;
+      final parsed = DateTime.tryParse(raw);
+      if (parsed == null) {
+        _logger.w('Unparsable mentor_last_checkin value: $raw');
+      }
+      return parsed;
     } catch (e) {
-      _logger.w('getTeachingDurationMinutes failed, defaulting to 45', e);
-      return 45;
+      _logger.w('getMentorLastCheckin failed', e);
+      return null;
     }
   }
 
-  /// Wellbeing reminder keys stored in the settings box as a JSON-encoded list.
+  /// Records [at] as the last mentor check attempt. Returns false when the
+  /// settings box is unavailable or the write fails.
+  static Future<bool> setMentorLastCheckin(DateTime at) async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put(mentorLastCheckinKey, at.toIso8601String());
+      return true;
+    } catch (e) {
+      _logger.w('setMentorLastCheckin failed', e);
+      return false;
+    }
+  }
+
+  /// The student's configured Session Duration, read from the persisted
+  /// settings record (`SettingsBox.sessionDurationMinutes`) so mentor
+  /// scheduling and tutor sessions honour the same setting as the focus
+  /// timer. The two getters below used to read top-level
+  /// `defaultScheduleDuration` / `defaultTeachingDuration` Hive keys that no
+  /// production code ever wrote, so the setting never reached them (#1287).
+  ///
+  /// Returns [fallback] when the settings box is closed, the value is absent,
+  /// or the stored value is unreadable/out of range.
+  static int _readSessionDurationMinutes(int fallback) {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return fallback;
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      final stored = box.get('settings');
+      int? minutes;
+      if (stored is Map) {
+        minutes = (stored['sessionDurationMinutes'] as num?)?.toInt();
+      }
+      // Boxes written before the settings record existed keep the value at
+      // the top level until SettingsRepository.getSettings() migrates it.
+      minutes ??= (box.get('sessionDurationMinutes') as num?)?.toInt();
+      if (minutes == null) return fallback;
+      if (minutes > 0 && minutes <= 480) return minutes;
+      _logger.w(
+        'sessionDurationMinutes out of range ($minutes), defaulting to $fallback',
+      );
+      return fallback;
+    } catch (e) {
+      _logger.w('Failed to read sessionDurationMinutes, defaulting to $fallback', e);
+      return fallback;
+    }
+  }
+
+  static int getScheduleDurationMinutes() =>
+      _readSessionDurationMinutes(defaultSessionDurationMinutes);
+
+  static int getTeachingDurationMinutes() =>
+      _readSessionDurationMinutes(defaultSessionDurationMinutes);
+
+  /// Wellbeing reminder keys stored in the settings box as a list of maps.
   /// Each entry is a map with `reminderType` (bedtime|break|pacing), `time`
   /// (HH:MM), `enabled` (bool), and optional `note` (String).
-  static const String _wellbeingRemindersKey = 'wellbeing_reminders';
+  ///
+  /// Public so the backup restore contract validates the same storage key
+  /// this service writes and reads, instead of duplicating the literal.
+  static const String wellbeingRemindersKey = 'wellbeing_reminders';
 
   /// Reads all persisted wellbeing reminders from the settings box.
   /// Returns an empty list when the box is closed or the key is absent.
@@ -90,7 +160,7 @@ class SettingsService {
     }
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final raw = box.get(_wellbeingRemindersKey);
+      final raw = box.get(wellbeingRemindersKey);
       if (raw == null) return [];
       if (raw is! List) {
         _logger.w(
@@ -132,6 +202,12 @@ class SettingsService {
   /// Adds or replaces a wellbeing reminder. If a reminder with the same
   /// `reminderType` already exists it is updated in place; otherwise the
   /// new reminder is appended.
+  ///
+  /// Disabling a reminder is a flag-only change (#2022): the model routinely
+  /// emits an empty/garbage `time` (or no `note`) when the student says "turn
+  /// off my bedtime reminder", so for `enabled == false` the previously stored
+  /// `time`/`note` are kept instead of being clobbered. Otherwise a later
+  /// re-enable or display would have no time left to restore.
   static Future<bool> saveWellbeingReminder(Map<String, dynamic> reminder) async {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
       _logger.w('saveWellbeingReminder: settings box is not open, reminder not persisted: $reminder');
@@ -141,11 +217,30 @@ class SettingsService {
       final box = Hive.box(HiveBoxNames.settings);
       final existing = getWellbeingReminders();
       final reminderType = reminder['reminderType'] as String? ?? '';
-      existing.removeWhere(
+      final index = existing.indexWhere(
         (r) => (r['reminderType'] as String? ?? '') == reminderType,
       );
-      existing.add(reminder);
-      await box.put(_wellbeingRemindersKey, existing);
+      if (index >= 0) {
+        final previous = existing[index];
+        final merged = Map<String, dynamic>.from(previous);
+        for (final entry in reminder.entries) {
+          if (entry.value != null) merged[entry.key] = entry.value;
+        }
+        if (reminder['enabled'] == false) {
+          final storedTime = previous['time'];
+          if (storedTime is String && storedTime.isNotEmpty) {
+            merged['time'] = storedTime;
+          }
+          final storedNote = previous['note'];
+          if (reminder['note'] == null && storedNote != null) {
+            merged['note'] = storedNote;
+          }
+        }
+        existing[index] = merged;
+      } else {
+        existing.add(reminder);
+      }
+      await box.put(wellbeingRemindersKey, existing);
       return true;
     } catch (e) {
       _logger.w('saveWellbeingReminder failed to persist reminder', e);

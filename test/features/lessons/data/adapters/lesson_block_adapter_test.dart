@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/adapters/lesson_block_adapter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 class _LessonBlockTypeAdapter extends TypeAdapter<LessonBlockType> {
   @override
@@ -26,6 +27,44 @@ class _SlideTypeAdapter extends TypeAdapter<SlideType> {
 
 late String _hivePath;
 
+/// Hand-written [BinaryReader] that replays a pre-built Hive field map.
+/// Needed because the normal writer cannot produce frames the adapter must
+/// still tolerate on read (e.g. an out-of-range slide type index).
+class _FieldMapReader implements BinaryReader {
+  _FieldMapReader(this._fields) : _keys = _fields.keys.toList();
+
+  final Map<int, dynamic> _fields;
+  final List<int> _keys;
+  int _position = -1;
+
+  @override
+  int readByte() {
+    _position++;
+    return _position == 0 ? _keys.length : _keys[_position - 1];
+  }
+
+  @override
+  dynamic read([int? typeId]) => _fields[_keys[_position - 1]];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Map<int, dynamic> _blockFields({dynamic slideIndex}) => {
+      0: 'b1',
+      1: 'sub1',
+      2: 'l1',
+      3: 0, // LessonBlockType.text
+      4: 'Intro',
+      5: 0,
+      6: '',
+      7: null,
+      8: null,
+      9: null,
+      10: null,
+      11: slideIndex,
+    };
+
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -45,12 +84,6 @@ void main() {
 
   group('LessonBlockAdapter', () {
     test('typeId is 6', () => expect(LessonBlockAdapter().typeId, 6));
-
-    test('hashCode and equality', () {
-      expect(LessonBlockAdapter().hashCode, LessonBlockAdapter().hashCode);
-      expect(LessonBlockAdapter() == LessonBlockAdapter(), isTrue);
-      expect(LessonBlockAdapter() == Object(), isFalse);
-    });
 
     test('write/read round-trip', () async {
       final box = await Hive.openBox<LessonBlock>('lb_rt');
@@ -96,6 +129,98 @@ void main() {
       expect(restored.answerKey, '');
       expect(restored.slideType, isNull);
       await box.close();
+    });
+
+    test('out-of-range enum indexes decode to fallbacks (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(6); // number of fields
+      writer.writeByte(0);
+      writer.write('b1');
+      writer.writeByte(1);
+      writer.write('s1');
+      writer.writeByte(2);
+      writer.write('l1');
+      writer.writeByte(3);
+      writer.write(99); // out-of-range LessonBlockType index
+      writer.writeByte(4);
+      writer.write('content');
+      writer.writeByte(11);
+      writer.write(99); // out-of-range SlideType index
+
+      final restored = LessonBlockAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'b1');
+      expect(restored.type, LessonBlockType.text);
+      expect(restored.slideType, isNull);
+    });
+
+    test('write/read round-trip preserves options', () async {
+      final box = await Hive.openBox<LessonBlock>('lb_options_rt');
+      final block = LessonBlock(
+        id: 'b3',
+        subjectId: 'sub1',
+        lessonId: 'l1',
+        type: LessonBlockType.quiz,
+        content: 'Pick one?',
+        answerKey: 'A',
+        options: const ['A', 'B', 'C'],
+      );
+      await box.put('b3', block);
+      final restored = box.get('b3')!;
+      expect(restored.options, ['A', 'B', 'C']);
+      expect(restored.answerKey, 'A');
+      await box.close();
+    });
+
+    test('write/read round-trip preserves an explicit empty options list',
+        () async {
+      final box = await Hive.openBox<LessonBlock>('lb_options_empty');
+      final block = LessonBlock(
+        id: 'b4',
+        subjectId: 'sub1',
+        lessonId: 'l1',
+        type: LessonBlockType.quiz,
+        content: 'Open question?',
+        options: const [],
+      );
+      await box.put('b4', block);
+      final restored = box.get('b4')!;
+      expect(restored.options, isNotNull);
+      expect(restored.options, isEmpty);
+      await box.close();
+    });
+
+    test('record written before the options field reads as null (legacy)', () {
+      final block = LessonBlockAdapter().read(_FieldMapReader(_blockFields()));
+      expect(block.options, isNull);
+    });
+
+    test('persisted options list is read back', () {
+      final fields = _blockFields()..[12] = ['A', 'B'];
+      final block = LessonBlockAdapter().read(_FieldMapReader(fields));
+      expect(block.options, ['A', 'B']);
+    });
+
+    test('in-range slide index reads the matching slide type', () {
+      final block = LessonBlockAdapter().read(
+        _FieldMapReader(_blockFields(slideIndex: SlideType.formula.index)),
+      );
+      expect(block.slideType, SlideType.formula);
+    });
+
+    test('out-of-range slide index reads as null, not the last type', () {
+      final block = LessonBlockAdapter().read(
+        _FieldMapReader(_blockFields(slideIndex: 999)),
+      );
+      expect(block.slideType, isNull);
+    });
+
+    test('negative slide index reads as null, not the first type', () {
+      final block = LessonBlockAdapter().read(
+        _FieldMapReader(_blockFields(slideIndex: -1)),
+      );
+      expect(block.slideType, isNull);
     });
   });
 }

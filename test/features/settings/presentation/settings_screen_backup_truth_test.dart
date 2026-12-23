@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'settings_screen_test_helpers.dart';
 
 /// Backup service fake whose export succeeds unless [exportFails], and
@@ -20,7 +20,7 @@ class _RecordingBackupService extends FakeDataBackupService {
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
-    String? outputDir,
+    BackupDirectory outputDir = BackupDirectory.temporary,
     bool compress = true,
     String? encryptionPassword,
   }) async {
@@ -30,13 +30,13 @@ class _RecordingBackupService extends FakeDataBackupService {
   }
 
   @override
-  Future<Result<void>> shareBackupFileAndCleanup({
+  Future<Result<ShareOutcome>> shareBackupFileAndCleanup({
     required String filePath,
-    required Future<void> Function() share,
+    required Future<Result<ShareOutcome>> Function() share,
   }) async {
     sharedPath = filePath;
     if (shareFails) return Result.failure('Could not share backup: simulated');
-    return Result.success(null);
+    return Result.success(ShareOutcome.shared);
   }
 
   @override
@@ -91,10 +91,11 @@ void main() {
     testWidgets(
         'a metadata write failure after a successful export still reports '
         'success and does not abort sign-out', (tester) async {
-      // The settings box is closed, so recording the backup metadata throws.
-      if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-        await tester.runAsync(() => Hive.box(HiveBoxNames.settings).close());
-      }
+      // Recording the backup metadata fails, but the file was already
+      // written: the backup must still report success and must not abort
+      // sign-out.
+      fakeRepo.failAuxiliaryWrite = true;
+      addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
       final backup = _RecordingBackupService();
       final secureStorage = FakeSecureApiKeyService();
       await pumpWithSettings(

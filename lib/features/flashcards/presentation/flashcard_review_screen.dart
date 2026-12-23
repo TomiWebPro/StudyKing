@@ -1,4 +1,13 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
+import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -13,7 +22,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// Without this screen the flashcard subsystem was a dead end: the ingestion
 /// pipeline could generate cards and the [FlashcardReviewService] could schedule
 /// SM-2 reviews, but nothing in the app ever displayed a card. This screen
-/// closes the learning loop — due cards are listed, the answer can be revealed,
+/// closes the learning loop â€” due cards are listed, the answer can be revealed,
 /// and a recall grade is persisted so the next review date advances.
 class FlashcardReviewScreen extends ConsumerStatefulWidget {
   /// Optional subject scope. When omitted every due card is reviewed, which is
@@ -72,7 +81,7 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
     setState(() => _revealed = true);
   }
 
-  /// Persists a recall grade on the SM-2 scale (0–5, `>= 3` is a pass).
+  /// Persists a recall grade on the SM-2 scale (0â€“5, `>= 3` is a pass).
   ///
   /// A failed save must not advance the card: the student would otherwise
   /// "review" a card whose next review date never moved, silently losing the
@@ -100,12 +109,20 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       return;
     }
 
+    // The dashboard's FutureProvider caches the due count for the life of
+    // the process; refresh it so the badge reflects this review now.
+    ref.invalidate(flashcardDueCountProvider);
+
     setState(() {
       _isSaving = false;
       _reviewedCount++;
       _index++;
       _revealed = false;
     });
+    // The dashboard keeps this provider subscribed (wantKeepAlive), so a
+    // cached Future would otherwise show the pre-review due count until an
+    // app restart. Invalidate so the next read refetches.
+    ref.invalidate(flashcardDueCountProvider);
   }
 
   @override
@@ -163,7 +180,13 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
             FilledButton.tonalIcon(
               onPressed: _loadDueCards,
               icon: const Icon(Icons.refresh),
-              label: Text(l10n.retry),
+              label: Text(l10n.checkAgain),
+            ),
+            const SizedBox(height: 8),
+            // Cards are made from material, so this is where they come from.
+            TextButton(
+              onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
+              child: Text(l10n.uploadMaterials),
             ),
           ],
         ),
@@ -204,9 +227,16 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
   Widget _buildReviewCard(AppLocalizations l10n) {
     final theme = Theme.of(context);
     final card = _cards[_index];
+    final archive = R99Style.maybeOf(context) != null;
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      // A card is held in the hand: it does not grow with the screen.
+      padding: EdgeInsets.symmetric(
+        vertical: 16,
+        horizontal: archive
+            ? math.max(16, ResponsiveUtils.columnInset(context, 860))
+            : 16,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -226,33 +256,28 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
           ),
           const SizedBox(height: 16),
           Expanded(
+            // One merged node: the child text would otherwise be read a
+            // second time on top of the label. When the answer is revealed
+            // the node becomes a live region so a screen reader announces it.
             child: Semantics(
-              button: !_revealed,
-              label: _revealed ? card.back : card.front,
-              child: Card(
-                child: InkWell(
-                  onTap: _revealed ? null : _revealAnswer,
-                  borderRadius: BorderRadius.circular(12),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(card.front, style: theme.textTheme.headlineSmall),
-                        if (_revealed) ...[
-                          const Divider(height: 32),
-                          Text(card.back, style: theme.textTheme.bodyLarge),
-                        ] else ...[
-                          const SizedBox(height: 24),
-                          Text(
-                            l10n.flashcardTapToReveal,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+              container: true,
+              excludeSemantics: true,
+              liveRegion: _revealed,
+              label: _revealed ? '${card.front}\n${card.back}' : card.front,
+              child: archive
+                  ? _indexCard(card.front, _revealed ? card.back : null)
+                  : Card(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(card.front, style: theme.textTheme.headlineSmall),
+                      if (_revealed) ...[
+                        const Divider(height: 32),
+                        Text(card.back, style: theme.textTheme.bodyLarge),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -284,6 +309,48 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       ),
     );
   }
+
+  /// A real card out of the drawer, the brightest thing on the page.
+  Widget _indexCard(String front, String? back) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+    child: R99Paper(
+      padding: EdgeInsets.zero,
+      child: Builder(
+        builder: (context) {
+          final text = Theme.of(context).textTheme;
+          final style = R99Style.maybeOf(context)!;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              R99PaperHead(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: R99Index(_index + 1, color: style.accentText),
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(front, style: text.headlineMedium),
+                      if (back != null) ...[
+                        const SizedBox(height: 22),
+                        R99Heading(style: style, title: '', ruled: true),
+                        const SizedBox(height: 18),
+                        Text(back, style: text.bodyLarge),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
 
   Widget _gradeButton(String label, int grade, Color color) {
     return OutlinedButton(
