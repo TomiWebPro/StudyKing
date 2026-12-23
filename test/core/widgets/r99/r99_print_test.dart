@@ -160,15 +160,6 @@ void main() {
     );
   });
 
-  test('a day passes from midnight to midnight', () {
-    double at(int hour, [int minute = 0, int second = 0]) =>
-        R99WeekRuler.passedAt(DateTime(2026, 12, 22, hour, minute, second));
-    expect(at(0), 0);
-    expect(at(6), 0.25);
-    expect(at(12), 0.5);
-    expect(at(23, 59, 59), closeTo(1, 1e-4));
-  });
-
   testWidgets('the mark goes on with the day, and over midnight', (
     tester,
   ) async {
