@@ -17,7 +17,8 @@ import '../conversation_memory.dart';
 export '../conversation_memory.dart' show ConversationMemory;
 import '../llm_task_manager.dart';
 import '../llm_usage_meter.dart' show LlmUsageMeter;
-import '../../../features/settings/data/models/settings_model.dart' show UsageRecord;
+import '../../../features/settings/data/models/settings_model.dart'
+    show UsageRecord;
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
 
@@ -68,19 +69,20 @@ extension LlmProviderSetupIssueL10n on LlmProviderSetupIssue {
   /// no typed channel, must use this instead of [LlmProviderSetupIssue.message]
   /// so no English service text is shown or persisted (#1904).
   String localizedMessage(AppLocalizations l10n) => switch (this) {
-        LlmProviderSetupIssue.missingApiKey => l10n.llmSetupMissingApiKey,
-        LlmProviderSetupIssue.missingCustomBaseUrl =>
-          l10n.llmSetupMissingCustomBaseUrl,
-      };
+    LlmProviderSetupIssue.missingApiKey => l10n.llmSetupMissingApiKey,
+    LlmProviderSetupIssue.missingCustomBaseUrl =>
+      l10n.llmSetupMissingCustomBaseUrl,
+  };
 }
 
 class LlmConfiguration {
   final LlmProvider provider;
   final String _inlineKey;
   final ApiCredential? credential;
-  String get apiKey=>credential?.reveal()??_inlineKey;
+  String get apiKey => credential?.reveal() ?? _inlineKey;
   @override
-  String toString()=>'LlmConfiguration(provider: $provider, credentials: redacted)';
+  String toString() =>
+      'LlmConfiguration(provider: $provider, credentials: redacted)';
   final String baseUrl;
   final String model;
   final Duration? requestTimeout;
@@ -89,7 +91,7 @@ class LlmConfiguration {
   final LlmProvider? backupProvider;
   final String? _inlineBackup;
   final ApiCredential? backupCredential;
-  String? get backupApiKey=>backupCredential?.reveal()??_inlineBackup;
+  String? get backupApiKey => backupCredential?.reveal() ?? _inlineBackup;
   final String? backupBaseUrl;
   final String? backupModel;
 
@@ -97,18 +99,17 @@ class LlmConfiguration {
   /// "not configured" (#1135): `??` alone would resolve `''` verbatim and
   /// failover would call the backup provider with an empty model id.
   String? get normalizedBackupBaseUrl =>
-      backupBaseUrl != null && backupBaseUrl!.isNotEmpty
-          ? backupBaseUrl
-          : null;
+      backupBaseUrl != null && backupBaseUrl!.isNotEmpty ? backupBaseUrl : null;
 
   String? get normalizedBackupModel =>
       backupModel != null && backupModel!.isNotEmpty ? backupModel : null;
 
-  final void Function(int inputTokens, int outputTokens, String model)? onTokenUsage;
+  final void Function(int inputTokens, int outputTokens, String model)?
+  onTokenUsage;
 
   const LlmConfiguration({
     required this.provider,
-    String apiKey='',
+    String apiKey = '',
     this.credential,
     this.backupCredential,
     this.baseUrl = '',
@@ -119,7 +120,8 @@ class LlmConfiguration {
     this.backupBaseUrl,
     this.backupModel,
     this.onTokenUsage,
-  }):_inlineKey=apiKey,_inlineBackup=backupApiKey;
+  }) : _inlineKey = apiKey,
+       _inlineBackup = backupApiKey;
 
   /// Providers that run without an API key (keyless local servers such
   /// as Ollama).
@@ -167,8 +169,7 @@ class LlmConfiguration {
 
   bool get hasBackup =>
       backupProvider != null &&
-      (!requiresApiKeyFor(backupProvider!) ||
-          backupApiKey?.isNotEmpty == true);
+      (!requiresApiKeyFor(backupProvider!) || backupApiKey?.isNotEmpty == true);
 
   /// Custom providers have no safe default host: with an empty base URL
   /// there is nowhere safe to send the key, so callers must fail closed
@@ -185,13 +186,13 @@ class LlmConfiguration {
     return LlmConfiguration(
       provider: provider,
       apiKey: _inlineKey,
-      credential:credential,
+      credential: credential,
       baseUrl: baseUrl,
       model: model,
       requestTimeout: requestTimeout,
       backupProvider: backupProvider ?? this.backupProvider,
       backupApiKey: backupApiKey ?? _inlineBackup,
-      backupCredential:backupApiKey==null?backupCredential:null,
+      backupCredential: backupApiKey == null ? backupCredential : null,
       backupBaseUrl: backupBaseUrl == null
           ? this.backupBaseUrl
           : (backupBaseUrl.isEmpty ? null : backupBaseUrl),
@@ -272,12 +273,12 @@ class TokenBucket {
     required int capacity,
     required Duration refillInterval,
     @visibleForTesting Duration Function()? elapsed,
-  })  : _capacity = _validateCapacity(capacity),
-        _refillInterval = _validateRefillInterval(refillInterval),
-        _tokens = capacity,
-        _stopwatch = Stopwatch()..start(),
-        _elapsedOverride = elapsed,
-        _lastRefill = Duration.zero;
+  }) : _capacity = _validateCapacity(capacity),
+       _refillInterval = _validateRefillInterval(refillInterval),
+       _tokens = capacity,
+       _stopwatch = Stopwatch()..start(),
+       _elapsedOverride = elapsed,
+       _lastRefill = Duration.zero;
 
   /// Configuration validation (#1950): a zero capacity can never grant a
   /// token and a sub-millisecond interval used to divide by zero, so both
@@ -567,6 +568,12 @@ class LlmService {
 
   /// Per-user token-bucket rate limiter (B3 enhancement)
   static final Map<String, TokenBucket> _userBuckets = {};
+
+  /// Monotonic suffix for task-less usage ids: two completions in the same
+  /// millisecond must never share an id, or the usage meter's id-keyed
+  /// persistence would collapse them into one record (#2217).
+  static int _usageFallbackCounter = 0;
+
   String _studentId = '';
 
   /// Bucket sizing for this instance. Buckets are shared per student id
@@ -583,12 +590,12 @@ class LlmService {
   }
 
   TokenBucket _ensureBucket(String id) => _userBuckets.putIfAbsent(
-        id,
-        () => TokenBucket(
-          capacity: _bucketCapacity,
-          refillInterval: _bucketRefillInterval,
-        ),
-      );
+    id,
+    () => TokenBucket(
+      capacity: _bucketCapacity,
+      refillInterval: _bucketRefillInterval,
+    ),
+  );
 
   /// Test hook: returns the shared bucket for [id], or null when
   /// [setStudentId] was never called with it (i.e. the limiter cannot
@@ -638,8 +645,9 @@ class LlmService {
        // Validate eagerly (#1950): impossible bucket sizing must fail at
        // construction, not on the first throttled call.
        _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
-       _bucketRefillInterval =
-           TokenBucket._validateRefillInterval(rateLimitRefill);
+       _bucketRefillInterval = TokenBucket._validateRefillInterval(
+         rateLimitRefill,
+       );
 
   bool _disposed = false;
 
@@ -669,16 +677,20 @@ class LlmService {
           ? 'Base URL required for custom provider'
           : 'Insecure or invalid provider endpoint');
     }
-    return url.replaceFirst(RegExp(r'/+$'),'');
+    return url.replaceFirst(RegExp(r'/+$'), '');
   }
 
   String get _openRouterUrl => _baseUrl(
-        ApiConfig.forEnvironment(BuildConfig.environment).openRouterBaseUrl.toString(),
-      );
+    ApiConfig.forEnvironment(
+      BuildConfig.environment,
+    ).openRouterBaseUrl.toString(),
+  );
 
   Duration get _requestTimeout =>
       config.requestTimeout ??
-      ApiConfig.forEnvironment(BuildConfig.environment).openRouterRequestTimeout;
+      ApiConfig.forEnvironment(
+        BuildConfig.environment,
+      ).openRouterRequestTimeout;
 
   /// Status code to typed error mapping (B2)
   static String _errorForStatusCode(int code, String providerName) {
@@ -687,7 +699,8 @@ class LlmService {
       403 => 'Access forbidden. Check your API key permissions.',
       404 => 'Model not found. Check model name in Settings.',
       429 => 'Too many requests. Wait and try again.',
-      500 || 502 || 503 => '$providerName server error (HTTP $code). Try again later or switch providers.',
+      500 || 502 || 503 =>
+        '$providerName server error (HTTP $code). Try again later or switch providers.',
       _ => '$providerName API Error (HTTP $code)',
     };
   }
@@ -768,11 +781,8 @@ class LlmService {
   /// Anything else that should have carried content but could not be parsed
   /// throws [_ProviderHttpError], so the stream fails instead of silently
   /// dropping the chunk and caching a truncated answer as success.
-  static ({
-    String content,
-    Map<String, dynamic>? usage,
-    String? finishReason,
-  }) _parseSseChunk(String dataStr, String providerName) {
+  static ({String content, Map<String, dynamic>? usage, String? finishReason})
+  _parseSseChunk(String dataStr, String providerName) {
     Object? decoded;
     try {
       decoded = jsonDecode(dataStr);
@@ -1947,7 +1957,8 @@ class LlmService {
           cancelCompleter,
           taskId,
         );
-        final isRedirectStatus = response.statusCode == 301 ||
+        final isRedirectStatus =
+            response.statusCode == 301 ||
             response.statusCode == 302 ||
             response.statusCode == 303 ||
             response.statusCode == 307 ||
@@ -2063,8 +2074,10 @@ class LlmService {
         'malformed data URL',
       );
     }
-    final declaredMime =
-        dataUrl.substring(prefix.length, markerIndex).trim().toLowerCase();
+    final declaredMime = dataUrl
+        .substring(prefix.length, markerIndex)
+        .trim()
+        .toLowerCase();
     final encoded = dataUrl.substring(markerIndex + marker.length);
     if (encoded.isEmpty) {
       return const _ImageRejected(
@@ -2073,8 +2086,9 @@ class LlmService {
       );
     }
     // Reject before decoding: base64 expands 4 chars to at most 3 bytes.
-    final padding =
-        encoded.endsWith('==') ? 2 : (encoded.endsWith('=') ? 1 : 0);
+    final padding = encoded.endsWith('==')
+        ? 2
+        : (encoded.endsWith('=') ? 1 : 0);
     final decodedLength = (encoded.length ~/ 4) * 3 - padding;
     if (decodedLength > _maxImageBytes) {
       return const _ImageRejected(
@@ -2148,19 +2162,19 @@ class LlmService {
   ) {
     if (cancelCompleter == null) return operation;
     if (cancelCompleter.isCompleted) {
-      unawaited(operation.then<void>(
-        (_) {},
-        onError: (Object e, StackTrace st) {
-          _logger.w('Late LLM response after cancellation failed', e, st);
-        },
-      ));
+      unawaited(
+        operation.then<void>(
+          (_) {},
+          onError: (Object e, StackTrace st) {
+            _logger.w('Late LLM response after cancellation failed', e, st);
+          },
+        ),
+      );
       throw _LlmTaskCancelled(taskId);
     }
     return Future.any<T>([
       operation,
-      cancelCompleter.future.then<T>(
-        (_) => throw _LlmTaskCancelled(taskId),
-      ),
+      cancelCompleter.future.then<T>((_) => throw _LlmTaskCancelled(taskId)),
     ]);
   }
 
@@ -2170,21 +2184,23 @@ class LlmService {
   void _drainLateStreamedResponse(
     Future<http.StreamedResponse> responseFuture,
   ) {
-    unawaited(responseFuture.then<void>(
-      (response) async {
-        try {
-          await response.stream.listen(null).cancel();
-        } catch (e) {
-          _logger.w(
-            'Failed to close late LLM response stream after cancellation',
-            e,
-          );
-        }
-      },
-      onError: (Object e, StackTrace st) {
-        _logger.w('Late LLM response after cancellation failed', e, st);
-      },
-    ));
+    unawaited(
+      responseFuture.then<void>(
+        (response) async {
+          try {
+            await response.stream.listen(null).cancel();
+          } catch (e) {
+            _logger.w(
+              'Failed to close late LLM response stream after cancellation',
+              e,
+            );
+          }
+        },
+        onError: (Object e, StackTrace st) {
+          _logger.w('Late LLM response after cancellation failed', e, st);
+        },
+      ),
+    );
   }
 
   /// Starts a streamed send raced against [cancelCompleter] (#728).
@@ -2211,16 +2227,25 @@ class LlmService {
 
   void _completeTask(
     String taskId, {
+    required String modelId,
     int tokensUsed = 0,
     int inputTokens = 0,
     int outputTokens = 0,
     double estimatedCost = 0.0,
   }) {
     if (taskId.isEmpty) return;
-    final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
+    final totalTokens = tokensUsed > 0
+        ? tokensUsed
+        : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
+        : UsageRecord.calculateTotalCostForModel(
+            modelId,
+            inputTokens,
+            outputTokens,
+            0,
+            provider: config.provider.name,
+          );
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
@@ -2245,6 +2270,7 @@ class LlmService {
   }) {
     _completeTask(
       taskId,
+      modelId: modelId,
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
@@ -2252,11 +2278,12 @@ class LlmService {
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
-          : 'usage_${DateTime.now().millisecondsSinceEpoch}',
+          : 'usage_${DateTime.now().millisecondsSinceEpoch}_${_usageFallbackCounter++}',
       feature: feature,
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      provider: config.provider.name,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
       success: success,
@@ -2375,18 +2402,37 @@ class LlmService {
     required String format,
     required List<int> bytes,
   }) async {
-    if (config.provider != LlmProvider.openRouter || config.providerSetupIssue != null ||
-        modelId.trim().isEmpty || bytes.isEmpty) {
-      return Result.failure('Native media input requires a configured OpenRouter model');
+    if (config.provider != LlmProvider.openRouter ||
+        config.providerSetupIssue != null ||
+        modelId.trim().isEmpty ||
+        bytes.isEmpty) {
+      return Result.failure(
+        'Native media input requires a configured OpenRouter model',
+      );
     }
     final video = const {'mp4', 'webm'}.contains(format);
-    if (!video && !const {'mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac', 'opus'}.contains(format)) {
+    if (!video &&
+        !const {
+          'mp3',
+          'wav',
+          'm4a',
+          'ogg',
+          'aac',
+          'flac',
+          'opus',
+        }.contains(format)) {
       return Result.failure('Unsupported media format');
     }
     final encoded = base64Encode(bytes);
     final part = video
-        ? {'type': 'video_url', 'video_url': {'url': 'data:video/$format;base64,$encoded'}}
-        : {'type': 'input_audio', 'input_audio': {'format': format, 'data': encoded}};
+        ? {
+            'type': 'video_url',
+            'video_url': {'url': 'data:video/$format;base64,$encoded'},
+          }
+        : {
+            'type': 'input_audio',
+            'input_audio': {'format': format, 'data': encoded},
+          };
     try {
       return await _callOpenRouter(
         video
@@ -2680,7 +2726,11 @@ class LlmService {
       _handleFinishReason(finishReason);
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
-        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
+        estimatedInput: _estimateInputTokens(
+          message,
+          systemPrompt,
+          messages: messages,
+        ),
         estimatedOutput: fullContent.length ~/ 4,
       );
       _recordCompletion(
@@ -2843,8 +2893,9 @@ class LlmService {
         // Same metering-first contract as _callOpenRouter (#1834): a 200
         // with null content is a billed call, not a successful answer.
         final responseMessage = data['message'];
-        final rawContent =
-            responseMessage is Map ? responseMessage['content'] : null;
+        final rawContent = responseMessage is Map
+            ? responseMessage['content']
+            : null;
         final content = rawContent is String ? rawContent : null;
         final inputTokens =
             _tokenCount(data['prompt_eval_count']) ??
@@ -3045,7 +3096,11 @@ class LlmService {
       _handleFinishReason(finishReason);
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
-        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: ollamaMessages),
+        estimatedInput: _estimateInputTokens(
+          message,
+          systemPrompt,
+          messages: ollamaMessages,
+        ),
         estimatedOutput: fullContent.length ~/ 4,
         promptEvalCount: promptEvalCount,
         evalCount: evalCount,
@@ -3401,7 +3456,11 @@ class LlmService {
       _handleFinishReason(finishReason);
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
-        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
+        estimatedInput: _estimateInputTokens(
+          message,
+          systemPrompt,
+          messages: messages,
+        ),
         estimatedOutput: fullContent.length ~/ 4,
       );
       _recordCompletion(
@@ -3582,7 +3641,11 @@ class LlmService {
     final usage = responseData['usage'] as Map<String, dynamic>?;
     final (inputTokens, outputTokens) = _usageTokens(
       usage,
-      estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
+      estimatedInput: _estimateInputTokens(
+        message,
+        systemPrompt,
+        messages: messages,
+      ),
       // No usage block (or missing completion_tokens): estimate instead of
       // completing the task with 0/0 tokens so usage-less replies are still
       // metered (#389, #1686).
@@ -3634,13 +3697,12 @@ extension on _ImagePayloadError {
   /// Structured kind for [Result] failures, so retry logic can distinguish a
   /// transient fetch failure from a URL/type rejection.
   ResultErrorKind get errorKind => switch (this) {
-        _ImagePayloadError.fetchFailed => ResultErrorKind.network,
-        _ImagePayloadError.invalidUrl ||
-        _ImagePayloadError.unsupportedType =>
-          ResultErrorKind.malformedResponse,
-        _ImagePayloadError.blockedHost || _ImagePayloadError.tooLarge =>
-          ResultErrorKind.unknown,
-      };
+    _ImagePayloadError.fetchFailed => ResultErrorKind.network,
+    _ImagePayloadError.invalidUrl ||
+    _ImagePayloadError.unsupportedType => ResultErrorKind.malformedResponse,
+    _ImagePayloadError.blockedHost ||
+    _ImagePayloadError.tooLarge => ResultErrorKind.unknown,
+  };
 }
 
 /// Outcome of resolving one image URL: a payload or a named rejection.

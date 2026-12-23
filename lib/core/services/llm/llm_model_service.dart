@@ -50,7 +50,12 @@ class AiModel {
   /// when the id carries no vendor prefix.
   final String vendor;
   final String? contextLength;
+
+  /// Prompt price per token as quoted by the provider listing, if any.
   final String? pricing;
+
+  /// Completion price per token as quoted by the provider listing, if any.
+  final String? completionPricing;
 
   const AiModel({
     required this.id,
@@ -59,17 +64,20 @@ class AiModel {
     this.vendor = '',
     this.contextLength,
     this.pricing,
+    this.completionPricing,
   });
 
   factory AiModel.fromOpenRouter(dynamic data) {
     String? id = data['id'] as String?;
     String? name = data['name'] as String?;
     dynamic providers = data['providers'] as Map?;
-    String? provider = providers?.values.isNotEmpty == true 
+    String? provider = providers?.values.isNotEmpty == true
         ? providers?.values.first['id'] as String?
         : null;
     String? contextLength = data['context_length']?.toString();
-    String? pricing = (data['pricing'] as Map?)?['prompt'] as String?;
+    final pricingMap = data['pricing'] as Map?;
+    String? pricing = pricingMap?['prompt'] as String?;
+    String? completionPricing = pricingMap?['completion'] as String?;
 
     id ??= 'unknown';
     final identity = ModelIdentity.parse(id);
@@ -91,6 +99,7 @@ class AiModel {
       vendor: identity.vendor,
       contextLength: contextLength,
       pricing: pricing,
+      completionPricing: completionPricing,
     );
   }
 
@@ -183,7 +192,9 @@ class ModelListingService {
     }
   }
 
-  Future<Result<List<AiModel>>> fetchAvailableModels({LlmProvider? provider}) async {
+  Future<Result<List<AiModel>>> fetchAvailableModels({
+    LlmProvider? provider,
+  }) async {
     final activeProvider = provider ?? _provider ?? LlmProvider.openRouter;
     // A custom provider without an explicit base URL has nowhere safe to
     // send the request: fail without performing any HTTP call so the custom
@@ -225,6 +236,7 @@ class ModelListingService {
     required String listKey,
     required AiModel Function(dynamic model) parse,
     Map<String, String>? headers,
+    void Function(List<AiModel> models)? onListed,
   }) async {
     final response = await _httpClient.get(Uri.parse(url), headers: headers);
 
@@ -242,14 +254,20 @@ class ModelListingService {
         final message =
             'Malformed $providerName models response: missing "$listKey" list';
         _logger.w(message);
-        return Result.failure(message,
-            errorKind: ResultErrorKind.malformedResponse);
+        return Result.failure(
+          message,
+          errorKind: ResultErrorKind.malformedResponse,
+        );
       }
-      return Result.success(models.map(parse).toList());
+      final parsed = models.map(parse).toList();
+      onListed?.call(parsed);
+      return Result.success(parsed);
     } catch (e) {
       _logger.w('Malformed $providerName models response', e);
-      return Result.failure('Malformed $providerName models response: $e',
-          errorKind: ResultErrorKind.malformedResponse);
+      return Result.failure(
+        'Malformed $providerName models response: $e',
+        errorKind: ResultErrorKind.malformedResponse,
+      );
     }
   }
 
@@ -264,7 +282,27 @@ class ModelListingService {
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
         'HTTP-Referer': BuildConfig.appName,
       },
+      onListed: _registerListedPricing,
     );
+  }
+
+  /// Feeds the provider listing into the shared [TokenPricingResolver]
+  /// (#2424) so recorded usage is billed at the listed per-model rate
+  /// instead of the flat global fallback.
+  void _registerListedPricing(List<AiModel> models) {
+    for (final model in models) {
+      final inputPerToken = double.tryParse(model.pricing ?? '');
+      if (inputPerToken == null) continue;
+      final outputPerToken =
+          double.tryParse(model.completionPricing ?? '') ?? inputPerToken;
+      TokenPricingResolver.instance.registerModel(
+        model.id,
+        TokenPricingConfig.fromPerMillionTokens(
+          inputPrice: inputPerToken * 1000000,
+          outputPrice: outputPerToken * 1000000,
+        ),
+      );
+    }
   }
 
   Future<Result<List<AiModel>>> _fetchOllamaModels(String requestBaseUrl) {
@@ -273,6 +311,13 @@ class ModelListingService {
       providerName: 'Ollama',
       listKey: 'models',
       parse: AiModel.fromOllama,
+      onListed: (models) {
+        // Local inference costs the student nothing (#2424), even when the
+        // provider id is not passed at record time.
+        for (final model in models) {
+          TokenPricingResolver.instance.registerLocalModel(model.id);
+        }
+      },
     );
   }
 

@@ -150,8 +150,8 @@ void main() {
       expect(restored.feature, original.feature);
       expect(restored.modelId, original.modelId);
       expect(restored.status, original.status);
-      expect(restored.startTime, original.startTime);
-      expect(restored.endTime, original.endTime);
+      expect(restored.startTime.isAtSameMomentAs(original.startTime), isTrue);
+      expect(restored.endTime!.isAtSameMomentAs(original.endTime!), isTrue);
       expect(restored.tokensUsed, original.tokensUsed);
       expect(restored.estimatedCost, original.estimatedCost);
       expect(restored.error, original.error);
@@ -189,6 +189,45 @@ void main() {
       final json = original.toJson();
       final restored = LlmTask.fromJson(json);
       expect(restored.taskType, isNull);
+    });
+
+    // Issue #2215: persisted task times must carry an explicit zone so a
+    // reload after a DST change or travel keeps the same instant.
+    test('toJson persists start and end times in UTC with an explicit marker',
+        () {
+      final localStart = DateTime(2026, 5, 19, 13, 45);
+      final localEnd = localStart.add(const Duration(seconds: 30));
+      final task = LlmTask(
+        id: 'tz-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        startTime: localStart,
+        endTime: localEnd,
+      );
+      final json = task.toJson();
+      expect(json['startTime'], endsWith('Z'));
+      expect(json['endTime'], endsWith('Z'));
+
+      final restored = LlmTask.fromJson(json);
+      expect(restored.startTime.isUtc, isTrue);
+      expect(restored.startTime.isAtSameMomentAs(localStart), isTrue);
+      expect(restored.endTime!.isAtSameMomentAs(localEnd), isTrue);
+    });
+
+    test('legacy offsetless task times are read as local exactly once', () {
+      final json = <String, dynamic>{
+        'id': 'tz-legacy',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': '2026-05-19T13:45:00.000',
+        'endTime': '2026-05-19T13:45:30.000',
+      };
+      final restored = LlmTask.fromJson(json);
+      expect(restored.startTime.isUtc, isFalse);
+      expect(restored.startTime, equals(DateTime(2026, 5, 19, 13, 45)));
+      // Re-saving migrates the task to explicit UTC markers.
+      expect(restored.toJson()['startTime'], endsWith('Z'));
     });
 
     test('toJson/fromJson round-trip for cancelled status', () {
@@ -352,6 +391,9 @@ void main() {
       manager = LlmTaskManager();
       await manager.init();
     });
+
+    // Drain fire-and-forget saves before the next test clears the shared box.
+    tearDown(() => manager.persistenceComplete);
 
     test('starts with empty task list', () {
       expect(manager.tasks, isEmpty);
@@ -1272,6 +1314,42 @@ void main() {
               'by the in-progress save',
         );
       }
+    });
+
+    test('a task created during a save cannot abort or truncate the box',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      for (var i = 0; i < 60; i++) {
+        manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      }
+
+      var mutated = false;
+      final subscription = box.watch().listen((_) {
+        // Mutate between puts, once the save loop is writing records.
+        if (mutated || box.length < 5) return;
+        mutated = true;
+        manager.createTask(feature: 'late', modelId: 'gpt-4');
+      });
+
+      await manager.persistenceComplete;
+      await subscription.cancel();
+
+      expect(mutated, isTrue,
+          reason: 'the mutation must land while a save is in flight');
+      // Pre-fix the in-flight save threw ConcurrentModificationError after
+      // clearing the box, leaving only the written prefix.
+      expect(
+        logs.where((line) => line.contains('Failed to persist LLM tasks')),
+        isEmpty,
+      );
+      expect(box.length, 61);
     });
   });
 

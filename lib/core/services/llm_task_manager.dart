@@ -82,8 +82,10 @@ class LlmTask {
     'feature': feature,
     'modelId': modelId,
     'status': status.name,
-    'startTime': startTime.toIso8601String(),
-    'endTime': endTime?.toIso8601String(),
+    // Persist instants with an explicit UTC marker (#2215): an offsetless
+    // local string would be reinterpreted in whatever timezone loads it.
+    'startTime': startTime.toUtc().toIso8601String(),
+    'endTime': endTime?.toUtc().toIso8601String(),
     'tokensUsed': tokensUsed,
     'estimatedCost': estimatedCost,
     'inputTokens': inputTokens,
@@ -101,6 +103,11 @@ class LlmTask {
   /// Throws [JsonDecodeException] (a [FormatException]) with the offending
   /// field name on corrupt data; `_loadFromBox` catches it per entry so one
   /// bad record never aborts the rest of the restore.
+  ///
+  /// Records written since #2215 carry a `Z`/offset marker and load as the
+  /// same instant on every device. Legacy records stored offsetless local
+  /// strings: [DateTime.parse] reads those in the device's current timezone
+  /// exactly once, and the next save rewrites them as UTC.
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
     id: JsonDecode.requireString(json['id'], 'id'),
     feature: JsonDecode.requireString(json['feature'], 'feature'),
@@ -114,14 +121,30 @@ class LlmTask {
     startTime: JsonDecode.toDateTime(json['startTime'], 'startTime'),
     endTime: JsonDecode.nullableDateTime(json['endTime'], 'endTime'),
     tokensUsed: JsonDecode.toInt(json['tokensUsed'], 'tokensUsed', fallback: 0),
-    estimatedCost: JsonDecode.toDouble(json['estimatedCost'], 'estimatedCost', fallback: 0.0),
-    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens', fallback: 0),
-    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens', fallback: 0),
+    estimatedCost: JsonDecode.toDouble(
+      json['estimatedCost'],
+      'estimatedCost',
+      fallback: 0.0,
+    ),
+    inputTokens: JsonDecode.toInt(
+      json['inputTokens'],
+      'inputTokens',
+      fallback: 0,
+    ),
+    outputTokens: JsonDecode.toInt(
+      json['outputTokens'],
+      'outputTokens',
+      fallback: 0,
+    ),
     error: JsonDecode.nullableString(json['error'], 'error'),
     description: JsonDecode.nullableString(json['description'], 'description'),
     taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
     sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
-    isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
+    isAggregatedParent: JsonDecode.toBool(
+      json['isAggregatedParent'],
+      'isAggregatedParent',
+      fallback: false,
+    ),
     sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
   );
 
@@ -191,8 +214,13 @@ class LlmTaskManager with InitGate {
 
   List<LlmTask> get tasks => List.unmodifiable(_tasks);
 
-  List<LlmTask> get activeTasks =>
-      _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
+  List<LlmTask> get activeTasks => _tasks
+      .where(
+        (t) =>
+            t.status == LlmTaskStatus.running ||
+            t.status == LlmTaskStatus.queued,
+      )
+      .toList();
 
   @override
   Logger get initLogger => _logger;
@@ -283,10 +311,12 @@ class LlmTaskManager with InitGate {
       ..addAll(loaded.where((t) => !existingIds.contains(t.id)))
       ..addAll(preInit);
     if (_tasks.isNotEmpty) {
-      final maxId = _tasks.map((t) {
-        final parts = t.id.split('_');
-        return parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
-      }).fold(0, (a, b) => a > b ? a : b);
+      final maxId = _tasks
+          .map((t) {
+            final parts = t.id.split('_');
+            return parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+          })
+          .fold(0, (a, b) => a > b ? a : b);
       _counter = maxId;
     }
     return reconciled;
@@ -363,21 +393,23 @@ class LlmTaskManager with InitGate {
     String? sourceId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
-    _tasks.add(LlmTask(
-      id: id,
-      feature: feature,
-      modelId: modelId,
-      startTime: DateTime.now(),
-      description: description,
-      taskType: taskType,
-      sourceId: sourceId,
-      // Default to the ambient prep attribution id when the caller passes
-      // none: per-call tasks created inside an idle-prep run inherit the
-      // run's id so the executor can tell its own children apart from
-      // concurrent foreground work (issue #575). Callers with an explicit
-      // sessionId (e.g. foreground lesson turns) are never re-stamped.
-      sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
-    ));
+    _tasks.add(
+      LlmTask(
+        id: id,
+        feature: feature,
+        modelId: modelId,
+        startTime: DateTime.now(),
+        description: description,
+        taskType: taskType,
+        sourceId: sourceId,
+        // Default to the ambient prep attribution id when the caller passes
+        // none: per-call tasks created inside an idle-prep run inherit the
+        // run's id so the executor can tell its own children apart from
+        // concurrent foreground work (issue #575). Callers with an explicit
+        // sessionId (e.g. foreground lesson turns) are never re-stamped.
+        sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
+      ),
+    );
     _pruneTasksOverCap();
     _persist();
     _notify();
@@ -419,14 +451,16 @@ class LlmTaskManager with InitGate {
       _logger.w('Refusing to start cancelled task $taskId (#728)');
       return;
     }
-    _tasks[idx] = _tasks[idx].copyWith(
-      status: LlmTaskStatus.running,
-    );
+    _tasks[idx] = _tasks[idx].copyWith(status: LlmTaskStatus.running);
     _persist();
     _notify();
   }
 
-  void completeTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
+  void completeTask(
+    String taskId, {
+    int tokensUsed = 0,
+    double estimatedCost = 0.0,
+  }) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) {
       _logger.w('completeTask called for unknown task $taskId; ignoring');
@@ -444,8 +478,7 @@ class LlmTaskManager with InitGate {
       _tasks[idx] = task.copyWith(
         status: LlmTaskStatus.cancelled,
         tokensUsed: tokensUsed > 0 ? tokensUsed : task.tokensUsed,
-        estimatedCost:
-            estimatedCost > 0 ? estimatedCost : task.estimatedCost,
+        estimatedCost: estimatedCost > 0 ? estimatedCost : task.estimatedCost,
       );
       _persist();
       _notify();
@@ -477,11 +510,7 @@ class LlmTaskManager with InitGate {
     int outputTokens = 0,
     double estimatedCost = 0.0,
   }) {
-    completeTask(
-      taskId,
-      tokensUsed: tokensUsed,
-      estimatedCost: estimatedCost,
-    );
+    completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
     _tasks[idx] = _tasks[idx].copyWith(
@@ -528,9 +557,7 @@ class LlmTaskManager with InitGate {
       // A request aborted because of a portal cancel (#728) must not
       // flip the task to failed (nor fire failure hooks); keep it
       // cancelled and retain the abort reason for diagnostics.
-      _logger.w(
-        'Refusing to mark cancelled task $taskId as failed: $error',
-      );
+      _logger.w('Refusing to mark cancelled task $taskId as failed: $error');
       _tasks[idx] = task.copyWith(
         status: LlmTaskStatus.cancelled,
         error: error,
@@ -561,7 +588,8 @@ class LlmTaskManager with InitGate {
       return;
     }
     final task = _tasks[idx];
-    if (task.status == LlmTaskStatus.running || task.status == LlmTaskStatus.queued) {
+    if (task.status == LlmTaskStatus.running ||
+        task.status == LlmTaskStatus.queued) {
       final completer = task.cancelCompleter;
       if (completer != null && !completer.isCompleted) {
         completer.complete();
@@ -578,7 +606,9 @@ class LlmTaskManager with InitGate {
   Completer<void>? registerCancelCompleter(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) {
-      _logger.w('registerCancelCompleter called for unknown task $taskId; ignoring');
+      _logger.w(
+        'registerCancelCompleter called for unknown task $taskId; ignoring',
+      );
       return null;
     }
     final completer = Completer<void>();

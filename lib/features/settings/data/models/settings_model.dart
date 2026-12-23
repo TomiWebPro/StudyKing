@@ -49,7 +49,14 @@ class UsageRecord {
     final outputTokens = usage?['completion_tokens']?.toInt() ?? 0;
     final cachedTokens = usage?['cached_tokens']?.toInt() ?? 0;
 
-    final totalCost = UsageRecord.calculateTotalCost(inputTokens, outputTokens, cachedTokens);
+    final totalCost = UsageRecord.calculateTotalCostForModel(
+      modelId,
+      inputTokens,
+      outputTokens,
+      cachedTokens,
+      provider: provider,
+      at: timestamp,
+    );
 
     return UsageRecord(
       id: id,
@@ -66,13 +73,53 @@ class UsageRecord {
     );
   }
 
-  static TokenPricingConfig pricingConfig = TokenPricingConfig();
+  /// Fallback rate for models with no per-model price, delegated to the
+  /// single [TokenPricingResolver] so the settings store and the usage meter
+  /// can never disagree.
+  static TokenPricingConfig get pricingConfig =>
+      TokenPricingResolver.instance.fallback;
 
-  static double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokensCost) {
-    return pricingConfig.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
+  static set pricingConfig(TokenPricingConfig value) =>
+      TokenPricingResolver.instance.fallback = value;
+
+  static double calculateTotalCost(
+    int inputTokens,
+    int outputTokens,
+    int cachedTokensCost,
+  ) {
+    return pricingConfig.calculateTotalCost(
+      inputTokens,
+      outputTokens,
+      cachedTokensCost,
+    );
   }
 
-  String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);
+  /// Cost of a call resolved per [modelId] (local providers are free,
+  /// registered per-model prices win, [pricingConfig] is the fallback).
+  static double calculateTotalCostForModel(
+    String modelId,
+    int inputTokens,
+    int outputTokens,
+    int cachedTokens, {
+    String? provider,
+    DateTime? at,
+  }) {
+    return TokenPricingResolver.instance.calculateCost(
+      modelId,
+      inputTokens,
+      outputTokens,
+      cachedInputTokens: cachedTokens,
+      provider: provider,
+      at: at,
+    );
+  }
+
+  String priceDisplayWithLocale(String localeName) => formatCurrency(
+    totalCost,
+    localeName,
+    minFractionDigits: 4,
+    maxFractionDigits: 4,
+  );
 
   String get tokenDisplay => '($inputTokens in / $outputTokens out)';
 
@@ -84,7 +131,12 @@ class UsageRecord {
   String formattedTextWithL10n(AppLocalizations l10n) => l10n.usageRecordFormat(
     timestamp.toIso8601String().split('T')[0],
     priceDisplayWithLocale(l10n.localeName),
-    formatDecimal(costPerToken, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
+    formatDecimal(
+      costPerToken,
+      l10n.localeName,
+      minFractionDigits: 10,
+      maxFractionDigits: 10,
+    ),
   );
 
   @override
@@ -111,6 +163,16 @@ class LLMSettingsModel extends ChangeNotifier {
 
   void setModelPricing(String modelId, ModelPrice pricing) {
     _modelPricing[modelId] = pricing;
+    // Feed the shared resolver (#2424): the meter and both usage record
+    // types price calls per model id, so a price set here must reach them.
+    TokenPricingResolver.instance.registerModel(
+      modelId,
+      TokenPricingConfig.fromPerMillionTokens(
+        inputPrice: pricing.inputPrice,
+        outputPrice: pricing.outputPrice,
+        cachedInputPrice: pricing.cacheReadPrice,
+      ),
+    );
     _lastCost = '${pricing.inputPrice}/${pricing.outputPrice}';
     notifyListeners();
   }
@@ -147,9 +209,19 @@ class LLMSettingsModel extends ChangeNotifier {
     final localeName = l10n.localeName;
 
     return l10n.usageSummary(
-      formatCurrency(totalCost, localeName, minFractionDigits: 2, maxFractionDigits: 2),
+      formatCurrency(
+        totalCost,
+        localeName,
+        minFractionDigits: 2,
+        maxFractionDigits: 2,
+      ),
       totalTokens.toString(),
-      formatCurrency(avgCostPer1000Tokens, localeName, minFractionDigits: 2, maxFractionDigits: 2),
+      formatCurrency(
+        avgCostPer1000Tokens,
+        localeName,
+        minFractionDigits: 2,
+        maxFractionDigits: 2,
+      ),
     );
   }
 }
