@@ -431,6 +431,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final baseUrl = _baseUrlController.text.trim();
 
     final provider = _selectedProvider;
+    final isOllama = provider == LlmProvider.ollama;
     if (apiKey.isEmpty && !LlmConfiguration.isKeylessEndpoint(provider, baseUrl)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
