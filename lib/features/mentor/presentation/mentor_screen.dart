@@ -409,6 +409,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
     final replyIndex = _messages.length + 1;
     setState(() {
+      // A new send supersedes any earlier failure: clear the stale retry
+      // banner so it cannot resend the old failed text over this message.
+      // If this send fails, the catch below re-arms _pendingRetryText with
+      // the new text.
+      _pendingRetryText = null;
       _messages.add(ChatMessageData(message: userMsg, isComplete: true));
       _messages.add(ChatMessageData(message: mentorMsg, isComplete: false));
       _isSending = true;
@@ -1983,11 +1988,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to load mentor progress report', e);
       if (!mounted) return;
-      try {
-        Navigator.of(context).pop();
-      } catch (e) {
-        _logger.w('Failed to pop navigator in error handler', e);
-      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
