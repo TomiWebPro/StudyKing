@@ -1091,6 +1091,12 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'lesson_detail_screen',
+    // Pre-existing a11y defect: the AI Tutor bottom-bar control is only 32dp
+    // high, below the 48dp (Android) / 44dp (iOS) minimum. Tracked in #3436,
+    // with fix PR #3701 open; remove this opt-out once it lands.
+    accessibilityOptOutReason:
+        'AI Tutor bottom-bar tap target is 32dp high (needs >= 48dp): '
+        'https://github.com/TomiWebPro/StudyKing/issues/3436',
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(

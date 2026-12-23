@@ -223,6 +223,29 @@ void visualMatrix(
   }
 }
 
+/// Runs the accessibility guidelines against the tree currently mounted in
+/// [tester].
+///
+/// Shared by [visualMatrix] and the screen golden registry
+/// (`runScreenGoldenRegistry`) so both enforce exactly the same guideline set
+/// with the same semantics setup. Requires a pumped widget tree; `testWidgets`
+/// enables semantics by default, so tap-target and label checks can run
+/// without an explicit [WidgetTester.ensureSemantics] handle.
+Future<void> expectAccessible(
+  WidgetTester tester, {
+  bool checkContrast = true,
+  AccessibilityGuideline contrastGuideline = textContrastGuideline,
+}) async {
+  for (final guideline in <AccessibilityGuideline>[
+    androidTapTargetGuideline,
+    iOSTapTargetGuideline,
+    labeledTapTargetGuideline,
+    if (checkContrast) contrastGuideline,
+  ]) {
+    await expectLater(tester, meetsGuideline(guideline));
+  }
+}
+
 /// The contrast guideline takes the most common dark and light pixels around a
 /// text as its two colours. The Windows rasteriser leaves so many partly
 /// covered pixels on small text that an edge blend can outnumber the real text
@@ -273,13 +296,8 @@ void _accessibilityMatrix(
           addTearDown(tester.view.reset);
           await tester.pumpWidget(build(locale, mode, scale));
           await tester.pumpAndSettle();
-          for (final guideline in [
-            androidTapTargetGuideline,
-            iOSTapTargetGuideline,
-            labeledTapTargetGuideline,
-          ]) {
-            await expectLater(tester, meetsGuideline(guideline));
-          }
+          // Tap targets and labels are measured on the unscaled tree.
+          await expectAccessible(tester, checkContrast: false);
           if (!checkContrast) return;
           if (_contrastSupersampling > 1) {
             // Only for contrast: tap targets must be measured unscaled.

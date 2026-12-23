@@ -110,7 +110,7 @@ void main() {
       expect(greenText.style?.fontWeight, FontWeight.bold);
     });
 
-    testWidgets('non-selected color has normal weight text', (tester) async {
+    testWidgets('non-selected color has lighter weight text', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         SubjectColorSelector(
           selectedColor: '#2196F3',
@@ -120,7 +120,9 @@ void main() {
       await tester.pumpAndSettle();
 
       final greenText = tester.widget<Text>(find.text('Green'));
-      expect(greenText.style?.fontWeight, FontWeight.normal);
+      // Medium (not regular) keeps small swatch labels legible; the selected
+      // swatch stays bold so the two remain distinguishable.
+      expect(greenText.style?.fontWeight, FontWeight.w500);
     });
 
     testWidgets('selected color chip has thicker border', (tester) async {

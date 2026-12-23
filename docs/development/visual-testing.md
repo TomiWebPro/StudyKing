@@ -854,6 +854,34 @@ Verify that interactive widgets have `Semantics` labels:
 expect(find.bySemanticsLabel('Start AI Tutoring'), findsOneWidget);
 ```
 
+### Automated registry pass
+
+`runScreenGoldenRegistry` runs the four guidelines above
+(`androidTapTargetGuideline`, `iOSTapTargetGuideline`,
+`labeledTapTargetGuideline`, `textContrastGuideline`) for every registry
+entry at phone width, English, light theme, at 1.0x and 2.0x text scale - the
+same guideline set `visualMatrix` uses through the shared
+`expectAccessible` helper. A failing guideline fails the entry's test.
+
+A pre-existing defect that is tracked elsewhere can be excluded for one
+entry with `accessibilityOptOutReason`; the reason is printed and must link
+its issue:
+
+```dart
+ScreenGoldenEntry(
+  name: 'lesson_detail_screen',
+  accessibilityOptOutReason:
+      'AI Tutor bottom-bar tap target is 32dp high: '
+      'https://github.com/TomiWebPro/StudyKing/issues/3436',
+  build: ...,
+),
+```
+
+Remove the opt-out once the linked issue is fixed. The harness itself is
+covered by `test/features/screen_golden_registry_a11y_test.dart` (a 20dp
+`IconButton` must fail the pass, an opted-out entry must be skipped loudly,
+and every opt-out must carry a reason and an issue link).
+
 ---
 
 ## Localisation verification

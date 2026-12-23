@@ -660,8 +660,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                           decoration: InputDecoration(
                             labelText: l10n.subject,
                             border: const OutlineInputBorder(),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 12,
+                            ),
                           ),
                           items: subjectDropdown.items,
                           onChanged: (v) {

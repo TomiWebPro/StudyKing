@@ -377,8 +377,11 @@ class _TopicDetailBody extends StatelessWidget {
       children: [
         Text('$label: ', style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
+          fontWeight: AppWeight.medium,
         )),
-        Text(value, style: theme.textTheme.bodySmall),
+        Text(value, style: theme.textTheme.bodySmall?.copyWith(
+          fontWeight: AppWeight.medium,
+        )),
       ],
     );
   }
