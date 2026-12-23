@@ -212,8 +212,9 @@ enum PieSlicePattern { solid, hatch, dots }
 /// The categorical chart accents ([AppTheme.chartSeriesColors]) are
 /// interleaved with a lightness-shifted counterpart, so consecutive slices
 /// alternate between a dark and a light step and clear the WCAG 3:1
-/// non-text contrast threshold against each other in both themes. The
-/// sequence repeats after `pieSliceColors(theme).length` slices.
+/// non-text contrast threshold against each other in light, dark and
+/// high-contrast themes. The sequence repeats after
+/// `pieSliceColors(theme).length` slices.
 ///
 /// A closed ring cannot clear 3:1 between *every* neighbour and also against
 /// the card background for every slice: 3:1 against the card bounds each
@@ -224,17 +225,57 @@ enum PieSlicePattern { solid, hatch, dots }
 List<Color> pieSliceColors(ThemeData theme) {
   final scheme = theme.colorScheme;
   final dark = scheme.brightness == Brightness.dark;
+  final accents = AppTheme.chartSeriesColors(scheme);
   final colors = <Color>[];
-  for (final accent in AppTheme.chartSeriesColors(scheme)) {
-    final hsl = HSLColor.fromColor(accent);
-    final shifted = dark
-        ? hsl.withLightness(math.max(hsl.lightness - 0.45, 0.15))
-        : hsl.withLightness(math.min(hsl.lightness + 0.45, 0.85));
+  for (var i = 0; i < accents.length; i++) {
     colors
-      ..add(accent)
-      ..add(shifted.toColor());
+      ..add(accents[i])
+      ..add(
+        _pieCounterpart(
+          accents[i],
+          accents[(i + 1) % accents.length],
+          dark: dark,
+        ),
+      );
   }
   return colors;
+}
+
+/// The lightness-shifted counterpart of [accent] used for the alternating
+/// slice step.
+///
+/// The default shift moves the accent 0.45 towards the theme's extreme. That
+/// is not always enough: high-contrast schemes already use near-white accents
+/// in dark mode, so a mid-tone counterpart can nearly match them. If the
+/// shifted colour does not clear [_minAdjacentContrast] against [accent] and
+/// the [next] accent in the ring, its lightness keeps moving towards the
+/// extreme until it does or the extreme is reached.
+Color _pieCounterpart(Color accent, Color next, {required bool dark}) {
+  final hsl = HSLColor.fromColor(accent);
+  var lightness = dark
+      ? math.max(hsl.lightness - 0.45, 0.15)
+      : math.min(hsl.lightness + 0.45, 0.85);
+  Color at(double l) =>
+      HSLColor.fromAHSL(1, hsl.hue, hsl.saturation, l).toColor();
+  bool clears(double l) =>
+      _contrastRatio(at(l), accent) >= _minAdjacentContrast &&
+      _contrastRatio(at(l), next) >= _minAdjacentContrast;
+  final step = dark ? -0.05 : 0.05;
+  while (!clears(lightness) && (dark ? lightness > 0.05 : lightness < 0.95)) {
+    lightness += step;
+  }
+  return at(lightness);
+}
+
+/// Target adjacency contrast, above the WCAG 3:1 minimum for margin.
+const double _minAdjacentContrast = 3.5;
+
+double _contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final hi = math.max(la, lb);
+  final lo = math.min(la, lb);
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 /// Pattern for slice [index] of [count] slices.

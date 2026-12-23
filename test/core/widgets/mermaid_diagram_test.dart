@@ -139,6 +139,7 @@ void main() {
       'light': AppTheme.lightTheme(),
       'dark': AppTheme.darkTheme(),
       'high contrast': AppTheme.highContrastLightTheme(),
+      'high contrast dark': AppTheme.highContrastDarkTheme(),
     };
 
     double contrastRatio(Color a, Color b) {
