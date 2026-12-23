@@ -473,8 +473,13 @@ class _FakeSourceRepo extends SourceRepository {
 }
 
 class _FakeNudgeRepo extends EngagementNudgeRepository {
+  _FakeNudgeRepo({this.failInit = false});
+
+  final bool failInit;
+
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async =>
+      failInit ? Result.failure('nudge init failed') : Result.success(null);
 }
 
 class _FakeFocusSessionRepo extends FocusSessionRepository {
@@ -840,6 +845,22 @@ void main() {
 
       await container.read(dashboardInitProvider.future);
       expect(container.read(dashboardInitProvider).hasError, isFalse);
+    });
+
+    test('surfaces a failed nudge repository init as an async error', () async {
+      final container = _createContainer(
+        nudgeRepo: _FakeNudgeRepo(failInit: true),
+        stubDashboardInit: false,
+      );
+      addTearDown(container.dispose);
+
+      // The nudge box open used to be discarded, so a closed box only showed
+      // up later as silent empty nudges; it must fail the init step (#659).
+      await expectLater(
+        container.read(dashboardInitProvider.future),
+        throwsStateError,
+      );
+      expect(container.read(dashboardInitProvider).hasError, isTrue);
     });
 
     test('downstream providers surface a failed init as an error', () async {

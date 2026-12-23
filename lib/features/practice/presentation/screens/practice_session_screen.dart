@@ -690,12 +690,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _logger.w('Failed to load topics for create dialog', e);
     }
     try {
-      await _sourceRepo.init();
-      final sourcesResult = await _sourceRepo.getAll();
-      if (sourcesResult.isFailure) {
-        _logger.w('Failed to load sources for create dialog', sourcesResult.error);
+      final sourceInit = await _sourceRepo.init();
+      if (sourceInit.isFailure) {
+        _logger.w('Failed to open sources box for create dialog', sourceInit.error);
       } else {
-        sources = sourcesResult.data;
+        final sourcesResult = await _sourceRepo.getAll();
+        if (sourcesResult.isFailure) {
+          _logger.w('Failed to load sources for create dialog', sourcesResult.error);
+        } else {
+          sources = sourcesResult.data;
+        }
       }
     } catch (e) {
       _logger.w('Failed to load sources for create dialog', e);

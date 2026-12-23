@@ -60,8 +60,11 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     if (questions.isFailure) return questions;
     final dependencies = await topicDependencyRepo.init();
     if (dependencies.isFailure) return dependencies;
+    // An ignored init Result inside Result.capture would always report
+    // success while the evaluation box stayed closed (#659).
+    final evaluations = await questionEvaluationRepo.init();
+    if (evaluations.isFailure) return evaluations;
     return Result.capture(() async {
-      await questionEvaluationRepo.init();
       attachBox(masteryStateRepo.box);
     }, context: 'MasteryGraphRepository.init');
   }

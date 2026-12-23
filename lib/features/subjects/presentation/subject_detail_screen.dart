@@ -654,7 +654,12 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
   Future<void> _load() async {
     setState(() { _isLoading = true; _loadFailed = false; });
     try {
-      await _sourceRepo.init();
+      final sourceInit = await _sourceRepo.init();
+      if (sourceInit.isFailure) {
+        _logger.w('Failed to open sources box: ${sourceInit.error}');
+        if (mounted) setState(() { _isLoading = false; _loadFailed = true; });
+        return;
+      }
       final sourcesResult = await _sourceRepo.getBySubject(widget.subjectId);
       if (sourcesResult.isFailure) {
         _logger.w('Failed to load sources: ${sourcesResult.error}');

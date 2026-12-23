@@ -119,17 +119,28 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       _loadFailed = false;
     });
     try {
-      await _questionRepo.init();
-      await _subjectRepo.init();
-      await _topicRepo.init();
-      await _sourceRepo.init();
+      // Box opens report through Result; count an ignored failure as a load
+      // failure so the screen shows the retry state instead of empty lists
+      // from a closed box (#659).
+      var loadFailed = false;
+      final initResults = [
+        ('questions', await _questionRepo.init()),
+        ('subjects', await _subjectRepo.init()),
+        ('topics', await _topicRepo.init()),
+        ('sources', await _sourceRepo.init()),
+      ];
+      for (final entry in initResults) {
+        if (entry.$2.isFailure) {
+          loadFailed = true;
+          _logger.w('Failed to open ${entry.$1} box', entry.$2.error);
+        }
+      }
 
       final questionsResult = await _questionRepo.getAll();
       final subjectsResult = await _subjectRepo.getAll();
       final topicsResult = await _topicRepo.getAll();
       final sourcesResult = await _sourceRepo.getAll();
 
-      var loadFailed = false;
       if (questionsResult.isFailure) {
         loadFailed = true;
         _logger.w('Failed to load questions', questionsResult.error);
