@@ -342,6 +342,8 @@ void main() {
           estimatedOutputTokens: estimate.output,
         );
         await executor.processNext();
+        // Let the tool's async mastery reads and the task settlement finish.
+        await pumpEventQueue();
 
         expect(ran, isTrue);
         expect(executor.queue.first.deferredReason, isNull);
