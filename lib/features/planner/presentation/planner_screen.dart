@@ -153,6 +153,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
         : '${remainingDays < 0 ? 0 : remainingDays}';
     var selectedSubjectId = existing?.subjectId ?? '';
     var daysError = '';
+    var goalMissing = false;
 
     final result = await showDialog<Map<String, String>>(
       context: context,
@@ -167,8 +168,14 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
               children: [
                 TextFormField(
                   initialValue: goalText,
-                  onChanged: (value) => goalText = value,
+                  onChanged: (value) {
+                    goalText = value;
+                    if (goalMissing) {
+                      setDialogState(() => goalMissing = false);
+                    }
+                  },
                   decoration: InputDecoration(
+                    errorText: goalMissing ? l10n.requiredField : null,
                     labelText: l10n.roadmapGoal,
                     hintText: l10n.roadmapGoalHint,
                     border: const OutlineInputBorder(),
@@ -258,7 +265,10 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             FilledButton(
               onPressed: () {
                 final goal = goalText.trim();
-                if (goal.isEmpty) return;
+                if (goal.isEmpty) {
+                  setDialogState(() => goalMissing = true);
+                  return;
+                }
                 final daysStr = daysText.trim();
                 final days = int.tryParse(daysStr);
                 if (daysStr.isNotEmpty && days == null) {
@@ -372,6 +382,13 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
+    final isXs = ResponsiveUtils.breakpointOf(context).isXs;
+    // The plan switcher and the overflow menu squeeze the title width; only
+    // reserve a single line when nothing narrows the title.
+    final hasPlanSwitcher =
+        (ref.watch(plansProvider).valueOrNull ?? const <PersonalLearningPlan>[])
+            .isNotEmpty;
+    final titleLines = isXs && !hasPlanSwitcher ? 1 : 2;
 
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {
@@ -427,10 +444,13 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
 
     return Scaffold(
       appBar: ScreenAppBar(
-        toolbarHeight: ScreenAppBar.heightFor(context),
+        // At XS the title is the short form, so one line is enough at large
+        // text scales - unless the plan switcher narrows the title.
+        toolbarHeight: ScreenAppBar.heightFor(context, titleLines: titleLines),
+        titleLines: titleLines,
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(
-          ResponsiveUtils.breakpointOf(context).isXs &&
+          isXs &&
                   (state.plan != null || MediaQuery.textScalerOf(context).scale(16) > 20)
               ? l10n.studyPlannerShort
               : l10n.studyPlanner,

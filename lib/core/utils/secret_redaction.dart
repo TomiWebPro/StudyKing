@@ -70,6 +70,24 @@ bool isSecretMaterial(String input) => _SecretRedactor.isSecret(input);
 String redactSecretMaterial(String input) =>
     _SecretRedactor.redactSecret(input);
 
+/// True when [input] carries key material that must never be persisted:
+/// exactly what the shared pattern list would scrub. Values already
+/// replaced by [redactedApiKeyValue] and presence flags such as
+/// `"apiKeySet":true` are not secret material.
+bool containsUnredactedSecretMaterial(String input) =>
+    isSecretMaterial(input) && redactSecretMaterial(input) != input;
+
+/// True when an LLM [response] may be written to the on-disk response
+/// cache. Agent tool-call turns are never cacheable: a `TOOL_CALL:` turn
+/// (e.g. `switch_provider`) can carry a raw API key in its arguments, and
+/// the agent loop only redacts recorded copies *after* the service has
+/// already cached the raw response. Responses containing unredacted secret
+/// material are likewise refused, even without a tool-call marker.
+bool isSafeToCacheLlmResponse(String response) {
+  if (response.contains('TOOL_CALL:')) return false;
+  return !containsUnredactedSecretMaterial(response);
+}
+
 class _SecretRedactor {
   static final Logger _logger = const Logger('SecretRedaction');
 
@@ -125,7 +143,16 @@ class _SecretRedactor {
     ),
     _SecretPattern(
       RegExp(
-        r'\b(authorization\s*:\s*bearer|bearer|api[_\- ]?key\s*[:=])\s*[^\s&,;]+',
+        r'\b(authorization\s*:\s*bearer|api[_\- ]?key\s*[:=])\s*[^\s&,;]+',
+        caseSensitive: false,
+      ),
+      (m) => '${m[1]} $redactedApiKeyValue',
+    ),
+    // Without that label, 'bearer' is also an ordinary word: require a value
+    // long enough and with a digit in it (#4042).
+    _SecretPattern(
+      RegExp(
+        r'\b(bearer)\s+(?=[A-Za-z._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{6,}',
         caseSensitive: false,
       ),
       (m) => '${m[1]} $redactedApiKeyValue',

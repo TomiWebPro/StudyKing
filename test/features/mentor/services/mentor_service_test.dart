@@ -165,6 +165,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     searchMessage = message;
     return Result.success('{"queries":["aldol condensation"]}');
@@ -182,6 +183,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -712,6 +714,27 @@ void main() {
         expect(history[1].content, equals('Mentor response'));
       });
 
+      // #2508: an oversized digit run in the message must never escape chat
+      // as a FormatException (the old regex + int.parse extraction path is
+      // gone; the LLM resolver bounds integers with int.tryParse).
+      test('oversized number in a mentor message does not throw', () async {
+        final chunks = await service
+            .chat('schedule a lesson for 123456789012345678901234567890 minutes')
+            .toList();
+        expect(chunks, isNotEmpty);
+      });
+
+      // #2559: the non-agent path keeps the localized dialog wording because
+      // the system confirmation dialog really appears there.
+      test('non-agent system prompt keeps the scheduling dialog wording',
+          () async {
+        await service.chat('Hello mentor').toList();
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(
+          llmService.capturedSystemPrompt,
+          contains(l10n.mentorSystemPromptScheduling),
+        );
+      });
       // #2500: a key pasted into mentor chat must not be persisted verbatim
       // in conversation memory nor reach the LLM prompt.
       test('key-shaped chat text is scrubbed from memory and prompt',
@@ -730,6 +753,21 @@ void main() {
     });
 
     group('chat - agent streaming path', () {
+      test('a retried turn is stored once (#3674)', () async {
+        final agent = _FakeStreamingAgent([], streamError: Exception('offline'));
+        final service = createMentorService(agent: agent);
+
+        await expectLater(service.chat('Hello').toList(), throwsException);
+        await expectLater(service.chat('Hello').toList(), throwsException);
+
+        expect(
+          service.memory
+              .getHistory()
+              .where((m) => m.role == MessageRole.student),
+          hasLength(1),
+        );
+      });
+
       test('streams multiple chunks progressively when agent is set', () async {
         final agent = _FakeStreamingAgent(['Hello ', 'student ', 'how ', 'can ', 'I ', 'help']);
         final service = createMentorService(agent: agent);
@@ -850,6 +888,23 @@ void main() {
           agent.capturedSystemPrompts.single,
           contains('AGENT SCHEDULING RULE'),
         );
+      });
+
+      // #2559: agent mode has no automatic confirmation dialog, so the
+      // localized suffix promising one must not be part of the prompt; the
+      // agent rules are the sole confirmation instruction.
+      test('agent system prompt does not promise a confirmation dialog',
+          () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+
+        await service.chat('Schedule a lesson').toList();
+
+        final prompt = agent.capturedSystemPrompts.single;
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(prompt, isNot(contains(l10n.mentorSystemPromptScheduling)));
+        expect(prompt, contains('AGENT SCHEDULING RULE'));
+        expect(prompt, contains('AGENT PLAN-MUTATION RULE'));
       });
 
       test('agent scheduling tool call queues no second reschedule action',

@@ -134,11 +134,15 @@ int currentStreakLength(
 /// (failure propagation, #979).
 Result<int> currentStreakLengthFromSessionsResult(
   Result<List<Session>> sessionsResult,
-  DateTime now,
-) =>
+  DateTime now, {
+  Set<DateTime> restDays = const {},
+}) =>
     sessionsResult.map(
-      (sessions) =>
-          currentStreakLength(qualifyingStudyDays(sessions), now),
+      (sessions) => currentStreakLength(
+        qualifyingStudyDays(sessions),
+        now,
+        restDays: restDays,
+      ),
     );
 
 /// Current-streak length for an already-fetched qualifying-day set
