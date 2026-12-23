@@ -82,6 +82,15 @@ void main() {
       expect(await cache.get('b'), isNotNull);
       expect(await cache.get('c'), isNotNull);
     });
+
+    test('a zero entry cap disables writes', () async {
+      final cache = InMemoryScrapeCache(maxEntries: 0);
+      await cache.put('u', ScrapedPage(
+        content: 'c',
+        metadata: const PageMetadata(),
+      ));
+      expect(await cache.get('u'), isNull);
+    });
   });
 
   group('HiveScrapeCache eviction', () {
@@ -130,6 +139,22 @@ void main() {
       expect(box.containsKey('fresh'), isTrue);
       expect(box.containsKey('new'), isTrue);
       expect(box.length, lessThanOrEqualTo(10));
+      await cache.dispose();
+    });
+
+    test('a zero entry cap disables writes', () async {
+      const boxName = 'scrape_cache_disabled';
+      final box = await openBox(boxName);
+      final cache = HiveScrapeCache(
+        boxName: boxName,
+        maxEntries: 0,
+        openBox: openBox,
+      );
+      await cache.put('u', ScrapedPage(
+        content: 'c',
+        metadata: const PageMetadata(),
+      ));
+      expect(box.containsKey('u'), isFalse);
       await cache.dispose();
     });
 

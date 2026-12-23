@@ -137,6 +137,9 @@ class InMemoryScrapeCache implements ScrapeCache {
 
   @override
   Future<void> put(String url, ScrapedPage page) async {
+    // An entry cap of zero disables writes (same policy as
+    // LlmResponseCache and BoundedTtlCache.isDisabled).
+    if (_bounded.isDisabled) return;
     final nowMs = _bounded.nowMs;
     for (final key in _bounded.keysToEvictForInsert(_entries, url, nowMs)) {
       _entries.remove(key);
@@ -235,6 +238,9 @@ class HiveScrapeCache implements ScrapeCache {
 
   @override
   Future<void> put(String url, ScrapedPage page) async {
+    // An entry cap of zero disables writes (same policy as
+    // LlmResponseCache and BoundedTtlCache.isDisabled).
+    if (_bounded.isDisabled) return;
     await _bounded.attempt<void>(
       operation: 'Scrape cache write',
       log: _logFailure,

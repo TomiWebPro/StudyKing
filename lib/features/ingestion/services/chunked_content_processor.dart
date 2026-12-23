@@ -752,7 +752,6 @@ class ChunkedContentProcessor {
   void cancel() {
     _cancelled = true;
     final signal = _cancelSignal;
-    _cancelSignal = null;
     if (signal != null && !signal.isCompleted) signal.complete();
   }
 
@@ -764,17 +763,19 @@ class ChunkedContentProcessor {
 
   /// Waits for [delay] unless the student cancels first, so a cancel is
   /// observed during the backoff instead of after it (#2595).
+  ///
+  /// One signal is shared by every concurrent chunk of a run: chunks are
+  /// processed in parallel batches, and a per-wait completer would let the
+  /// last chunk to enter its backoff overwrite the others, so a cancel would
+  /// wake only that one and the rest would sleep the full delay.
   Future<void> _waitForRetryDelay(Duration delay) {
     if (_cancelled) return Future<void>.value();
-    final signal = Completer<void>();
-    _cancelSignal = signal;
+    final signal = _cancelSignal ??= Completer<void>();
     if (_cancelled) signal.complete();
     return Future.any<void>([
       Future<void>.delayed(delay),
       signal.future,
-    ]).whenComplete(() {
-      if (identical(_cancelSignal, signal)) _cancelSignal = null;
-    });
+    ]);
   }
 
   /// Calls the LLM with exponential-backoff retry for transient failures
