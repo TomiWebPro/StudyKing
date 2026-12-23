@@ -2912,6 +2912,14 @@
   "@reviewMistakes": {
     "description": "Title for mistake review section"
   },
+  "reviewPendingMistakes": "Review Pending Mistakes",
+  "@reviewPendingMistakes": {
+    "description": "Title for the practice screen entry listing uncorrected mistakes from earlier sessions"
+  },
+  "reviewPendingMistakesDescription": "Re-practice mistakes from earlier sessions",
+  "@reviewPendingMistakesDescription": {
+    "description": "Description for the pending mistake review entry"
+  },
   "reviewMistakesDescription": "Review {count} mistakes from this session",
   "@reviewMistakesDescription": {
     "description": "Description for mistake review",
