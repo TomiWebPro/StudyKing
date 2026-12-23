@@ -193,7 +193,10 @@ class MentorContextBuilder {
     // Null means the streak read failed: skip the streak lines rather
     // than telling the LLM the student has a 0-day streak
     // (architect-marker: failure-as-empty).
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data;
+    final consecutiveDays = (await _getConsecutiveStudyDays(
+      restDays: plan?.restDays ?? const {},
+    ))
+        .data;
     final daysSinceLastActivity = _studentIdService.getDaysSinceLastActivity();
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final bullet = l10n.mentorBulletPoint;
@@ -1044,8 +1047,10 @@ class MentorContextBuilder {
     return l10n.mentorContextWellbeing(fatigueLevel);
   }
 
-  Future<Result<int>> _getConsecutiveStudyDays() async {
-    return _sessionRepository.getConsecutiveStudyDays();
+  Future<Result<int>> _getConsecutiveStudyDays({
+    Set<DateTime> restDays = const {},
+  }) async {
+    return _sessionRepository.getConsecutiveStudyDays(restDays: restDays);
   }
 
   /// Queries the ingestion state (uploaded sources) for the current student.

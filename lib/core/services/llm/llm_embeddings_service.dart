@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/no_redirect_http_client.dart';
 import '../llm_usage_meter.dart';
 import '../prep_budget.dart' show PrepCategory;
 import 'llm_chat_service.dart' show LlmProvider;
@@ -53,7 +54,9 @@ class EmbeddingService {
     http.Client Function()? httpClientFactory,
   })  : _requestTimeout = requestTimeout,
         _usageMeter = usageMeter,
-        _httpClient = httpClient ?? httpClientFactory?.call() ?? http.Client(),
+        _httpClient = NoRedirectHttpClient(
+          httpClient ?? httpClientFactory?.call() ?? http.Client(),
+        ),
         _ownsHttpClient = httpClient == null;
 
   String get _embeddingsUrl {
@@ -68,8 +71,10 @@ class EmbeddingService {
         final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
         return '$url/embeddings';
       case LlmProvider.custom:
-        final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
-        return '$url/embeddings';
+        // No safe default exists for a custom endpoint: never substitute
+        // another provider's host, which would leak the custom key (#985).
+        // embed() fails closed on an empty custom base URL before this.
+        return '$baseUrl/embeddings';
     }
   }
 
@@ -78,7 +83,8 @@ class EmbeddingService {
       case LlmProvider.openRouter:
         return {
           'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          if (apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
           'HTTP-Referer': 'StudyKing',
         };
       case LlmProvider.ollama:
@@ -86,12 +92,15 @@ class EmbeddingService {
       case LlmProvider.openAI:
         return {
           'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          if (apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
         };
       case LlmProvider.custom:
         return {
           'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          // Keyless local custom endpoints need no Authorization (#1030).
+          if (apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
         };
     }
   }
@@ -116,7 +125,7 @@ class EmbeddingService {
       if (provider == LlmProvider.custom && baseUrl.trim().isEmpty) {
         return Result.failure('Base URL required for custom provider');
       }
-      if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama)){
+      if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama,localService:provider==LlmProvider.custom)){
         return Result.failure('Insecure or invalid provider endpoint');
       }
       final response = await _httpClient.post(

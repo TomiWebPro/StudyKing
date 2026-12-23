@@ -181,5 +181,30 @@ void main() {
             reason: 'Failed for SessionStatus.${status.name}');
       }
     });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final writeCache = <int, dynamic>{};
+      final writer = TestBinaryWriter(writeCache);
+      writer.writeByte(7); // number of fields
+      writer.writeByte(0);
+      writer.write('ts1');
+      writer.writeByte(1);
+      writer.write('student1');
+      writer.writeByte(2);
+      writer.write('subject1');
+      writer.writeByte(3);
+      writer.write('topic1');
+      writer.writeByte(4);
+      writer.write('Topic');
+      writer.writeByte(5);
+      writer.write(999); // out-of-range SessionStatus index
+      writer.writeByte(6);
+      writer.write(DateTime(2026, 1, 1).millisecondsSinceEpoch);
+
+      final restored = TutorSessionAdapter().read(TestBinaryReader(writeCache));
+
+      expect(restored.id, 'ts1');
+      expect(restored.status, SessionStatus.planned);
+    });
   });
 }

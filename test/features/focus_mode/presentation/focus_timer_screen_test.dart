@@ -660,11 +660,18 @@ class _FailingSettingsRepository extends SettingsRepository {
 class _FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async => Result.success(<MasteryState>[]);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async => Result.success(<MasteryState>[]);
 }
 
 class _ThrowingMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async =>
+      throw Exception('Mastery service unavailable');
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async =>
       throw Exception('Mastery service unavailable');
 }
 
@@ -712,7 +719,7 @@ Widget _stackedNavigator(Widget top) {
   );
 }
 
-Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, String studentIdValue = 'test-student'}) {
+Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, Future<FocusSessionRepository>? focusSessionRepoFuture, String studentIdValue = 'test-student'}) {
   return ProviderScope(
     overrides: [
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
@@ -721,7 +728,10 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       else
         studyTimerServiceProvider.overrideWithValue(FakeStudyTimerService()),
       subjectsRepositoryProvider.overrideWith(() => _TestSubjectsNotifier(_FakeSubjectRepo())),
-      focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
+      if (focusSessionRepoFuture != null)
+        focusSessionRepositoryProvider.overrideWith((ref) => focusSessionRepoFuture)
+      else
+        focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
       settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => _FakeMasteryGraphService()),
@@ -742,6 +752,26 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       ),
     ),
   );
+}
+
+/// Host route that pushes [FocusTimerScreen] so a test can dispose its route
+/// while initialization is still awaiting dependencies (#2652).
+class _PushFocusHost extends StatelessWidget {
+  const _PushFocusHost();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const FocusTimerScreen()),
+          ),
+          child: const Text('open-focus'),
+        ),
+      ),
+    );
+  }
 }
 
 /// Like [_wrapApp], but hosts the screen inside a per-tab nested
@@ -818,8 +848,8 @@ Widget _buildTestApp(
   );
 }
 
-Future<void> _pumpAndSwitchToTimer(WidgetTester tester, Widget widget, {TestNavigatorObserver? navigatorObserver, SettingsRepository? settingsRepo}) async {
-  await tester.pumpWidget(_buildTestApp(widget, navigatorObserver: navigatorObserver, settingsRepo: settingsRepo));
+Future<void> _pumpAndSwitchToTimer(WidgetTester tester, Widget widget, {TestNavigatorObserver? navigatorObserver, SettingsRepository? settingsRepo, MediaQueryData? mediaQueryData}) async {
+  await tester.pumpWidget(_buildTestApp(widget, navigatorObserver: navigatorObserver, settingsRepo: settingsRepo, mediaQueryData: mediaQueryData));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
   // The screen defaults to study hub mode; switch to timer mode
@@ -934,6 +964,7 @@ void main() {
       await _pumpAndSwitchToTimer(
         tester,
         const FocusTimerScreen(defaultDurationMinutes: 240),
+        mediaQueryData: const MediaQueryData(size: Size(900, 800)),
       );
 
       expect(tester.takeException(), isNull);
@@ -948,6 +979,7 @@ void main() {
       await _pumpAndSwitchToTimer(
         tester,
         const FocusTimerScreen(),
+        mediaQueryData: const MediaQueryData(size: Size(900, 800)),
         settingsRepo: _FakeSettingsRepository(
           box: SettingsBox(sessionDurationMinutes: 240, firstFocusVisit: false),
         ),
@@ -1026,6 +1058,44 @@ void main() {
       expect(find.text('New Focus Session'), findsOneWidget);
     });
 
+    testWidgets(
+      'duplicate subject ids do not trip the dropdown assertion after selection (#209)',
+      (tester) async {
+        final subjectRepo = _FakeSubjectRepo(
+          subjects: [
+            Subject(id: 'dup', name: 'Math'),
+            Subject(id: 'dup', name: 'Math duplicate'),
+          ],
+        );
+        await tester.pumpWidget(
+          _buildTestApp(const FocusTimerScreen(), subjectRepo: subjectRepo),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await _scrollTap(tester, find.byType(Switch));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Selecting the duplicated subject used to leave two items matching
+        // the selected value, tripping DropdownButton's "exactly one item
+        // with this value" assertion; safeDropdown de-duplicates them.
+        await _scrollTap(tester, find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Math').last);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'dup');
+        expect(
+          dropdown.items!.where((item) => item.value == 'dup'),
+          hasLength(1),
+        );
+      },
+    );
+
     testWidgets('accepts preselectedTopicId parameter', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(preselectedTopicId: 'topic-1'));
 
@@ -1094,7 +1164,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('25 00'), findsOneWidget);
+      expect(find.text('25:00'), findsOneWidget);
       expect(find.text('Pause'), findsOneWidget);
       expect(find.text('End'), findsOneWidget);
     });
@@ -1208,7 +1278,7 @@ void main() {
 
       final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Break remaining')));
       expect(after.label, isNot(before), reason: 'the readable countdown still updates');
-      expect(after.label, contains('04 58'), reason: 'two fake ticks decrement the readable value');
+      expect(after.label, contains('04:58'), reason: 'two fake ticks decrement the readable value');
       expect(after.flagsCollection.isLiveRegion, isFalse);
       expect(liveLabels().where((l) => l.isNotEmpty), initialLive,
           reason: 'the live label stays constant while the countdown ticks');
@@ -2034,9 +2104,9 @@ void main() {
 
     testWidgets('shows slider on tablet width', (tester) async {
       await tester.pumpWidget(
-        MediaQuery(
-          data: const MediaQueryData(size: Size(900, 800)),
-          child: _buildTestApp(const FocusTimerScreen()),
+        _buildTestApp(
+          const FocusTimerScreen(),
+          mediaQueryData: const MediaQueryData(size: Size(900, 800)),
         ),
       );
       await tester.pump();
@@ -2049,10 +2119,18 @@ void main() {
       expect(find.byType(Slider), findsOneWidget);
     });
 
-    testWidgets('hides slider on mobile width', (tester) async {
+    testWidgets('shows slider on mobile width and dragging changes duration',
+        (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
 
-      expect(find.byType(Slider), findsOneWidget);
+      final sliderFinder = find.byType(Slider);
+      expect(sliderFinder, findsOneWidget);
+
+      final before = tester.widget<Slider>(sliderFinder).value;
+      await tester.drag(sliderFinder, const Offset(80, 0));
+      await tester.pump();
+      final after = tester.widget<Slider>(sliderFinder).value;
+      expect(after, isNot(before));
     });
 
     testWidgets('displays stats from service with data', (tester) async {
@@ -2347,6 +2425,55 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'popping the route while init awaits the focus repository does not use ref after dispose (#2652)',
+      (tester) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          final repoCompleter = Completer<FocusSessionRepository>();
+          await tester.pumpWidget(_wrapApp(
+            const _PushFocusHost(),
+            focusSessionRepoFuture: repoCompleter.future,
+          ));
+          await tester.pump();
+          await tester.tap(find.text('open-focus'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.byType(FocusTimerScreen), findsOneWidget);
+
+          // Remove the route while _initService is still awaiting the
+          // repository future, disposing the State mid-load (the same
+          // disposal a pop causes, without waiting for the pop animation).
+          final screenContext =
+              tester.element(find.byType(FocusTimerScreen));
+          Navigator.of(screenContext)
+              .removeRoute(ModalRoute.of(screenContext)!);
+          await tester.pump();
+          expect(find.byType(FocusTimerScreen), findsNothing);
+
+          // The awaited dependency resolves after disposal. Without the
+          // mounted guard the continuation reads ref and Riverpod throws
+          // "Cannot use ref after the widget was disposed".
+          repoCompleter.complete(_FakeFocusSessionRepo());
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+
+          expect(tester.takeException(), isNull);
+          expect(
+            logs.where((l) =>
+                l.contains('Cannot use "ref" after the widget was disposed')),
+            isEmpty,
+          );
+        } finally {
+          debugPrint = original;
+        }
       },
     );
   });
