@@ -1144,6 +1144,59 @@ void main() {
           0,
         );
       });
+
+      test('sentinel and NaN listing prices keep fallback pricing', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 'openrouter/auto',
+                'name': 'Auto',
+                'pricing': {'prompt': '-1', 'completion': '-1'},
+              },
+              {
+                'id': 'weird/model',
+                'name': 'Weird',
+                'pricing': {'prompt': 'NaN', 'completion': '0.000001'},
+              },
+              {
+                'id': 'ok/model',
+                'name': 'Ok',
+                'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+              },
+            ],
+          }),
+          200,
+        );
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.openRouter,
+        );
+
+        await service.fetchAvailableModels();
+
+        // A dynamic-router sentinel or a NaN quote is skipped, so the model
+        // keeps the global fallback instead of a negative or non-finite rate.
+        for (final id in ['openrouter/auto', 'weird/model']) {
+          final cost = TokenPricingResolver.instance
+              .calculateCost(id, 500, 500);
+          expect(cost.isFinite, isTrue, reason: id);
+          expect(cost, greaterThanOrEqualTo(0), reason: id);
+          expect(
+            TokenPricingResolver.instance.resolve(id).inputCostPerToken,
+            const TokenPricingConfig().inputCostPerToken,
+            reason: id,
+          );
+        }
+        // The valid sibling in the same listing is still registered.
+        expect(
+          TokenPricingResolver.instance
+              .calculateCost('ok/model', 1000000, 1000000),
+          closeTo(3.0, 1e-9),
+        );
+      });
     });
   });
 }

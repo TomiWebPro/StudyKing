@@ -2382,6 +2382,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      provider: config.provider.name,
       success: false,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,

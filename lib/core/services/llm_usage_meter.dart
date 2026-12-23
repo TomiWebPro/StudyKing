@@ -459,7 +459,11 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     // preparation budget above its cap (#3865).
     final input = inputTokens < 0 ? 0 : inputTokens;
     final output = outputTokens < 0 ? 0 : outputTokens;
-    final cost = pricing.calculateTotalCost(input, output, 0);
+    final rawCost = pricing.calculateTotalCost(input, output, 0);
+    // A provider sentinel (-1) or NaN price must never reach the permanent
+    // UTC-day aggregates; a poisoned bucket would corrupt lifetime totals
+    // even after the raw record ages out.
+    final cost = rawCost.isFinite && rawCost >= 0 ? rawCost : 0.0;
     final record = LlmUsageRecord(
       id: id,
       feature: feature,

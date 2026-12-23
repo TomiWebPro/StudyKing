@@ -1251,6 +1251,46 @@ void main() {
       expect(before.cost, closeTo(1, 1e-9));
       expect(after.cost, closeTo(100, 1e-9));
     });
+
+    test('a poisoned price never corrupts the aggregates', () {
+      // Even a non-finite or negative rate reaching the meter (defence in
+      // depth behind the resolver's registration guard) is recorded as a
+      // finite, non-negative cost so the permanent aggregates stay valid.
+      for (final (i, fallback) in [
+        const TokenPricingConfig(inputCostPerToken: double.nan),
+        const TokenPricingConfig(outputCostPerToken: -1),
+        const TokenPricingConfig(cachedInputCostPerToken: double.infinity),
+      ].indexed) {
+        TokenPricingResolver.instance.fallback = fallback;
+        final record = meter.recordUsage(
+          id: 'poisoned-$i',
+          feature: 'chat',
+          modelId: 'never-heard-of-it',
+          inputTokens: 500,
+          outputTokens: 500,
+        );
+        expect(record.cost.isFinite, isTrue);
+        expect(record.cost, greaterThanOrEqualTo(0));
+      }
+      expect(meter.getTotalCost().isFinite, isTrue);
+      expect(meter.getTotalCost(), greaterThanOrEqualTo(0));
+    });
+
+    test('a sentinel listing price keeps the fallback rate', () {
+      TokenPricingResolver.instance.registerModel(
+        'openrouter/auto',
+        const TokenPricingConfig(inputCostPerToken: -1),
+      );
+      final record = meter.recordUsage(
+        id: 'auto',
+        feature: 'chat',
+        modelId: 'openrouter/auto',
+        inputTokens: 1000000,
+        outputTokens: 0,
+      );
+      expect(record.cost, closeTo(6.0, 1e-9));
+      expect(meter.getTotalCost(), greaterThanOrEqualTo(0));
+    });
   });
 }
 

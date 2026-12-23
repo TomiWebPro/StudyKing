@@ -55,6 +55,19 @@ class TokenPricingConfig {
     outputCostPerToken: 0,
   );
 
+  /// Whether every rate is a real, non-negative amount.
+  ///
+  /// Provider listings may quote sentinels (`-1` for dynamic pricing) or
+  /// `NaN`; a cost computed from them would permanently corrupt the usage
+  /// aggregates, so such prices are rejected at registration.
+  bool get isFiniteAndNonNegative =>
+      inputCostPerToken.isFinite &&
+      inputCostPerToken >= 0 &&
+      outputCostPerToken.isFinite &&
+      outputCostPerToken >= 0 &&
+      cachedInputCostPerToken.isFinite &&
+      cachedInputCostPerToken >= 0;
+
   double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokens) {
     final cachedInputCost = cachedTokens * cachedInputCostPerToken;
     final inputCost = inputTokens * inputCostPerToken;
@@ -92,27 +105,37 @@ class TokenPricingResolver {
   final Set<String> _localModels = {};
 
   /// Registers the price of [modelId], replacing any previous value.
+  ///
+  /// A non-finite or negative price (a provider sentinel such as `-1`) is
+  /// ignored so the model keeps its previous or fallback pricing instead of
+  /// poisoning the permanent usage aggregates.
   void registerModel(String modelId, TokenPricingConfig pricing) {
     if (modelId.isEmpty) return;
+    if (!pricing.isFiniteAndNonNegative) return;
     _modelPrices[modelId] = pricing;
     _localModels.remove(modelId);
   }
 
-  /// Marks [modelId] as locally hosted, so it never bills the student even
-  /// when the provider id is not available at record time.
+  /// Marks [modelId] as locally hosted, so it never bills the student when
+  /// the provider id is not available at record time.
+  ///
+  /// Kept separate from the registered prices: an explicit non-local
+  /// [isLocal] provider still bills a hosted model that shares the id.
   void registerLocalModel(String modelId) {
     if (modelId.isEmpty) return;
     _localModels.add(modelId);
-    _modelPrices[modelId] = TokenPricingConfig.free;
   }
 
-  /// Whether the call runs on local hardware: either the provider is a known
-  /// local provider or the model was listed by one.
+  /// Whether the call runs on local hardware.
+  ///
+  /// An explicit [provider] decides on its own: a known local provider is
+  /// free, and any other named provider is billed even when a local model
+  /// shares the id. Only without a provider id does a locally listed model
+  /// count as local.
   bool isLocal(String modelId, {String? provider}) {
     final normalizedProvider = provider?.normalized;
-    if (normalizedProvider != null &&
-        localProviders.contains(normalizedProvider)) {
-      return true;
+    if (normalizedProvider != null && normalizedProvider.isNotEmpty) {
+      return localProviders.contains(normalizedProvider);
     }
     return _localModels.contains(modelId);
   }

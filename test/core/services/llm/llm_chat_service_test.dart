@@ -186,14 +186,16 @@ class _GatedStreamHttpClient extends http.BaseClient {
   bool streamCancelled = false;
   int callCount = 0;
   late final StreamController<List<int>> controller;
+  final String _line;
 
-  _GatedStreamHttpClient() {
+  static String get _defaultLine =>
+      'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n';
+
+  _GatedStreamHttpClient({String? line}) : _line = line ?? _defaultLine {
     controller = StreamController<List<int>>(
       onListen: () {
-        final line =
-            'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n';
         scheduleMicrotask(() {
-          if (!controller.isClosed) controller.add(utf8.encode(line));
+          if (!controller.isClosed) controller.add(utf8.encode(_line));
         });
       },
       onCancel: () {
@@ -2658,6 +2660,49 @@ void main() {
         expect(usageMeter.getRecords().first.outputTokens, greaterThan(0));
         expect(taskManager.tasks, hasLength(1));
         expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
+      });
+
+      test(
+          'an abandoned Ollama stream meters free tokens '
+          'without a listing fetch', () async {
+        TokenPricingResolver.instance.reset();
+        addTearDown(TokenPricingResolver.instance.reset);
+        // Ollama streams newline-delimited JSON instead of SSE.
+        final client = _GatedStreamHttpClient(
+          line: '${jsonEncode({
+                "message": {"content": "Hello"},
+                "done": false
+              })}\n',
+        );
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(provider: LlmProvider.ollama);
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = <String>[];
+        await for (final chunk in service.chatStream(
+          message: 'Hi',
+          modelId: 'llama3.2',
+          feature: 'abandon-ollama',
+        )) {
+          chunks.add(chunk);
+          if (chunks.length == 1) break;
+        }
+        expect(chunks, ['Hello']);
+
+        // No Ollama listing ran, so the local rate must come from the
+        // abandoned stream's own provider id, not from the global fallback.
+        expect(usageMeter.getRecords(), hasLength(1));
+        final record = usageMeter.getRecords().first;
+        expect(record.outputTokens, greaterThan(0));
+        expect(record.cost, 0);
       });
 
       test('portal cancel aborts an in-flight non-streaming request', () async {

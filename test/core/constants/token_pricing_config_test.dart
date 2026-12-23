@@ -173,6 +173,50 @@ void main() {
       expect(resolver.calculateCost('m', 1000, 0), closeTo(1, 1e-12));
     });
 
+    test('an explicit provider decides over a locally listed model', () {
+      resolver.registerModel(
+        'llama3.3',
+        const TokenPricingConfig(
+          inputCostPerToken: 0.000001,
+          outputCostPerToken: 0.000002,
+          cachedInputCostPerToken: 0,
+        ),
+      );
+      resolver.registerLocalModel('llama3.3');
+
+      // A hosted provider that shares the id still bills its rate...
+      expect(
+        resolver.calculateCost('llama3.3', 1000000, 0, provider: 'openrouter'),
+        closeTo(1, 1e-12),
+      );
+      // ...while Ollama and an unspecified provider are local and free.
+      expect(
+        resolver.calculateCost('llama3.3', 1000000, 0, provider: 'ollama'),
+        0,
+      );
+      expect(resolver.calculateCost('llama3.3', 1000000, 0), 0);
+    });
+
+    test('a non-finite or negative price is not registered', () {
+      resolver.registerModel(
+        'bad',
+        const TokenPricingConfig(inputCostPerToken: -1),
+      );
+      expect(
+        resolver.resolve('bad').inputCostPerToken,
+        const TokenPricingConfig().inputCostPerToken,
+      );
+
+      resolver.registerModel(
+        'nan',
+        const TokenPricingConfig(outputCostPerToken: double.nan),
+      );
+      expect(
+        resolver.resolve('nan').outputCostPerToken,
+        const TokenPricingConfig().outputCostPerToken,
+      );
+    });
+
     test('reset restores the default fallback', () {
       resolver.registerModel('m', TokenPricingConfig.free);
       resolver.fallback = const TokenPricingConfig(inputCostPerToken: 1);

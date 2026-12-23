@@ -356,12 +356,22 @@ class ModelListingService {
   /// Feeds the provider listing into the shared [TokenPricingResolver]
   /// (#2424) so recorded usage is billed at the listed per-model rate
   /// instead of the flat global fallback.
+  ///
+  /// Listings may quote sentinel prices (`-1` for a dynamic router) or
+  /// `NaN`; registering those would make the record cost negative or
+  /// non-finite and permanently poison the usage aggregates, so such a
+  /// model is skipped and keeps fallback pricing instead.
   void _registerListedPricing(List<AiModel> models) {
     for (final model in models) {
       final inputPerToken = double.tryParse(model.pricing ?? '');
-      if (inputPerToken == null) continue;
+      if (inputPerToken == null ||
+          !inputPerToken.isFinite ||
+          inputPerToken < 0) {
+        continue;
+      }
       final outputPerToken =
           double.tryParse(model.completionPricing ?? '') ?? inputPerToken;
+      if (!outputPerToken.isFinite || outputPerToken < 0) continue;
       TokenPricingResolver.instance.registerModel(
         model.id,
         TokenPricingConfig.fromPerMillionTokens(
