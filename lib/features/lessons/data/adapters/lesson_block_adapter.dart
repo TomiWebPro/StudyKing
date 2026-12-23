@@ -1,11 +1,9 @@
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
 
 class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
-  static final Logger _logger = const Logger('LessonBlockAdapter');
-
   @override
   final int typeId = 6;
 
@@ -18,7 +16,12 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
     final rawType = fields[3];
     final LessonBlockType type;
     if (rawType is int) {
-      type = LessonBlockType.values[rawType.clamp(0, LessonBlockType.values.length - 1)];
+      type = AdapterDecodeUtils.enumByIndex(
+        LessonBlockType.values,
+        rawType,
+        fallback: LessonBlockType.text,
+        context: 'LessonBlock.type',
+      );
     } else if (rawType is LessonBlockType) {
       type = rawType;
     } else {
@@ -29,11 +32,11 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
     if (rawSlide is int) {
       // Match LessonBlock.fromJson: an out-of-range index is not a slide,
       // never the nearest enum value (which would render as a wrong type).
-      if (rawSlide >= 0 && rawSlide < SlideType.values.length) {
-        slideType = SlideType.values[rawSlide];
-      } else {
-        _logger.w('Dropping out-of-range slide type index $rawSlide');
-      }
+      slideType = AdapterDecodeUtils.enumOrNull(
+        SlideType.values,
+        rawSlide,
+        context: 'LessonBlock.slideType',
+      );
     } else if (rawSlide is SlideType) {
       slideType = rawSlide;
     }

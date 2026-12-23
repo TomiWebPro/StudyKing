@@ -2,6 +2,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -23,6 +26,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_lessons_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_practice_tab.dart';
@@ -125,16 +129,43 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     final color = ColorUtils.stringToColor(_subject.color);
     final l10n = AppLocalizations.of(context)!;
     final highContrast = MediaQuery.highContrastOf(context);
+    final archive = R99Style.maybeOf(context);
 
     return Scaffold(
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: (MediaQuery.sizeOf(context).height * 0.25).clamp(100.0, 200.0),
+            expandedHeight: archive != null
+                ? null
+                : (MediaQuery.sizeOf(context).height * 0.25).clamp(100.0, 200.0),
             floating: false,
             pinned: true,
-            backgroundColor: color.withValues(alpha: 0.1),
-            flexibleSpace: FlexibleSpaceBar(
+            backgroundColor: archive?.background ?? color.withValues(alpha: 0.1),
+            // The volume itself: its binding, its title, its shelf mark.
+            toolbarHeight: archive == null
+                ? kToolbarHeight
+                : MediaQuery.textScalerOf(context).scale(92).clamp(92.0, 168.0),
+            titleSpacing: archive == null
+                ? null
+                : Navigator.canPop(context)
+                ? 4
+                : 24,
+            title: archive == null ? null : _volume(theme, archive, color),
+            actions: archive == null
+                ? null
+                : [
+                    Semantics(
+                      label: l10n.settings,
+                      child: IconButton(
+                        key: _menuButton,
+                        icon: const Icon(Icons.more_vert),
+                        tooltip: l10n.moreOptions,
+                        onPressed: _showMoreOptions,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+            flexibleSpace: archive != null ? null : FlexibleSpaceBar(
               title: Text(
                                     _subject.name,
                 style: theme.textTheme.headlineMedium?.copyWith(
@@ -249,7 +280,10 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 Tab(icon: const Icon(Icons.book), text: l10n.lessonsTab),
                 Tab(icon: const Icon(Icons.play_arrow), text: l10n.practiceTab),
                 Tab(icon: const Icon(Icons.topic), text: l10n.topics),
-                Tab(icon: const Icon(Icons.source), text: l10n.sources),
+                Tab(
+                  icon: const Icon(Icons.description_outlined),
+                  text: l10n.sources,
+                ),
                 Tab(icon: const Icon(Icons.history), text: l10n.historyTab),
                 Tab(icon: const Icon(Icons.bar_chart), text: l10n.statsTab),
               ],
@@ -294,6 +328,39 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     );
   }
 
+  Widget _volume(ThemeData theme, R99Style style, Color cloth) => Row(
+    spacing: 18,
+    children: [
+      R99Spine(color: cloth, width: 18, height: 66, tag: _subject.id),
+      Expanded(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _subject.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.headlineMedium?.copyWith(
+                color: style.text,
+                height: 1.12,
+              ),
+            ),
+            if (_subject.code case final code?)
+              Text(
+                code,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: style.textMuted,
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
+  );
+
   void _startPractice({required bool isSpacedRepetition}) {
     if (!mounted) return;
     Navigator.pushNamed(
@@ -306,13 +373,64 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     );
   }
 
+  final _menuButton = GlobalKey();
+
+  /// Shows [entries] in a sheet. On a wide window the foot of it is far from
+  /// the button, so there the 1999 interface opens them right below that.
+  void _openMenu(WidgetBuilder entries) {
+    final button = _menuButton.currentContext?.findRenderObject();
+    if (button is! RenderBox || MediaQuery.sizeOf(context).width < 700) {
+      showModalBottomSheet(context: context, builder: entries);
+      return;
+    }
+    final corner = button.localToGlobal(button.size.bottomRight(Offset.zero));
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.transparent,
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      transitionBuilder: (context, animation, _, child) =>
+          FadeTransition(opacity: animation, child: child),
+      pageBuilder: (context, animation, _) => LayoutBuilder(
+        builder: (context, constraints) => Stack(
+          children: [
+            PositionedDirectional(
+              top: corner.dy + 4,
+              end: Directionality.of(context) == TextDirection.rtl
+                  ? corner.dx - button.size.width
+                  : constraints.maxWidth - corner.dx,
+              width: 300,
+              child: SizeTransition(
+                sizeFactor: CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeOutCubic,
+                ),
+                alignment: Alignment.topCenter,
+                child: Material(
+                  color: Theme.of(context).popupMenuTheme.color,
+                  shape: Theme.of(context).popupMenuTheme.shape,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: entries(context),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showMoreOptions() {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
-      context: context,
+    _openMenu(
       // StatefulBuilder so the source entry can switch between the count,
       // the failure/retry row and nothing when a retry finishes (#2246).
-      builder: (context) => StatefulBuilder(
+      (context) => StatefulBuilder(
         builder: (context, setSheetState) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -343,7 +461,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 Semantics(
                   label: l10n.viewSources,
                   child: ListTile(
-                    leading: const Icon(Icons.source),
+                    leading: const Icon(Icons.description_outlined),
                     title: Text(l10n.sourcesCountLabel(_sourceCount)),
                     onTap: () {
                       Navigator.pop(context);
@@ -542,6 +660,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
       // surface keeps rendering the deleted subject or its topic titles.
       ref.invalidate(subjectsRepositoryProvider);
       ref.invalidate(topicTitlesProvider);
+      ref.read(subjectsRevisionProvider.notifier).state++;
       if (!mounted) return;
       if (report.hasFailures) {
         // The subject is deleted but part of its content could not be
@@ -761,7 +880,7 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
                         color: statusColor.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: AppRadius.circularXs,
                       ),
                       child: Text(
                         processingStatusLabel(item.status, l10n),

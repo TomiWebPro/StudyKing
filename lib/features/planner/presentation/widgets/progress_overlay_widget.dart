@@ -108,7 +108,7 @@ class ProgressOverlayWidget extends StatelessWidget {
             borderRadius: AppTheme.progressRadius,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.xs),
+            borderRadius: AppRadius.circularXs,
             child: LinearProgressIndicator(
               value: todayProgress,
               minHeight: AppTheme.regularProgressHeight,

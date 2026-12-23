@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -757,6 +754,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Topic selection coming soon!'**
   String get topicSelectionComingSoon;
+
+  /// What is missing before practice can start: there is material, but no question
+  ///
+  /// In en, this message translates to:
+  /// **'No questions yet. Create some first.'**
+  String get createQuestionsFirst;
+
+  /// Label of the number of topics that were studied
+  ///
+  /// In en, this message translates to:
+  /// **'Topics studied'**
+  String get topicsStudied;
+
+  /// Shown instead of weak areas while no question has been answered yet
+  ///
+  /// In en, this message translates to:
+  /// **'Answer a few questions first, then your weak areas can be found.'**
+  String get noAnswersForWeakAreas;
 
   /// Message shown when the user has no weak topics
   ///
@@ -3916,6 +3931,18 @@ abstract class AppLocalizations {
   /// **'Review Mistakes'**
   String get reviewMistakes;
 
+  /// Title for the practice screen entry listing uncorrected mistakes from earlier sessions
+  ///
+  /// In en, this message translates to:
+  /// **'Review Pending Mistakes'**
+  String get reviewPendingMistakes;
+
+  /// Description for the pending mistake review entry
+  ///
+  /// In en, this message translates to:
+  /// **'Re-practice mistakes from earlier sessions'**
+  String get reviewPendingMistakesDescription;
+
   /// Description for mistake review
   ///
   /// In en, this message translates to:
@@ -4215,6 +4242,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Accessibility'**
   String get accessibility;
+
+  /// No description provided for @experimentalMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Experimental Mode'**
+  String get experimentalMode;
+
+  /// No description provided for @experimentalModeDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Try interface ideas that are still in progress. Your study data is not affected.'**
+  String get experimentalModeDescription;
+
+  /// No description provided for @interfaceStyle.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface Style'**
+  String get interfaceStyle;
+
+  /// No description provided for @interfaceStyleStandard.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard'**
+  String get interfaceStyleStandard;
+
+  /// No description provided for @interfaceStyleStandardDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'The regular StudyKing look'**
+  String get interfaceStyleStandardDescription;
+
+  /// No description provided for @interfaceStyle1999.
+  ///
+  /// In en, this message translates to:
+  /// **'1999'**
+  String get interfaceStyle1999;
+
+  /// No description provided for @interfaceStyle1999Description.
+  ///
+  /// In en, this message translates to:
+  /// **'Rain, film grain and a clock tower'**
+  String get interfaceStyle1999Description;
+
+  /// No description provided for @interfaceStyleHighContrastNote.
+  ///
+  /// In en, this message translates to:
+  /// **'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.'**
+  String get interfaceStyleHighContrastNote;
+
+  /// No description provided for @interfaceStyleReplay.
+  ///
+  /// In en, this message translates to:
+  /// **'Replay the opening'**
+  String get interfaceStyleReplay;
+
+  /// No description provided for @archiveRewindCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'The rain is going back up'**
+  String get archiveRewindCaption;
+
+  /// No description provided for @archiveCoverTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Before the rain stops'**
+  String get archiveCoverTitle;
 
   /// Title for high contrast toggle
   ///
@@ -5326,6 +5419,18 @@ abstract class AppLocalizations {
   /// **'Refresh stats'**
   String get refreshStats;
 
+  /// Title of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Focus session storage is unavailable'**
+  String get focusStorageUnavailable;
+
+  /// Body of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Your practice results can\'t be saved right now. Check the device storage and try again.'**
+  String get focusStorageUnavailableBody;
+
   /// Error message when starting a session fails
   ///
   /// In en, this message translates to:
@@ -5895,6 +6000,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
   String get planChangedSinceProposal;
+
+  /// Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal
+  ///
+  /// In en, this message translates to:
+  /// **'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.'**
+  String get rescheduleChangedSinceProposal;
 
   /// Fallback action title
   ///
@@ -7285,7 +7396,7 @@ abstract class AppLocalizations {
   /// Welcome back message after absence
   ///
   /// In en, this message translates to:
-  /// **'Welcome back! You\'ve been away for {days} days.'**
+  /// **'Welcome back! You\'ve been away for {days, plural, =1{1 day} other{{days} days}}.'**
   String welcomeBackDays(int days);
 
   /// Title for absence detection banner
@@ -7297,13 +7408,13 @@ abstract class AppLocalizations {
   /// Body for absence detection banner
   ///
   /// In en, this message translates to:
-  /// **'You haven\'t used StudyKing in {days} days. How would you like to proceed?'**
+  /// **'You haven\'t used StudyKing in {days, plural, =1{1 day} other{{days} days}}. How would you like to proceed?'**
   String absenceDetectedBody(int days);
 
   /// Button to extend study plan
   ///
   /// In en, this message translates to:
-  /// **'Extend study plan by {days} days'**
+  /// **'Extend study plan by {days, plural, =1{1 day} other{{days} days}}'**
   String extendPlan(int days);
 
   /// Label for missed lessons
@@ -7333,7 +7444,7 @@ abstract class AppLocalizations {
   /// Description for catch-up bottom sheet
   ///
   /// In en, this message translates to:
-  /// **'You were away for {days} days. Choose a catch-up strategy:'**
+  /// **'You were away for {days, plural, =1{1 day} other{{days} days}}. Choose a catch-up strategy:'**
   String catchUpDescription(int days);
 
   /// Redistribute workload option in catch-up sheet
@@ -7345,13 +7456,13 @@ abstract class AppLocalizations {
   /// Extend plan option in catch-up sheet
   ///
   /// In en, this message translates to:
-  /// **'Extend plan by {days} days'**
+  /// **'Extend plan by {days, plural, =1{1 day} other{{days} days}}'**
   String catchUpExtend(int days);
 
   /// Success message after extending plan
   ///
   /// In en, this message translates to:
-  /// **'Study plan extended by {days} days'**
+  /// **'Study plan extended by {days, plural, =1{1 day} other{{days} days}}'**
   String planExtended(int days);
 
   /// Error message when extending plan fails
@@ -8651,7 +8762,7 @@ abstract class AppLocalizations {
   /// Hint shown in focus timer when no subjects exist yet
   ///
   /// In en, this message translates to:
-  /// **'Add subjects in Settings to track focus by subject.'**
+  /// **'Add a subject to track focus by subject.'**
   String get addSubjectsForFocusHint;
 
   /// Button label when retrying an operation
@@ -10108,7 +10219,7 @@ abstract class AppLocalizations {
   /// Label showing number of topics
   ///
   /// In en, this message translates to:
-  /// **'{count} topics'**
+  /// **'{count, plural, =1{1 topic} other{{count} topics}}'**
   String topicCountTemplate(int count);
 
   /// Popup menu item for topic dependencies
@@ -11903,6 +12014,18 @@ abstract class AppLocalizations {
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
 
+  /// Per-category estimated cost and remaining tokens shown under a preparation budget bar
+  ///
+  /// In en, this message translates to:
+  /// **'{cost} · {remaining} tokens remaining'**
+  String prepBudgetBarDetail(String cost, String remaining);
+
+  /// Warning shown when a preparation budget category has reached or exceeded its token cap
+  ///
+  /// In en, this message translates to:
+  /// **'Over budget'**
+  String get prepBudgetOverBudget;
+
   /// Total share of the preparation budget allocated across all category caps, which partition one reference budget
   ///
   /// In en, this message translates to:
@@ -12112,6 +12235,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Easy'**
   String get flashcardEasy;
+
+  /// Message after a focus session was ended early; the time counts
+  ///
+  /// In en, this message translates to:
+  /// **'{time} saved'**
+  String studyTimeSaved(String time);
+
+  /// Button that looks again whether something is due
+  ///
+  /// In en, this message translates to:
+  /// **'Check again'**
+  String get checkAgain;
 
   /// Empty state when no flashcards are due for review
   ///
@@ -12532,6 +12667,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// Error shown when reading the question bank fails, with a retry action
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load questions.'**
+  String get failedToLoadQuestions;
 }
 
 class _AppLocalizationsDelegate
