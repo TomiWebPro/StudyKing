@@ -1042,6 +1042,13 @@
   "@unableToLoadModelsTryAgain": {
     "description": "Error message when models cannot be loaded"
   },
+  "modelPricePerMillion": "{price} per 1M tokens",
+  "@modelPricePerMillion": {
+    "description": "Model pricing line in the model picker; the price is formatted per million tokens",
+    "placeholders": {
+      "price": { "type": "String" }
+    }
+  },
   "mentorInitFailed": "Mentor initialization failed: {error}. Go to Settings to configure your AI provider, or retry.",
   "@mentorInitFailed": {
     "description": "Error message when mentor initialisation fails",
@@ -6770,6 +6777,10 @@
   "noFailedUploads": "No failed uploads",
   "@noFailedUploads": {
     "description": "Message when no failed uploads exist"
+  },
+  "failedUploadsCheckError": "Couldn't check failed uploads",
+  "@failedUploadsCheckError": {
+    "description": "Subtitle when reading the failed uploads count failed (as opposed to an empty list)"
   },
   "breakDuration": "Break Duration",
   "@breakDuration": {

@@ -33,7 +33,7 @@ import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
-import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show ingestionSourceRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
@@ -1161,7 +1161,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     // are enabled, but re-check the persisted setting so an alarm can
     // never be registered while the feature is switched off.
     if (!mounted) return;
-    if (!ref.read(settingsProvider).dailyReminderEnabled) {
+    final persisted = ref.read(settingsProvider);
+    if (!persisted.dailyReminderEnabled) {
       final cancelResult = await notifService.cancelNotification(NotificationIds.dailyReminder);
       if (cancelResult.isFailure) {
         _logger.w('Failed to cancel daily reminder', cancelResult.error);
@@ -1173,11 +1174,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       return;
     }
 
+    // Arm from the persisted hour/minute, not the picked value: the
+    // controller may normalize or reject part of the update (#1430).
     final reminderResult = await notifService.showDailyReminder(
       id: NotificationIds.dailyReminder,
       title: l10n.dailyReminderNotificationTitle,
       body: l10n.dailyReminderNotificationBody,
-      remindAt: picked,
+      remindAt: TimeOfDay(hour: persisted.dailyReminderHour, minute: persisted.dailyReminderMinute),
     );
     if (reminderResult.isFailure) {
       _logger.w('Failed to schedule daily reminder', reminderResult.error);
@@ -2291,15 +2294,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         style: Theme.of(ctx).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 8),
+                      // With "Clear all data" checked the dialog must not keep
+                      // claiming study data is preserved (#1442).
                       Row(
                         children: [
-                          Icon(Icons.check_circle_outline, size: 16, color: Theme.of(ctx).colorScheme.primary),
+                          Icon(
+                            clearData ? Icons.warning_amber_outlined : Icons.check_circle_outline,
+                            size: 16,
+                            color: clearData
+                                ? Theme.of(ctx).colorScheme.error
+                                : Theme.of(ctx).colorScheme.primary,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              l10n.signOutPreservesStudyData,
+                              clearData ? l10n.signOutRemovesAllData : l10n.signOutPreservesStudyData,
                               style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                                color: Theme.of(ctx).colorScheme.primary,
+                                color: clearData
+                                    ? Theme.of(ctx).colorScheme.error
+                                    : Theme.of(ctx).colorScheme.primary,
                               ),
                             ),
                           ),
@@ -2520,7 +2533,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       }
       final items = models
           .where((m) => m.isChatCapable)
-          .map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id))
+          .map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id, pricing: m.pricing))
           .toList();
       setState(() {
         _models = items;
@@ -2544,6 +2557,21 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
       }
     }
+  }
+
+  /// Price the provider listing quoted for [m], shown per 1M tokens and
+  /// formatted for the user's locale. Null when no parseable price exists.
+  String? _priceLabel(_ModelItem m, AppLocalizations l10n) {
+    final perToken = double.tryParse(m.pricing ?? '');
+    if (perToken == null) return null;
+    return l10n.modelPricePerMillion(
+      formatCurrency(
+        perToken * 1000000,
+        l10n.localeName,
+        minFractionDigits: 2,
+        maxFractionDigits: 2,
+      ),
+    );
   }
 
   @override
@@ -2605,19 +2633,24 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
                 )
               : ListView(
                   children: filtered
-                      .map((m) => ListTile(
-                            title: Text(m.name),
-                            subtitle: Text(m.provider),
-                            selected: m.id == widget.currentModel,
-                            trailing: m.id == widget.currentModel
-                                ? Icon(Icons.check_circle,
-                                    color: Theme.of(context).colorScheme.primary)
-                                : null,
-                            onTap: () async {
-                              final saved = await widget.onModelSelected(m.id);
-                              if (saved && context.mounted) Navigator.pop(context);
-                            },
-                          ))
+                      .map((m) {
+                        final priceLabel = _priceLabel(m, l10n);
+                        return ListTile(
+                          title: Text(m.name),
+                          subtitle: Text(
+                            priceLabel == null ? m.provider : '${m.provider} · $priceLabel',
+                          ),
+                          selected: m.id == widget.currentModel,
+                          trailing: m.id == widget.currentModel
+                              ? Icon(Icons.check_circle,
+                                  color: Theme.of(context).colorScheme.primary)
+                              : null,
+                          onTap: () async {
+                            final saved = await widget.onModelSelected(m.id);
+                            if (saved && context.mounted) Navigator.pop(context);
+                          },
+                        );
+                      })
                       .toList(),
                 ),
         ),
@@ -2634,6 +2667,8 @@ class _FailedUploadsTile extends ConsumerStatefulWidget {
 class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
   static final Logger _logger = const Logger('_FailedUploadsTile');
   int _failedCount = 0;
+  // A failed read must not masquerade as "No failed uploads" (#1433).
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -2643,17 +2678,23 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
 
   Future<void> _loadFailedCount() async {
     try {
-      final repo = SourceRepository();
+      final repo = ref.read(ingestionSourceRepositoryProvider);
       await repo.init();
       final failedResult = await repo.getFailed();
+      if (!mounted) return;
       if (failedResult.isFailure) {
         _logger.w('Failed to load failed count: ${failedResult.error}');
+        setState(() => _loadFailed = true);
         return;
       }
       final failed = failedResult.data ?? [];
-      if (mounted) setState(() => _failedCount = failed.length);
+      setState(() {
+        _failedCount = failed.length;
+        _loadFailed = false;
+      });
     } catch (e) {
       _logger.w('Failed to load failed count', e);
+      if (mounted) setState(() => _loadFailed = true);
     }
   }
 
@@ -2668,9 +2709,24 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
             )
           : const Icon(Icons.error_outline),
       title: Text(l10n.failedUploads),
-      subtitle: Text(_failedCount > 0
-          ? l10n.sourceCountFailed(_failedCount)
-          : l10n.noFailedUploads),
+      subtitle: _loadFailed
+          ? Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.failedUploadsCheckError,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _loadFailedCount,
+                  child: Text(l10n.retry),
+                ),
+              ],
+            )
+          : Text(_failedCount > 0
+              ? l10n.sourceCountFailed(_failedCount)
+              : l10n.noFailedUploads),
       trailing: DirectionalChevron(),
       onTap: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
     );
@@ -2741,8 +2797,9 @@ class _ModelItem {
   final String name;
   final String provider;
   final String id;
+  final String? pricing;
 
-  const _ModelItem({required this.name, required this.provider, required this.id});
+  const _ModelItem({required this.name, required this.provider, required this.id, this.pricing});
 }
 
 /// Student-facing surface for the per-category preparation budget (vision
