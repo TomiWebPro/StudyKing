@@ -16,6 +16,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # A hung test would otherwise hold the job for the 6-hour default (#3391).
+    # A healthy run takes about 22 minutes.
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -44,6 +47,19 @@ jobs:
       # Flutter itself has no JUnit reporter.
       - name: Run tests with coverage
         run: flutter test --coverage --file-reporter json:test-results.json
+
+      # Issue #1841: packages/flutter_to_image is a separate package (the app
+      # consumes it as a path dependency), so the root `flutter test` above
+      # never discovers its test/**. Run its analyzer + suite in its own
+      # package context - a failing test fails this job.
+      - name: Analyze and test flutter_to_image sub-package
+        run: |
+          cd packages/flutter_to_image
+          flutter pub get
+          # Info-level lints (e.g. deprecated_member_use on a newer Flutter)
+          # must not fail the gate; real warnings/errors still do.
+          flutter analyze --no-fatal-infos
+          flutter test
 
       # --base strips the checkout path so test classnames are stable
       # across runners/runs (needed for flake detection on Codecov).
@@ -82,6 +98,7 @@ jobs:
   # blocking (delete continue-on-error) by 2027-06-30.
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

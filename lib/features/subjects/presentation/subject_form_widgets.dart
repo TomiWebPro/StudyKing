@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/color_utils.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -22,7 +25,7 @@ Widget _buildNameOptions(
     alignment: Alignment.topLeft,
     child: Material(
       elevation: 4.0,
-      borderRadius: BorderRadius.circular(12.0),
+      borderRadius: AppRadius.circularMd,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 250.0),
         child: ListView.builder(
@@ -77,6 +80,7 @@ class SubjectColorSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final archive = R99Style.maybeOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -90,11 +94,18 @@ class SubjectColorSelector extends StatelessWidget {
           runSpacing: 8,
           children: ColorUtils.availableColors.map((colorString) {
             final isSelected = selectedColor == colorString;
-            final color = ColorUtils.stringToColor(colorString);
-            return InkWell(
+            final dye = ColorUtils.stringToColor(colorString);
+            // On the shelf a subject is a book, and this is its cloth.
+            final color = archive == null ? dye : R99Spine.clothOf(dye);
+            return MergeSemantics(
+              child: Semantics(
+                button: true,
+                selected: isSelected,
+                child: InkWell(
               onTap: () => onColorSelected(colorString),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
               child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
@@ -103,7 +114,7 @@ class SubjectColorSelector extends StatelessWidget {
                     color: isSelected ? color : Theme.of(context).colorScheme.outlineVariant,
                     width: isSelected ? 2 : 1,
                   ),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -120,12 +131,16 @@ class SubjectColorSelector extends StatelessWidget {
                     Text(
                       ColorUtils.getColorLabel(colorString, l10n: l10n),
                       style: TextStyle(
-                        color: isSelected ? color : Theme.of(context).colorScheme.onSurface,
+                        color: isSelected && archive == null
+                            ? color
+                            : Theme.of(context).colorScheme.onSurface,
                         fontWeight:
                             isSelected ? AppWeight.emphasis : AppWeight.regular,
                       ),
                     ),
                   ],
+                ),
+              ),
                 ),
               ),
             );
@@ -159,6 +174,7 @@ class SubjectFormFields extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     return Form(
       key: formKey,
+      autovalidateMode: AutovalidateMode.onUserInteractionIfError,
       child: ListView(
         shrinkWrap: true,
         physics: const ClampingScrollPhysics(),
@@ -232,7 +248,7 @@ class SubjectFormFields extends StatelessWidget {
                 alignment: Alignment.topLeft,
                 child: Material(
                   elevation: 4.0,
-                  borderRadius: BorderRadius.circular(12.0),
+                  borderRadius: AppRadius.circularMd,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 250.0),
                     child: ListView.builder(
