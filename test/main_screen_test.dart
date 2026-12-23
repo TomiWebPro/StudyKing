@@ -2424,7 +2424,7 @@ void main() {
         expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
 
         await tester.tap(
-          find.widgetWithText(FilledButton, l10n.discardAndExit),
+          find.widgetWithText(TextButton, l10n.discardAndExit),
         );
         await tester.pumpAndSettle();
 

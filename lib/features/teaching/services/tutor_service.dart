@@ -44,7 +44,6 @@ import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
-import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'conversation_manager.dart';
 import 'exercise_evaluator.dart';
@@ -807,7 +806,9 @@ class TutorService {
     final missedQuestionIds = <String>{..._flushedMissedQuestionIds};
     // Only graded exercises move mastery. An ungraded session records none:
     // a verdict is never inferred from its accuracy (AGENTS.md, #3589).
-    await _persistAndRecordExerciseAttempts(
+    // The bool is kept only to gate the checkpoint clear below: a checkpoint
+    // must never be dropped when nothing was recorded (#3495).
+    final recordedPerExercise = await _persistAndRecordExerciseAttempts(
       attribution,
       missedQuestionIds: missedQuestionIds,
     );

@@ -2622,7 +2622,10 @@ void main() {
         final results = await Future.wait([first, second]);
 
         expect(results.every((result) => result.isSuccess), isTrue);
-        expect(gatedRepo.completedSaveCalls, 1);
+        // Two completed saves: the final session save plus the #3495
+        // checkpoint-clear save. The overlapping second endLesson call
+        // still contributes neither save nor writes of its own.
+        expect(gatedRepo.completedSaveCalls, 2);
         // One bank question and one mastery attempt per exercise, not two.
         expect(fakeQuestionRepo.createdQuestions.length, questionsBefore + 2);
         expect(masteryRecorder.recordedAttempts, hasLength(2));
@@ -4628,61 +4631,6 @@ void main() {
 
         expect(resumed.isSuccess, isTrue);
         expect(resumed.data!.evaluatedExercises, hasLength(1));
-      });
-    });
-
-    group('recordAttempt accuracy threshold', () {
-      test('records isCorrect=false when accuracy is <= 0.5', () async {
-        final manager = (await tutorService.startLesson(
-          studentId: 'student-1',
-          subjectId: 'math',
-          topicId: 'topic-1',
-          topicTitle: 'Algebra',
-          localeName: 'en',
-        )).data!;
-        await manager.sendMessage('Hello').toList();
-
-        manager.recordCorrectAnswer();
-        manager.recordIncorrectAnswer();
-
-        await tutorService.endLesson();
-
-        expect(masteryService.recordedAttempts.length, equals(1));
-        expect(masteryService.recordedAttempts.first['isCorrect'], isFalse);
-      });
-
-      test('logs a warning when the lesson mastery write fails', () async {
-        masteryService.shouldFailRecordAttempt = true;
-        final logs = <String>[];
-        final originalDebugPrint = debugPrint;
-        debugPrint = (String? message, {int? wrapWidth}) {
-          if (message != null) logs.add(message);
-        };
-        try {
-          final manager = (await tutorService.startLesson(
-            studentId: 'student-1',
-            subjectId: 'math',
-            topicId: 'topic-1',
-            topicTitle: 'Algebra',
-            localeName: 'en',
-          )).data!;
-          await manager.sendMessage('Hello').toList();
-
-          manager.recordCorrectAnswer();
-
-          final result = await tutorService.endLesson();
-
-          // Best-effort teardown: lesson end still succeeds, but the failed
-          // mastery write must be logged rather than silently discarded.
-          expect(result.isSuccess, isTrue);
-          expect(masteryService.recordedAttempts.length, equals(1));
-          final joined = logs.join('\n');
-          expect(joined,
-              contains('Failed to record lesson mastery attempt'));
-          expect(joined, contains('Simulated mastery write failure'));
-        } finally {
-          debugPrint = originalDebugPrint;
-        }
       });
     });
 
