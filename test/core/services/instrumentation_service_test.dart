@@ -21,8 +21,12 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 
 class FakeMasteryGraphRepository extends MasteryGraphRepository {
   FakeMasteryGraphRepository();
+  int initCalls = 0;
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<MasteryState>> getMasteryState(String studentId, String topicId, {String? subjectId}) async {
@@ -217,7 +221,9 @@ void main() {
 
     group('init', () {
       test('initializes successfully', () async {
+        final callsBefore = mockRepo.initCalls;
         await service.init();
+        expect(mockRepo.initCalls, callsBefore + 1);
       });
     });
 

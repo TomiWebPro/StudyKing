@@ -47,7 +47,7 @@ class MultiSyllabusInput extends ConsumerStatefulWidget {
 }
 
 class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
-  static final _logger = Logger('MultiSyllabusInput');
+  static final Logger _logger = const Logger('MultiSyllabusInput');
 
   // Cache futures per subject so the repository (and its box open) is only
   // initialized once per subject, not on every rebuild of the row.

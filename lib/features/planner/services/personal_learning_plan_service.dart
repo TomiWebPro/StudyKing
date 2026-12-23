@@ -160,8 +160,8 @@ class PersonalLearningPlanService {
     final dependencyMap = {for (var d in dependencies) d.topicId: d};
 
     var completedTopicIds = topicMastery
-        .where((s) => MasteryThresholds.isMastered(
-              s.accuracy,
+        .where((s) => MasteryThresholds.isStateMastered(
+              s,
               threshold: config.masteryThreshold,
             ))
         .map((s) => s.topicId)
@@ -212,8 +212,8 @@ class PersonalLearningPlanService {
               } else {
                 topicMastery = filteredMastery;
                 completedTopicIds = topicMastery
-                    .where((s) => MasteryThresholds.isMastered(
-                          s.accuracy,
+                    .where((s) => MasteryThresholds.isStateMastered(
+                          s,
                           threshold: config.masteryThreshold,
                         ))
                     .map((s) => s.topicId)
@@ -262,8 +262,10 @@ class PersonalLearningPlanService {
             .where((s) => selectedTopicIds.contains(s.topicId))
             .toList();
         completedTopicIds = topicMastery
-            .where(
-                (s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+            .where((s) => MasteryThresholds.isStateMastered(
+                  s,
+                  threshold: config.masteryThreshold,
+                ))
             .map((s) => s.topicId)
             .toSet();
       }
@@ -562,6 +564,10 @@ class PersonalLearningPlanService {
       }
     }
 
+    // Rotation advances only on teaching days (#3308): indexing by
+    // calendar day let each rest day consume a topic slot, so with
+    // enough rest days some topics were never taught.
+    var teachingDayIndex = 0;
     for (var day = 1; day <= totalDays; day++) {
       final isRestDay = config.includeRestDays && day % config.restDayFrequency == 0;
 
@@ -580,7 +586,8 @@ class PersonalLearningPlanService {
         continue;
       }
 
-      final topicIndex = (day - 1) % topicNames.length;
+      final topicIndex = teachingDayIndex % topicNames.length;
+      teachingDayIndex++;
       // Every branch pre-fills topicIds in the same order as topicNames,
       // so a cycled topic keeps its id across repetitions.
       final topicId = topicIds[topicIndex];

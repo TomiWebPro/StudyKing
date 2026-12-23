@@ -63,7 +63,7 @@ class SearchSourcesTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final query = (args['query'] as String?)?.trim() ?? '';
+    final query = AgentTool.stringArg(args, 'query')?.trim() ?? '';
     if (query.isEmpty) {
       return {
         'success': false,
@@ -71,7 +71,8 @@ class SearchSourcesTool extends AgentTool {
       };
     }
 
-    final subjectId = (args['subjectId'] as String?)?.normalized ?? '';
+    final subjectId =
+        AgentTool.stringArg(args, 'subjectId')?.normalized ?? '';
     final limit = AgentTool.boundedIntArg(
       args,
       'limit',
