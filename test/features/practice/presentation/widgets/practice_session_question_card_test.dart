@@ -440,6 +440,46 @@ void main() {
       expect(captured, 'my answer');
     });
 
+    // #1727: clearing a typed answer must emit null, not ''. Emitting ''
+    // enabled Submit (and hid Skip) and recorded an empty wrong attempt.
+    testWidgets('clearing a typed answer emits null', (tester) async {
+      final calls = <String?>[];
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: calls.add,
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), 'my answer');
+      await tester.pump();
+      expect(calls.last, 'my answer');
+
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      expect(calls.last, isNull);
+    });
+
+    testWidgets('whitespace-only typed answer emits null', (tester) async {
+      final calls = <String?>[];
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.essay),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: calls.add,
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+      expect(calls.last, isNull);
+    });
+
     testWidgets('shows selected answer for single choice', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(

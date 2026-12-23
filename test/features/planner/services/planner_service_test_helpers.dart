@@ -560,6 +560,7 @@ class RecordingNotificationService extends NotificationService {
       scheduled = [];
   final List<String> cancelled = [];
   bool failCancels = false;
+  bool failSchedules = false;
 
   /// IDs the fake OS still holds, fed to [pendingNotificationIds].
   final Set<int> pendingIds = {};
@@ -574,6 +575,9 @@ class RecordingNotificationService extends NotificationService {
     required String lessonTitle,
     required DateTime startTime,
   }) async {
+    if (failSchedules) {
+      return Result.failure('simulated lesson reminder schedule failure');
+    }
     scheduled.add(
       (sessionId: sessionId, lessonTitle: lessonTitle, startTime: startTime),
     );
