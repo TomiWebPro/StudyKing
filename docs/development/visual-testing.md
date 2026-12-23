@@ -44,7 +44,7 @@ accepted criteria.
 | `PracticeScreen` | `test/features/practice/presentation/screens/practice_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `TutorScreen` | `test/features/teaching/presentation/tutor_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | 21 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale (+ RTL for direction-sensitive screens) |
-| 34 shared widgets (registry) | `test/core/widgets/shared_widgets_golden_test.dart` | en/es × 375/1200 × light/dark + 375px 2.0x text-scale sweep |
+| 35 shared widgets (registry) | `test/core/widgets/shared_widgets_golden_test.dart` | en/es × 375/1200 × light/dark + 375px 2.0x text-scale sweep |
 
 The registry matrix covers every top-level screen that previously had no
 golden: `practice_results_screen`, `topic_list_screen`, `subject_list_screen`,

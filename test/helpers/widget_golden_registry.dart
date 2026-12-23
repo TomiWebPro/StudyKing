@@ -23,6 +23,7 @@ import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/services/live_voice.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/widgets/animated_bar_chart.dart';
+import 'package:studyking/core/widgets/app_messenger.dart';
 import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
@@ -523,6 +524,18 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
         topic: 'Algebra',
       ),
       clock: _FixedClock(),
+    ),
+  ),
+  WidgetGoldenEntry(
+    name: 'app_messenger',
+    files: ['app_messenger.dart'],
+    height: 240,
+    inset: false,
+    build: (context, l10n) => AppMessenger(
+      child: Scaffold(
+        appBar: AppBar(title: Text(l10n.appTitle)),
+        body: Center(child: Text(l10n.settings)),
+      ),
     ),
   ),
 ];
