@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -34,6 +35,7 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
   late TextEditingController _syllabusController;
   late String _parentId;
   late int _sortOrder;
+  bool _titleMissing = false;
 
   bool get _isEditing => widget.topic != null;
 
@@ -128,6 +130,15 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final eligibleParentTopics = _eligibleParentTopics();
+    final parentDropdown = safeDropdown<String>(
+      items: [
+        DropdownMenuItem(value: '', child: Text(l10n.rootTopic)),
+        ...eligibleParentTopics.map(
+          (t) => DropdownMenuItem(value: t.id, child: Text(t.title)),
+        ),
+      ],
+      current: _parentId.isEmpty ? null : _parentId,
+    );
 
     return AlertDialog(
       title: Text(widget.title),
@@ -143,7 +154,11 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
                 labelText: l10n.topicTitleLabel,
                 hintText: l10n.topicTitleHint,
                 border: const OutlineInputBorder(),
+                errorText: _titleMissing ? l10n.requiredField : null,
               ),
+              onChanged: (_) {
+                if (_titleMissing) setState(() => _titleMissing = false);
+              },
               textCapitalization: TextCapitalization.sentences,
               autofocus: true,
             ),
@@ -172,19 +187,12 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
             if (eligibleParentTopics.any((t) => t.parentId == null)) ...[
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
-                initialValue: _parentId.isEmpty ? null : _parentId,
+                initialValue: parentDropdown.value,
                 decoration: InputDecoration(
                   labelText: l10n.parentTopic,
                   border: const OutlineInputBorder(),
                 ),
-                items: [
-                  DropdownMenuItem(value: '', child: Text(l10n.rootTopic)),
-                  ...eligibleParentTopics
-                    .map((t) => DropdownMenuItem(
-                      value: t.id,
-                      child: Text(t.title),
-                    )),
-                ],
+                items: parentDropdown.items,
                 onChanged: (v) => setState(() => _parentId = v ?? ''),
               ),
             ],
@@ -203,7 +211,10 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
         ),
         ElevatedButton(
           onPressed: () {
-            if (_titleController.text.trim().isEmpty) return;
+            if (_titleController.text.trim().isEmpty) {
+              setState(() => _titleMissing = true);
+              return;
+            }
             Navigator.pop(context, _buildTopic());
           },
           child: Text(l10n.save),

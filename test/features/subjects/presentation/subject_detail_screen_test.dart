@@ -109,7 +109,7 @@ class _FakeSourceRepository extends SourceRepository {
   void setSources(List<Source> sources) => _sources = sources;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
@@ -202,12 +202,13 @@ final _testSubjectMinimal = Subject(
   createdAt: DateTime(2024, 1, 1),
 );
 
-Widget _buildTestApp() {
+Widget _buildTestApp({ThemeData? theme}) {
   return ProviderScope(
     overrides: [
       lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       onGenerateRoute: _testRoute,
@@ -384,6 +385,40 @@ void main() {
 
       expect(find.byIcon(Icons.more_vert), findsOneWidget);
     });
+
+    for (final wide in [true, false]) {
+      testWidgets(
+        'the 1999 menu opens ${wide ? 'below its button' : 'at the foot'}',
+        (tester) async {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = wide ? const Size(1440, 900) : const Size(390, 844);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            _buildTestApp(
+              theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final button = tester.getRect(find.byIcon(Icons.more_vert));
+
+          await tester.tap(find.byIcon(Icons.more_vert));
+          await tester.pumpAndSettle();
+          final entry = tester.getRect(find.byType(ListTile).first);
+          if (wide) {
+            expect(entry.top - button.bottom, inInclusiveRange(0, 60));
+            expect(entry.right, closeTo(button.right, 40));
+          } else {
+            expect(find.byType(BottomSheet), findsOneWidget);
+          }
+
+          await tester.tapAt(const Offset(20, 20));
+          await tester.pumpAndSettle();
+          expect(find.byIcon(Icons.more_vert), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets('tab labels are present on TabBar', (tester) async {
       await tester.pumpWidget(_buildTestApp());

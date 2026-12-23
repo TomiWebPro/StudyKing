@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -46,7 +47,9 @@ void main() {
     await Hive.close();
     try {
       await Directory(hivePath).delete(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   late PlannerService service;
@@ -198,7 +201,13 @@ void main() {
         daysValue: 1,
         hoursValue: 1,
       );
-      expect(plan.data, isNotNull);
+      expect(plan.data!.studentId, 'test-student');
+      expect(plan.data!.planDurationDays, 1);
+      expect(plan.data!.targetMinutesPerDay, 60.0);
+      expect(plan.data!.dailyPlans, hasLength(1),
+          reason: 'a one-day plan must still contain its single daily plan');
+      expect(plan.data!.name, 'Test',
+          reason: 'the course name becomes the plan name when none is given');
     });
   });
 
@@ -865,6 +874,18 @@ void main() {
       // chosen rest days and completion state — and the redistribution
       // marker — must survive, matched by calendar date. (vision §83-84:
       // adapt plans as progress changes; track adherence vs intended schedule.)
+      // A real topic/mastery state is required: a syllabus with no loadable
+      // topics now fails instead of producing an all-empty success plan (#1240).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-physics'),
+      );
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -988,6 +1009,13 @@ void main() {
         () async {
       // A rest day is target-free by definition; merging only the flag would
       // re-attach it to the regenerated day's study targets and topics (#1472).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -1048,6 +1076,13 @@ void main() {
       // on them, so a session there must not create an adherence record at
       // all. Scoring the 0/0 day as 1.0 would inflate the average and the
       // streaks just for resting (#520).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -1107,6 +1142,13 @@ void main() {
       // A completed study day is not a rest day: the merge must copy the
       // completion flag onto the regenerated day and leave every other
       // day untouched (#1472 merge state).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(

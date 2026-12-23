@@ -259,7 +259,11 @@ final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
   if (!hasOpenAiCompatibleEndpoint || apiKey.isEmpty) {
     return NoopAsrEngine();
   }
-  final engine = WhisperApiAsrEngine(apiKey: apiKey.reveal(), baseUrl: baseUrl);
+  final engine = WhisperApiAsrEngine(
+    apiKey: apiKey.reveal(),
+    baseUrl: baseUrl,
+    allowLocalHttp: provider == LlmProvider.custom,
+  );
   // The engine is shared by the pipeline, the standalone extractor and the
   // document extractor; this provider is its single owner.
   ref.onDispose(engine.dispose);

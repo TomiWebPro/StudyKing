@@ -6,6 +6,7 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/features/llm_tasks/providers/llm_task_providers.dart';
 import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
+import 'package:studyking/core/errors/result.dart';
 
 class _FakeLlmTaskManager extends LlmTaskManager {
   final List<LlmTask> _seededTasks;
@@ -14,7 +15,7 @@ class _FakeLlmTaskManager extends LlmTaskManager {
   _FakeLlmTaskManager(this._seededTasks);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   List<LlmTask> get tasks {
