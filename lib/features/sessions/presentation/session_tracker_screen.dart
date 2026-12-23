@@ -614,11 +614,13 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          _isTrackingSession ? l10n.currentSession : l10n.noActiveSession,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                          color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
-                          fontWeight: AppWeight.emphasis,
+                        Expanded(
+                          child: Text(
+                            _isTrackingSession ? l10n.currentSession : l10n.noActiveSession,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                            color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
+                            fontWeight: AppWeight.emphasis,
+                            ),
                           ),
                         ),
                         Icon(
@@ -716,40 +718,49 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    l10n.recentSessions,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: AppWeight.emphasis,
+                  Expanded(
+                    child: Text(
+                      l10n.recentSessions,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: AppWeight.emphasis,
+                      ),
                     ),
                   ),
-                  Row(
-                    children: [
-                      if (_allSessions.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 4),
-                          child: Text(
-                            l10n.ofLabel(_sortedSessions.take(5).length, _allSessions.length),
-                            style: theme.textTheme.bodySmall,
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_allSessions.isNotEmpty)
+                          Flexible(
+                            child: Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 4),
+                              child: Text(
+                                l10n.ofLabel(_sortedSessions.take(5).length, _allSessions.length),
+                                style: theme.textTheme.bodySmall,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        Semantics(
+                          label: l10n.viewAll,
+                          child: TextButton(
+                            onPressed: () async {
+                              // Sessions can be deleted, undone or dismissed in
+                              // history, so reload on return: the tracker only
+                              // read them in initState before (#1205).
+                              await Navigator.pushNamed(
+                                context,
+                                AppRoutes.sessionHistory,
+                              );
+                              if (!mounted) return;
+                              await _loadSessions();
+                            },
+                            child: Text(l10n.viewAll),
                           ),
                         ),
-                      Semantics(
-                        label: l10n.viewAll,
-                        child: TextButton(
-                          onPressed: () async {
-                            // Sessions can be deleted, undone or dismissed in
-                            // history, so reload on return: the tracker only
-                            // read them in initState before (#1205).
-                            await Navigator.pushNamed(
-                              context,
-                              AppRoutes.sessionHistory,
-                            );
-                            if (!mounted) return;
-                            await _loadSessions();
-                          },
-                          child: Text(l10n.viewAll),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ),

@@ -307,7 +307,13 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
                         children: [
                           const Icon(Icons.timer, size: 14),
                           const SizedBox(width: 4),
-                          _sessionCount(context, subject, sessionCountsAsync),
+                          Flexible(
+                            child: _sessionCount(
+                              context,
+                              subject,
+                              sessionCountsAsync,
+                            ),
+                          ),
                         ],
                       ),
                     ],

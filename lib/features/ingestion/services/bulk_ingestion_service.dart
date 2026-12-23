@@ -548,7 +548,7 @@ class BulkIngestionService extends ChangeNotifier {
 
       // Stamp the job id onto the idle task so the [TaskReconstructor] can
       // rebuild the `_processJob(job)` closure after a restart.
-      await _idleExecutor.enqueuePrepTool(
+      final enqueued = await _idleExecutor.enqueuePrepTool(
         'Ingest "${file.fileName}"',
         () => _processJob(job),
         requiresHeavy: true,
@@ -559,6 +559,12 @@ class BulkIngestionService extends ChangeNotifier {
         estimatedOutputTokens: estimatedIngestionOutputTokens,
         jobId: job.id,
       );
+      if (enqueued.isFailure) {
+        _logger.w(
+          'Ingestion job "${file.fileName}" was queued in memory but could '
+          'not be persisted; it is lost on restart: ${enqueued.error}',
+        );
+      }
     }
 
     _persistJobs();
@@ -701,7 +707,7 @@ class BulkIngestionService extends ChangeNotifier {
           // The retry closure must not resurrect a job cancelled during
           // the backoff window (issue #1900).
           if (job.isCancelled) return;
-          await _idleExecutor.enqueuePrepTool(
+          final enqueued = await _idleExecutor.enqueuePrepTool(
             'Retry "${job.fileName}"',
             () => _processJob(job),
             requiresHeavy: true,
@@ -712,6 +718,12 @@ class BulkIngestionService extends ChangeNotifier {
             estimatedOutputTokens: estimatedIngestionOutputTokens,
             jobId: job.id,
           );
+          if (enqueued.isFailure) {
+            _logger.w(
+              'Retry task for "${job.fileName}" could not be persisted; '
+              'it is lost on restart: ${enqueued.error}',
+            );
+          }
         },
       );
     } else {
@@ -735,7 +747,7 @@ class BulkIngestionService extends ChangeNotifier {
     job.description = '';
     notifyListeners();
 
-    await _idleExecutor.enqueuePrepTool(
+    final enqueued = await _idleExecutor.enqueuePrepTool(
       'Retry "${job.fileName}"',
       () => _processJob(job),
       requiresHeavy: true,
@@ -746,6 +758,12 @@ class BulkIngestionService extends ChangeNotifier {
       estimatedOutputTokens: estimatedIngestionOutputTokens,
       jobId: job.id,
     );
+    if (enqueued.isFailure) {
+      _logger.w(
+        'Retry task for "${job.fileName}" could not be persisted; '
+        'it is lost on restart: ${enqueued.error}',
+      );
+    }
     _persistJobs();
   }
 
