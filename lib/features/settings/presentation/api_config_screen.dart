@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -225,7 +226,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final errorColor = Theme.of(context).colorScheme.error;
     final successColor = Theme.of(context).colorScheme.primary;
     if (_apiKeyController.text.trim().isEmpty &&
-        LlmConfiguration.requiresApiKeyFor(_selectedProvider)) {
+        !LlmConfiguration.isKeylessEndpoint(
+            _selectedProvider, _baseUrlController.text.trim())) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeyCannotBeEmpty),
@@ -240,6 +242,32 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.selectModelWarning),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+
+    // A custom provider has no safe default host: saving it without a
+    // base URL would later send its key to another provider's endpoint,
+    // so reject the save with a visible error (#985). The backup custom
+    // provider is held to the same rule.
+    if (_selectedProvider == LlmProvider.custom &&
+        _baseUrlController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.customProviderBaseUrlRequired),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+    if (_selectedBackupProvider == LlmProvider.custom &&
+        _backupBaseUrlController.text.trim().isEmpty) {
+      _logger.w('Save rejected: custom backup provider without base URL');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.customBackupProviderBaseUrlRequired),
           backgroundColor: errorColor,
         ),
       );
@@ -407,9 +435,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     final provider = _selectedProvider;
     final isOllama = provider == LlmProvider.ollama;
-    if (apiKey.isEmpty && LlmConfiguration.requiresApiKeyFor(provider)) {
+    if (apiKey.isEmpty && !LlmConfiguration.isKeylessEndpoint(provider, baseUrl)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
+      );
+      return;
+    }
+    // Never test a custom provider against another provider's host (#985).
+    if (provider == LlmProvider.custom && baseUrl.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.customProviderBaseUrlRequired),
+          backgroundColor: errorColor,
+        ),
       );
       return;
     }
@@ -421,13 +459,16 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final defaultUrl = switch (provider) {
         LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
         LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
-        LlmProvider.openAI || LlmProvider.custom => ApiConfig.openAIDefaultUrl,
+        LlmProvider.openAI => ApiConfig.openAIDefaultUrl,
+        // Custom has no default host; the empty-baseUrl guard above runs
+        // before this point, so a custom endpoint is always explicit.
+        LlmProvider.custom => '',
       };
       final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
           .replaceFirst(RegExp(r'/+$'), '');
       // Never send the API key to an endpoint that fails the shared guard.
       // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
-      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
+      if (!isAllowedEndpoint(endpoint, ollama: isOllama, localService: provider == LlmProvider.custom)) {
         _logger.w('Connection test blocked: disallowed endpoint', endpoint);
         await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
         if (!mounted) return;
@@ -440,24 +481,38 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
       final model = _selectedModel;
-      final response = await http.post(
-        Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
-        headers: {
-          'Content-Type': 'application/json',
-          if (!isOllama) 'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-        },
-        body: jsonEncode({
-          'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
-          'messages': [
-            {'role': 'user', 'content': 'Reply with exactly: OK'},
-          ],
-          if (isOllama) ...{
-            'stream': false,
-            'options': {'num_predict': 10},
-          } else
-            'max_tokens': 10,
-        }),
-      ).timeout(Timeouts.apiCall);
+      // Single-hop client: a validated provider URL must never redirect the
+      // request to an unvalidated host (#3692). A 3xx is surfaced below as a
+      // failed connection instead of being followed.
+      final client = NoRedirectHttpClient(http.Client());
+      final http.Response response;
+      try {
+        final request = http.Request(
+          'POST',
+          Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
+        )
+          ..headers.addAll({
+            'Content-Type': 'application/json',
+            if (!isOllama && apiKey.isNotEmpty)
+              'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          })
+          ..body = jsonEncode({
+            'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
+            'messages': [
+              {'role': 'user', 'content': 'Reply with exactly: OK'},
+            ],
+            if (isOllama) ...{
+              'stream': false,
+              'options': {'num_predict': 10},
+            } else
+              'max_tokens': 10,
+          });
+        final streamed = await client.send(request).timeout(Timeouts.apiCall);
+        response = await http.Response.fromStream(streamed)
+            .timeout(Timeouts.apiCall);
+      } finally {
+        client.close();
+      }
       stopwatch.stop();
 
       if (!mounted) return;

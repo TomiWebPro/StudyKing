@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/utils/bounded_body_stream.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/no_redirect_http_client.dart';
 import 'llm_chat_service.dart';
 
 /// Canonical identity of a model id in `<vendor>/<model>` form.
@@ -153,7 +155,7 @@ class ModelListingService {
     LlmProvider? provider,
   })  : _apiKey = apiKey,
         _baseUrl = baseUrl,
-        _httpClient = httpClient ?? http.Client(),
+        _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
         _provider = provider;
 
   /// The single base URL used for both validation and the actual request
@@ -194,7 +196,7 @@ class ModelListingService {
     // URL every _fetch*Models path requests.
     final requestBaseUrl = _requestBaseUrl(activeProvider);
     try {
-      if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
+      if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama,localService:activeProvider==LlmProvider.custom)) {
         return Result.failure('Insecure or invalid provider endpoint');
       }
       switch (activeProvider) {
@@ -225,7 +227,16 @@ class ModelListingService {
     required AiModel Function(dynamic model) parse,
     Map<String, String>? headers,
   }) async {
-    final response = await _httpClient.get(Uri.parse(url), headers: headers);
+    final request = http.Request('GET', Uri.parse(url));
+    if (headers != null) request.headers.addAll(headers);
+    final response = await _httpClient.send(request);
+    // Bound the body (#3764): a hostile or broken provider must not be able
+    // to buffer an unbounded response.
+    final bodyResult = await readBoundedBody(
+      response,
+      chunkTimeout: Timeouts.apiCall,
+      deadline: Timeouts.apiCall * 2,
+    );
 
     if (response.statusCode != 200) {
       final message =
@@ -233,9 +244,16 @@ class ModelListingService {
       _logger.w(message);
       return Result.failure(message, errorKind: classifyResultError(message));
     }
+    if (bodyResult.isFailure) {
+      _logger.w('Unusable $providerName models response: ${bodyResult.error}');
+      return Result.failure(
+        bodyResult.error,
+        errorKind: bodyResult.errorKind,
+      );
+    }
 
     try {
-      final decoded = json.decode(response.body);
+      final decoded = json.decode(bodyResult.data!);
       final models = decoded is Map<String, dynamic> ? decoded[listKey] : null;
       if (models is! List) {
         final message =
@@ -259,6 +277,7 @@ class ModelListingService {
       listKey: 'data',
       parse: AiModel.fromOpenRouter,
       headers: {
+        if (_apiKey.isNotEmpty)
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
         'HTTP-Referer': BuildConfig.appName,
       },
@@ -281,6 +300,9 @@ class ModelListingService {
       listKey: 'data',
       parse: AiModel.fromOpenAI,
       headers: {
+        // Keyless local custom endpoints need no Authorization (#1030).
+        if (_apiKey.isNotEmpty)
+          if (_apiKey.isNotEmpty)
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
       },
     );

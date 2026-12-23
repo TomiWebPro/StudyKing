@@ -219,6 +219,7 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  bool pushApiConfig = false,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
   Locale locale = const Locale('en'),
@@ -247,9 +248,32 @@ Widget buildApiConfigScreen({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      home: const ApiConfigScreen(),
+      home: pushApiConfig
+          ? const _ApiConfigLauncher()
+          : const ApiConfigScreen(),
     ),
   );
+}
+
+/// Hosts [ApiConfigScreen] behind a launcher route so it is pushed instead
+/// of being the root route: only a pushed screen gets an AppBar Back button,
+/// which the PopScope tests need to actually run.
+class _ApiConfigLauncher extends StatelessWidget {
+  const _ApiConfigLauncher();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const ApiConfigScreen()),
+          ),
+          child: const Text('Open API configuration'),
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> pumpApiConfigScreen(WidgetTester tester, {
@@ -262,6 +286,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  bool pushApiConfig = false,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
   Locale locale = const Locale('en'),
@@ -279,10 +304,26 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    pushApiConfig: pushApiConfig,
     settingsRepository: settingsRepository,
     secureApiKeyService: secureApiKeyService,
     locale: locale,
   ));
+  await tester.pumpAndSettle();
+}
+
+/// Pumps [ApiConfigScreen] as a pushed route (so the AppBar shows a real
+/// Back button) and waits for the push to settle.
+Future<void> _pushApiConfigScreen(
+  WidgetTester tester, {
+  TestNavigatorObserver? navigatorObserver,
+}) async {
+  await pumpApiConfigScreen(
+    tester,
+    navigatorObserver: navigatorObserver,
+    pushApiConfig: true,
+  );
+  await tester.tap(find.text('Open API configuration'));
   await tester.pumpAndSettle();
 }
 
@@ -703,6 +744,61 @@ class _CountingHttpClient extends _FakeHttpClient {
   }
 }
 
+/// Records every opened URL and emulates dart:io redirect following: when the
+/// request allows redirects, a 302 opens the Location target like the real
+/// client would; when redirects are disabled, the 302 itself is returned.
+/// Lets a test prove no request ever reaches the unvalidated host (#3692).
+class _RedirectHttpOverride extends HttpOverrides {
+  final List<Uri> opened = [];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _RedirectHttpClient(this);
+}
+
+class _RedirectHttpClient extends _FakeHttpClient {
+  final _RedirectHttpOverride overrides;
+
+  _RedirectHttpClient(this.overrides);
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    overrides.opened.add(url);
+    return _RedirectHttpClientRequest(overrides);
+  }
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) => openUrl('POST', url);
+}
+
+class _RedirectHttpClientRequest extends _FakeHttpClientRequest {
+  _RedirectHttpClientRequest(this.overrides);
+
+  final _RedirectHttpOverride overrides;
+
+  @override
+  Future<HttpClientResponse> close() async {
+    if (followRedirects) {
+      await overrides
+          .createHttpClient(null)
+          .openUrl('GET', Uri.parse('http://127.0.0.1:8080/admin'));
+      return _FakeHttpClientResponse();
+    }
+    return _RedirectHttpClientResponse();
+  }
+}
+
+class _RedirectHttpClientResponse extends _FakeHttpClientResponse {
+  @override
+  int get statusCode => 302;
+
+  @override
+  String get reasonPhrase => 'Found';
+
+  @override
+  bool get isRedirect => true;
+}
+
 /// Records each outgoing request's URL and headers so a test can prove which
 /// credential was sent to which host (#417).
 class _RecordingHttpOverride extends HttpOverrides {
@@ -1097,6 +1193,48 @@ void main() {
 
       expect(find.text('API key cannot be empty'), findsOneWidget);
       expect(find.byType(SnackBar), findsOneWidget);
+    });
+
+    testWidgets('rejects saving a custom provider without a base URL (#985)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialProvider: LlmProvider.custom,
+        initialBaseUrl: '',
+        initialApiKey: 'sk-custom',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Base URL is required for a custom provider.'),
+          findsOneWidget);
+      expect(find.byType(ApiConfigScreen), findsOneWidget,
+          reason: 'The rejected save must not persist or navigate away');
+    });
+
+    testWidgets('saves a keyless local custom provider (#1030)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialProvider: LlmProvider.custom,
+        initialBaseUrl: 'http://localhost:1234/v1',
+        initialApiKey: '',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('API keys saved successfully'), findsOneWidget);
     });
 
     testWidgets('toggling visibility shows/hides API key', (tester) async {
@@ -1745,6 +1883,49 @@ void main() {
           'https://api.openai.com/v1',
         );
       });
+
+      testWidgets('re-selecting the current provider keeps the model and key',
+          (tester) async {
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-or-secret',
+          initialBaseUrl: 'https://openrouter.ai/api/v1',
+          initialProvider: LlmProvider.openRouter,
+          initialSelectedModel: 'gpt-4o-mini',
+        );
+
+        final providerDropdown =
+            find.byType(DropdownButtonFormField<LlmProvider>).first;
+        await tester.tap(providerDropdown);
+        await tester.pumpAndSettle();
+
+        // OpenRouter is already selected; picking it again must be a no-op:
+        // no model reset, no key/base-URL churn and no change warning.
+        await tester.tap(find.text('OpenRouter').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Provider Changed'), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
+          'sk-or-secret',
+          reason: 'the current provider key must survive a same-value tap',
+        );
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+          'https://openrouter.ai/api/v1',
+          reason: 'the base URL must not be re-filled for the same provider',
+        );
+        expect(
+          tester
+              .widget<DropdownButtonFormField<String>>(
+                find.byType(DropdownButtonFormField<String>),
+              )
+              .initialValue,
+          'gpt-4o-mini',
+          reason: 'the selected model must not be cleared',
+        );
+        expect(find.text('gpt-4o-mini'), findsOneWidget);
+      });
     });
 
     group('Backup Provider Selection', () {
@@ -1951,6 +2132,36 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(fakeApiRepo.settings.lastLlmError, equals('HTTP 401'));
+      });
+
+      // #3692: the endpoint guard validates only the first URL, so a redirect
+      // from the provider must never be followed to an unvalidated host.
+      testWidgets('a provider redirect is surfaced, not followed (#3692)',
+          (tester) async {
+        final redirects = _RedirectHttpOverride();
+        HttpOverrides.global = redirects;
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(
+          redirects.opened,
+          hasLength(1),
+          reason: 'exactly one request, to the validated provider host',
+        );
+        expect(redirects.opened.single.host, isNot('127.0.0.1'));
+        expect(fakeApiRepo.settings.lastLlmError, equals('HTTP 302'));
       });
 
       testWidgets(
@@ -2225,16 +2436,18 @@ void main() {
     group('ApiConfigScreen - PopScope No Changes', () {
       testWidgets('PopScope allows back navigation without changes', (tester) async {
         final navigatorObserver = TestNavigatorObserver();
-        await pumpApiConfigScreen(tester, navigatorObserver: navigatorObserver);
+        await _pushApiConfigScreen(tester, navigatorObserver: navigatorObserver);
+        final popsBefore = navigatorObserver.poppedRoutes.length;
 
         final backButton = find.byTooltip('Back');
-        if (backButton.evaluate().isNotEmpty) {
-          await tester.tap(backButton);
-          await tester.pumpAndSettle();
+        expect(backButton, findsOneWidget);
 
-          expect(find.text('Unsaved Changes'), findsNothing);
-          expect(navigatorObserver.poppedRoutes, isNotEmpty);
-        }
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Unsaved Changes'), findsNothing);
+        expect(navigatorObserver.poppedRoutes.length, popsBefore + 1);
+        expect(find.byType(ApiConfigScreen), findsNothing);
       });
     });
 
@@ -2420,60 +2633,64 @@ void main() {
 
     group('ApiConfigScreen - Unsaved Changes', () {
       testWidgets('shows unsaved changes dialog when back is pressed with changes', (tester) async {
-        await pumpApiConfigScreen(tester);
+        await _pushApiConfigScreen(tester);
 
         final apiKeyField = find.byType(TextField).first;
         await tester.enterText(apiKeyField, 'new-api-key');
         await tester.pumpAndSettle();
 
         final backButton = find.byTooltip('Back');
-        if (backButton.evaluate().isNotEmpty) {
-          await tester.tap(backButton);
-          await tester.pumpAndSettle();
+        expect(backButton, findsOneWidget);
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
 
-          expect(find.text('Unsaved Changes'), findsOneWidget);
-          expect(find.text('Discard'), findsOneWidget);
-          expect(find.text('Cancel'), findsOneWidget);
-        }
+        expect(find.text('Unsaved Changes'), findsOneWidget);
+        expect(find.text('Discard'), findsOneWidget);
+        expect(find.text('Cancel'), findsOneWidget);
       });
 
       testWidgets('cancel on unsaved changes keeps user on screen', (tester) async {
-        await pumpApiConfigScreen(tester);
+        await _pushApiConfigScreen(tester);
 
         final apiKeyField = find.byType(TextField).first;
         await tester.enterText(apiKeyField, 'new-api-key');
         await tester.pumpAndSettle();
 
         final backButton = find.byTooltip('Back');
-        if (backButton.evaluate().isNotEmpty) {
-          await tester.tap(backButton);
-          await tester.pumpAndSettle();
+        expect(backButton, findsOneWidget);
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
 
-          await tester.tap(find.text('Cancel'));
-          await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
 
-          expect(find.byType(ApiConfigScreen), findsOneWidget);
-        }
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+        expect(find.text('Unsaved Changes'), findsNothing);
+        // The launcher route must still be covered: nothing was popped
+        // beyond the dialog itself.
+        expect(find.text('Open API configuration'), findsNothing);
       });
 
       testWidgets('discard on unsaved changes navigates back', (tester) async {
         final navigatorObserver = TestNavigatorObserver();
-        await pumpApiConfigScreen(tester, navigatorObserver: navigatorObserver);
+        await _pushApiConfigScreen(tester, navigatorObserver: navigatorObserver);
 
         final apiKeyField = find.byType(TextField).first;
         await tester.enterText(apiKeyField, 'new-api-key');
         await tester.pumpAndSettle();
 
         final backButton = find.byTooltip('Back');
-        if (backButton.evaluate().isNotEmpty) {
-          await tester.tap(backButton);
-          await tester.pumpAndSettle();
+        expect(backButton, findsOneWidget);
+        await tester.tap(backButton);
+        await tester.pumpAndSettle();
 
-          await tester.tap(find.text('Discard'));
-          await tester.pumpAndSettle();
+        await tester.tap(find.text('Discard'));
+        await tester.pumpAndSettle();
 
-          expect(navigatorObserver.poppedRoutes, isNotEmpty);
-        }
+        expect(find.byType(ApiConfigScreen), findsNothing);
+        expect(find.text('Open API configuration'), findsOneWidget);
+        // Dialog pop then screen pop: the screen route is the last one out.
+        expect(navigatorObserver.poppedRoutes.last, isA<PageRoute<dynamic>>());
       });
     });
 
@@ -2668,13 +2885,13 @@ void main() {
       await tester.tap(find.text('Ollama').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // #417: switching with an entered key shows the provider-changed
-      // dialog, which would otherwise block the next tap.
-      if (find.text('OK').evaluate().isNotEmpty) {
-        await tester.tap(find.text('OK'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-      }
+      // #417: switching with an entered model/key shows the
+      // provider-changed dialog, which would otherwise block the next tap.
+      expect(find.text('OK'), findsOneWidget,
+          reason: 'a switch with an entered model/key must warn');
+      await tester.tap(find.text('OK'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
     }
 
     testWidgets('discards a model list that completes after a provider switch',
@@ -2795,7 +3012,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }
@@ -2836,7 +3053,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }
@@ -2849,7 +3066,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenRouter').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }
@@ -2877,10 +3094,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
-        await tester.tap(find.text('OK'));
-        await tester.pumpAndSettle();
-      }
+      expect(find.text('OK'), findsOneWidget,
+          reason: 'a backup switch with an entered key must warn');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
 
       expect(
         tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
