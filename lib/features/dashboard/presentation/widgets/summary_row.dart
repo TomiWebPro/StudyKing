@@ -1,3 +1,4 @@
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -82,6 +83,7 @@ class SummaryRow extends StatelessWidget {
             painter.dispose();
             final metrics = [
               MetricCard(
+                borderRadius: AppRadius.sm,
                 padding: tilePadding,
                 minLabelHeight: heights[0 ~/ columns],
                 icon: Icons.check_circle,
@@ -93,21 +95,22 @@ class SummaryRow extends StatelessWidget {
                 valueColor: accuracyColor,
               ),
               MetricCard(
+                borderRadius: AppRadius.sm,
                 padding: tilePadding,
                 minLabelHeight: heights[1 ~/ columns],
                 icon: Icons.timer,
-                value: l10n.hoursAbbreviation(
-                  formatDecimal(
-                    totalHours,
-                    l10n.localeName,
-                    minFractionDigits: 1,
-                    maxFractionDigits: 1,
-                  ),
+                value: formatDecimal(
+                  totalHours,
+                  l10n.localeName,
+                  minFractionDigits: 1,
+                  maxFractionDigits: 1,
                 ),
+                unit: l10n.hoursUnit,
                 label: l10n.studyTime,
                 accent: Theme.of(context).colorScheme.primary,
               ),
               MetricCard(
+                borderRadius: AppRadius.sm,
                 padding: tilePadding,
                 minLabelHeight: heights[2 ~/ columns],
                 icon: Icons.trending_up,
@@ -116,6 +119,7 @@ class SummaryRow extends StatelessWidget {
                 accent: Theme.of(context).colorScheme.tertiary,
               ),
               MetricCard(
+                borderRadius: AppRadius.sm,
                 padding: tilePadding,
                 minLabelHeight: heights[3 ~/ columns],
                 icon: Icons.book,
@@ -124,6 +128,7 @@ class SummaryRow extends StatelessWidget {
                 accent: Theme.of(context).colorScheme.secondary,
               ),
               MetricCard(
+                borderRadius: AppRadius.sm,
                 padding: tilePadding,
                 minLabelHeight: heights[4 ~/ columns],
                 icon: Icons.quiz_outlined,

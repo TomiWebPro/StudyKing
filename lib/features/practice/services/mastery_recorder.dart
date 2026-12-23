@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -9,8 +10,10 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/services/variant_mastery_rules.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 
 class RichAttemptOutcome {
   final bool isCorrect;
@@ -26,23 +29,6 @@ class RichAttemptOutcome {
   });
 }
 
-/// Failure cause attached to a [MasteryRecorder] [Result] when the
-/// authoritative mastery write was persisted but a follow-up write failed.
-///
-/// Such a write is *not* safely retryable: the mastery graph (which owns the
-/// SM-2 next review) has already advanced, so recording the same answer
-/// again would count it twice. Callers must surface the error without
-/// offering a retry; [MasteryRecordOutcomeX.masteryOutcome] classifies the
-/// result for them.
-class MasteryPartialFailure {
-  const MasteryPartialFailure(this.message);
-
-  final String message;
-
-  @override
-  String toString() => message;
-}
-
 /// Truthful outcome of a [MasteryRecorder] write.
 enum MasteryRecordOutcome {
   /// Every write persisted; the answer was recorded exactly once.
@@ -56,12 +42,35 @@ enum MasteryRecordOutcome {
   partialNonRetryable,
 }
 
+/// Typed error codes a [MasteryRecorder] puts in [Result.error].
+///
+/// [Result] keeps its single failure channel; domain-specific codes follow
+/// the spaced-repetition error-code precedent instead of adding a parallel
+/// field to the shared type.
+enum MasteryRecordErrorCode {
+  /// The mastery write committed but a follow-up write failed. Not
+  /// retryable: mastery/SM-2 already advanced.
+  partialWriteNonRetryable;
+
+  /// Parses a code from an error string produced by this recorder.
+  static MasteryRecordErrorCode? tryParse(String? error) {
+    if (error == null) return null;
+    for (final code in values) {
+      if (error == code.name || error.startsWith('${code.name}: ')) {
+        return code;
+      }
+    }
+    return null;
+  }
+}
+
 extension MasteryRecordOutcomeX on Result<void> {
   /// Classifies this result so a partial write is never mistaken for a clean
   /// failure that can be retried.
   MasteryRecordOutcome get masteryOutcome {
     if (isSuccess) return MasteryRecordOutcome.recorded;
-    return cause is MasteryPartialFailure
+    return MasteryRecordErrorCode.tryParse(error) ==
+            MasteryRecordErrorCode.partialWriteNonRetryable
         ? MasteryRecordOutcome.partialNonRetryable
         : MasteryRecordOutcome.retryableFailure;
   }
@@ -74,6 +83,7 @@ class MasteryRecorder {
   final AttemptRepository _attemptRepo;
   final QuestionRepository _questionRepo;
   final LlmAnswerEvaluator? _evaluator;
+  final StudentIdService? _studentIdService;
 
   MasteryRecorder({
     required MasteryGraphService masteryGraphService,
@@ -81,11 +91,13 @@ class MasteryRecorder {
     required AttemptRepository attemptRepo,
     required QuestionRepository questionRepo,
     LlmAnswerEvaluator? evaluator,
+    StudentIdService? studentIdService,
   })  : _masteryGraphService = masteryGraphService,
         _srEngine = srEngine,
         _attemptRepo = attemptRepo,
         _questionRepo = questionRepo,
-        _evaluator = evaluator;
+        _evaluator = evaluator,
+        _studentIdService = studentIdService;
 
   Future<Result<void>> recordAttempt({
     required String studentId,
@@ -184,7 +196,10 @@ class MasteryRecorder {
       timestamp: timestamp,
     );
     if (recordResult.isFailure) {
-      return Result.failure(recordResult.error, cause: recordResult.cause);
+      return Result.failure(
+        recordResult.error,
+        errorKind: recordResult.errorKind,
+      );
     }
 
     return Result.success(RichAttemptOutcome(
@@ -235,17 +250,22 @@ class MasteryRecorder {
     final Question question;
     final SM2Result srResult;
     try {
-      final questionResult = await _questionRepo.get(questionId);
+      // A storage failure must never masquerade as a missing question: the
+      // repository error is propagated, and Question_not_found is only
+      // produced by a read that succeeded without a value.
+      final questionResult = (await _questionRepo.get(questionId)).resolveRead(
+        onMissing: () => 'Question_not_found: $questionId',
+        logger: _logger,
+        context: 'Failed to read question $questionId',
+      );
       if (questionResult.isFailure) {
         return Result.failure(
           questionResult.error ?? 'Question_not_found: $questionId',
+          errorKind: questionResult.errorKind,
         );
       }
-      final loaded = questionResult.data;
-      if (loaded == null) {
-        return Result.failure('Question_not_found: $questionId');
-      }
-      question = loaded;
+      question = questionResult.data!;
+
       final grade = _srEngine.mapConfidenceToGrade(
         isCorrect: isCorrect,
         confidence: confidence,
@@ -271,6 +291,11 @@ class MasteryRecorder {
     // answer. Nothing has been persisted before it, so a failure or throw
     // here leaves nothing to restore and the caller may safely retry.
     try {
+      // Answering a question is studying: refresh lastActivityAt
+      // so absence gates measure real activity in a long-running
+      // session instead of the app launch instant.
+      await (_studentIdService ?? StudentIdService.shared).updateLastActivity();
+
       final masteryResult = await _masteryGraphService.recordAttempt(
         studentId: studentId,
         topicId: topicId,
@@ -286,7 +311,10 @@ class MasteryRecorder {
         _logger.w(
           'MasteryGraphService.recordAttempt failed: ${masteryResult.error}',
         );
-        return Result.failure(masteryResult.error);
+        return Result.failure(
+          masteryResult.error ?? 'Mastery write failed: unknown error',
+          errorKind: masteryResult.errorKind,
+        );
       }
     } catch (e, stackTrace) {
       _logger.w(
@@ -301,8 +329,11 @@ class MasteryRecorder {
     // partial write - mastery (and the SM-2 next review it owns) already
     // advanced - so it is reported as non-retryable instead of success.
     try {
+      // A timestamp-derived id collides when two attempts for the same
+      // question land in the same millisecond and the repository `put`
+      // overwrites the first one. A v4 uuid is unique per attempt.
       final attempt = StudentAttempt(
-        id: '${questionId}_${now.millisecondsSinceEpoch}',
+        id: const Uuid().v4(),
         studentId: studentId,
         questionId: questionId,
         subjectId: subjectId,
@@ -340,9 +371,9 @@ class MasteryRecorder {
         e,
         stackTrace,
       );
-      return Result.failure(
-        'Follow-up write threw after mastery commit for question $questionId: $e',
-        cause: MasteryPartialFailure(e.toString()),
+      return _partialFailure(
+        'Follow-up write threw after mastery commit for question $questionId',
+        e.toString(),
       );
     }
 
@@ -352,6 +383,7 @@ class MasteryRecorder {
     await _aggregateVariantFamilyMastery(
       studentId: studentId,
       question: question,
+      now: now,
     );
 
     return Result.success(null);
@@ -359,12 +391,14 @@ class MasteryRecorder {
 
   /// Reports a write that committed mastery but failed a follow-up step.
   ///
-  /// Never returns success: the [MasteryPartialFailure] cause tells callers
-  /// that a retry would advance mastery/SM-2 a second time.
+  /// Never returns success: the [MasteryRecordErrorCode.partialWriteNonRetryable]
+  /// code tells callers that a retry would advance mastery/SM-2 a second time.
   Result<void> _partialFailure(String message, String? detail) {
     final error = detail == null ? message : '$message: $detail';
     _logger.w(error);
-    return Result.failure(error, cause: MasteryPartialFailure(error));
+    return Result.failure(
+      '${MasteryRecordErrorCode.partialWriteNonRetryable.name}: $error',
+    );
   }
 
   /// Re-aggregates a variant family's per-variant mastery through
@@ -378,13 +412,20 @@ class MasteryRecorder {
   /// the base is the family member with the earliest [Question.createdAt]
   /// (id as deterministic tie-break).
   ///
-  /// Only a mastered concept is written back: a partially attempted family
-  /// stays unmastered and the base is left untouched. Best-effort by design —
-  /// the attempt itself is already persisted, so a failed aggregation is
-  /// logged and never fails [recordAttempt].
+  /// The base's own history is never overwritten by family evidence: the
+  /// written level is the higher of the base's direct mastery and the family's
+  /// *current* concept level, and review urgency is only cleared while the
+  /// family is actually mastered. Everything is recomputed from current
+  /// evidence on every call, so the aggregate cannot ratchet: a family that
+  /// later loses mastery evidence releases the base again instead of leaving a
+  /// historical maximum behind (#3315). A family that never reached mastery
+  /// and has no base record yet leaves the base untouched. Best-effort by
+  /// design — the attempt itself is already persisted, so a failed aggregation
+  /// is logged and never fails [recordAttempt].
   Future<void> _aggregateVariantFamilyMastery({
     required String studentId,
     required Question question,
+    required DateTime now,
   }) async {
     final groupId = question.variantGroupId;
     if (groupId.isEmpty) return;
@@ -414,37 +455,73 @@ class MasteryRecorder {
       final familyMasteries = allMasteryResult.data!
           .where((m) => familyIds.contains(m.questionId))
           .toList();
-      if (!VariantMasteryRules.isConceptMastered(familyMasteries)) {
-        // Not enough distinct variants demonstrated yet.
-        return;
-      }
-      final conceptLevel =
-          VariantMasteryRules.conceptMasteryLevel(familyMasteries);
 
       final sortedFamily = [...family]..sort((a, b) {
           final byCreatedAt = a.createdAt.compareTo(b.createdAt);
           return byCreatedAt != 0 ? byCreatedAt : a.id.compareTo(b.id);
         });
       final baseId = sortedFamily.first.id;
-      final baseMasteryResult =
-          await masteryRepo.getQuestionMasteryState(studentId, baseId);
-      if (baseMasteryResult.isFailure || baseMasteryResult.data == null) {
-        _logger.w(
-          'Failed to load base question mastery $baseId for variant family $groupId',
-          baseMasteryResult.error,
-        );
+
+      // Read the base from the already-loaded snapshot instead of
+      // getQuestionMasteryState, which creates a record on first read: a
+      // family that never reached mastery must not materialize base state.
+      QuestionMasteryState? baseMastery;
+      for (final mastery in familyMasteries) {
+        if (mastery.questionId == baseId) {
+          baseMastery = mastery;
+          break;
+        }
+      }
+      final familyMastered =
+          VariantMasteryRules.isConceptMastered(familyMasteries);
+      if (baseMastery == null) {
+        if (!familyMastered) return;
+        final baseMasteryResult =
+            await masteryRepo.getQuestionMasteryState(studentId, baseId);
+        if (baseMasteryResult.isFailure || baseMasteryResult.data == null) {
+          _logger.w(
+            'Failed to load base question mastery $baseId for variant family $groupId',
+            baseMasteryResult.error,
+          );
+          return;
+        }
+        baseMastery = baseMasteryResult.data!;
+      }
+
+      // Separate the base's own history from family evidence (#3315). The
+      // stored level/urgency may be a previous aggregate, so recompute what
+      // the base's own counters, streak and recency justify and treat that as
+      // the direct component.
+      final directLevel = baseMastery.directMasteryLevel(now: now);
+      final directUrgency = baseMastery.directReviewUrgency(now: now);
+
+      // Feed the family a normalized base copy so the concept level reflects
+      // current variant evidence instead of a stale aggregate written by an
+      // earlier promotion.
+      final normalizedFamily = [
+        for (final mastery in familyMasteries)
+          mastery.questionId == baseId
+              ? mastery.copyWith(masteryLevel: directLevel)
+              : mastery,
+      ];
+      final conceptLevel = familyMastered
+          ? VariantMasteryRules.conceptMasteryLevel(normalizedFamily)
+          : 0.0;
+
+      final familyExceedsDirect = familyMastered && conceptLevel > directLevel;
+      final aggregated = baseMastery.copyWith(
+        // Family evidence may raise the base but never erase direct success.
+        masteryLevel: familyExceedsDirect ? conceptLevel : directLevel,
+        // Only currently-proven family mastery deprioritizes review; a stale
+        // promotion must not keep suppressing it.
+        reviewUrgency:
+            familyMastered && conceptLevel >= directLevel ? 0.0 : directUrgency,
+      );
+      if (aggregated.masteryLevel == baseMastery.masteryLevel &&
+          aggregated.reviewUrgency == baseMastery.reviewUrgency) {
+        // No evidence change: skip the write.
         return;
       }
-      final baseMastery = baseMasteryResult.data!;
-      final aggregated = baseMastery.copyWith(
-        // Never demote: keep the base's own mastery when it already exceeds
-        // the family aggregate.
-        masteryLevel: conceptLevel > baseMastery.masteryLevel
-            ? conceptLevel
-            : baseMastery.masteryLevel,
-        // The concept is proven across variants, so it is no longer urgent.
-        reviewUrgency: 0.0,
-      );
       final saveResult =
           await masteryRepo.updateQuestionMasteryState(aggregated);
       if (saveResult.isFailure) {

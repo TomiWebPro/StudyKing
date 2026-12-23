@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,26 +15,36 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
+import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/features/teaching/presentation/tutor_screen.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart' show studyCapGuardProvider;
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
+import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/fakes.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import '../../../helpers/model_grader.dart';
 
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
@@ -57,6 +68,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatFeatures.add(feature);
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
@@ -73,6 +85,8 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Mock tutor response for: $message';
   }
@@ -98,6 +112,7 @@ class _SlowStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -113,6 +128,8 @@ class _SlowStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'partial tutor reply';
     await Future.delayed(const Duration(seconds: 2));
@@ -151,6 +168,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -166,6 +184,8 @@ class _MidStreamFailureLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -176,6 +196,163 @@ class _MidStreamFailureLlmService extends LlmService {
     yield 'partial tutor reply';
     if (_beforeFailure != null) {
       await _beforeFailure;
+    }
+    throw Exception('Connection refused');
+  }
+}
+
+/// LLM whose stream still surfaces the legacy failover marker (#1140)
+/// before the backup's answer, to prove the screen shows the localized
+/// banner out of band and the marker never reaches a chat bubble or the
+/// persisted history.
+class _FailoverMarkerLlmService extends LlmService {
+  _FailoverMarkerLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async* {
+    yield llmProviderFailoverMarker;
+    yield 'Backup tutor reply';
+  }
+}
+
+/// LLM whose first stream (the initial greeting) succeeds, whose second
+/// stream fails mid-turn, and whose later streams recover, so the retry
+/// banner and its duplicate-free retry can be exercised (#2251).
+class _FailSecondStreamThenRecoverLlmService extends LlmService {
+  _FailSecondStreamThenRecoverLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 2) {
+      yield 'partial reply';
+      throw Exception('Connection refused');
+    }
+    yield _streamCalls == 1 ? 'Welcome to the lesson!' : 'Recovered reply';
+  }
+}
+
+/// LLM whose first chat stream (the initial greeting) succeeds and
+/// whose subsequent streams fail immediately with a provider
+/// connection error (nothing streamed). ConversationManager surfaces
+/// empty-buffer failures to TutorScreen's catch, whose error-message
+/// persist the gated-persist test parks mid-flight.
+class _FailSubsequentStreamLlmService extends LlmService {
+  _FailSubsequentStreamLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 1) {
+      // Initial greeting stream.
+      yield 'Welcome to the lesson!';
+      return;
     }
     throw Exception('Connection refused');
   }
@@ -272,6 +449,21 @@ class _NullConversationRepository extends ConversationRepository {
   Future<Result<void>> init() async => Result.success(null);
 }
 
+/// Conversation repository that records session-transcript deletions, so
+/// the Clear conversation flow can be asserted to delete persisted messages
+/// (#2190).
+class _RecordingConversationRepository extends ConversationRepository {
+  final List<String> deletedSessionIds = [];
+  bool failDelete = false;
+
+  @override
+  Future<Result<void>> deleteSessionMessages(String sessionId) async {
+    if (failDelete) return Result.failure('Simulated delete failure');
+    deletedSessionIds.add(sessionId);
+    return Result.success(null);
+  }
+}
+
 class _NullLessonRepository extends LessonRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -317,10 +509,17 @@ class _FakeTutorService extends TutorService {
   final Duration? startDelay;
   final LlmService llm;
   final List<LessonBlock>? lessonBlocks;
+  final ConversationRepository? persistenceRepo;
   ConversationManager? lastManager;
   final List<ConversationManager> managers = [];
+  String? lastOpenedLessonId;
   int cancelCalls = 0;
+  final List<String?> cancelledSessionIds = [];
   int endLessonCalls = 0;
+
+  /// Number of initial `cancelActiveSession` calls that return a failure,
+  /// so the discard-retry path can be exercised (#1583, #2398).
+  int cancelFailures;
 
   /// Number of initial `endLesson` calls that return a failure (#1008).
   final int endLessonFailures;
@@ -331,6 +530,8 @@ class _FakeTutorService extends TutorService {
     LlmService? llmService,
     this.lessonBlocks,
     this.endLessonFailures = 0,
+    this.cancelFailures = 0,
+    this.persistenceRepo,
   })  : llm = llmService ?? _FakeLlmService(),
         super(
           database: _createFakeDatabase(),
@@ -353,8 +554,10 @@ class _FakeTutorService extends TutorService {
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
+    lastOpenedLessonId = openedLessonId;
     if (startDelay != null) await Future<void>.delayed(startDelay!);
     if (shouldFail) return Result.failure('LLM connection failed');
     final manager = ConversationManager(
@@ -366,7 +569,9 @@ class _FakeTutorService extends TutorService {
       subjectId: subjectId,
       topicId: topicId,
       exerciseEvaluator: _FakeExerciseEvaluator(),
+      persistenceRepo: persistenceRepo,
       localeName: localeName,
+      intentResolver: FakeConversationIntentResolver(),
     );
     await manager.initialize();
     lastManager = manager;
@@ -375,8 +580,15 @@ class _FakeTutorService extends TutorService {
   }
 
   @override
-  Future<void> cancelActiveSession() async {
+  @override
+  Future<Result<void>> cancelActiveSession({String? sessionId}) async {
     cancelCalls++;
+    cancelledSessionIds.add(sessionId);
+    if (cancelFailures > 0) {
+      cancelFailures--;
+      return Result.failure('Simulated cancel persistence failure');
+    }
+    return Result.success(null);
   }
 
   @override
@@ -414,6 +626,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -429,6 +642,8 @@ class _FailFirstStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -454,6 +669,7 @@ class _FailOnceTutorService extends _FakeTutorService {
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
     _startLessonCalls++;
@@ -465,6 +681,7 @@ class _FailOnceTutorService extends _FakeTutorService {
       topicTitle: topicTitle,
       durationMinutes: durationMinutes,
       scheduledSessionId: scheduledSessionId,
+      openedLessonId: openedLessonId,
       localeName: localeName,
     );
   }
@@ -490,6 +707,7 @@ class _GatedPersistConversationManager extends ConversationManager {
           topicId: '',
           exerciseEvaluator: _FakeExerciseEvaluator(),
           localeName: 'en',
+          intentResolver: FakeConversationIntentResolver(),
         );
 
   final Completer<void> _persistGate;
@@ -524,6 +742,7 @@ class _GatedPersistTutorService extends _FakeTutorService {
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
     final manager = _GatedPersistConversationManager(
@@ -559,6 +778,17 @@ class _GatedReadXFile extends XFile {
   }
 }
 
+/// XFile whose `readAsBytes` fails, mirroring a picked temp file that was
+/// already cleaned up or is unreadable (#1454).
+class _ThrowingReadXFile extends XFile {
+  _ThrowingReadXFile() : super('missing-image.jpg');
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    throw const FileSystemException('Picked image is gone');
+  }
+}
+
 /// ImagePickerPlatform whose pick returns a [_GatedReadXFile] so the
 /// post-pick byte read can be parked mid-flight.
 class _GatedReadImagePickerPlatform extends ImagePickerPlatform {
@@ -575,11 +805,58 @@ class _GatedReadImagePickerPlatform extends ImagePickerPlatform {
       _pickedFile;
 }
 
+/// Hand-written fake feedback repository that counts submit calls so
+/// thumbs-feedback idempotency (#1749) can be asserted at the screen level.
+class _CountingFeedbackRepository extends LessonFeedbackRepository {
+  int submitCalls = 0;
+  final List<String?> submittedMessageIds = [];
+
+  @override
+  Future<Result<String>> submitFeedback({
+    required String studentId,
+    required String targetType,
+    String? lessonId,
+    String? messageId,
+    String sentiment = 'none',
+    int starRating = 0,
+    String? comment,
+    bool reportedIncorrect = false,
+  }) async {
+    submitCalls++;
+    submittedMessageIds.add(messageId);
+    return Result.success('feedback-$submitCalls');
+  }
+}
+
+/// The repository is never touched: every cap method is overridden.
+class _StubTimerService extends StudyTimerService {
+  _StubTimerService() : super(repository: SessionRepository());
+}
+
+class _FakeCapGuard extends StudyCapGuard {
+  _FakeCapGuard({Result<StudyCapStartDecision>? start})
+      : startResult = start ?? Result.success(StudyCapStartDecision.disabled),
+        super(timerService: _StubTimerService());
+
+  final Result<StudyCapStartDecision> startResult;
+  int startChecks = 0;
+
+  @override
+  Future<Result<StudyCapStartDecision>> checkBeforeStart({
+    int additionalMinutes = 0,
+  }) async {
+    startChecks++;
+    return startResult;
+  }
+}
+
 Widget _wrapApp(
   Widget child, {
   TestNavigatorObserver? navigatorObserver,
   Locale? locale,
   double textScale = 1,
+  List<Override> extraOverrides = const [],
+  StudyCapGuard? capGuard,
 }) {
   return ProviderScope(
     overrides: [
@@ -588,6 +865,8 @@ Widget _wrapApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
+      studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
+      ...extraOverrides,
     ],
     child: MaterialApp(
       locale: locale,
@@ -657,6 +936,68 @@ void main() {
       }
     }
 
+    testWidgets('an exhausted daily cap warns before the lesson starts', (tester) async {
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        capGuard: guard,
+      ));
+      // The cap dialog leaves the tutor's loading indicator animating, so
+      // settle only for bounded frames instead of pumpAndSettle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text(l10n.dailyCapWarningTitle), findsOneWidget);
+      expect(guard.startChecks, 1);
+      expect(find.textContaining('Mock tutor response'), findsNothing,
+          reason: 'the lesson must not start while the cap dialog is up');
+    });
+
+    testWidgets('declining the cap warning leaves the tutor screen', (tester) async {
+      final observer = TestNavigatorObserver();
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        navigatorObserver: observer,
+        capGuard: guard,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(l10n.cancel),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(observer.poppedRoutes, isNotEmpty,
+          reason: 'declining the cap must not keep the lesson open');
+      expect(find.byType(TutorScreen), findsNothing);
+    });
+
     testWidgets('empty conversation action focuses the composer', (tester) async {
       final focus = FocusNode();
       addTearDown(focus.dispose);
@@ -704,6 +1045,25 @@ void main() {
       expect(find.text('Algebra Basics'), findsAtLeast(1));
     });
 
+    testWidgets('forwards opened lesson id to TutorService.startLesson (#1853)',
+        (tester) async {
+      final service = _FakeTutorService();
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          lessonId: 'opened-lesson-42',
+          tutorService: service,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(service.lastOpenedLessonId, 'opened-lesson-42');
+    });
+
     testWidgets('shows LessonProgressBar after initialization', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
@@ -720,6 +1080,41 @@ void main() {
 
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
     });
+
+    for (final duration in [0, -5]) {
+      testWidgets(
+        'non-positive duration ($duration) uses the default and never ends the lesson (#2563)',
+        (tester) async {
+          final l10n = lookupAppLocalizations(const Locale('en'));
+          await tester.pumpWidget(_wrapApp(
+            TutorScreen(
+              topicId: '',
+              topicTitle: 'Algebra',
+              subjectId: 'math',
+              durationMinutes: duration,
+              tutorService: _FakeTutorService(),
+            ),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pump(const Duration(seconds: 2));
+
+          expect(tester.takeException(), isNull);
+          final progressBar = tester.widget<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator),
+          );
+          expect(progressBar.value, 0.0);
+          expect(find.text(l10n.remainingMinLabel(45)), findsOneWidget);
+          expect(find.text(l10n.lessonTimeEnded), findsNothing);
+
+          // One minute tick must not flip the lesson into its ending state.
+          await tester.pump(const Duration(minutes: 1));
+          await tester.pump();
+          expect(find.text(l10n.lessonTimeEnded), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets('renders chat messages from manager', (tester) async {
       await tester.pumpWidget(_wrapApp(
@@ -770,6 +1165,55 @@ void main() {
       // The tutor UI path is what feeds the lesson-end learning-method record
       // (agent_must_read.md §7).
       expect(tutorService.lastManager!.slidesUsed, isTrue);
+    });
+
+    testWidgets('answering a quiz in the slide deck records the attempt',
+        (tester) async {
+      final tutorService = _FakeTutorService(
+        lessonBlocks: [
+          LessonBlock(
+            id: 'block-quiz',
+            subjectId: 'math',
+            lessonId: 'lesson-1',
+            type: LessonBlockType.quiz,
+            content: 'Capital of France?',
+            answerKey: 'Paris',
+            options: const ['Paris', 'Rome'],
+          ),
+        ],
+      );
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+        extraOverrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
+        ],
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byTooltip('Slides'));
+      await tester.pump();
+
+      await tester.tap(find.text('Paris'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      // The slides deck used to show a verdict and drop the answer (#3775):
+      // the manager must now carry it into the lesson-end mastery write.
+      final manager = tutorService.lastManager!;
+      expect(manager.exerciseCount, equals(1));
+      expect(manager.evaluatedExercises, hasLength(1));
+      expect(manager.evaluatedExercises.single.studentAnswer, equals('Paris'));
+      expect(manager.evaluatedExercises.single.questionText,
+          equals('Capital of France?'));
+      expect(manager.evaluatedExercises.single.isCorrect, isTrue);
     });
 
     testWidgets('shows end lesson button after initialization', (tester) async {
@@ -866,6 +1310,42 @@ void main() {
       expect(find.text('Hello tutor'), findsOneWidget);
     });
 
+    testWidgets(
+        'provider failover shows localized banner and keeps marker out of '
+        'chat and history (#1140)', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final tutorService = _FakeTutorService(
+        llmService: _FailoverMarkerLlmService(),
+      );
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Localized out-of-band banner is visible...
+      expect(find.text(l10n.providerFailoverNotice), findsOneWidget);
+      // ...the backup answer renders as the tutor reply...
+      expect(find.text('Backup tutor reply'), findsOneWidget);
+      // ...and the English control marker appears in no Text widget.
+      final markerInUi = find.byWidgetPredicate(
+        (w) => w is Text && (w.data ?? '').contains('Primary provider failed'),
+      );
+      expect(markerInUi, findsNothing);
+      // Persisted history is clean too.
+      final persisted = tutorService.lastManager!.messages
+          .map((m) => m.content)
+          .join();
+      expect(persisted, isNot(contains('Primary provider failed')));
+      expect(persisted, contains('Backup tutor reply'));
+    });
+
     testWidgets('displays tutor reply progressively while streaming', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
@@ -957,6 +1437,47 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(find.text('partial tutor reply'), findsOneWidget);
       expect(find.textContaining('now complete'), findsOneWidget);
+    });
+
+    testWidgets('ending the lesson stops a reply still streaming (#3474)',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: _SlowStreamLlmService()),
+        ),
+      ));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      await tester.enterText(find.byType(TextField), 'Explain this');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      // Past the point where the stream would have sent its second chunk.
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      expect(find.byIcon(Icons.stop_rounded), findsNothing);
+      // Only the greeting was ever completed.
+      expect(
+        find.textContaining('now complete', skipOffstage: false),
+        findsOneWidget,
+      );
     });
 
     testWidgets('end lesson button shows confirmation then summary dialog', (tester) async {
@@ -1078,6 +1599,164 @@ void main() {
           find.text('Your lesson has been saved successfully.'),
           findsOneWidget,
         );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'failed discard keeps the tutor screen and can be retried '
+      '(#1583, #2398)',
+      (tester) async {
+        final tutorService = _FakeTutorService(cancelFailures: 1);
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Back → confirm exit → Discard.
+        await tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Discard and Exit'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // The failed cancel is surfaced and the screen stays, so the
+        // in-progress session is neither orphaned nor silently dropped.
+        expect(tutorService.cancelCalls, 1);
+        expect(
+          find.text('Failed to save session: Simulated cancel persistence failure'),
+          findsOneWidget,
+        );
+        expect(find.byType(TutorScreen), findsOneWidget);
+
+        // Retry: the second cancel succeeds and the screen exits.
+        await tester.tap(find.widgetWithText(SnackBarAction, 'Retry'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(tutorService.cancelCalls, 2);
+        expect(find.byType(TutorScreen), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'clearing the conversation deletes the persisted transcript (#2190)',
+      (tester) async {
+        final repo = _RecordingConversationRepository();
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(persistenceRepo: repo),
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Clear conversation'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(repo.deletedSessionIds, equals(['test-session']));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'failed clear keeps the transcript and surfaces the error (#2190)',
+      (tester) async {
+        final repo = _RecordingConversationRepository()..failDelete = true;
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(persistenceRepo: repo),
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Clear conversation'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(repo.deletedSessionIds, isEmpty);
+        expect(
+          find.text('Failed to delete session: Simulated delete failure'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'retrying a failed turn does not duplicate the student message (#2251)',
+      (tester) async {
+        final tutorService = _FakeTutorService(
+          llmService: _FailSecondStreamThenRecoverLlmService(),
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+
+        // The failed turn offers a retry.
+        expect(find.text('Retry'), findsOneWidget);
+
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+
+        final manager = tutorService.lastManager!;
+        expect(
+          manager.messages.where((m) =>
+              m.role == MessageRole.student && m.content == 'Hello tutor'),
+          hasLength(1),
+        );
+        // Rendered once, not twice: the retry reused the persisted message.
+        expect(find.text('Hello tutor'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1231,6 +1910,50 @@ void main() {
     });
 
     testWidgets(
+      'a failed student-id read never builds the tutor agent or starts a lesson (#2465)',
+      (tester) async {
+        final agentStudentIds = <String>[];
+        final tutorService = _FakeTutorService();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentIdValueProvider.overrideWith((ref) => ''),
+              studentIdProvider.overrideWith((ref) async => ''),
+              studentIdServiceProvider
+                  .overrideWithValue(_FakeStudentIdService()),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(_FakeSettingsRepository()),
+              ),
+              voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
+              llmAgentProvider.overrideWith((ref, studentId) {
+                agentStudentIds.add(studentId);
+                return null;
+              }),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: TutorScreen(
+                topicId: '',
+                topicTitle: 'Algebra',
+                subjectId: 'math',
+                tutorService: tutorService,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+
+        // The empty id is never used as the agent's identity, and no lesson
+        // is started with it: the screen surfaces the retryable error.
+        expect(agentStudentIds, isEmpty);
+        expect(tutorService.lastManager, isNull);
+        expect(find.text('Retry'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'retry after init failure re-initializes without LateInitializationError',
       (tester) async {
         await tester.pumpWidget(_wrapApp(
@@ -1310,6 +2033,90 @@ void main() {
       },
     );
 
+    testWidgets(
+      'greeting failure skips the pre-roll prompt, and retry starts clean '
+      'with no leftover retry banner (#1748)',
+      (tester) async {
+        final llm = _FailFirstStreamLlmService();
+        final tutorService = _FakeTutorService(llmService: llm);
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+            initialPrompt: 'Explain quadratic equations',
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Greeting failed: error card shows, and the pre-roll prompt was
+        // NOT sent into the failed session (no second LLM call).
+        expect(find.text('Retry'), findsOneWidget);
+        expect(llm._streamCalls, 1);
+        expect(find.text(l10n.messageFailedRetry), findsNothing);
+
+        // Retry from the error card starts a clean lesson: the new
+        // greeting succeeds and the pre-roll is delivered only now,
+        // with no leftover retry banner from the failed attempt.
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(tutorService.cancelCalls, 1);
+        expect(tutorService.managers, hasLength(2));
+        expect(llm._streamCalls, 3);
+        expect(find.text('Retry'), findsNothing);
+        expect(find.text(l10n.messageFailedRetry), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'thumbs feedback stores exactly one submission per message (#1749)',
+      (tester) async {
+        final repo = _CountingFeedbackRepository();
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(),
+          ),
+          extraOverrides: [
+            lessonFeedbackRepositoryProvider.overrideWithValue(repo),
+          ],
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // The greeting tutor message renders its thumbs controls.
+        expect(find.byIcon(Icons.thumb_up_outlined), findsOneWidget);
+        expect(find.byIcon(Icons.thumb_down_outlined), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.thumb_up_outlined));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 3));
+
+        // Exactly one repository submission for the message...
+        expect(repo.submitCalls, 1);
+        expect(repo.submittedMessageIds, hasLength(1));
+        expect(repo.submittedMessageIds.single, isNotNull);
+
+        // ...and the thumbs callbacks null out, so a second tap (or a
+        // thumb-down after thumb-up) cannot store another row.
+        expect(find.byIcon(Icons.thumb_up_outlined), findsNothing);
+        expect(find.byIcon(Icons.thumb_down_outlined), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('leaving during startup does not start a lesson timer', (tester) async {
       final service = _FakeTutorService(startDelay: const Duration(seconds: 1));
       await tester.pumpWidget(_wrapApp(
@@ -1326,6 +2133,172 @@ void main() {
       expect(service.lastManager, isNotNull);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'cancelling during startup cancels the late-started session instead of '
+      'orphaning it (#1449)',
+      (tester) async {
+        final service = _FakeTutorService(startDelay: const Duration(seconds: 1));
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: service,
+          ),
+        ));
+        await tester.pump();
+
+        // The start is still in flight: Cancel leaves the route.
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
+        await tester.pump();
+        expect(service.cancelCalls, 0);
+
+        // The delayed start resolves afterwards: its session is cancelled
+        // (scoped to the started session id) instead of being left
+        // `inProgress`.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(service.cancelCalls, 1);
+        expect(service.cancelledSessionIds, ['test-session']);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'system back during startup cancels the late-started session (#1449)',
+      (tester) async {
+        final service = _FakeTutorService(startDelay: const Duration(seconds: 1));
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: service,
+          ),
+        ));
+        await tester.pump();
+
+        // PopScope vetoes the raw pop and routes back through the screen.
+        await tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
+        await tester.pump();
+        expect(service.cancelCalls, 0);
+
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(service.cancelCalls, 1);
+        expect(service.cancelledSessionIds, ['test-session']);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a failed image byte read clears the sending state and keeps the '
+      'composer usable (#1454)',
+      (tester) async {
+        final previousPlatform = ImagePickerPlatform.instance;
+        ImagePickerPlatform.instance = _GatedReadImagePickerPlatform(
+          pickedFile: _ThrowingReadXFile(),
+        );
+        addTearDown(() {
+          ImagePickerPlatform.instance = previousPlatform;
+        });
+
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(),
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Open the image source dialog and pick from the gallery.
+        await tester.tap(find.byIcon(Icons.image_outlined));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.text('Gallery'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // The read failed: no uncaught error, no sending control left behind
+        // and the composer accepts input again.
+        expect(tester.takeException(), isNull);
+        expect(find.byIcon(Icons.stop_rounded), findsNothing);
+        expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+      },
+    );
+
+    testWidgets(
+      'barrier tap does not dismiss the summary and the ended lesson stays '
+      'inert (#1455)',
+      (tester) async {
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(),
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(find.text('Lesson Complete'), findsOneWidget);
+
+        // Barrier tap must not close the summary.
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pump();
+        expect(find.text('Lesson Complete'), findsOneWidget);
+
+        // The ended lesson is inert: no further message, voice, image or
+        // drawing action can be started.
+        expect(
+          tester
+              .widget<TextField>(
+                find.descendant(
+                  of: find.byType(ConversationInput),
+                  matching: find.byType(TextField),
+                ),
+              )
+              .enabled,
+          isFalse,
+        );
+        expect(
+          tester
+              .widget<IconButton>(
+                find.widgetWithIcon(IconButton, Icons.image_outlined),
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(
+          tester
+              .widget<IconButton>(
+                find.widgetWithIcon(IconButton, Icons.draw_outlined),
+              )
+              .onPressed,
+          isNull,
+        );
+      },
+    );
 
     testWidgets('streaming loops stop consuming after the route is popped mid-stream', (tester) async {
       final tutorService = _FakeTutorService(llmService: _SlowStreamLlmService());
@@ -1381,12 +2354,54 @@ void main() {
     });
 
     testWidgets(
+      'stream failure completes gracefully without setState after dispose',
+      (tester) async {
+        // After Result migration, ConversationManager no longer rethrows
+        // stream failures: it logs and ends the turn gracefully, so
+        // TutorScreen never enters its error-persist path. Disposing
+        // mid-stream must still produce no exceptions.
+        final tutorService = _FakeTutorService(
+          llmService: _MidStreamFailureLlmService(),
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        // Lesson start + greeting stream (first stream call succeeds).
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Send a message; the reply streams one chunk, then the
+        // provider stream fails (connection refused). With no rethrow,
+        // the turn ends gracefully with the partial content preserved.
+        await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('partial tutor reply'), findsOneWidget);
+
+        // Dispose mid-stream; the failing stream completes in the
+        // background without touching the disposed State.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'error path does not setState after dispose when the error persist completes after the route is popped',
       (tester) async {
         final persistGate = Completer<void>();
         final persistStarted = Completer<void>();
         final tutorService = _GatedPersistTutorService(
-          llmService: _MidStreamFailureLlmService(),
+          llmService: _FailSubsequentStreamLlmService(),
           persistGate: persistGate,
           persistStarted: persistStarted,
         );
@@ -1403,14 +2418,15 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
         await tester.pump(const Duration(seconds: 2));
 
-        // Send a message; the reply streams one chunk, then the
-        // provider stream fails (connection refused).
+        // Send a message; the provider stream fails immediately
+        // (connection refused, nothing streamed), so
+        // ConversationManager surfaces the failure to _sendText's
+        // catch block.
         await tester.enterText(find.byType(TextField), 'Hello tutor');
         await tester.pump();
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('partial tutor reply'), findsOneWidget);
 
         // The catch block is now parked inside the error-message
         // persist (addAssistantMessage).
@@ -1526,5 +2542,55 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  });
+
+  // #3342: the lesson summary's stat chips were a plain Row, so at the
+  // supported 2.0x text scale (and in es) their intrinsic widths painted a
+  // RenderFlex overflow. They are a Wrap now.
+  group('text scale (#3342)', () {
+    testWidgets('lesson summary dialog fits at 2.0x in es', (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Confirmation dialog: its only FilledButton ends the lesson.
+      final confirmation = find.byType(AlertDialog);
+      expect(confirmation, findsOneWidget);
+      await tester.tap(
+        find.descendant(of: confirmation, matching: find.byType(FilledButton)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // The summary dialog rendered (its title is localised)...
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text(l10n.lessonComplete), findsOneWidget);
+      // ...without any RenderFlex overflow at 2.0x in es.
+      expect(tester.takeException(), isNull);
+    });
   });
 }

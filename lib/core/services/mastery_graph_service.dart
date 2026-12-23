@@ -33,13 +33,34 @@ class MasteryGraphService {
         questionEvaluationRepo = questionEvaluationRepo ?? QuestionEvaluationRepository(),
         _calculationService = calculationService ?? MasteryCalculationService();
 
+  /// Opens every repository box. Each repository reports an open failure by
+  /// returning `Result.failure`, so the first failure is propagated instead of
+  /// being discarded inside a capture that only sees thrown exceptions.
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await masteryStateRepo.init();
-      await questionMasteryRepo.init();
-      await topicDependencyRepo.init();
-      await questionEvaluationRepo.init();
-    }, context: 'MasteryGraphService.init');
+    final masteryStateInit = await masteryStateRepo.init();
+    if (masteryStateInit.isFailure) {
+      _logger.w('MasteryStateRepository init failed', masteryStateInit.error);
+      return masteryStateInit;
+    }
+
+    final questionMasteryInit = await questionMasteryRepo.init();
+    if (questionMasteryInit.isFailure) {
+      _logger.w(
+          'QuestionMasteryStateRepository init failed', questionMasteryInit.error);
+      return questionMasteryInit;
+    }
+
+    final topicDependencyInit = await topicDependencyRepo.init();
+    if (topicDependencyInit.isFailure) {
+      _logger.w(
+          'TopicDependencyRepository init failed', topicDependencyInit.error);
+      return topicDependencyInit;
+    }
+
+    return Result.capture(
+      () => questionEvaluationRepo.init(),
+      context: 'MasteryGraphService.init',
+    );
   }
 
   Future<Result<void>> recordTopicAttempt({
@@ -237,14 +258,12 @@ class MasteryGraphService {
     required String questionId,
     String? markscheme,
     String? correctAnswer,
-    List<String>? options,
     String? explanation,
   }) {
     return questionEvaluationRepo.migrateFromLegacy(
       questionId: questionId,
       markscheme: markscheme,
       correctAnswer: correctAnswer,
-      options: options,
       explanation: explanation,
     );
   }
