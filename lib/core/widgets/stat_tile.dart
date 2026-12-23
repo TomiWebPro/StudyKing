@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 
 class StatTile extends StatelessWidget {
   const StatTile({
@@ -107,6 +109,18 @@ class StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (R99Style.maybeOf(context) case final archive?) {
+      return R99Figure(
+        style: archive,
+        value: value,
+        unit: unit,
+        label: label,
+        color: valueColor,
+        scale: valueScale ?? 1,
+        minLabelHeight: minLabelHeight,
+        ruled: false,
+      );
+    }
     final theme = Theme.of(context);
     final alignment = startAligned ? TextAlign.start : TextAlign.center;
     return Column(

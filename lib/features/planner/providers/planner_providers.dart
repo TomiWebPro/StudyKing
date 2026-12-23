@@ -66,6 +66,7 @@ class PlannerState {
   final bool missedLessonsFailed;
   final AdherenceDeviation? adherenceDeviation;
   final int activeTab;
+  final Set<String> acceptingActionIds;
 
   const PlannerState({
     this.plan,
@@ -80,6 +81,7 @@ class PlannerState {
     this.missedLessonsFailed = false,
     this.adherenceDeviation,
     this.activeTab = 0,
+    this.acceptingActionIds = const {},
   });
 
   /// Sentinel for [_replace] so `null` can mean "clear" instead of its
@@ -99,6 +101,7 @@ class PlannerState {
     bool? missedLessonsFailed,
     AdherenceDeviation? adherenceDeviation,
     int? activeTab,
+    Set<String>? acceptingActionIds,
   }) {
     return PlannerState(
       plan: plan ?? this.plan,
@@ -115,6 +118,7 @@ class PlannerState {
       missedLessonsFailed: missedLessonsFailed ?? this.missedLessonsFailed,
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
       activeTab: activeTab ?? this.activeTab,
+      acceptingActionIds: acceptingActionIds ?? this.acceptingActionIds,
     );
   }
 
@@ -143,6 +147,7 @@ class PlannerState {
           ? this.adherenceDeviation
           : adherenceDeviation as AdherenceDeviation?,
       activeTab: activeTab,
+      acceptingActionIds: acceptingActionIds,
     );
   }
 
@@ -171,6 +176,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   void clearMessages() {
     state = state.clearMessages();
+  }
+
+  /// Drops only the error, keeping an unshown success message (#3675).
+  void clearError() {
+    state = state.clearError();
   }
 
   Future<void> loadInitialData() async {
@@ -205,7 +215,19 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       }
       final notifier = _ref?.read(activePlanIdProvider.notifier);
       notifier?.state = planId;
+      // #3759: these fields are scoped to the previously active plan. Clear
+      // them before reloading so a failed read leaves empty state instead of
+      // the old plan's adherence minutes (the banner's Redistribute action
+      // forwards them to the newly active plan). Done before the reloads so
+      // the old deviation cannot be acted on while they run.
+      state = state.clearDeviation().copyWith(
+            pendingActions: const [],
+            scheduledLessons: const [],
+            missedLessons: const [],
+            missedLessonsFailed: false,
+          );
       await loadExistingPlan();
+      await loadAdditionalData();
       _ref?.invalidate(planProgressProvider);
       _ref?.invalidate(plansProvider);
       _ref?.invalidate(syllabusProgressProvider(_service.studentId));
@@ -244,6 +266,15 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     }
   }
 
+  /// Drops a stale banner after a successful load (#3675), keeping a failure
+  /// of the other planner load: a roadmaps success says nothing about the
+  /// plan, so only that load's own retry may clear its error.
+  PlannerState _stateAfterSuccessfulLoad({required String otherLoadError}) {
+    final error = state.error;
+    if (error == null || error == otherLoadError) return state;
+    return state.clearError();
+  }
+
   Future<void> loadExistingPlan() async {
     try {
       final planResult = await _service.loadExistingPlan();
@@ -256,7 +287,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (plan == null) {
         // No plan exists (deleted or switched away): drop the stale one
         // instead of leaving the previous plan on screen (#2052).
-        state = state.clearPlan();
+        state = _stateAfterSuccessfulLoad(
+          otherLoadError: 'failedToLoadRoadmaps',
+        ).clearPlan();
         return;
       }
       final recordsResult = await _service.getAdherenceRecords();
@@ -266,7 +299,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         final isCompleted = record != null && record.adherenceScore >= 0.5;
         return day.copyWith(isCompleted: isCompleted);
       }).toList();
-      state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
+      // Re-read state after the last await so a concurrent update is not
+      // clobbered by a snapshot taken before it.
+      state = _stateAfterSuccessfulLoad(
+        otherLoadError: 'failedToLoadRoadmaps',
+      ).copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
     } catch (e) {
       _logger.w('Failed to load existing plan', e);
       state = state.copyWith(error: 'failedToLoadPlan');
@@ -278,7 +315,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
     try {
       final roadmapsResult = await _service.loadRoadmaps();
-      state = state.copyWith(
+      // Only a successful read dismisses a stale banner (#3675).
+      final loaded = roadmapsResult.isSuccess
+          ? _stateAfterSuccessfulLoad(otherLoadError: 'failedToLoadPlan')
+          : state;
+      state = loaded.copyWith(
         roadmaps: roadmapsResult.data ?? [],
         isLoadingRoadmaps: false,
       );
@@ -346,6 +387,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final deviationResult = await _service.planOrchestrator.checkAdherence(_service.studentId);
       if (deviationResult.isFailure) {
         _logger.w('Failed to check adherence', deviationResult.error);
+        // #3759: never keep a stale deviation on a failed read - it may
+        // belong to another plan and drives the Redistribute action.
+        state = state.clearDeviation();
         return;
       }
       final deviation = deviationResult.data;
@@ -354,6 +398,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           : state.copyWith(adherenceDeviation: deviation);
     } catch (e) {
       _logger.w('Failed to check adherence', e);
+      state = state.clearDeviation();
     }
   }
 
@@ -573,6 +618,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   }
 
   Future<void> acceptPendingAction(String actionId, AppLocalizations l10n) async {
+    // Drop double-taps while an accept is in flight so one action can never
+    // execute twice; the service adds its own claim for the same reason.
+    if (state.acceptingActionIds.contains(actionId)) return;
+    state = state.copyWith(
+      acceptingActionIds: {...state.acceptingActionIds, actionId},
+    );
     try {
       final successResult = await _service.acceptPendingAction(actionId);
       await loadPendingActions();
@@ -589,6 +640,17 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       state = state.copyWith(error: l10n.failedToAcceptAction);
+    } finally {
+      // copyWith clears messages when they are not passed; preserve them.
+      final error = state.error;
+      final successMessage = state.successMessage;
+      state = state.copyWith(
+        error: error,
+        successMessage: successMessage,
+        acceptingActionIds: state.acceptingActionIds
+            .where((id) => id != actionId)
+            .toSet(),
+      );
     }
   }
 
@@ -639,6 +701,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         // e.g. blocked by the daily study cap (#814): surface the failure
         // instead of silently reporting nothing happened.
         _logger.w('Failed to schedule lesson', successResult.error);
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+      } else {
+        _logger.w('Failed to schedule lesson: service returned false');
         state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
@@ -745,6 +810,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         state = state.copyWith(successMessage: l10n.lessonScheduled);
       } else if (successResult.isFailure) {
         _logger.w('Failed to reschedule lesson', successResult.error);
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+      } else {
+        _logger.w('Failed to reschedule lesson: service returned false');
         state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;

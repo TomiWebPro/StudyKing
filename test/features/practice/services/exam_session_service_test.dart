@@ -587,6 +587,41 @@ void main() {
       service.dispose();
     });
 
+    test('finishExam returns failure and persists nothing when student id read fails', () async {
+      final repo = _FakeSessionRepo();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: _FailingStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+
+      const config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 1,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+        ],
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'student id unavailable');
+      // The failed read must not persist a Session under an empty student id.
+      expect(repo.sessions, isEmpty);
+      // The save never happened, so the exam stays active like any failed
+      // finish (#1352) and can be retried.
+      expect(service.isActive, isTrue);
+      service.dispose();
+    });
+
     test('successful finish deactivates the exam', () async {
       final service = ExamSessionService(
         sessionRepo: _FakeSessionRepo(),
@@ -1172,6 +1207,63 @@ void main() {
       service.dispose();
     });
   });
+
+  group('resumed exam start cap (#3707)', () {
+    test('a draft older than the exam duration is capped to that duration',
+        () async {
+      final repo = _FakeSessionRepo();
+      final now = DateTime(2024, 6, 15, 12, 0);
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(now),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+
+      service.startExam(
+        config,
+        startedAt: now.subtract(const Duration(days: 2)),
+      );
+
+      expect(
+        service.examStartTime,
+        now.subtract(const Duration(minutes: 30)),
+        reason: 'days of downtime must not be credited to the countdown',
+      );
+
+      final result =
+          await service.finishExam(config: config, questionResults: []);
+
+      expect(result.isSuccess, isTrue);
+      expect(repo.sessions, hasLength(1));
+      expect(
+        repo.sessions.single.actualDurationMs,
+        const Duration(minutes: 30).inMilliseconds,
+        reason: 'the saved session is bounded by the exam duration',
+      );
+      service.dispose();
+    });
+
+    test('a draft still inside the duration keeps its original start', () {
+      final now = DateTime(2024, 6, 15, 12, 0);
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(now),
+      );
+      final startedAt = now.subtract(const Duration(minutes: 10));
+
+      service.startExam(
+        const ExamConfig(
+            durationMinutes: 30, questionCount: 1, subjectId: 'sub1'),
+        startedAt: startedAt,
+      );
+
+      expect(service.examStartTime, startedAt);
+      service.dispose();
+    });
+  });
 }
 
 class _UnavailableStudentIdService extends FakeStudentIdService {
@@ -1220,6 +1312,11 @@ class _FixedClock implements Clock {
   _FixedClock(this.fixed);
   @override
   DateTime now() => fixed;
+}
+
+class _FailingStudentIdService extends FakeStudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('student id unavailable');
 }
 
 class _FakeSessionRepo extends SessionRepository {
