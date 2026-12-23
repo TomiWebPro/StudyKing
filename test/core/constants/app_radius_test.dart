@@ -25,6 +25,25 @@ void main() {
     });
   });
 
+  group('AppRadius.squareCorners', () {
+    tearDown(() => AppRadius.squareCorners = false);
+
+    test('leaves radii alone by default', () {
+      expect(AppRadius.resolve(20), 20);
+    });
+
+    test('flattens every shared radius while on', () {
+      AppRadius.squareCorners = true;
+      expect(AppRadius.resolve(20), 0);
+      expect(AppRadius.circularXs, BorderRadius.zero);
+      expect(AppRadius.circularMd, BorderRadius.zero);
+      expect(AppRadius.circularXl, BorderRadius.zero);
+
+      AppRadius.squareCorners = false;
+      expect(AppRadius.circularMd.topLeft.x, AppRadius.md);
+    });
+  });
+
   group('AppRadius.circular*', () {
     test('circularXs produces BorderRadius with xs value', () {
       final radius = AppRadius.circularXs;

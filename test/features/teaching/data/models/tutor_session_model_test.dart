@@ -164,12 +164,13 @@ void main() {
     });
 
     group('elapsedMinutes', () {
-      test('returns positive elapsed time', () {
+      test('returns positive elapsed time for a running session', () {
         final recent = DateTime.now().subtract(const Duration(minutes: 30));
         final session = TutorSession(
           id: id, studentId: studentId,
           subjectId: subjectId, topicId: topicId,
           topicTitle: topicTitle, startTime: recent,
+          status: SessionStatus.inProgress,
         );
         expect(session.elapsedMinutes, greaterThanOrEqualTo(28));
       });
@@ -182,6 +183,7 @@ void main() {
           id: id, studentId: studentId,
           subjectId: subjectId, topicId: topicId,
           topicTitle: topicTitle, startTime: recent,
+          status: SessionStatus.inProgress,
           plannedDurationMinutes: 45,
         );
         expect(session.remainingMinutes, greaterThanOrEqualTo(33));
@@ -193,6 +195,7 @@ void main() {
           id: id, studentId: studentId,
           subjectId: subjectId, topicId: topicId,
           topicTitle: topicTitle, startTime: longAgo,
+          status: SessionStatus.inProgress,
           plannedDurationMinutes: 45,
         );
         expect(session.remainingMinutes, 0);
@@ -204,6 +207,7 @@ void main() {
           id: id, studentId: studentId,
           subjectId: subjectId, topicId: topicId,
           topicTitle: topicTitle, startTime: future,
+          status: SessionStatus.inProgress,
           plannedDurationMinutes: 45,
         );
         expect(session.remainingMinutes, 45);
@@ -215,6 +219,7 @@ void main() {
           id: id, studentId: studentId,
           subjectId: subjectId, topicId: topicId,
           topicTitle: topicTitle, startTime: past,
+          status: SessionStatus.inProgress,
           plannedDurationMinutes: 30,
         );
         expect(session.remainingMinutes, 0);
@@ -228,6 +233,7 @@ void main() {
           id: id, studentId: studentId,
           subjectId: subjectId, topicId: topicId,
           topicTitle: topicTitle, startTime: recent,
+          status: SessionStatus.inProgress,
           plannedDurationMinutes: 60,
         );
         expect(session.isOverTime, isFalse);
@@ -239,6 +245,7 @@ void main() {
           id: id, studentId: studentId,
           subjectId: subjectId, topicId: topicId,
           topicTitle: topicTitle, startTime: longAgo,
+          status: SessionStatus.inProgress,
           plannedDurationMinutes: 45,
         );
         expect(session.isOverTime, isTrue);
@@ -250,9 +257,73 @@ void main() {
           id: id, studentId: studentId,
           subjectId: subjectId, topicId: topicId,
           topicTitle: topicTitle, startTime: now.subtract(const Duration(minutes: 45)),
+          status: SessionStatus.inProgress,
           plannedDurationMinutes: 45,
         );
         expect(session.isOverTime, isFalse);
+      });
+    });
+
+    group('canonical study time (#448)', () {
+      TutorSession sessionAt({
+        required DateTime start,
+        DateTime? end,
+        SessionStatus status = SessionStatus.inProgress,
+      }) =>
+          TutorSession(
+            id: id, studentId: studentId,
+            subjectId: subjectId, topicId: topicId,
+            topicTitle: topicTitle, startTime: start, endTime: end,
+            status: status, plannedDurationMinutes: 45,
+          );
+
+      test('running session grows with now', () {
+        final start = DateTime(2026, 5, 16, 10, 0);
+        final session = sessionAt(start: start);
+        expect(session.durationAt(start.add(const Duration(minutes: 10))),
+            const Duration(minutes: 10));
+        expect(
+            session.elapsedMinutesAt(start.add(const Duration(minutes: 70))),
+            70);
+      });
+
+      test('completed session is stable once it has an end time', () {
+        final start = DateTime(2026, 5, 16, 10, 0);
+        final end = start.add(const Duration(minutes: 30));
+        final session =
+            sessionAt(start: start, end: end, status: SessionStatus.completed);
+        expect(session.durationAt(end), const Duration(minutes: 30));
+        expect(
+            session.durationAt(end.add(const Duration(hours: 5))),
+            const Duration(minutes: 30));
+        expect(session.elapsedMinutesAt(end.add(const Duration(hours: 5))), 30);
+      });
+
+      test('completed without end time credits nothing', () {
+        final start = DateTime(2026, 5, 16, 10, 0);
+        final session = sessionAt(
+            start: start, status: SessionStatus.completed);
+        expect(session.durationAt(start.add(const Duration(hours: 2))),
+            Duration.zero);
+      });
+
+      test('cancelled credits nothing even with an end time', () {
+        final start = DateTime(2026, 5, 16, 10, 0);
+        final session = sessionAt(
+          start: start,
+          end: start.add(const Duration(minutes: 20)),
+          status: SessionStatus.cancelled,
+        );
+        expect(session.durationAt(start.add(const Duration(hours: 2))),
+            Duration.zero);
+      });
+
+      test('planned session credits nothing', () {
+        final start = DateTime(2026, 5, 16, 10, 0);
+        final session =
+            sessionAt(start: start, status: SessionStatus.planned);
+        expect(session.durationAt(start.add(const Duration(minutes: 5))),
+            Duration.zero);
       });
     });
 
@@ -554,14 +625,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = TutorSession(
-          id: id, studentId: studentId,
-          subjectId: subjectId, topicId: topicId,
-          topicTitle: topicTitle, startTime: startTime,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
   });
 

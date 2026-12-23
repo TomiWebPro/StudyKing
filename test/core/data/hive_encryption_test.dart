@@ -139,6 +139,33 @@ void main() {
     );
 
     test(
+      'clearStorageKey deletes the data key and every encrypted box file',
+      () async {
+        await withTempHive((dir) async {
+          final box = await HiveInitializer.box<dynamic>('settings');
+          await box.put('sentinel', 'encrypted');
+          final key = await storage.read(key: keyName);
+          expect(key, isNotNull);
+          expect(await Hive.boxExists('settings'), isTrue);
+
+          await HiveInitializer.clearStorageKey();
+
+          expect(await storage.read(key: keyName), isNull);
+          expect(Hive.isBoxOpen('settings'), isFalse);
+          expect(await Hive.boxExists('settings'), isFalse);
+          expect(await Hive.boxExists('sk_cipher_v1'), isFalse);
+          expect(File('${dir.path}/settings.hive').existsSync(), isFalse);
+
+          // The next open provisions a fresh key: the old ciphertext is
+          // unreadable and the app keeps working.
+          final reopened = await HiveInitializer.box<dynamic>('settings');
+          expect(reopened.get('sentinel'), isNull);
+          expect(await storage.read(key: keyName), isNot(key));
+        });
+      },
+    );
+
+    test(
       'a lost manifest with encrypted boxes aborts without reprovisioning',
       () async {
         await withTempHive((dir) async {
@@ -175,6 +202,38 @@ void main() {
         expect(await storage.read(key: keyName), isNull);
       });
     });
+
+    test(
+      'a mangled stored key is a permanent failure, not a raw crash',
+      () async {
+        await withTempHive((dir) async {
+          final box = await HiveInitializer.box<dynamic>('settings');
+          await box.put('sentinel', 'encrypted');
+          await HiveInitializer.closeAll();
+
+          for (final mangled in <String>[
+            'not-base64',
+            base64Encode(<int>[1, 2, 3]),
+          ]) {
+            await storage.write(key: keyName, value: mangled);
+            await expectLater(
+              HiveInitializer.box<dynamic>('settings'),
+              throwsA(
+                isA<HiveKeyUnavailableException>().having(
+                  (e) => e.kind.isPermanent,
+                  'kind.isPermanent',
+                  isTrue,
+                ),
+              ),
+              reason: 'stored key "$mangled" must be a permanent failure',
+            );
+            // Only the confirmed reset may replace an unusable key: a
+            // failed open must never silently re-provision it.
+            expect(await storage.read(key: keyName), mangled);
+          }
+        });
+      },
+    );
 
     test('closeAll closes Hive and surfaces the startup error', () async {
       await withTempHive((dir) async {
@@ -240,6 +299,47 @@ void main() {
           contains('bad'),
         );
       });
+    });
+  });
+
+  group('HiveKeyUnavailableException kinds (#3403)', () {
+    test('every constructor carries its kind', () {
+      expect(
+        const HiveKeyUnavailableException.missingKey().kind,
+        HiveKeyFailureKind.missingKey,
+      );
+      expect(
+        HiveKeyUnavailableException.unreadable(StateError('keystore')).kind,
+        HiveKeyFailureKind.unreadable,
+      );
+      expect(
+        const HiveKeyUnavailableException.unwritable().kind,
+        HiveKeyFailureKind.unwritable,
+      );
+      expect(
+        const HiveKeyUnavailableException.manifestMissing().kind,
+        HiveKeyFailureKind.manifestMissing,
+      );
+      expect(
+        HiveKeyUnavailableException.keyMismatch(StateError('bad key')).kind,
+        HiveKeyFailureKind.keyMismatch,
+      );
+    });
+
+    test('only unrecoverable kinds are permanent', () {
+      const permanent = {
+        HiveKeyFailureKind.missingKey,
+        HiveKeyFailureKind.manifestMissing,
+        HiveKeyFailureKind.keyMismatch,
+      };
+      for (final kind in HiveKeyFailureKind.values) {
+        expect(
+          kind.isPermanent,
+          permanent.contains(kind),
+          reason: '$kind must ${permanent.contains(kind) ? '' : 'not '}'
+              'offer a destructive reset',
+        );
+      }
     });
   });
 }
