@@ -944,70 +944,73 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        DropdownButtonFormField<LlmProvider>(
-          initialValue: providerDropdown.value,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-          ),
-          items: providerDropdown.items,
-          onChanged: (value) async {
-            if (value == null || value == _selectedProvider) return;
+        Semantics(
+          label: l10n.aiProvider,
+          child: DropdownButtonFormField<LlmProvider>(
+            initialValue: providerDropdown.value,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+            ),
+            items: providerDropdown.items,
+            onChanged: (value) async {
+              if (value == null || value == _selectedProvider) return;
 
-            // One controller owns the provider-scoped state (#417): the
-            // outgoing provider's key is remembered, the incoming provider's
-            // key is restored, and the model/endpoint reset with the switch.
-            final previousProvider = _selectedProvider;
-            final hadModelOrKey =
-                _selectedModel.isNotEmpty || _apiKeyController.text.trim().isNotEmpty;
-            final switched = await ref
-                .read(providerSwitchControllerProvider)
-                .switchProvider(
-                  from: previousProvider,
-                  to: value,
-                  backup: false,
-                  currentKey: _apiKeyController.text,
-                  currentBaseUrl: _baseUrlController.text,
-                  currentModel: _selectedModel,
+              // One controller owns the provider-scoped state (#417): the
+              // outgoing provider's key is remembered, the incoming provider's
+              // key is restored, and the model/endpoint reset with the switch.
+              final previousProvider = _selectedProvider;
+              final hadModelOrKey =
+                  _selectedModel.isNotEmpty || _apiKeyController.text.trim().isNotEmpty;
+              final switched = await ref
+                  .read(providerSwitchControllerProvider)
+                  .switchProvider(
+                    from: previousProvider,
+                    to: value,
+                    backup: false,
+                    currentKey: _apiKeyController.text,
+                    currentBaseUrl: _baseUrlController.text,
+                    currentModel: _selectedModel,
+                  );
+              if (!mounted) return;
+              if (switched.isFailure) {
+                _logger.w('Failed to rotate the provider key', switched.error);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(AppLocalizations.of(context)!
+                        .unableToSaveApiConfig),
+                    backgroundColor: Theme.of(context).colorScheme.error,
+                  ),
                 );
-            if (!mounted) return;
-            if (switched.isFailure) {
-              _logger.w('Failed to rotate the provider key', switched.error);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(AppLocalizations.of(context)!
-                      .unableToSaveApiConfig),
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                ),
-              );
-              return;
-            }
-            final resolved = switched.data!;
+                return;
+              }
+              final resolved = switched.data!;
 
-            setState(() {
-              _selectedProvider = value;
-              _selectedModel = resolved.model;
-              _apiKeyController.text = resolved.apiKey;
-              _baseUrlController.text = resolved.baseUrl;
-              _availableModels = const [];
-            });
-            _updateUnsavedChanges();
+              setState(() {
+                _selectedProvider = value;
+                _selectedModel = resolved.model;
+                _apiKeyController.text = resolved.apiKey;
+                _baseUrlController.text = resolved.baseUrl;
+                _availableModels = const [];
+              });
+              _updateUnsavedChanges();
 
-            if (hadModelOrKey) {
-              showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text(l10n.providerChangedTitle),
-                  content: Text(l10n.providerChangedBody),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text(l10n.ok),
-                    ),
-                  ],
-                ),
-              );
-            }
-          },
+              if (hadModelOrKey) {
+                showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(l10n.providerChangedTitle),
+                    content: Text(l10n.providerChangedBody),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(l10n.ok),
+                      ),
+                    ],
+                  ),
+                );
+              }
+            },
+          ),
         ),
         const SizedBox(height: 8),
         _buildProviderSetupGuide(l10n, theme),
@@ -1114,23 +1117,26 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
-          initialValue: modelDropdown.value,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
+        Semantics(
+          label: l10n.aiModel,
+          child: DropdownButtonFormField<String>(
+            initialValue: modelDropdown.value,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+            ),
+            hint: Text(l10n.enterModelId),
+            items: modelDropdown.items,
+            onChanged: (value) {
+              if (value == null) return;
+              if (value == '__custom__') {
+                _showCustomModelDialog();
+                return;
+              }
+              setState(() => _selectedModel = value);
+              _updateUnsavedChanges();
+            },
           ),
-          hint: Text(l10n.enterModelId),
-          items: modelDropdown.items,
-          onChanged: (value) {
-            if (value == null) return;
-            if (value == '__custom__') {
-              _showCustomModelDialog();
-              return;
-            }
-            setState(() => _selectedModel = value);
-            _updateUnsavedChanges();
-          },
         ),
         if (_modelLoadError != null)
           Padding(
@@ -1172,73 +1178,76 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        DropdownButtonFormField<LlmProvider>(
-          initialValue: backupProviderDropdown.value,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-          ),
-          items: backupProviderDropdown.items,
-          onChanged: (value) async {
-            if (value == null || value == _selectedBackupProvider) return;
+        Semantics(
+          label: l10n.backupProvider,
+          child: DropdownButtonFormField<LlmProvider>(
+            initialValue: backupProviderDropdown.value,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+            ),
+            items: backupProviderDropdown.items,
+            onChanged: (value) async {
+              if (value == null || value == _selectedBackupProvider) return;
 
-            // One controller owns the provider-scoped state (#417): the
-            // outgoing provider's key is remembered and the incoming one is
-            // restored; the model and endpoint reset with the switch.
-            final hadModelOrKey = _backupModelController.text.isNotEmpty ||
-                _backupApiKeyController.text.trim().isNotEmpty;
-            final switched = await ref
-                .read(providerSwitchControllerProvider)
-                .switchProvider(
-                  from: _selectedBackupProvider,
-                  to: value,
-                  backup: true,
-                  currentKey: _backupApiKeyController.text,
-                  currentBaseUrl: _backupBaseUrlController.text,
-                  currentModel: _backupModelController.text,
+              // One controller owns the provider-scoped state (#417): the
+              // outgoing provider's key is remembered and the incoming one is
+              // restored; the model and endpoint reset with the switch.
+              final hadModelOrKey = _backupModelController.text.isNotEmpty ||
+                  _backupApiKeyController.text.trim().isNotEmpty;
+              final switched = await ref
+                  .read(providerSwitchControllerProvider)
+                  .switchProvider(
+                    from: _selectedBackupProvider,
+                    to: value,
+                    backup: true,
+                    currentKey: _backupApiKeyController.text,
+                    currentBaseUrl: _backupBaseUrlController.text,
+                    currentModel: _backupModelController.text,
+                  );
+              if (!mounted) return;
+              if (switched.isFailure) {
+                _logger.w('Failed to rotate the backup provider key',
+                    switched.error);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(AppLocalizations.of(context)!
+                        .unableToSaveApiConfig),
+                    backgroundColor: Theme.of(context).colorScheme.error,
+                  ),
                 );
-            if (!mounted) return;
-            if (switched.isFailure) {
-              _logger.w('Failed to rotate the backup provider key',
-                  switched.error);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(AppLocalizations.of(context)!
-                      .unableToSaveApiConfig),
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                ),
-              );
-              return;
-            }
-            final resolved = switched.data!;
-            setState(() {
-              _selectedBackupProvider = value;
-              // Backup provider switch owns the whole backup slot (#439,
-              // #417): the previous provider's key is remembered and the
-              // model resets with the key instead of reusing incompatible ids.
-              _backupModelController.text = resolved.model;
-              _backupApiKeyController.text = resolved.apiKey;
-              _backupBaseUrlController.text = resolved.baseUrl;
-            });
-            _updateUnsavedChanges();
+                return;
+              }
+              final resolved = switched.data!;
+              setState(() {
+                _selectedBackupProvider = value;
+                // Backup provider switch owns the whole backup slot (#439,
+                // #417): the previous provider's key is remembered and the
+                // model resets with the key instead of reusing incompatible ids.
+                _backupModelController.text = resolved.model;
+                _backupApiKeyController.text = resolved.apiKey;
+                _backupBaseUrlController.text = resolved.baseUrl;
+              });
+              _updateUnsavedChanges();
 
-            // Mirror the primary section (#439): warn when a previously
-            // entered model or key was replaced by the switch.
-            if (hadModelOrKey) {
-              unawaited(showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text(l10n.providerChangedTitle),
-                  content: Text(l10n.providerChangedBody),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text(l10n.ok),
-                    ),
-                  ],
-                ),
-              ));
-            }
-          },
+              // Mirror the primary section (#439): warn when a previously
+              // entered model or key was replaced by the switch.
+              if (hadModelOrKey) {
+                unawaited(showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(l10n.providerChangedTitle),
+                    content: Text(l10n.providerChangedBody),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(l10n.ok),
+                      ),
+                    ],
+                  ),
+                ));
+              }
+            },
+          ),
         ),
         const SizedBox(height: 8),
         _buildBackupSetupGuide(l10n, theme),

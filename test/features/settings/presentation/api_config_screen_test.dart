@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -1148,6 +1149,50 @@ void main() {
       final baseUrl = tester.getSemantics(find.byType(TextField).at(1));
       expect(baseUrl.label, 'API Base URL');
       expect(baseUrl.label, isNot(contains('openrouter.ai')));
+
+      handle.dispose();
+    });
+
+    testWidgets('dropdowns expose their purpose as the accessible name', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildApiConfigScreen());
+      await tester.pumpAndSettle();
+
+      final dropdowns = find.byWidgetPredicate((w) => w is DropdownButtonFormField);
+      expect(dropdowns, findsNWidgets(3));
+
+      final provider = tester.getSemantics(dropdowns.at(0));
+      expect(provider.label, contains('AI Provider'));
+      expect(provider.label, contains('OpenRouter'));
+
+      final model = tester.getSemantics(dropdowns.at(1));
+      expect(model.label, contains('AI Model'));
+      expect(model.label, contains('gpt-4o-mini'));
+
+      final backupProvider = tester.getSemantics(dropdowns.at(2));
+      expect(backupProvider.label, contains('Backup Provider'));
+      expect(backupProvider.label, contains('OpenRouter'));
+
+      // No popup button may stay named only by its selected value.
+      const bareNames = {'OpenRouter', 'OpenRouter\nRecommended', 'gpt-4o-mini'};
+      final bareButtonLabels = <String>[];
+      void visit(SemanticsNode node) {
+        final data = node.getSemanticsData();
+        if (data.flagsCollection.isButton && bareNames.contains(data.label)) {
+          bareButtonLabels.add(data.label);
+        }
+        node.visitChildren((child) {
+          visit(child);
+          return true;
+        });
+      }
+
+      SemanticsNode root = tester.getSemantics(dropdowns.at(0));
+      while (root.parent != null) {
+        root = root.parent!;
+      }
+      visit(root);
+      expect(bareButtonLabels, isEmpty);
 
       handle.dispose();
     });
