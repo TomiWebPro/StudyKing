@@ -57,6 +57,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('');
   }
@@ -514,7 +515,7 @@ class _PendingFetchPipeline extends _FakeContentPipeline {
 /// real delays.
 class _SyncIdleExecutor extends IdleExecutor {
   @override
-  Future<void> enqueue(
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
@@ -522,6 +523,24 @@ class _SyncIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     await task();
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) async {
+    await task();
+    return Result.success(null);
   }
 }
 
@@ -908,8 +927,12 @@ void main() {
 
         await enterTextAndSubmit(tester);
 
-        expect(
-            find.text('Please fill in all required fields.'), findsOneWidget);
+        // Title and content are both empty, and both say so.
+        expect(find.text('Required field'), findsNWidgets(2));
+
+        await tester.enterText(find.byType(TextField).first, 'Notes');
+        await tester.pump();
+        expect(find.text('Required field'), findsOneWidget);
       });
 
       testWidgets('shows error when content is empty on submit',
@@ -919,8 +942,7 @@ void main() {
 
         await enterTextAndSubmit(tester, title: 'Test Title');
 
-        expect(
-            find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
       });
     });
 
@@ -1761,6 +1783,50 @@ void main() {
     });
 
     group('bulk ingestion', () {
+      testWidgets(
+          'a failed jobs-box open shows a persistent retryable warning '
+          '(#4120)', (tester) async {
+        var openAttempts = 0;
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+          boxOpener: (name) async {
+            openAttempts++;
+            throw StateError('box unavailable');
+          },
+        );
+        addTearDown(bulkService.dispose);
+
+        final initResult = await bulkService.init();
+        expect(initResult.isFailure, isTrue);
+
+        await tester.pumpWidget(_buildWidgetWithBulkService(
+          bulkService: bulkService,
+        ));
+        await tester.pumpAndSettle();
+
+        final warning = find.byKey(
+          const Key('bulk-ingestion-persistence-warning'),
+        );
+        await tester.ensureVisible(warning);
+        await tester.pumpAndSettle();
+        expect(warning, findsOneWidget);
+        expect(
+          find.textContaining('will not survive a restart'),
+          findsOneWidget,
+        );
+        expect(openAttempts, equals(1));
+
+        await tester.tap(find.widgetWithText(TextButton, 'Retry'));
+        await tester.pumpAndSettle();
+
+        // Retry re-attempts the open; it still fails, so the warning stays
+        // and remains retryable.
+        expect(openAttempts, equals(2));
+        expect(warning, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
       testWidgets('leaving during enqueue avoids updates after disposal', (tester) async {
         final service = _DelayedBulkService();
         final previous = FilePickerPlatform.instance;
@@ -1805,7 +1871,7 @@ void main() {
         await tester.tap(uploadButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
         expect(service.started, isFalse);
         expect(service.enqueueCallCount, 0);
         expect(service.jobs, isEmpty);
@@ -1837,7 +1903,7 @@ void main() {
         await tester.tap(uploadButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
         expect(service.enqueueCallCount, 0);
       });
 
@@ -2444,6 +2510,32 @@ void main() {
         });
       }
 
+      testWidgets('infers video source type for YouTube shorts URLs (#1641)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Shorts Notes');
+        await tester.pump();
+        await enterTextInLastField(
+            tester, 'https://www.youtube.com/shorts/abc123');
+
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pump();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastSourceType, SourceType.video);
+      });
+
       testWidgets('keeps plain web URLs as external resources',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -2495,16 +2587,13 @@ void main() {
       await tester.tap(uploadButton);
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all required fields.'), findsOneWidget);
+      expect(find.text('Required field'), findsNWidgets(2));
 
       harnessKey.currentState!.switchLocale(const Locale('es'));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Por favor complete todos los campos requeridos.'),
-        findsOneWidget,
-      );
-      expect(find.text('Please fill in all required fields.'), findsNothing);
+      expect(find.text('Campo obligatorio'), findsNWidgets(2));
+      expect(find.text('Required field'), findsNothing);
     });
   });
 }

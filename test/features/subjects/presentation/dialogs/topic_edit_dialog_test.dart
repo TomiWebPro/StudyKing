@@ -76,8 +76,8 @@ void main() {
       expect(find.text('New Syllabus'), findsOneWidget);
     });
 
-    testWidgets('save with empty title shows the required message and keeps '
-        'the dialog open', (tester) async {
+    testWidgets('save with empty title shows the required message, keeps the '
+        'dialog open and clears it once filled in', (tester) async {
       await tester.pumpWidget(buildTestApp(
         TopicEditDialog(
           title: 'Add Topic',
@@ -97,6 +97,10 @@ void main() {
       // The localized validator message is visible instead of the tap
       // being silently ignored (#2599).
       expect(find.text('Required field'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'A');
+      await tester.pumpAndSettle();
+      expect(find.text('Required field'), findsNothing);
     });
 
     testWidgets('save returns Topic via Navigator.pop', (tester) async {

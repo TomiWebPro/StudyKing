@@ -22,7 +22,6 @@ import 'package:studyking/features/teaching/data/repositories/lesson_feedback_re
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
-import 'package:studyking/features/planner/data/repositories/advisor_suggestions_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -56,7 +55,6 @@ Future<void> initializeHiveForIntegrationTests() async {
     SessionRepository(),
     PlanAdherenceRepository(),
     RoadmapRepository(),
-    AdvisorSuggestionsRepository(),
     PendingActionRepository(),
     StudentAvailabilityRepository(),
     PlanContextRepository(),
