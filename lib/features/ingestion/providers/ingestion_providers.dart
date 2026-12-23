@@ -1,5 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive/hive.dart' show Box;
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider;
@@ -66,7 +68,7 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final transcriptionPipeline = ref.watch(transcriptionPipelineProvider);
   final ocrMode = ref.watch(ocrModeProvider);
-  return DocumentExtractor(
+  final extractor = DocumentExtractor(
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
@@ -74,6 +76,11 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
     asrEngine: asrEngine,
     transcriptionPipeline: transcriptionPipeline,
   );
+  // DocumentExtractor owns OCR/ASR/HTTP resources: dispose it when this
+  // provider rebuilds (locale/model/OCR-mode change) or the container tears
+  // down, matching webScraperProvider below (#2537).
+  ref.onDispose(extractor.dispose);
+  return extractor;
 });
 
 final webScraperProvider = Provider<WebScraper>((ref) {
@@ -141,6 +148,14 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
   );
 });
 
+/// Box opener for the durable bulk-ingestion job list. Production opens the
+/// encrypted Hive box; tests override it to exercise the persistence-init
+/// failure path (#4120).
+final bulkIngestionBoxOpenerProvider =
+    Provider<Future<Box<dynamic>> Function(String name)>(
+  (ref) => HiveInitializer.box<dynamic>,
+);
+
 /// Service that manages bulk ingestion of study materials through the shared
 /// off-period idle-executor queue (from
 /// `core/providers/idle_executor_providers.dart`, also used by the mentor
@@ -161,7 +176,11 @@ final bulkIngestionServiceProvider =
   final service = BulkIngestionService(
     pipeline: pipeline,
     idleExecutor: idleExecutor,
+    boxOpener: ref.read(bulkIngestionBoxOpenerProvider),
   );
+  // Fire-and-forget (#4120): this provider is synchronous, so `init`'s
+  // box-open outcome is exposed on the service (`persistenceInitResult`)
+  // instead; the upload screen shows a retryable warning on failure.
   service.init();
   return service;
 });
