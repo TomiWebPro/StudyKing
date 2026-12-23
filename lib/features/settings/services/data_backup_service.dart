@@ -138,6 +138,7 @@ class DataBackupService {
   static const decryptionFailed = 'Decryption_failed';
   static const newerSchema = 'Backup_from_newer_schema';
   static const backupTooLarge = 'Backup_too_large';
+  static const invalidBackupFormat = 'Invalid_backup_format';
 
   /// Ceiling for the on-disk (compressed/encrypted) backup size. Checked via
   /// [File.length] before any bytes are read into memory.
@@ -208,18 +209,31 @@ class DataBackupService {
   /// instead of being dropped silently, so callers can warn before sharing an
   /// incomplete backup (#2210).
   ///
+  /// With [excludeSensitive] the archive carries no personal data (#2262):
+  /// the boxes listed in [HiveBoxNames.piiBackupBoxes] (the profile box:
+  /// name, student id, learning goal, ...) are skipped entirely, up front and
+  /// not reported as skipped, and the settings box keeps the user's
+  /// preferences while every credential entry is removed by
+  /// [stripSensitiveSettings] (#2077). Dropping the whole settings box
+  /// instead reset theme, font, accessibility and prep-budget preferences on
+  /// restore.
+  ///
   /// Individual records that cannot be read or converted no longer abort the
   /// whole collection: they are reported per box in
   /// [BackupSnapshot.unreadableRecords] and every readable record is kept
   /// (#3326). A box whose keys cannot be enumerated joins [skippedBoxes], and
   /// a box that cannot be opened at all still fails the collection with a
   /// [Result] failure naming it.
-  Result<BackupSnapshot> collectAllBoxData() {
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) {
     final data = <String, List<Map<String, dynamic>>>{};
     final skipped = <String>[];
     final unreadable = <String, List<String>>{};
+    final excluded = excludeSensitive
+        ? HiveBoxNames.piiBackupBoxes
+        : const <String>[];
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
+      if (excluded.contains(boxName)) continue;
       if (!Hive.isBoxOpen(boxName)) {
         _logger.w('Backup skipped unavailable box $boxName');
         skipped.add(boxName);
@@ -269,6 +283,11 @@ class DataBackupService {
         }
       }
       if (records.isNotEmpty) data[boxName] = records;
+    }
+    if (excludeSensitive) {
+      // Keep the restorable preferences, drop only credential material
+      // (#2077, #2262).
+      stripSensitiveSettings(data);
     }
     return Result.success(
       BackupSnapshot(
@@ -331,13 +350,16 @@ class DataBackupService {
   /// config, prep budget, ...), and excluding it meant a disaster restore
   /// silently reset all of them (#1568). Credential material
   /// ([stripSensitiveSettings], #2077) and the auto-backup bookkeeping keys
-  /// are stripped.
+  /// are stripped, and the profile box is left out entirely: auto backups are
+  /// plaintext files and the profile box carries the student's name, student
+  /// id and learning goal (#2262).
   Result<BackupSnapshot> collectAutoBackupBoxData() {
     final result = collectAllBoxData();
     if (result.isFailure) return result;
     final snapshot = result.data!;
     final boxData = snapshot.boxData;
     stripSensitiveSettings(boxData);
+    boxData.remove(HiveBoxNames.profile);
     final settingsRecords = boxData[HiveBoxNames.settings];
     settingsRecords?.removeWhere((record) {
       final key = record['_backupKey'];
@@ -741,6 +763,7 @@ class DataBackupService {
       'firstFocusVisit',
       'dailyReminderEnabled',
       'weeklyDigestEnabled',
+      'experimentalModeEnabled',
     ])
       key: _isBool,
     for (final key in <String>[
@@ -750,6 +773,7 @@ class DataBackupService {
       'apiBaseUrl',
       'selectedModel',
       'ocrMode',
+      'uiStyle',
       'lastLlmError',
       SettingsService.mentorLastCheckinKey,
       // ISO timestamps persisted by EngagementScheduler.
@@ -1651,7 +1675,12 @@ class DataBackupService {
             );
             return Result.failure(backupTooLarge);
           }
-          data = jsonDecode(utf8.decode(decoded)) as Map<String, dynamic>;
+          final decodedJson = _decodeBackupJson(
+            utf8.decode(decoded),
+            'Encrypted backup payload',
+          );
+          if (decodedJson == null) return Result.failure(invalidBackupFormat);
+          data = decodedJson;
         } else {
           // No declared magic: either a plain gzip backup or a legacy CBC
           // ciphertext. The legacy IV is random, so its first bytes can
@@ -1668,10 +1697,15 @@ class DataBackupService {
               );
               return Result.failure(backupTooLarge);
             }
-            final decoded = jsonDecode(utf8.decode(plainBytes));
-            if (decoded is Map<String, dynamic>) plain = decoded;
+            plain = _decodeBackupJson(
+              utf8.decode(plainBytes),
+              'Backup payload',
+            );
           } catch (e) {
-            _logger.w('Backup payload is not gzip-compressed JSON', e);
+            _logger.w(
+              'Backup payload is not gzip-compressed JSON '
+              '(${_safeErrorSummary(e)})',
+            );
           }
           if (plain != null && _isBackupEnvelope(plain)) {
             data = plain;
@@ -1699,10 +1733,15 @@ class DataBackupService {
                 );
                 return Result.failure(backupTooLarge);
               }
-              final json = jsonDecode(utf8.decode(decoded));
-              if (json is Map<String, dynamic>) legacy = json;
+              legacy = _decodeBackupJson(
+                utf8.decode(decoded),
+                'Legacy backup payload',
+              );
             } catch (e) {
-              _logger.w('Failed to decode legacy backup payload', e);
+              _logger.w(
+                'Failed to decode legacy backup payload '
+                '(${_safeErrorSummary(e)})',
+              );
             }
             if (legacy == null || !_isLegacyBackupEnvelope(legacy)) {
               return Result.failure(decryptionFailed);
@@ -1711,12 +1750,17 @@ class DataBackupService {
           }
         }
       } else {
-        final json = await file.readAsString();
-        data = jsonDecode(json) as Map<String, dynamic>;
+        // Decode explicitly so an undecodable file surfaces as a
+        // [FormatException] (mapped to the stable sentinel below) instead of
+        // a raw [FileSystemException] carrying decoder text to the UI.
+        final json = utf8.decode(await file.readAsBytes());
+        final decodedJson = _decodeBackupJson(json, 'Backup file');
+        if (decodedJson == null) return Result.failure(invalidBackupFormat);
+        data = decodedJson;
       }
 
       if (!_isBackupEnvelope(data)) {
-        return Result.failure('Invalid_backup_format');
+        return Result.failure(invalidBackupFormat);
       }
 
       // Migration state is device-local, so an older backup may still carry
@@ -1725,7 +1769,7 @@ class DataBackupService {
       // understood by this app version and is refused before any write.
       final schemaVersion = data['schemaVersion'];
       if (schemaVersion != null && schemaVersion is! int) {
-        return Result.failure('Invalid_backup_format');
+        return Result.failure(invalidBackupFormat);
       }
       if (schemaVersion is int &&
           schemaVersion > DatabaseMigration.currentVersionNum) {
@@ -1749,9 +1793,42 @@ class DataBackupService {
       );
       return Result.success(result);
     } catch (e) {
+      if (e is FormatException) {
+        _logger.w('Failed to restore backup (${_safeErrorSummary(e)})');
+        return Result.failure(invalidBackupFormat);
+      }
       _logger.w('Failed to restore backup', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Decodes [text] as a backup JSON object without letting the decoder's
+  /// [FormatException] text escape into logs or [Result] errors: its
+  /// `toString()` embeds the offending source line, which can contain API
+  /// keys from the backup (#4078).
+  Map<String, dynamic>? _decodeBackupJson(String text, String what) {
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map<String, dynamic>) return decoded;
+      _logger.w('$what is not a JSON object');
+      return null;
+    } on FormatException catch (e) {
+      _logger.w('$what is not valid JSON (${_safeErrorSummary(e)})');
+      return null;
+    }
+  }
+
+  /// Type-only summary of [error] for logging: the raw exception text can
+  /// embed backup contents, so only the type and a [FormatException] offset
+  /// are kept (#4078).
+  static String _safeErrorSummary(Object error) {
+    if (error is FormatException) {
+      final offset = error.offset;
+      return offset == null
+          ? 'FormatException'
+          : 'FormatException at character $offset';
+    }
+    return error.runtimeType.toString();
   }
 
   /// Gunzips [input] chunk by chunk, aborting as soon as the decompressed

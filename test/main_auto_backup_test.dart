@@ -18,7 +18,7 @@ class _FakeBackupService extends DataBackupService {
 
   @override
   @override
-  Result<BackupSnapshot> collectAllBoxData() {
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) {
     collectCalls++;
     return Result.success(
       BackupSnapshot(

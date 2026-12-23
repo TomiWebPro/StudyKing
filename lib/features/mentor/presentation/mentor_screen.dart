@@ -394,6 +394,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
     final replyIndex = _messages.length + 1;
     setState(() {
+      // A new send supersedes any earlier failure: clear the stale retry
+      // banner so it cannot resend the old failed text over this message.
+      // If this send fails, the catch below re-arms _pendingRetryText with
+      // the new text.
+      _pendingRetryText = null;
       _messages.add(ChatMessageData(message: userMsg, isComplete: true));
       _messages.add(ChatMessageData(message: mentorMsg, isComplete: false));
       _isSending = true;
@@ -405,7 +410,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       setState(() {
         _messages[replyIndex] = ChatMessageData(
           message: _messages[replyIndex].message.copyWith(
-            content: '${l10n.mentorApiKeyMissing} ${l10n.goToSettings}',
+            content: l10n.mentorApiKeyMissing,
             isStreaming: false,
           ),
           isComplete: true,
@@ -1057,7 +1062,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                       l10n,
                       onRetry: () {
                         setState(() => _upcomingError = false);
-                        _loadUpcomingLessons();
+                        unawaited(_loadUpcomingLessons());
                       },
                       onDismiss: () => setState(() => _upcomingError = false),
                     ),
@@ -1574,22 +1579,41 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               _AnimatedMessageItem(
                 key: ValueKey(chatMsg.message.id),
                 reduceMotion: reduceMotion,
-                child: ChatBubble(
-                  message: chatMsg.message,
-                  bubble: true,
-                  reduceMotion: reduceMotion,
-                  onSpeak:
-                      chatMsg.message.role == MessageRole.mentor &&
-                          _voiceOutputEnabled &&
-                          !chatMsg.message.isStreaming &&
-                          chatMsg.message.content.isNotEmpty
-                      ? () => ref
-                            .read(voiceServiceProvider)
-                            .speak(
-                              chatMsg.message.content,
-                              localeName: l10n.localeName,
-                            )
-                      : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ChatBubble(
+                      message: chatMsg.message,
+                      bubble: true,
+                      reduceMotion: reduceMotion,
+                      onSpeak:
+                          chatMsg.message.role == MessageRole.mentor &&
+                              _voiceOutputEnabled &&
+                              !chatMsg.message.isStreaming &&
+                              chatMsg.message.content.isNotEmpty
+                          ? () => ref
+                                .read(voiceServiceProvider)
+                                .speak(
+                                  chatMsg.message.content,
+                                  localeName: l10n.localeName,
+                                )
+                          : null,
+                    ),
+                    if (chatMsg.isComplete &&
+                        chatMsg.message.role == MessageRole.mentor &&
+                        chatMsg.message.content == l10n.mentorApiKeyMissing)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          onPressed: () => Navigator.pushNamed(
+                            context,
+                            AppRoutes.apiConfig,
+                          ),
+                          icon: const Icon(Icons.settings),
+                          label: Text(l10n.goToSettings),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (isFailed)
@@ -1697,7 +1721,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                       )
                     else ...[
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.xs),
+                        borderRadius: AppRadius.circularXs,
                         child: LinearProgressIndicator(
                           value: (report.accuracy / 100).clamp(0.0, 1.0),
                           minHeight: AppTheme.regularProgressHeight,
@@ -1926,11 +1950,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to load mentor progress report', e);
       if (!mounted) return;
-      try {
-        Navigator.of(context).pop();
-      } catch (e) {
-        _logger.w('Failed to pop navigator in error handler', e);
-      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
