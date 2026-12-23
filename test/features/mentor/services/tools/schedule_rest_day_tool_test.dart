@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -366,6 +367,228 @@ void main() {
 
       expect(planner.markRestDayCallCount, 0);
       expect(planner.lastMarkRestDayDate, isNull);
+    });
+
+    // #4080: booked lessons are part of the rest-day proposal. The token
+    // must bind them so a changed day can never be confirmed with an old
+    // token, and a confirmed set is what markRestDay cancels.
+    Session booked({
+      String id = 'lesson-1',
+      DateTime? start,
+    }) =>
+        Session(
+          id: id,
+          studentId: 'test-student',
+          startTime: start ?? DateTime(2026, 8, 4, 9),
+          type: SessionType.tutoring,
+          status: SessionStatus.planned,
+          reminderScheduled: true,
+        );
+
+    test('a day with booked lessons proposes their cancellation and '
+        'mutates nothing', () async {
+      planner.markRestDayResult = true;
+      planner.bookedLessons = [booked()];
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final date = DateTime(2026, 8, 4);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+
+      expect(proposal['success'], isFalse);
+      expect(proposal['requiresConfirmation'], isTrue);
+      final shown = proposal['proposal'] as Map<String, dynamic>;
+      expect(shown['date'], date.toIso8601String());
+      expect(shown['lessons'], [
+        {
+          'id': 'lesson-1',
+          'startTime': DateTime(2026, 8, 4, 9).toIso8601String(),
+        },
+      ]);
+      expect(planner.markRestDayCallCount, 0);
+    });
+
+    test('a day without booked lessons keeps the date-only proposal',
+        () async {
+      planner.markRestDayResult = true;
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final proposal = await tool.execute({
+        'date': DateTime(2026, 8, 5).toIso8601String(),
+      });
+
+      final shown = proposal['proposal'] as Map<String, dynamic>;
+      expect(shown.containsKey('lessons'), isFalse);
+    });
+
+    test('confirming a lesson proposal cancels exactly the listed lessons',
+        () async {
+      planner.markRestDayResult = true;
+      planner.bookedLessons = [booked()];
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final date = DateTime(2026, 8, 4);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isTrue);
+      expect(planner.markRestDayCallCount, 1);
+      expect(planner.lastConfirmedLessonIds, ['lesson-1']);
+    });
+
+    test('a lesson added between proposal and confirmation invalidates '
+        'the token', () async {
+      planner.markRestDayResult = true;
+      planner.bookedLessons = [booked()];
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final date = DateTime(2026, 8, 4);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      planner.bookedLessons = [
+        booked(),
+        booked(id: 'lesson-2', start: DateTime(2026, 8, 4, 14)),
+      ];
+
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isFalse);
+      expect(planner.markRestDayCallCount, 0);
+    });
+
+    test('a lesson removed between proposal and confirmation invalidates '
+        'the token', () async {
+      planner.markRestDayResult = true;
+      planner.bookedLessons = [
+        booked(),
+        booked(id: 'lesson-2', start: DateTime(2026, 8, 4, 14)),
+      ];
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final date = DateTime(2026, 8, 4);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      planner.bookedLessons = [booked()];
+
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isFalse);
+      expect(planner.markRestDayCallCount, 0);
+    });
+
+    test('a lesson moved between proposal and confirmation invalidates '
+        'the token', () async {
+      planner.markRestDayResult = true;
+      planner.bookedLessons = [booked()];
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final date = DateTime(2026, 8, 4);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      planner.bookedLessons = [booked(start: DateTime(2026, 8, 4, 10))];
+
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isFalse);
+      expect(planner.markRestDayCallCount, 0);
+    });
+
+    test('unreadable booked lessons at confirmation time never mark '
+        'the rest day', () async {
+      planner.markRestDayResult = true;
+      planner.bookedLessons = [booked()];
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final date = DateTime(2026, 8, 4);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      planner.bookedLessonsFailure = true;
+
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isFalse);
+      expect(
+        confirmed['message'],
+        AppLocalizationsEn().toolScheduleRestDayLessonsUnreadable,
+      );
+      expect(planner.markRestDayCallCount, 0);
+    });
+
+    test('unreadable booked lessons never propose or mark a rest day',
+        () async {
+      planner.bookedLessonsFailure = true;
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await tool.execute({
+        'date': DateTime(2026, 8, 4).toIso8601String(),
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNull);
+      expect(
+        result['message'],
+        AppLocalizationsEn().toolScheduleRestDayLessonsUnreadable,
+      );
+      expect(planner.markRestDayCallCount, 0);
+    });
+
+    test('reports cancelled lessons in the Spanish locale', () async {
+      planner.markRestDayResult = true;
+      planner.bookedLessons = [booked()];
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'es',
+      );
+
+      final date = DateTime(2026, 8, 4);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isTrue);
+      expect(
+        confirmed['message'],
+        AppLocalizationsEs().toolScheduleRestDayResultWithLessons(
+          formatDate(date, l10n: AppLocalizationsEs()),
+          1,
+        ),
+      );
     });
   });
 }

@@ -5855,6 +5855,18 @@
   "@toolScheduleRestDayInvalidDate": {
     "description": "Error message when schedule_rest_day receives an unparseable date"
   },
+  "toolScheduleRestDayResultWithLessons": "Día de descanso programado para {date}; {count, plural, one{1 lección cancelada} other{{count} lecciones canceladas}}.",
+  "@toolScheduleRestDayResultWithLessons": {
+    "description": "Result message when a rest day is scheduled via tool and the day's booked lessons were cancelled",
+    "placeholders": {
+      "date": { "type": "String" },
+      "count": { "type": "int", "format": "decimalPattern" }
+    }
+  },
+  "toolScheduleRestDayLessonsUnreadable": "No se pudieron comprobar las lecciones reservadas para ese día, así que no se cambió nada.",
+  "@toolScheduleRestDayLessonsUnreadable": {
+    "description": "Error message when schedule_rest_day cannot read the day's booked lessons"
+  },
   "toolWellbeingReminderInvalidType": "Tipo de recordatorio no válido. Usa uno de: bedtime, break, pacing.",
   "@toolWellbeingReminderInvalidType": {
     "description": "Error message when wellbeing_adjust_schedule receives an unknown reminderType"

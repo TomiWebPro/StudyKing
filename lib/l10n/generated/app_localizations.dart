@@ -7621,6 +7621,18 @@ abstract class AppLocalizations {
   /// **'Invalid date. Provide an ISO 8601 date string (e.g. 2025-01-31).'**
   String get toolScheduleRestDayInvalidDate;
 
+  /// Result message when a rest day is scheduled via tool and the day's booked lessons were cancelled
+  ///
+  /// In en, this message translates to:
+  /// **'Rest day scheduled for {date}; {count, plural, one{1 lesson cancelled} other{{count} lessons cancelled}}.'**
+  String toolScheduleRestDayResultWithLessons(String date, int count);
+
+  /// Error message when schedule_rest_day cannot read the day's booked lessons
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check the booked lessons for that day, so nothing was changed.'**
+  String get toolScheduleRestDayLessonsUnreadable;
+
   /// Error message when wellbeing_adjust_schedule receives an unknown reminderType
   ///
   /// In en, this message translates to:

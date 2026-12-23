@@ -2635,6 +2635,108 @@ class PlannerService {
     );
   }
 
+  /// Lessons still booked on [date]'s calendar day.
+  ///
+  /// The single definition of "booked" shared by [markRestDay] and the
+  /// `schedule_rest_day` tool: a lesson that is neither finished, ended nor
+  /// cancelled, and not explicitly running. A failed read is a failure, never
+  /// an empty day (same rule as [_plannedMinutesOn], #2048): treating an
+  /// unreadable schedule as free would mark a rest day on top of lessons.
+  ///
+  /// A lesson whose planned time has passed but that is still open counts as
+  /// booked: it is still an open commitment, so cancelling it stays a
+  /// decision the student must confirm.
+  Future<Result<List<Session>>> bookedLessonsOn(DateTime date) async {
+    try {
+      await sessionRepo.init();
+      final result = await sessionRepo.getByDate(studentId, date.dateOnly);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to load booked lessons for ${date.dateOnly} '
+          '(read failure, not an empty day)',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      final booked = (result.data ?? const <Session>[])
+          .where((s) =>
+              _isLesson(s) &&
+              !_isInactiveLesson(s) &&
+              s.status != SessionStatus.inProgress)
+          .toList()
+        // Stable order: the confirmed set is compared by id, but the proposal
+        // and the refusal text should be reproducible for equal start times.
+        ..sort((a, b) {
+          final byStart = a.startTime.compareTo(b.startTime);
+          return byStart != 0 ? byStart : a.id.compareTo(b.id);
+        });
+      return Result.success(booked);
+    } catch (e) {
+      _logger.w('bookedLessonsOn failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// `id at HH:MM` label for a booked lesson, used in refusals so the mentor
+  /// can name exactly which lesson blocks the rest day.
+  static String _bookedLessonLabel(Session lesson) {
+    // Sessions restored from a backup can be UTC; the student reads local time.
+    final t = lesson.startTime.toLocal();
+    final hh = t.hour.toString().padLeft(2, '0');
+    final mm = t.minute.toString().padLeft(2, '0');
+    return '${lesson.id} at $hh:$mm';
+  }
+
+  /// Cancels one booked lesson for [markRestDay], refusing when the row
+  /// changed since the booked snapshot was read.
+  ///
+  /// `cancelLesson` would still cancel a lesson that was completed or moved
+  /// in the meantime (it overwrites the status with cancelled and clears
+  /// `completed`), and it swallows a failed OS reminder cancel. Neither is
+  /// acceptable on the rest-day path: the snapshot's start time is the guard,
+  /// and a reminder that cannot be cancelled is reported instead of being
+  /// forgotten while the day is still marked rest (#4080).
+  Future<Result<void>> _cancelBookedLessonForRestDay(Session booked) async {
+    final currentResult = await sessionRepo.get(booked.id);
+    if (currentResult.isFailure) {
+      return Result.failure(currentResult.error ?? 'session read failed');
+    }
+    final current = currentResult.data;
+    if (current == null ||
+        _isInactiveLesson(current) ||
+        current.status == SessionStatus.inProgress ||
+        current.startTime.millisecondsSinceEpoch !=
+            booked.startTime.millisecondsSinceEpoch) {
+      return Result.failure(
+        'lesson ${booked.id} changed since it was read; nothing was cancelled',
+      );
+    }
+    final ns = _notificationService;
+    if (ns != null) {
+      final reminderResult = await ns.cancelLessonReminder(current.id);
+      if (reminderResult.isFailure) {
+        _logger.w(
+          'Failed to cancel OS lesson reminder for session ${current.id}',
+          reminderResult.error,
+        );
+        return Result.failure(
+          'could not cancel the reminder for ${current.id}: '
+          '${reminderResult.error ?? 'unknown error'}',
+        );
+      }
+    }
+    final cancelled = current.copyWith(
+      completed: false,
+      status: SessionStatus.cancelled,
+      reminderScheduled: false,
+    );
+    final saveResult = await sessionRepo.save(cancelled.id, cancelled);
+    if (saveResult.isFailure) {
+      return Result.failure(saveResult.error ?? 'session save failed');
+    }
+    return Result.success(null);
+  }
+
   /// Marks the daily plan for [date] (matched by calendar day) as a rest day.
   ///
   /// Rest days carry no study targets and are excluded from adherence and
@@ -2644,7 +2746,19 @@ class PlannerService {
   /// `scenario_overworked_student`). It is an explicit agent action — the
   /// mentor only calls it after the student confirms — so it never silently
   /// alters the plan.
-  Future<Result<bool>> markRestDay(DateTime date, {required AppLocalizations l10n}) async {
+  ///
+  /// Lessons already booked on that day are commitments too, so they are
+  /// never left behind (the reminder would still fire on a rest day and
+  /// adherence gives the study no credit): without [confirmedLessonIds] the
+  /// call fails and names them; with the exact current set confirmed, each is
+  /// cancelled (status cancelled, reminder flag cleared, OS reminder
+  /// cancelled) before the rest day is written. A changed set fails without
+  /// mutating anything.
+  Future<Result<bool>> markRestDay(
+    DateTime date, {
+    required AppLocalizations l10n,
+    List<String>? confirmedLessonIds,
+  }) async {
     try {
       await planRepo.init();
       await planContextRepo.init();
@@ -2663,8 +2777,71 @@ class PlannerService {
         return Result.success(false);
       }
 
+      final bookedResult = await bookedLessonsOn(target);
+      if (bookedResult.isFailure) {
+        return Result.failure(bookedResult.error);
+      }
+      final booked = bookedResult.data!;
+      final targetLabel = target.toIso8601String().split('T').first;
+      if (booked.isNotEmpty) {
+        final bookedIds = booked.map((s) => s.id).toList();
+        if (confirmedLessonIds == null) {
+          return Result.failure(
+            '${booked.length} lesson(s) still booked on $targetLabel: '
+            '${booked.map(_bookedLessonLabel).join(', ')}',
+          );
+        }
+        final confirmed = confirmedLessonIds.toSet();
+        if (confirmed.length != bookedIds.length ||
+            !bookedIds.every(confirmed.contains)) {
+          return Result.failure(
+            'Booked lessons on $targetLabel changed since the proposal; '
+            'nothing was changed',
+          );
+        }
+        // Cancels are individual writes, so a later failure cannot be undone;
+        // name exactly what was already cancelled instead of losing it
+        // silently. A retry then sees no booked lesson and can mark the day.
+        final alreadyCancelled = <String>[];
+        for (final lesson in booked) {
+          final cancelResult = await _cancelBookedLessonForRestDay(lesson);
+          if (cancelResult.isFailure) {
+            _logger.w(
+              'markRestDay could not cancel lesson ${lesson.id}; '
+              'rest day not marked',
+              cancelResult.error,
+            );
+            final already = alreadyCancelled.isEmpty
+                ? ''
+                : ' (already cancelled: ${alreadyCancelled.join(', ')})';
+            return Result.failure(
+              'Could not cancel lesson ${lesson.id}: '
+              '${cancelResult.error}$already',
+            );
+          }
+          alreadyCancelled.add(lesson.id);
+        }
+      } else if (confirmedLessonIds != null && confirmedLessonIds.isNotEmpty) {
+        return Result.failure(
+          'Lessons confirmed for cancellation are no longer booked on '
+          '$targetLabel; nothing was changed',
+        );
+      }
+
+      // Re-load immediately before the write: the cancellations above are
+      // awaits, and a concurrent plan mutation in between must not be
+      // reverted by saving the snapshot loaded before them.
+      final freshResult = await planRepo.loadPlan(studentId);
+      final freshPlan = freshResult.data;
+      if (freshPlan == null) {
+        return Result.failure('No plan found for student $studentId');
+      }
+      if (!freshPlan.dailyPlans.any((d) => d.date.dateOnly == target)) {
+        return Result.success(false);
+      }
+
       final restFocus = l10n.planFocusRestAndReview;
-      final updatedPlans = plan.dailyPlans.map((d) {
+      final updatedPlans = freshPlan.dailyPlans.map((d) {
         if (d.date.dateOnly == target) {
           return d.copyWith(
             isRestDay: true,
@@ -2676,12 +2853,12 @@ class PlannerService {
         return d;
       }).toList();
 
-      final saveResult = await planRepo.savePlan(plan.copyWith(
+      final saveResult = await planRepo.savePlan(freshPlan.copyWith(
         dailyPlans: updatedPlans,
         // #544: a rest day zeroes that day's targets, so the summary totals
         // must be recomputed from the updated days before saving.
         summary: PersonalLearningPlanService.summaryWithTotalsFrom(
-          plan.summary,
+          freshPlan.summary,
           updatedPlans,
         ),
       ));
@@ -2689,7 +2866,7 @@ class PlannerService {
         // #810: never report a rest day as applied when the write failed;
         // callers (e.g. ScheduleRestDayTool) read success from this Result.
         _logger.w(
-          'markRestDay failed to save rest day for plan ${plan.planId} on $target',
+          'markRestDay failed to save rest day for plan ${freshPlan.planId} on $target',
           saveResult.error,
         );
         return Result.failure(saveResult.error);
