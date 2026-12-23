@@ -3583,6 +3583,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.';
 
   @override
+  String get rescheduleChangedSinceProposal =>
+      'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.';
+
+  @override
   String get actionNeeded => 'Action needed';
 
   @override
