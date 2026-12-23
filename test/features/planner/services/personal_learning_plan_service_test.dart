@@ -828,6 +828,70 @@ void main() {
         expect(hasRestDay, isTrue);
       });
 
+      test('rest days do not advance the topic rotation (#3308)', () async {
+        // Regression (#3308): the empty-mastery loop indexed the topic by
+        // calendar day, so every rest day burned a rotation slot. With 7
+        // topics, 14 days and a rest day every 7th day, topic 7 was never
+        // taught at all.
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final subjectRepo = FakeSubjectRepository([
+          Subject(id: 'subj1', name: 'Chemistry'),
+        ]);
+        final topicRepo = FakeTopicRepository();
+        for (var i = 1; i <= 7; i++) {
+          topicRepo.addTopic(
+            Topic(
+              id: 'topic$i',
+              subjectId: 'subj1',
+              title: 'Topic $i',
+              description: '',
+              syllabusText: '',
+            ),
+          );
+        }
+        final rotationService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          planRepository: genPlanRepo,
+          topicRepository: topicRepo,
+          subjectRepository: subjectRepo,
+          config: PlanGenerationConfig(
+            planDurationDays: 14,
+            includeRestDays: true,
+            restDayFrequency: 7,
+          ),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await rotationService.generatePlan(
+          'student1',
+          courseName: 'Chemistry',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final plan = result.data!;
+        // Both rest days stay empty.
+        final restDays = plan.dailyPlans.where((d) => d.isRestDay).toList();
+        expect(restDays.map((d) => d.dayNumber), [7, 14]);
+        for (final day in restDays) {
+          expect(day.priorityTopics, isEmpty);
+          expect(day.reviewQuestionIds, isEmpty);
+          expect(day.stretchGoalQuestionIds, isEmpty);
+          expect(day.targetQuestions, 0);
+          expect(day.targetMinutes, 0);
+        }
+        // Day eight teaches topic seven...
+        final day8 = plan.dailyPlans.firstWhere((d) => d.dayNumber == 8);
+        expect(day8.priorityTopics.single.topicTitle, 'Topic 7');
+        // ...and all seven topics appear before any repetition.
+        final taught = plan.dailyPlans
+            .where((d) => !d.isRestDay)
+            .map((d) => d.priorityTopics.single.topicId)
+            .toList();
+        expect(taught.take(7).toSet(), hasLength(7));
+        expect(taught[7], taught[0]);
+      });
+
       test('summary folds the day targets when rest days are enabled', () async {
         // Regression (#2852): the empty-mastery plan multiplied the daily
         // config by the plan length, counting zero-target rest days as full
