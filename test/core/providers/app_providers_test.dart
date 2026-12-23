@@ -101,6 +101,20 @@ void main() {
       expect(container.read(shellTabProvider), equals(ShellTab.home));
     });
 
+    test('a tab can be asked for twice', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final asked = <ShellTab>[];
+      container.listen(shellTabRequestProvider, (_, request) {
+        asked.add(request!.tab);
+      });
+      for (var i = 0; i < 2; i++) {
+        container.read(shellTabRequestProvider.notifier).state =
+            ShellTabRequest(ShellTab.practice);
+      }
+      expect(asked, [ShellTab.practice, ShellTab.practice]);
+    });
+
     test('themeModeProvider defaults to light', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());

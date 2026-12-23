@@ -1164,7 +1164,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('25 00'), findsOneWidget);
+      expect(find.text('25:00'), findsOneWidget);
       expect(find.text('Pause'), findsOneWidget);
       expect(find.text('End'), findsOneWidget);
     });
@@ -1278,7 +1278,7 @@ void main() {
 
       final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Break remaining')));
       expect(after.label, isNot(before), reason: 'the readable countdown still updates');
-      expect(after.label, contains('04 58'), reason: 'two fake ticks decrement the readable value');
+      expect(after.label, contains('04:58'), reason: 'two fake ticks decrement the readable value');
       expect(after.flagsCollection.isLiveRegion, isFalse);
       expect(liveLabels().where((l) => l.isNotEmpty), initialLive,
           reason: 'the live label stays constant while the countdown ticks');

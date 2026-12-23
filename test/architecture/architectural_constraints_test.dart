@@ -84,6 +84,9 @@ void main() {
       final allowlist = <String>[
         // Settings debug screen inspects feature providers for diagnostic display
         'lib/features/settings/presentation/settings_screen.dart',
+        // Shared account-boundary reset (#2639): one list of account-scoped
+        // providers serves sign-out, backup restore and delete-account.
+        'lib/features/settings/presentation/llm_config_reset.dart',
         // Backup restores models from the feature-owned Hive boxes.
         'lib/features/settings/services/data_backup_service.dart',
         // Provider and tool wiring invokes the corresponding feature APIs.
