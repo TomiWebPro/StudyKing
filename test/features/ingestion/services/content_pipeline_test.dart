@@ -1418,6 +1418,17 @@ void main() {
         sha256.convert(bytes).toString(),
       );
 
+      // A pending source is not a duplicate yet: only a completed source
+      // blocks re-upload (#343). Mark the first upload completed so the
+      // dedupe path is exercised.
+      final storedFirst = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        storedFirst.id,
+        storedFirst.copyWith(
+          processingStatus: ProcessingStatus.completed.name,
+        ),
+      );
+
       // The same bytes under another path are still a duplicate (#1313).
       final second = await pipeline.processUpload(
         title: 'Again',
