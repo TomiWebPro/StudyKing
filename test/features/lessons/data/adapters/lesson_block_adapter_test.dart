@@ -142,6 +142,30 @@ void main() {
       await box.close();
     });
 
+    test('out-of-range enum indexes decode to fallbacks (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(6); // number of fields
+      writer.writeByte(0);
+      writer.write('b1');
+      writer.writeByte(1);
+      writer.write('s1');
+      writer.writeByte(2);
+      writer.write('l1');
+      writer.writeByte(3);
+      writer.write(99); // out-of-range LessonBlockType index
+      writer.writeByte(4);
+      writer.write('content');
+      writer.writeByte(11);
+      writer.write(99); // out-of-range SlideType index
+
+      final restored = LessonBlockAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'b1');
+      expect(restored.type, LessonBlockType.text);
+      expect(restored.slideType, isNull);
+    });
+
     test('write/read round-trip preserves options', () async {
       final box = await Hive.openBox<LessonBlock>('lb_options_rt');
       final block = LessonBlock(

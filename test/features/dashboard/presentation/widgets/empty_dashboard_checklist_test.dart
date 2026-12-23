@@ -7,6 +7,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/empty_dashboard_checklist.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/text_dimming.dart';
 
 Widget _buildTestApp(Widget child, {NavigatorObserver? observer}) {
   return ProviderScope(
@@ -256,6 +257,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('0 / 4'), findsNothing);
+    });
+
+    testWidgets('completed items keep their text at AA contrast instead of dimming it',
+        (tester) async {
+      final progress = ChecklistProgress(
+        hasSubjects: true,
+        hasSources: true,
+        hasPracticeSessions: true,
+        hasScheduledLessons: true,
+      );
+      await tester.pumpWidget(
+        _buildTestApp(EmptyDashboardChecklist(progress: progress)),
+      );
+      await tester.pumpAndSettle();
+
+      expectNoDimmedText(tester);
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
     });
 
     testWidgets('step 1 opens subject creation', (tester) async {

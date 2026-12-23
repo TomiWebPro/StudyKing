@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
@@ -165,6 +166,83 @@ void main() {
           now,
         ),
         2,
+      );
+    });
+  });
+
+  group('currentStreak rest days (#3372)', () {
+    final now = DateTime(2026, 3, 30, 12);
+    DateTime day(int d) => DateTime(2026, 3, d);
+
+    test('a rest day without a session does not break the run', () {
+      expect(
+        currentStreakLength({day(30), day(28)}, now, restDays: {day(29)}),
+        2,
+      );
+    });
+
+    test('a qualifying day on a rest day does not extend the run', () {
+      expect(
+        currentStreakLength(
+          {day(30), day(29), day(28)},
+          now,
+          restDays: {day(29)},
+        ),
+        2,
+      );
+    });
+
+    test('a rest day today is skipped', () {
+      expect(
+        currentStreakLength({day(29), day(28)}, now, restDays: {day(30)}),
+        2,
+      );
+    });
+
+    test('a rest day at the anchor is walked over', () {
+      // No record today: the grace anchor lands on yesterday, a rest
+      // day, so the run before it is still current.
+      expect(
+        currentStreakLength({day(28)}, now, restDays: {day(29)}),
+        1,
+      );
+    });
+
+    test('a rest day today with a legacy record does not trigger the '
+        'evaluated-today break', () {
+      expect(
+        currentStreakDays(
+          {day(29), day(28)},
+          now,
+          evaluatedDays: {day(30)},
+          restDays: {day(30)},
+        ),
+        [day(29), day(28)],
+      );
+    });
+
+    test('a normal gap day still breaks the run', () {
+      expect(
+        currentStreakLength({day(30), day(27)}, now, restDays: {day(29)}),
+        1,
+      );
+    });
+
+    test('an evaluated non-rest today still breaks the run', () {
+      expect(
+        currentStreakLength(
+          {day(29), day(28)},
+          now,
+          evaluatedDays: {day(30)},
+        ),
+        0,
+      );
+    });
+
+    test('rest days are never returned as streak days', () {
+      expect(
+        currentStreakDays({day(30), day(28)}, now, restDays: {day(29)}),
+        [day(30), day(28)],
       );
     });
   });
@@ -422,6 +500,76 @@ void main() {
       final streaks = adherenceStreaks(const {}, day(3, 12));
       expect(streaks.current, 0);
       expect(streaks.best, 0);
+    });
+  });
+
+  group('Result propagation (#979, failure-as-empty)', () {
+    final now = DateTime(2026, 3, 30, 12);
+
+    test('failed session read propagates as failure, never success 0', () {
+      final result = currentStreakLengthFromSessionsResult(
+        Result<List<Session>>.failure('sessions box closed'),
+        now,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'sessions box closed');
+      expect(result.data, isNull);
+    });
+
+    test('successful empty read is a genuine success 0', () {
+      final result = currentStreakLengthFromSessionsResult(
+        Result<List<Session>>.success(const []),
+        now,
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 0);
+    });
+
+    test('successful read computes the canonical streak (yesterday '
+        'grace, cancelled excluded)', () {
+      final result = currentStreakLengthFromSessionsResult(
+        Result<List<Session>>.success([
+          _session(
+              startTime: DateTime(2026, 3, 28, 10),
+              actualDurationMs: 60000),
+          _session(
+              startTime: DateTime(2026, 3, 29, 10),
+              actualDurationMs: 60000),
+          _session(
+            startTime: DateTime(2026, 3, 30, 10),
+            status: SessionStatus.cancelled,
+            completed: true,
+          ),
+        ]),
+        now,
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 2);
+    });
+
+    test('generic Result form propagates failure unchanged', () {
+      final result = currentStreakLengthFromResult(
+        Result<Set<DateTime>>.failure('adherence read failed'),
+        now,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'adherence read failed');
+    });
+
+    test('generic Result form computes length on success, honouring '
+        'evaluatedDays', () {
+      final days = {DateTime(2026, 3, 29), DateTime(2026, 3, 28)};
+      final ok = currentStreakLengthFromResult(
+        Result<Set<DateTime>>.success(days),
+        now,
+      );
+      expect(ok.data, 2);
+      final broken = currentStreakLengthFromResult(
+        Result<Set<DateTime>>.success(days),
+        now,
+        evaluatedDays: {DateTime(2026, 3, 30), ...days},
+      );
+      expect(broken.data, 0);
     });
   });
 }

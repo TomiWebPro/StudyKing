@@ -169,6 +169,32 @@ void main() {
       expect(restored.validationStatus, ValidationStatus.pending);
       await box.close();
     });
+
+    test('out-of-range enum indexes decode to fallbacks (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(7); // number of fields
+      writer.writeByte(0);
+      writer.write('l1');
+      writer.writeByte(1);
+      writer.write('s1');
+      writer.writeByte(2);
+      writer.write('Title');
+      writer.writeByte(3);
+      writer.write('t1');
+      writer.writeByte(6);
+      writer.write(99); // out-of-range GeneratedBy index
+      writer.writeByte(7);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(10);
+      writer.write(99); // out-of-range ValidationStatus index
+
+      final restored = LessonAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'l1');
+      expect(restored.generatedBy, GeneratedBy.manual);
+      expect(restored.validationStatus, ValidationStatus.pending);
+    });
   });
 
   group('malformed frames (#2820)', () {
