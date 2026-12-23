@@ -635,69 +635,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   void _showDeleteConfirmation(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deleteAccount),
-        content: Text(l10n.deleteAccountConfirmation),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () async {
-              // Match the confirmation copy: purge the same data the
-              // sign-out flow purges (study data, secure API keys, the
-              // settings box) plus the profile, before reporting success.
-              final settingsRepository = ref.read(settingsRepositoryProvider);
-              final purgeSteps = <String, Future<Result<void>> Function()>{
-                'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
-                'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
-                'settings': settingsRepository.clearSettings,
-                'profile': settingsRepository.clearProfile,
-                // Last: this closes Hive and deletes its key, so every
-                // box-backed step above must finish first (#1184).
-                'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
-              };
-              for (final step in purgeSteps.entries) {
-                final result = await step.value();
-                if (result.isFailure) {
-                  _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
-                  if (!context.mounted) return;
-                  // Keep the dialog open so the user can retry or cancel.
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
-                  );
-                  return;
-                }
-              }
-              if (!context.mounted) return;
-              // Drop the in-memory LLM configuration too: the purge above
-              // deleted the keys from storage, and llmServiceProvider would
-              // otherwise keep serving them until restart (#1375).
-              resetLlmConfig(ref);
-              Navigator.of(context).pop();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.profileDeleted)),
-              );
-              if (!context.mounted) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              } else {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/dashboard',
-                  (route) => false,
-                );
-              }
-            },
-            style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+      // Dismissing the dialog mid-purge used to close it while the purge kept
+      // running, losing the success/error feedback (#2378). The dialog now
+      // owns the purge and cannot be dismissed while it is in flight.
+      barrierDismissible: false,
+      builder: (context) => const _DeleteAccountDialog(),
     );
   }
 
@@ -756,6 +700,108 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Confirmation dialog for the delete-account flow.
+///
+/// Owns the purge so its outcome cannot be lost: the dialog is not
+/// barrier-dismissible, the back gesture cannot pop it while the purge is
+/// running ([PopScope]), and both buttons are disabled meanwhile (#2378).
+/// On failure it stays open so the user can retry or cancel; on success it
+/// closes itself, reports the result and leaves the profile screen.
+class _DeleteAccountDialog extends ConsumerStatefulWidget {
+  const _DeleteAccountDialog();
+
+  @override
+  ConsumerState<_DeleteAccountDialog> createState() =>
+      _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
+  static final Logger _logger = const Logger('DeleteAccountDialog');
+
+  bool _purging = false;
+
+  Future<void> _purge() async {
+    final l10n = AppLocalizations.of(context)!;
+    // Captured before any await: the dialog may pop itself on success, and
+    // looking these up through a deactivated context would throw.
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+
+    setState(() => _purging = true);
+    try {
+      // Match the confirmation copy: purge the same data the sign-out flow
+      // purges (study data, secure API keys, the settings box) plus the
+      // profile, before reporting success.
+      final settingsRepository = ref.read(settingsRepositoryProvider);
+      final purgeSteps = <String, Future<Result<void>> Function()>{
+        'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+        'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
+        'settings': settingsRepository.clearSettings,
+        'profile': settingsRepository.clearProfile,
+        // Last: this closes Hive and deletes its key, so every
+        // box-backed step above must finish first (#1184).
+        'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
+      };
+      for (final step in purgeSteps.entries) {
+        final result = await step.value();
+        if (result.isFailure) {
+          _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
+          if (!mounted) return;
+          // Keep the dialog open so the user can retry or cancel.
+          messenger.showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)),
+          );
+          return;
+        }
+      }
+      if (!mounted) return;
+      // Drop the in-memory LLM configuration too: the purge above deleted the
+      // keys from storage, and llmServiceProvider would otherwise keep serving
+      // them until restart (#1375).
+      resetLlmConfig(ref);
+      navigator.pop();
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.profileDeleted)),
+      );
+      if (navigator.canPop()) {
+        navigator.pop();
+      } else {
+        navigator.pushNamedAndRemoveUntil(
+          '/dashboard',
+          (route) => false,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _purging = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return PopScope(
+      canPop: !_purging,
+      child: AlertDialog(
+        title: Text(l10n.deleteAccount),
+        content: Text(l10n.deleteAccountConfirmation),
+        actions: [
+          TextButton(
+            onPressed: _purging ? null : () => Navigator.pop(context),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: _purging ? null : _purge,
+            style: FilledButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
     );
   }
 }

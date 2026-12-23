@@ -77,6 +77,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   /// are rejected in the export dialog before any file is written (#1503).
   static const int _minBackupPasswordLength = 8;
 
+  /// Whether a "Check nudges now" run started from this tile is in flight.
+  /// Keeps the tile disabled (and its spinner visible) so a second tap
+  /// cannot start another run while one is already running (#2363); the
+  /// scheduler's own in-flight guard covers runs started elsewhere.
+  bool _nudgeCheckRunning = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -462,39 +468,53 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 leading: const Icon(Icons.notifications),
                 title: Text(l10n.checkNudgesNow),
                 subtitle: Text(l10n.runNudgeChecks),
-                trailing: DirectionalChevron(),
-                onTap: () async {
-                  // The provider owns the single scheduler; sync the current
-                  // settings as a side-effect-free snapshot so a manual run
-                  // always honors the notification toggles without
-                  // re-registering the daily-reminder alarm.
-                  final scheduler = ref.read(engagementSchedulerProvider);
-                  scheduler.applySettingsSnapshot(ref.read(settingsProvider));
-                  try {
-                    final result = await scheduler.runDailyChecksNow();
-                    if (!context.mounted) return;
-                    if (result.isFailure) {
-                      // runDailyChecksNow reports failures as Result, not by
-                      // throwing: without this branch a failed check would
-                      // still show the success snackbar (#1222).
-                      _logger.w('Nudge check run failed', result.error);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
-                      );
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckComplete)),
-                      );
-                    }
-                  } catch (e) {
-                    _logger.w('Nudge check run failed', e);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
-                      );
-                    }
-                  }
-                },
+                enabled: !_nudgeCheckRunning,
+                trailing: _nudgeCheckRunning
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : DirectionalChevron(),
+                onTap: _nudgeCheckRunning
+                    ? null
+                    : () async {
+                        setState(() => _nudgeCheckRunning = true);
+                        // The provider owns the single scheduler; sync the current
+                        // settings as a side-effect-free snapshot so a manual run
+                        // always honors the notification toggles without
+                        // re-registering the daily-reminder alarm.
+                        final scheduler = ref.read(engagementSchedulerProvider);
+                        scheduler.applySettingsSnapshot(ref.read(settingsProvider));
+                        try {
+                          final result = await scheduler.runDailyChecksNow();
+                          if (!context.mounted) return;
+                          if (result.isFailure) {
+                            // runDailyChecksNow reports failures as Result, not by
+                            // throwing: without this branch a failed check would
+                            // still show the success snackbar (#1222).
+                            _logger.w('Nudge check run failed', result.error);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.nudgeCheckFailed)),
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.nudgeCheckComplete)),
+                            );
+                          }
+                        } catch (e) {
+                          _logger.w('Nudge check run failed', e);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.nudgeCheckFailed)),
+                            );
+                          }
+                        } finally {
+                          if (mounted) {
+                            setState(() => _nudgeCheckRunning = false);
+                          }
+                        }
+                      },
               ),
             ]),
             _section(l10n.studyPreferences, [
