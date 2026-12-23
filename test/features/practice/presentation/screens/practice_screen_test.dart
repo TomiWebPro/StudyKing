@@ -30,8 +30,13 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'dart:io';
@@ -110,6 +115,18 @@ class _FakeAttemptRepository extends AttemptRepository {
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async {
     return Result.success(attempts);
   }
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudentAndSubject(
+    String studentId,
+    String subjectId,
+  ) async {
+    return Result.success(
+      attempts
+          .where((a) => a.studentId == studentId && a.subjectId == subjectId)
+          .toList(),
+    );
+  }
 }
 
 class _FakeQuestionRepository extends QuestionRepository {
@@ -124,6 +141,14 @@ class _FakeQuestionRepository extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async {
     return Result.success(_questions);
+  }
+
+  @override
+  Future<Result<Question?>> get(String id) async {
+    for (final question in _questions) {
+      if (question.id == id) return Result.success(question);
+    }
+    return Result.success(null);
   }
 }
 
@@ -367,6 +392,21 @@ class _RetryTracker extends _FakeStudyProgressTracker {
   }
 }
 
+/// Stats change between calls, so a test can prove the activity section
+/// reloads after a session route pops instead of keeping first-load values.
+class _ChangingTracker extends _FakeStudyProgressTracker {
+  int calls = 0;
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    calls++;
+    if (calls == 1) {
+      return Result.success({'accuracy': 10, 'weeklyActivity': 1});
+    }
+    return Result.success({'accuracy': 85, 'weeklyActivity': 42});
+  }
+}
+
 class _FakeSessionRepository extends SessionRepository {
   _FakeSessionRepository([this.sessions = const []]);
   final List<Session> sessions;
@@ -381,6 +421,42 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String> getStudentId() => Result.success('test-student-id');
   @override
   Future<Result<void>> init() async => Result.success(null);
+}
+
+/// In-memory stand-in for the Hive-backed plan store: the practice screen
+/// reads the active plan's rest days for the streak walk (#3958).
+class _FakePlanRepository extends PlanRepository {
+  PersonalLearningPlan? plan;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
+      Result.success(plan);
+}
+
+/// A one-day plan whose only day is a planned rest day.
+PersonalLearningPlan _planWithRestDay(DateTime restDay) {
+  final days = [
+    DailyPlan(
+      date: restDay,
+      dayNumber: 1,
+      priorityTopics: const [],
+      reviewQuestionIds: const [],
+      stretchGoalQuestionIds: const [],
+      targetQuestions: 0,
+      targetMinutes: 0,
+      isRestDay: true,
+    ),
+  ];
+  return PersonalLearningPlan(
+    studentId: 'test-student-id',
+    generatedAt: restDay,
+    dailyPlans: days,
+    summary: PlanSummary.fromDailyPlans(days),
+    recommendations: const [],
+  );
 }
 
 class _FailingSubjectRepo extends SubjectRepository {
@@ -414,12 +490,53 @@ class _FakePrerequisiteCheckService extends PrerequisiteCheckService {
   }
 }
 
+/// #3969: a topic read can fail independently of the Hive box being open.
+class _FakeTopicRepository extends TopicRepository {
+  _FakeTopicRepository({this.topics = const [], this.failure});
+
+  final List<Topic> topics;
+  final String? failure;
+  final List<String> requestedSubjectIds = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    requestedSubjectIds.add(subjectId);
+    if (failure != null) return Result.failure(failure!);
+    return Result.success(
+      topics.where((t) => t.subjectId == subjectId).toList(),
+    );
+  }
+}
+
+/// #3969: a prerequisite check that fails for specific topics only.
+class _FailingPrerequisiteCheckService extends _FakePrerequisiteCheckService {
+  _FailingPrerequisiteCheckService(this.failingTopicIds) : super(const {});
+
+  final Set<String> failingTopicIds;
+
+  @override
+  Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
+    required String topicId,
+    required String studentId,
+    double masteryThreshold = 0.8,
+  }) async {
+    checkedTopicIds.add(topicId);
+    if (failingTopicIds.contains(topicId)) {
+      return Result.failure('prerequisite read failed');
+    }
+    return Result.success(const PrerequisiteCheckResult(isReady: true));
+  }
+}
+
 class _FakeSourceRepository extends SourceRepository {
   final List<Source> _sources;
   _FakeSourceRepository(this._sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success(_sources);
@@ -451,11 +568,13 @@ Widget _buildTestApp({
   StudyProgressTracker? tracker,
   bool showNoQuestionsBanner = false,
   PrerequisiteCheckService? prerequisiteService,
+  TopicRepository? topicRepo,
   SourceRepository? sourceRepo,
   ThemeData? theme,
   Locale? locale,
   TextScaler? textScaler,
   SessionRepository? sessionRepo,
+  PlanRepository? planRepo,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
   final effectiveSrService = srService ?? _FakeSpacedRepetitionService(dueCounts);
@@ -485,8 +604,12 @@ Widget _buildTestApp({
       if (scorer != null) readinessScorerProvider.overrideWithValue(scorer),
       masteryGraphServiceProvider.overrideWithValue(masteryService ?? _FakeMasteryGraphService()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? _FakeSessionRepository()),
+      planRepositoryProvider.overrideWithValue(planRepo ?? _FakePlanRepository()),
       studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+      topicRepositoryProvider.overrideWithValue(
+        topicRepo ?? _FakeTopicRepository(),
+      ),
     ],
     child: MaterialApp(
       theme: theme,
@@ -527,19 +650,41 @@ void main() {
   late Directory tempDir;
   setUpAll(() async {
     tempDir = Directory.systemTemp.createTempSync('practice_screen_test_');
-    try { Hive.init(tempDir.path); } catch (_) {}
-    try { HiveInitializer.registerAdapters(); } catch (_) {}
-    try { await Hive.openBox('sessions_typed'); } catch (_) {}
-    try { await Hive.openBox('mastery_states'); } catch (_) {}
-    try { await Hive.openBox('questions'); } catch (_) {}
-    try { await Hive.openBox('attempts'); } catch (_) {}
-    try { await Hive.openBox('topics'); } catch (_) {}
-    try { await Hive.openBox('sources'); } catch (_) {}
-    try { await Hive.openBox('subjects'); } catch (_) {}
+    try { Hive.init(tempDir.path); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { HiveInitializer.registerAdapters(); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('sessions_typed'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('mastery_states'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('questions'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('attempts'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('topics'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('sources'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { await Hive.openBox('subjects'); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
   tearDownAll(() async {
-    try { await Hive.deleteFromDisk(); } catch (_) {}
-    try { tempDir.deleteSync(recursive: true); } catch (_) {}
+    try { await Hive.deleteFromDisk(); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
+    try { tempDir.deleteSync(recursive: true); } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   group('PracticeScreen', () {
@@ -749,6 +894,69 @@ void main() {
 
       expect(find.textContaining('Spaced Repetition'), findsWidgets);
       expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    group('pending mistake review', () {
+      testWidgets(
+          'lists earlier-session mistakes and starts a redo session (#2898)',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Mathematics'));
+        final repo = _FakeSubjectRepository(box);
+        final question = _makeQuestion(id: 'q1', subjectId: '1');
+        final qRepo = _FakeQuestionRepository([question]);
+        final attemptRepo = _FakeAttemptRepository([
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'test-student-id',
+            questionId: 'q1',
+            subjectId: '1',
+            isCorrect: false,
+            timestamp: DateTime(2026, 1, 1),
+            userAnswer: 'wrong',
+          ),
+        ]);
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: repo,
+          questionRepo: qRepo,
+          attemptRepo: attemptRepo,
+        ));
+        await tester.pumpAndSettle();
+
+        final entry = find.text('Review Pending Mistakes');
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+
+        // The uncorrected mistake from the earlier session is reachable.
+        expect(find.text('Review Mistakes'), findsOneWidget);
+        expect(find.text('Question'), findsWidgets);
+
+        await tester.tap(find.text('Redo Incorrect Questions'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Practice Session'), findsOneWidget);
+      });
+
+      testWidgets('shows a message when there are no pending mistakes',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Mathematics'));
+        final repo = _FakeSubjectRepository(box);
+
+        await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
+        await tester.pumpAndSettle();
+
+        final entry = find.text('Review Pending Mistakes');
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+
+        expect(find.text('No mistakes to review'), findsOneWidget);
+      });
     });
 
     group('spaced repetition subject selector', () {
@@ -1137,6 +1345,49 @@ void main() {
       });
     });
 
+    group('activity refresh after session (#1731)', () {
+      testWidgets(
+          'returning from a practice session refreshes the activity section without pull-to-refresh',
+          (tester) async {
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final tracker = _ChangingTracker();
+        final box = _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _FakeQuestionRepository([
+            _makeQuestion(id: 'q1', subjectId: '1'),
+          ]),
+          scorer: FakeReadinessScorer(),
+          tracker: tracker,
+        ));
+        await tester.pumpAndSettle();
+
+        // First load shows the initial (stale-to-be) stats.
+        expect(tracker.calls, 1);
+        expect(find.text('10%'), findsWidgets);
+
+        // Start a practice session via the FAB subject selector and pop
+        // the session route, which runs _onSessionResult.
+        await tester.tap(find.widgetWithText(FloatingActionButton, 'Practice'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Math').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Practice Session'), findsOneWidget);
+
+        Navigator.of(tester.element(find.text('Practice Session'))).pop();
+        await tester.pumpAndSettle();
+
+        // _loadActivity ran again: the new stats replace the old ones.
+        expect(tracker.calls, greaterThanOrEqualTo(2));
+        expect(find.text('85%'), findsOneWidget);
+        expect(find.text('42 questions'), findsOneWidget);
+        expect(find.text('10%'), findsNothing);
+      });
+    });
+
     group('no questions banner', () {
       testWidgets('shows no-questions banner when questions exist in repo but empty', (tester) async {
         final box = _FakeSubjectBox();
@@ -1197,35 +1448,47 @@ void main() {
       Finder valueBoxFor(String label) =>
           find.ancestor(of: valueTextFor(label), matching: find.byType(FittedBox)).first;
 
-      void expectSharedValueHeight(
+      /// Mismatches of the shared KPI value height (and per-row caption
+      /// baseline) for [labels]; empty means the layout is consistent. The
+      /// test asserts on the result so the assertion lives in the test body.
+      List<String> sharedValueHeightProblems(
         WidgetTester tester,
         List<String> labels, {
         required int perRow,
       }) {
+        final problems = <String>[];
         final heights = [
           for (final label in labels) tester.getSize(valueBoxFor(label)).height,
         ];
         for (final height in heights.skip(1)) {
-          expect(height, closeTo(heights.first, 1.0), reason: '$labels: $heights');
+          if ((height - heights.first).abs() > 1.0) {
+            problems.add('$labels: $heights');
+          }
         }
         for (var start = 0; start < labels.length; start += perRow) {
           final row = labels.skip(start).take(perRow).toList();
           for (final label in row.skip(1)) {
-            expect(
-              tester.getTopLeft(find.text(label)).dy,
-              closeTo(tester.getTopLeft(find.text(row.first)).dy, 1.0),
-              reason: 'caption baseline of $label vs ${row.first}',
-            );
+            final dy = tester.getTopLeft(find.text(label)).dy;
+            final firstDy = tester.getTopLeft(find.text(row.first)).dy;
+            if ((dy - firstDy).abs() > 1.0) {
+              problems.add(
+                'caption baseline of $label vs ${row.first}: $dy vs $firstDy',
+              );
+            }
           }
         }
+        return problems;
       }
 
       testWidgets('375px at 2.0x gives every activity KPI value one height', (tester) async {
         await pumpScreen(tester, size: const Size(375, 800), textScale: 2.0);
-        expectSharedValueHeight(
-          tester,
-          ['Accuracy', 'This Week', 'Current Streak'],
-          perRow: 2,
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Accuracy', 'This Week', 'Current Streak'],
+            perRow: 2,
+          ),
+          isEmpty,
         );
       });
 
@@ -1236,10 +1499,13 @@ void main() {
           textScale: 2.0,
           locale: const Locale('es'),
         );
-        expectSharedValueHeight(
-          tester,
-          ['Precisión', 'Esta semana', 'Racha actual'],
-          perRow: 2,
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Precisión', 'Esta semana', 'Racha actual'],
+            perRow: 2,
+          ),
+          isEmpty,
         );
       });
 
@@ -1252,10 +1518,13 @@ void main() {
             reason: '$label is scaled down at 1200px',
           );
         }
-        expectSharedValueHeight(
-          tester,
-          ['Accuracy', 'This Week', 'Current Streak'],
-          perRow: 3,
+        expect(
+          sharedValueHeightProblems(
+            tester,
+            ['Accuracy', 'This Week', 'Current Streak'],
+            perRow: 3,
+          ),
+          isEmpty,
         );
       });
     });
@@ -2434,6 +2703,43 @@ void main() {
         });
       }
 
+      testWidgets('streak bridges a planned rest day (#3958)', (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        final now = DateTime.now();
+        final restDay = DateTime(now.year, now.month, now.day - 1);
+        final studyDay = DateTime(now.year, now.month, now.day - 2);
+        final planRepo = _FakePlanRepository()
+          ..plan = _planWithRestDay(restDay);
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjectRepo: _FakeSubjectRepository(box),
+            planRepo: planRepo,
+            sessionRepo: _FakeSessionRepository([
+              Session(
+                id: 'study-before-rest',
+                studentId: 'test-student-id',
+                startTime: studyDay.add(const Duration(hours: 9)),
+                actualDurationMs: 10 * 60 * 1000,
+                completed: true,
+              ),
+            ]),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Without the rest day the walk would see yesterday missing and
+        // report 0; the planned rest day keeps the run before it.
+        expect(
+          find.ancestor(
+            of: find.text('1 day'),
+            matching: find.byType(MetricCard),
+          ),
+          findsOneWidget,
+        );
+      });
+
       testWidgets('KPI content stays centered and overflow-free at 2.0x text',
           (tester) async {
         tester.view.physicalSize = const Size(768, 800);
@@ -2766,5 +3072,96 @@ void main() {
           },
         );
       }
+    });
+
+    // #3969: a failed topic or prerequisite read must abort the launch
+    // instead of being treated as "no topics, no prerequisites".
+    group('prerequisite gate failures (#3969)', () {
+      Future<void> pumpPractice(
+        WidgetTester tester, {
+        required _FakeTopicRepository topicRepo,
+        PrerequisiteCheckService? prerequisiteService,
+        NavigatorObserver? observer,
+      }) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          navigatorObserver: observer,
+          prerequisiteService: prerequisiteService,
+          topicRepo: topicRepo,
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      Iterable<Route<dynamic>> sessionPushes(TestNavigatorObserver observer) =>
+          observer.pushedRoutes
+              .where((route) => route.settings.name == '/practice-session');
+
+      testWidgets(
+          'topic read failure reports an error and does not start practice',
+          (tester) async {
+        final observer = TestNavigatorObserver();
+        final topicRepo = _FakeTopicRepository(failure: 'topics unavailable');
+        await pumpPractice(
+          tester,
+          topicRepo: topicRepo,
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(topicRepo.requestedSubjectIds, contains('1'));
+        expect(
+          find.text('An error occurred. Please try again.'),
+          findsOneWidget,
+        );
+        expect(sessionPushes(observer), isEmpty);
+      });
+
+      testWidgets(
+          'prerequisite check failure for one topic aborts the launch',
+          (tester) async {
+        final observer = TestNavigatorObserver();
+        final prereq = _FailingPrerequisiteCheckService({'t1'});
+        await pumpPractice(
+          tester,
+          topicRepo: _FakeTopicRepository(topics: [_topic('t1')]),
+          prerequisiteService: prereq,
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(prereq.checkedTopicIds, contains('t1'));
+        expect(
+          find.text('An error occurred. Please try again.'),
+          findsOneWidget,
+        );
+        expect(sessionPushes(observer), isEmpty);
+      });
+
+      testWidgets('successful reads still start practice', (tester) async {
+        final observer = TestNavigatorObserver();
+        await pumpPractice(
+          tester,
+          topicRepo: _FakeTopicRepository(topics: [_topic('t1')]),
+          prerequisiteService: _FakePrerequisiteCheckService(const {}),
+          observer: observer,
+        );
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(sessionPushes(observer), hasLength(1));
+      });
     });
 }

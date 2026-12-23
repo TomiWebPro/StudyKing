@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, apiKeyProvider, selectedModelProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, settingsProvider, apiKeyProvider, selectedModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show backupApiKeyProvider, backupModelProvider, llmServiceProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential, SecureApiKeyService;
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
@@ -847,6 +847,38 @@ void main() {
         await tester.pumpAndSettle();
       });
 
+      testWidgets('successful delete resets in-memory credential and settings providers (#2639)', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ProfileScreen)),
+        );
+        // Seed the live state a signed-in account would have in memory.
+        container.read(apiKeyProvider.notifier).state = const ApiCredential('live-key');
+        container.read(selectedModelProvider.notifier).state = 'live-model';
+        container.read(backupApiKeyProvider.notifier).state = const ApiCredential('backup-key');
+        container.read(backupModelProvider.notifier).state = 'backup-model';
+        final settingsNotifierBefore = container.read(settingsProvider.notifier);
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(container.read(apiKeyProvider).isEmpty, isTrue,
+            reason: 'the deleted account key must not stay usable in memory');
+        expect(container.read(selectedModelProvider), isEmpty);
+        expect(container.read(backupApiKeyProvider).isEmpty, isTrue);
+        expect(container.read(backupModelProvider), isEmpty);
+        expect(container.read(settingsProvider.notifier), isNot(same(settingsNotifierBefore)),
+            reason: 'settingsProvider is invalidated so it rebuilds from cleared storage');
+      });
+
       testWidgets('delete-account purge resets the live LLM configuration (#1375)', (tester) async {
         await fakeRepo.saveProfileData(UserProfile(
           id: 'purge-cred-test',
@@ -1593,7 +1625,8 @@ void main() {
         expect(find.byType(ProfileScreen), findsOneWidget);
       });
 
-      testWidgets('successful delete navigates back', (tester) async {
+      testWidgets('successful delete leaves Settings for the dashboard (#2639)',
+          (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
         addTearDown(tester.view.reset);
@@ -1617,7 +1650,11 @@ void main() {
               locale: const Locale('en'),
               navigatorObservers: [navigatorObserver],
               home: const Scaffold(body: Text('home')),
-              routes: {'/profile': (context) => const ProfileScreen()},
+              routes: {
+                '/profile': (context) => const ProfileScreen(),
+                '/dashboard': (context) =>
+                    const Scaffold(body: Text('dashboard')),
+              },
             ),
           ),
         );
@@ -1634,8 +1671,11 @@ void main() {
         await tester.tap(confirmDelete);
         await tester.pumpAndSettle();
 
-        // After delete, should pop back to home
-        expect(find.text('home'), findsOneWidget);
+        // No profile or settings remain, so the deleted account must not be
+        // dropped back into Settings: the stack is replaced by the dashboard.
+        expect(find.text('dashboard'), findsOneWidget);
+        expect(find.byType(ProfileScreen), findsNothing);
+        expect(find.text('home'), findsNothing);
       });
     });
 
@@ -1662,6 +1702,32 @@ void main() {
         await pumpProfileScreen(tester, repo: fakeRepo);
 
         expect(find.text('Español'), findsWidgets);
+      });
+
+      // Guard chain for the language dropdown: the screen repairs an
+      // unsupported persisted code to 'en' at load, and safeDropdown only
+      // hands DropdownButton a value that exists among its items. Without
+      // the repair, 'xx' would trip DropdownButton's value assertion.
+      testWidgets('unsupported persisted language is repaired to English', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'lang-unsupported',
+            name: 'Unsupported Language User',
+            language: 'xx',
+          ),
+        );
+
+        await pumpProfileScreen(tester, repo: fakeRepo);
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('English'), findsWidgets);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'en');
+        expect(dropdown.items!.map((item) => item.value), contains('en'));
       });
     });
 

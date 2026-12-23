@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -13,6 +14,7 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/handlers.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -30,13 +32,15 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/practice/services/exam_session_service.dart';
+import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/practice/services/practice_data_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_empty_state.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_sheet.dart';
@@ -47,6 +51,7 @@ import 'package:studyking/features/practice/presentation/widgets/subject_selecti
 import 'package:studyking/features/practice/presentation/widgets/topic_selection_sheet.dart';
 import 'package:studyking/features/practice/presentation/widgets/weak_areas_sheet.dart';
 import 'package:studyking/features/practice/data/models/practice_models.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -68,6 +73,7 @@ int computePracticeStreak({
   required DateTime now,
   required List<Session> sessions,
   required List<MasteryState> allMastery,
+  Set<DateTime> restDays = const {},
 }) {
   final qualifyingDays = qualifyingStudyDays(sessions);
   for (final mastery in allMastery) {
@@ -75,7 +81,7 @@ int computePracticeStreak({
       qualifyingDays.add(mastery.lastAttempt.dateOnly);
     }
   }
-  return currentStreakLength(qualifyingDays, now);
+  return currentStreakLength(qualifyingDays, now, restDays: restDays);
 }
 
 class PracticeScreen extends ConsumerStatefulWidget {
@@ -94,6 +100,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   static final Logger _logger = const Logger('PracticeScreen');
   late final PracticeDataService _dataService;
   late final SpacedRepetitionService _srService;
+  late final MistakeReviewService _mistakeReviewService;
   late final QuestionRepository _questionRepo;
   late final StudentIdService _studentIdService;
   late final SessionRepository _sessionRepo;
@@ -129,6 +136,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   void initState() {
     super.initState();
     _srService = ref.read(spacedRepetitionServiceProvider);
+    _mistakeReviewService = ref.read(mistakeReviewServiceProvider);
     _questionRepo = ref.read(questionRepositoryProvider);
     _studentIdService = ref.read(studentIdServiceProvider);
     _sessionRepo = ref.read(sessionRepositoryProvider);
@@ -310,11 +318,34 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         throw StateError(sessionsResult.error ?? 'Missing sessions');
       }
       final sessions = sessionsResult.data!;
+      // Planned rest days are neutral in the streak walk (#3958): the
+      // plan is the only source that knows them. A failed read keeps
+      // today's behaviour (no rest days) instead of zeroing the streak.
+      var restDays = const <DateTime>{};
+      final planRepo = ref.read(planRepositoryProvider);
+      final initResult = await planRepo.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to init plan repository for practice streak',
+          initResult.error,
+        );
+      } else {
+        final planResult = await planRepo.loadPlan(studentId);
+        if (planResult.isFailure) {
+          _logger.w(
+            'Failed to load plan for practice streak',
+            planResult.error,
+          );
+        } else {
+          restDays = planResult.data?.restDays ?? const <DateTime>{};
+        }
+      }
       final now = DateTime.now();
       final streak = computePracticeStreak(
         now: now,
         sessions: sessions,
         allMastery: allMastery,
+        restDays: restDays,
       );
 
       final recentSessions =
@@ -349,8 +380,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_isStarting) return;
     _isStarting = true;
     try {
-      final topicIds = await _getSubjectTopicIds(subject.id);
-      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      final canProceed = await _canLaunchForSubjects([subject.id]);
       if (!canProceed) return;
       if (!mounted) return;
 
@@ -416,16 +446,53 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
-  Future<List<String>> _getSubjectTopicIds(String subjectId) async {
+  /// Loads the topic ids of [subjectId].
+  ///
+  /// A read failure is returned as a failure - callers must report it and
+  /// abort the launch. Only a successful empty list means "no topics".
+  Future<Result<List<String>>> _getSubjectTopicIds(String subjectId) async {
     try {
-      final repo = TopicRepository();
-      await repo.init();
+      final repo = ref.read(topicRepositoryProvider);
+      final initResult = await repo.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to initialize topics box', initResult.error);
+        return Result.failure(
+          initResult.error,
+          errorKind: initResult.errorKind,
+        );
+      }
       final result = await repo.getBySubject(subjectId);
-      return (result.data ?? []).map((t) => t.id).toList();
+      if (result.isFailure) {
+        _logger.w('Failed to get subject topic IDs', result.error);
+        return Result.failure(result.error, errorKind: result.errorKind);
+      }
+      return Result.success((result.data ?? []).map((t) => t.id).toList());
     } catch (e) {
       _logger.w('Failed to get subject topic IDs', e);
-      return [];
+      return Result.failure(e.toString(), errorKind: classifyResultError(e));
     }
+  }
+
+  /// Loads the topics of [subjectIds] and runs the prerequisite gate.
+  ///
+  /// Returns false when a topic read or prerequisite check fails (an error
+  /// is shown) or the student cancels the gate dialog, so a failed read is
+  /// never mistaken for "no topics, no prerequisites" (#3969).
+  Future<bool> _canLaunchForSubjects(List<String> subjectIds) async {
+    final topicIds = <String>[];
+    for (final subjectId in subjectIds) {
+      final result = await _getSubjectTopicIds(subjectId);
+      if (result.isFailure) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+          );
+        }
+        return false;
+      }
+      topicIds.addAll(result.data!);
+    }
+    return _checkPrerequisitesForTopicIds(topicIds);
   }
 
   Future<bool> _checkPrerequisitesForTopicIds(List<String> topicIds) async {
@@ -438,7 +505,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       );
       if (result.isFailure) {
         _logger.w('Failed to check prerequisites for $topicId', result.error);
-        continue;
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+          );
+        }
+        return false;
       }
       if (!result.data!.isReady &&
           result.data!.unmetPrerequisiteTopics.isNotEmpty) {
@@ -745,14 +817,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       _questionsToday += result.questionsAnswered;
     }
     _loadDueCounts();
+    // This screen is kept alive, so accuracy / weekly activity / streak /
+    // mastery chips / recent sessions (loaded by _loadActivity) would
+    // otherwise stay stale until pull-to-refresh.
+    unawaited(_loadActivity());
   }
 
   void _startSpacedRepetitionSession(Subject subject) async {
     if (_isStarting) return;
     _isStarting = true;
     try {
-      final topicIds = await _getSubjectTopicIds(subject.id);
-      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      final canProceed = await _canLaunchForSubjects([subject.id]);
       if (!canProceed) return;
       final result = await _srService.getPracticeQuestions(subject.id);
       if (result.isFailure) {
@@ -827,11 +902,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       await masteryService.init();
       final studentId = _studentIdService.getStudentId().data ?? '';
       if (_subjects.isNotEmpty) {
-        final allTopicIds = <String>[];
-        for (final subject in _subjects) {
-          allTopicIds.addAll(await _getSubjectTopicIds(subject.id));
-        }
-        final canProceed = await _checkPrerequisitesForTopicIds(allTopicIds);
+        final canProceed = await _canLaunchForSubjects(
+          _subjects.map((s) => s.id).toList(),
+        );
         if (!canProceed) return;
       }
       final atRiskResult = await masteryService.getAtRiskQuestions(studentId);
@@ -923,8 +996,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_isStarting) return;
     _isStarting = true;
     try {
-      final topicIds = await _getSubjectTopicIds(subject.id);
-      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      final canProceed = await _canLaunchForSubjects([subject.id]);
       if (!canProceed) return;
       if (!mounted) return;
       await Navigator.pushNamed(
@@ -1019,11 +1091,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     final l10n = AppLocalizations.of(context)!;
     try {
       if (_subjects.isNotEmpty) {
-        final allTopicIds = <String>[];
-        for (final subject in _subjects) {
-          allTopicIds.addAll(await _getSubjectTopicIds(subject.id));
-        }
-        final canProceed = await _checkPrerequisitesForTopicIds(allTopicIds);
+        final canProceed = await _canLaunchForSubjects(
+          _subjects.map((s) => s.id).toList(),
+        );
         if (!canProceed) return;
       }
       final allQuestionsResult = await _dataService.fetchAllQuestions();
@@ -1077,8 +1147,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
               .toList();
           if (sourceQuestions.isNotEmpty) {
             final sourceSubjectId = sourceQuestions.first.subjectId;
-            final topicIds = await _getSubjectTopicIds(sourceSubjectId);
-            final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+            final canProceed = await _canLaunchForSubjects([sourceSubjectId]);
             if (!canProceed) return;
             if (!mounted) return;
             Navigator.pushNamed(
@@ -1158,6 +1227,69 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
+  /// Opens the review of uncorrected mistakes from earlier sessions
+  /// (#2898): with one subject go straight in, otherwise ask which subject.
+  void _openPendingMistakeReview() {
+    if (_subjects.isEmpty) return;
+    if (_subjects.length == 1) {
+      unawaited(_reviewPendingMistakes(_subjects.first));
+      return;
+    }
+    unawaited(SubjectSelectionSheet.show(
+      context,
+      subjects: _subjects,
+      onSubjectSelected: _reviewPendingMistakes,
+    ));
+  }
+
+  Future<void> _reviewPendingMistakes(Subject subject) async {
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    final result = await _mistakeReviewService.getPendingMistakes(
+      studentId: studentId,
+      subjectId: subject.id,
+    );
+    if (!mounted) return;
+    if (result.isFailure) {
+      _logger.w('Failed to load pending mistakes', result.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      return;
+    }
+    final mistakes = result.data ?? [];
+    if (mistakes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.noMistakesToReview)),
+      );
+      return;
+    }
+    unawaited(MistakeReviewWidget.show(
+      context,
+      mistakes: mistakes,
+      onRedo: () {
+        Navigator.pop(context);
+        _startPendingMistakeRedo(subject, mistakes);
+      },
+      onDismiss: () => Navigator.pop(context),
+    ));
+  }
+
+  /// Launches a focused redo session with the questions behind [mistakes],
+  /// so mistakes from earlier sessions become practice instead of dead ends.
+  void _startPendingMistakeRedo(Subject subject, List<MistakeEntry> mistakes) {
+    final redoQuestions = _mistakeReviewService.extractRedoQuestions(mistakes);
+    if (redoQuestions.isEmpty) return;
+    unawaited(Navigator.pushNamed(
+      context,
+      AppRoutes.practiceSession,
+      arguments: PracticeSessionArgs(
+        subjectId: subject.id,
+        orderedQuestionIds: redoQuestions.map((q) => q.id).toList(),
+        questionCount: redoQuestions.length,
+      ),
+    ).then((result) => _onSessionResult(result as PracticeSessionResult?)));
+  }
+
   Future<void> _showTopicSelector() async {
     final l10n = AppLocalizations.of(context)!;
     try {
@@ -1166,9 +1298,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (topicsResult.isFailure) {
         _logger.w('Failed to load practice topics', topicsResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.practiceLoadFailed),
+            action: SnackBarAction(
+              label: l10n.retry,
+              onPressed: _showTopicSelector,
+            ),
+          ),
+        );
         return;
       }
       final topics = topicsResult.data ?? const <String, String>{};
@@ -1246,8 +1384,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       final subjectId = customQuestions.first.subjectId;
-      final topicIds = await _getSubjectTopicIds(subjectId);
-      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      final canProceed = await _canLaunchForSubjects([subjectId]);
       if (!canProceed) return;
       if (!mounted) return;
       final result =
@@ -1281,8 +1418,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       await masteryService.init();
       if (_subjects.isEmpty) return;
       if (_subjects.length == 1) {
-        final topicIds = await _getSubjectTopicIds(_subjects.first.id);
-        final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+        final canProceed = await _canLaunchForSubjects([_subjects.first.id]);
         if (!canProceed) return;
         await _launchWeakAreasForSubject(masteryService, _subjects.first);
         return;
@@ -1292,8 +1428,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         context,
         subjects: _subjects,
         onSubjectSelected: (subject) async {
-          final topicIds = await _getSubjectTopicIds(subject.id);
-          final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+          final canProceed = await _canLaunchForSubjects([subject.id]);
           if (!canProceed) return;
           await _launchWeakAreasForSubject(masteryService, subject);
         },
@@ -1821,6 +1956,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         title: l10n.atRiskQuestions,
         description: l10n.atRiskQuestionsDescription,
         onTap: _startAtRiskPractice,
+      ),
+      _ExtraModeCard(
+        icon: Icons.refresh,
+        iconColor: Theme.of(context).colorScheme.error,
+        title: l10n.reviewPendingMistakes,
+        description: l10n.reviewPendingMistakesDescription,
+        onTap: _openPendingMistakeReview,
       ),
       _ExtraModeCard(
         icon: Icons.quiz_outlined,

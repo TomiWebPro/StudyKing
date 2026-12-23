@@ -10,10 +10,25 @@ import 'package:studyking/features/questions/providers/question_providers.dart' 
 
 final _focusModeLogger = const Logger('FocusModeProviders');
 
+/// Raised when [FocusSessionRepository.init] fails. Consumers receive this
+/// instead of a repository whose box never opened, so the cause is visible
+/// once, at init, rather than as a generic failure on every later call.
+class FocusSessionRepositoryInitException implements Exception {
+  final String? error;
+
+  const FocusSessionRepositoryInitException(this.error);
+
+  @override
+  String toString() =>
+      'FocusSessionRepositoryInitException: ${error ?? 'unknown error'}';
+}
+
 final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
   final repository = ref.watch(sessionRepositoryProvider);
   final notificationService = ref.watch(notificationServiceProvider);
-  return StudyTimerService(repository: repository, notificationService: notificationService);
+  final service = StudyTimerService(repository: repository, notificationService: notificationService);
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {
@@ -40,9 +55,7 @@ final focusSessionRepositoryProvider = FutureProvider<FocusSessionRepository>((r
     // Surface the failure as an AsyncError (retriable via invalidate)
     // instead of handing out a repository whose box is null and whose
     // every method then fails with a generic "call init() first" error.
-    throw StateError(
-      'Failed to initialize FocusSessionRepository: ${initResult.error}',
-    );
+    throw FocusSessionRepositoryInitException(initResult.error);
   }
   return repository;
 });
