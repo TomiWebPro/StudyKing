@@ -143,9 +143,18 @@ class ReadSourceContentTool extends AgentTool {
     // Legacy sources persisted before effective chunks were written back
     // (#827) carry an empty chunk index but a complete `extractedText`;
     // the shared fallback surfaces that text as one chunk instead of an
-    // empty successful read (#2026).
-    final chunks =
+    // empty successful read (#2026). Unreadable entries are reported to the
+    // agent instead of silently shrinking the source (#1964).
+    final parsed =
         SourceChunk.parseWithFallback(source.chunks, source.extractedText);
+    final chunks = parsed.chunks;
+    if (parsed.hasCorruption) {
+      _logger.w(
+        'Source $sourceId: ${parsed.corruptCount} unreadable chunk entries; '
+        '${chunks.length} chunks recovered',
+        parsed.firstError,
+      );
+    }
 
     // Single-chunk read by index.
     final requestedIndex = AgentTool.intArg(args, 'chunkIndex');
@@ -159,7 +168,11 @@ class ReadSourceContentTool extends AgentTool {
               '(chunkCount: ${chunks.length})',
         };
       }
-      return _buildReadResult(source, [match]);
+      return _buildReadResult(
+        source,
+        [match],
+        unreadableChunkCount: parsed.corruptCount,
+      );
     }
 
     // Page-range read. A chunk is included when its page span overlaps the
@@ -183,7 +196,12 @@ class ReadSourceContentTool extends AgentTool {
 
     final matched = filtered.length;
     final selected = filtered.take(maxChunks).toList();
-    return _buildReadResult(source, selected, totalMatched: matched);
+    return _buildReadResult(
+      source,
+      selected,
+      totalMatched: matched,
+      unreadableChunkCount: parsed.corruptCount,
+    );
   }
 
   /// True when the chunk's page span overlaps [start, end] (1-based inclusive).
@@ -197,6 +215,7 @@ class ReadSourceContentTool extends AgentTool {
     Source source,
     List<SourceChunk> chunks, {
     int? totalMatched,
+    int unreadableChunkCount = 0,
   }) {
     final pageCount = source.pageCount;
     final matched = totalMatched ?? chunks.length;
@@ -211,6 +230,8 @@ class ReadSourceContentTool extends AgentTool {
       'status': source.processingStatus,
       if (pageCount != null) 'pageCount': pageCount,
       'chunkCount': chunks.length,
+      if (unreadableChunkCount > 0)
+        'unreadableChunkCount': unreadableChunkCount,
       'totalMatched': matched,
       'truncated': truncated,
       if (truncated)
@@ -235,7 +256,7 @@ class ReadSourceContentTool extends AgentTool {
     // returns, so a legacy extractedText-only source lists as having
     // content (#2026) and a chunked source with empty extractedText is
     // not listed as content-free.
-    final chunks =
+    final parsed =
         SourceChunk.parseWithFallback(source.chunks, source.extractedText);
     return {
       'id': source.id,
@@ -244,8 +265,9 @@ class ReadSourceContentTool extends AgentTool {
       'subjectId': source.subjectId,
       'topicId': source.topicId,
       'status': source.processingStatus,
-      'chunkCount': chunks.length,
-      'hasContent': chunks.isNotEmpty,
+      'chunkCount': parsed.chunks.length,
+      if (parsed.hasCorruption) 'unreadableChunkCount': parsed.corruptCount,
+      'hasContent': parsed.chunks.isNotEmpty,
     };
   }
 
