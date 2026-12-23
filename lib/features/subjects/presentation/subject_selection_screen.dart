@@ -8,12 +8,14 @@ import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
-import 'package:hive/hive.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -79,7 +81,43 @@ class _SubjectSelectionScreenState
     );
   }
 
+  /// Compensates a half-committed create: the subject was written, but seed
+  /// topic creation or attaching them failed. Deletes the topics written for
+  /// [subjectId] and then the subject itself, so a retry cannot leave a
+  /// second subject behind while the first keeps no topic links (#1394).
+  Future<void> _rollbackSeed(
+    String subjectId,
+    SubjectRepository repo,
+    TopicRepository topicRepo,
+  ) async {
+    final topicsResult = await topicRepo.getBySubject(subjectId);
+    if (topicsResult.isFailure) {
+      _logger.w(
+        'Rollback: failed to list seed topics of subject $subjectId',
+        topicsResult.error,
+      );
+    } else {
+      for (final Topic topic in topicsResult.data ?? <Topic>[]) {
+        final deleteResult = await topicRepo.delete(topic.id);
+        if (deleteResult.isFailure) {
+          _logger.w(
+            'Rollback: failed to delete seed topic ${topic.id}',
+            deleteResult.error,
+          );
+        }
+      }
+    }
+    final deleteSubjectResult = await repo.delete(subjectId);
+    if (deleteSubjectResult.isFailure) {
+      _logger.w(
+        'Rollback: failed to delete subject $subjectId',
+        deleteSubjectResult.error,
+      );
+    }
+  }
+
   Future<void> _saveSubject() async {
+    if (_isLoading) return;
     final l10n = AppLocalizations.of(context)!;
     if (!_formKey.currentState!.validate()) return;
 
@@ -106,6 +144,10 @@ class _SubjectSelectionScreenState
         color: _selectedColor,
         topicIds: widget.isEditing ? widget.editingSubject!.topicIds : null,
         createdAt: widget.isEditing ? widget.editingSubject!.createdAt : null,
+        // Fields the form does not expose must survive an edit instead of
+        // falling back to null (#507, #1325).
+        examDate: widget.isEditing ? widget.editingSubject!.examDate : null,
+        iconName: widget.isEditing ? widget.editingSubject!.iconName : null,
       );
 
       final repo = await ref.read(subjectsRepositoryProvider.future);
@@ -115,51 +157,87 @@ class _SubjectSelectionScreenState
         return;
       }
 
+      // #2352: drop the cached subject list and its session counts. The
+      // list screen re-reads Hive itself, but the counts map would keep
+      // the pre-create entries and render the new subject card as an
+      // error ("Something went wrong") instead of its real count.
+      if (mounted) {
+        ref.invalidate(subjectListProvider);
+        ref.invalidate(subjectSessionCountsProvider);
+      }
+
       final seedEntry = !widget.isEditing
           ? findSeedEntry(_nameController.text.trim())
           : null;
+      if (seedEntry == null && !widget.isEditing && mounted) {
+        // Do not leave the student guessing why the new subject is empty:
+        // suggestions are broader than the seeded curricula (#2601).
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.noCurriculumTopicsFor(subject.name))),
+        );
+      }
       if (seedEntry != null && mounted) {
+        final topicRepo = ref.read(topicRepositoryProvider);
+        var seedAttached = false;
         try {
-          if (!Hive.isBoxOpen(HiveBoxNames.topics)) {
-            _logger.w('Skipping seed topic creation: topics box not open', null);
-            throw Exception('Hive topics box not open');
-          }
-          final topicRepo = TopicRepository();
-          await topicRepo.init();
-          final createdTopicsResult =
-              await createSeedTopics(topicRepo, subject.id, seedEntry);
-          if (createdTopicsResult.isFailure) {
-            _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
-            return;
-          }
-          final createdTopicIds = createdTopicsResult.data ?? [];
-          final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
-          final putResult = await repo.put(updatedSubject.id, updatedSubject);
-          if (putResult.isFailure) {
-            _showSaveError('Failed to attach seed topics to subject', putResult.error);
-            return;
-          }
-          if (mounted) {
-            final choice = await _showTopicsCreatedDialog(
-                context, l10n, seedEntry.topics);
-            if (choice == _TopicsCreatedChoice.review) {
-              if (!mounted) return;
-              // Pop this (selection) route first, then push detail on
-              // the captured Navigator, and return: continuing into
-              // the upload/API-key flow below would unconditionally
-              // pop whatever is on top — i.e. the detail screen the
-              // user just opened.
-              final navigator = Navigator.of(context);
-              navigator.pop(true);
-              navigator.pushNamed(
-                AppRoutes.subjectDetail,
-                arguments: Subject(id: subject.id, name: subject.name),
-              );
+          final topicInit = await topicRepo.init();
+          if (topicInit.isFailure) {
+            // Skip seeding (but keep the saved subject) when the topics
+            // repository cannot be opened.
+            _logger.w(
+              'Skipping seed topic creation: topics repository unavailable',
+              topicInit.error,
+            );
+          } else {
+            final createdTopicsResult =
+                await createSeedTopics(topicRepo, subject.id, seedEntry);
+            if (createdTopicsResult.isFailure) {
+              // Roll back the already-written subject and any seeded topics:
+              // leaving them behind makes a retry create a duplicate subject.
+              await _rollbackSeed(subject.id, repo, topicRepo);
+              _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
               return;
+            }
+            final createdTopicIds = createdTopicsResult.data ?? [];
+            final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
+            final putResult = await repo.put(updatedSubject.id, updatedSubject);
+            if (putResult.isFailure) {
+              await _rollbackSeed(subject.id, repo, topicRepo);
+              _showSaveError('Failed to attach seed topics to subject', putResult.error);
+              return;
+            }
+            seedAttached = true;
+            if (mounted) {
+              final choice = await _showTopicsCreatedDialog(
+                  context, l10n, seedEntry.topics);
+              if (choice == _TopicsCreatedChoice.review) {
+                if (!mounted) return;
+                // Pop this (selection) route first, then push detail on
+                // the captured Navigator, and return: continuing into
+                // the upload/API-key flow below would unconditionally
+                // pop whatever is on top — i.e. the detail screen the
+                // user just opened.
+                final navigator = Navigator.of(context);
+                navigator.pop(true);
+                navigator.pushNamed(
+                  AppRoutes.subjectDetail,
+                  // The real saved subject (color, topicIds, ...), not a
+                  // name-only stub with default fields (#1323).
+                  arguments: updatedSubject,
+                );
+                return;
+              }
             }
           }
         } catch (e) {
           _logger.w('Failed to auto-create seed topics', e);
+          // The catch used to fall through into the success dialogs, so a
+          // thrown seed error looked like a successful creation (#1394).
+          if (!seedAttached) {
+            await _rollbackSeed(subject.id, repo, topicRepo);
+          }
+          _showSaveError('Failed to auto-create seed topics', e.toString());
+          return;
         }
       }
 

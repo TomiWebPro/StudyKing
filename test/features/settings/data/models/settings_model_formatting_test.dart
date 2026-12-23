@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 void main() {
   late UsageRecord record;
@@ -42,16 +43,6 @@ void main() {
     });
   });
 
-  group('UsageRecord.priceDisplayWithLocale', () {
-    test('formats with en locale', () {
-      expect(record.priceDisplayWithLocale('en'), 'USD0.0123');
-    });
-
-    test('handles zero cost', () {
-      expect(zeroRecord.priceDisplayWithLocale('en'), 'USD0.0000');
-    });
-  });
-
   group('UsageRecord.formattedTextWithLocale', () {
     test('includes date, price, and cost per token', () {
       final formatted = record.formattedTextWithLocale('en');
@@ -64,15 +55,25 @@ void main() {
       final formatted = zeroRecord.formattedTextWithLocale('en');
       expect(formatted, contains('2026-05-11'));
       expect(formatted, contains('USD0.0000'));
+      expect(formatted, contains('cost/tk: 0'));
+      expect(formatted, isNot(contains('NaN')));
+      expect(formatted, isNot(contains('Infinity')));
     });
   });
 
-  group('UsageRecord.formattedTextWithLocale', () {
+  group('UsageRecord.formattedTextWithL10n', () {
     test('includes date, price, and cost per token', () {
-      final formatted = record.formattedTextWithLocale('en');
+      final formatted = record.formattedTextWithL10n(AppLocalizationsEn());
       expect(formatted, contains('2026-05-11'));
       expect(formatted, contains('USD0.0123'));
       expect(formatted, contains('cost/tk'));
+    });
+
+    test('handles zero tokens gracefully', () {
+      final formatted = zeroRecord.formattedTextWithL10n(AppLocalizationsEn());
+      expect(formatted, contains('cost/tk: 0'));
+      expect(formatted, isNot(contains('NaN')));
+      expect(formatted, isNot(contains('Infinity')));
     });
   });
 
