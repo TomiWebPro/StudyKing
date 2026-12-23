@@ -6859,6 +6859,12 @@ abstract class AppLocalizations {
   /// **'Failed to redistribute workload'**
   String get failedToRedistributeWorkload;
 
+  /// Message when the redistribute action finds no missed minutes
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to redistribute'**
+  String get nothingToRedistribute;
+
   /// Heading for the study pace adjustment controls
   ///
   /// In en, this message translates to:
