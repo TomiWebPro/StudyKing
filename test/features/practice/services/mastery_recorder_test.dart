@@ -1156,12 +1156,16 @@ void main() {
       await questionRepo.save('v2', familyQuestion('v2', DateTime(2026, 1, 3)));
     }
 
-    Future<Result<void>> answer(String questionId) => recorder.recordAttempt(
+    Future<Result<void>> answer(
+      String questionId, {
+      bool isCorrect = true,
+    }) =>
+        recorder.recordAttempt(
           studentId: 's1',
           questionId: questionId,
           subjectId: 'sub1',
           topicId: 't1',
-          isCorrect: true,
+          isCorrect: isCorrect,
           timeSpentMs: 5000,
           confidence: 4,
           userAnswer: 'answer',
@@ -1216,6 +1220,138 @@ void main() {
       expect(result.isSuccess, isTrue, reason: result.error);
       // Only one distinct variant demonstrated: the base is never marked.
       expect(qmsRepo.store['s1_base'], isNull);
+    });
+
+    test(
+        'variant misses lower the base boost instead of keeping a historical maximum (#3315)',
+        () async {
+      await seedFamily();
+      // The base earned a modest mastery from its own attempts: one correct,
+      // two incorrect. That direct history is legitimate and must survive.
+      qmsRepo.store['s1_base'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'base',
+        correctCount: 1,
+        incorrectCount: 2,
+        lastAttempt: DateTime(2026, 1, 5),
+      );
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+      qmsRepo.store['s1_v2'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v2',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+
+      await answer('v2');
+      final promoted = qmsRepo.store['s1_base']!;
+      expect(promoted.reviewUrgency, 0.0);
+      final direct =
+          promoted.directMasteryLevel(now: DateTime(2026, 1, 10));
+      expect(promoted.masteryLevel, greaterThan(direct));
+
+      // Later misses collapse the family's current mastery evidence.
+      qmsRepo.store['s1_v1'] = qmsRepo.store['s1_v1']!
+          .copyWith(masteryLevel: 0.05, incorrectCount: 6);
+      qmsRepo.store['s1_v2'] = qmsRepo.store['s1_v2']!
+          .copyWith(masteryLevel: 0.05, incorrectCount: 6);
+
+      await answer('v1', isCorrect: false);
+
+      final recovered = qmsRepo.store['s1_base']!;
+      // The boost tracks current family evidence instead of the maximum ever
+      // seen, and never dips below the base's own direct history.
+      expect(recovered.masteryLevel, closeTo(direct, 1e-9));
+      expect(recovered.masteryLevel, lessThan(promoted.masteryLevel));
+      // Review priority is no longer suppressed by a stale promotion.
+      expect(recovered.reviewUrgency, greaterThan(0.0));
+    });
+
+    test(
+        'a family that loses concept status drops the boost and restores review priority',
+        () async {
+      await seedFamily();
+      // The base itself has never passed, so the family threshold rests on
+      // the two variants.
+      qmsRepo.store['s1_base'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'base',
+        incorrectCount: 2,
+        lastAttempt: DateTime(2026, 1, 5),
+      );
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+      qmsRepo.store['s1_v2'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v2',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+
+      await answer('v2');
+      expect(qmsRepo.store['s1_base']!.reviewUrgency, 0.0);
+
+      // The second demonstrated variant's record disappears, so the family no
+      // longer meets the concept threshold.
+      qmsRepo.store.remove('s1_v2');
+
+      await answer('v1');
+
+      final base = qmsRepo.store['s1_base']!;
+      expect(
+        base.masteryLevel,
+        closeTo(base.directMasteryLevel(now: DateTime(2026, 1, 10)), 1e-9),
+      );
+      expect(base.reviewUrgency, greaterThan(0.0));
+    });
+
+    test('promotion never lowers a base that already exceeds the family',
+        () async {
+      await seedFamily();
+      qmsRepo.store['s1_base'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'base',
+        correctCount: 5,
+        currentStreak: 5,
+        lastAttempt: DateTime(2026, 1, 9),
+      );
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.1,
+      );
+      qmsRepo.store['s1_v2'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v2',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.1,
+      );
+
+      await answer('v2');
+
+      final base = qmsRepo.store['s1_base']!;
+      expect(
+        base.masteryLevel,
+        greaterThanOrEqualTo(
+          base.directMasteryLevel(now: DateTime(2026, 1, 10)),
+        ),
+      );
     });
   });
 }

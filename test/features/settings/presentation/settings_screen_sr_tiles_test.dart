@@ -27,7 +27,7 @@ void main() {
       await tester.tap(find.text('Min interval'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('3 Days').last);
+      await tester.tap(find.text('3 days').last);
       await tester.pumpAndSettle();
 
       // Same notifier instance: the value flows through the controller
@@ -40,7 +40,7 @@ void main() {
       expect(container.read(settingsProvider).srMinIntervalDays, 3);
       expect(container.read(settingsProvider).fontSize, 16.0);
       expect(find.text('Min interval'), findsOneWidget);
-      expect(find.text('3 Days'), findsOneWidget);
+      expect(find.text('3 days'), findsOneWidget);
     });
 
     testWidgets('selecting a daily review limit persists the typed field',

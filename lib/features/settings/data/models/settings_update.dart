@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
+
 import 'settings_box.dart';
 
 class SettingsUpdate {
@@ -38,6 +40,8 @@ class SettingsUpdate {
   final int? dailyCapMinutes;
   final int? autoBackupIntervalDays;
   final bool? weakTopicsEnabled;
+  final bool? experimentalModeEnabled;
+  final AppUiStyle? uiStyle;
 
   const SettingsUpdate({
     this.apiKey,
@@ -76,6 +80,8 @@ class SettingsUpdate {
     this.dailyCapMinutes,
     this.autoBackupIntervalDays,
     this.weakTopicsEnabled,
+    this.experimentalModeEnabled,
+    this.uiStyle,
   });
 
   SettingsUpdate copyWith({
@@ -115,6 +121,8 @@ class SettingsUpdate {
     int? dailyCapMinutes,
     int? autoBackupIntervalDays,
     bool? weakTopicsEnabled,
+    bool? experimentalModeEnabled,
+    AppUiStyle? uiStyle,
   }) {
     return SettingsUpdate(
       apiKey: apiKey ?? this.apiKey,
@@ -154,6 +162,9 @@ class SettingsUpdate {
       autoBackupIntervalDays:
           autoBackupIntervalDays ?? this.autoBackupIntervalDays,
       weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
+      experimentalModeEnabled:
+          experimentalModeEnabled ?? this.experimentalModeEnabled,
+      uiStyle: uiStyle ?? this.uiStyle,
     );
   }
 
@@ -198,6 +209,8 @@ class SettingsUpdate {
       dailyCapMinutes: dailyCapMinutes,
       autoBackupIntervalDays: autoBackupIntervalDays,
       weakTopicsEnabled: weakTopicsEnabled,
+      experimentalModeEnabled: experimentalModeEnabled,
+      uiStyle: uiStyle?.storageKey,
     );
   }
 
@@ -245,6 +258,10 @@ class SettingsUpdate {
     if (weakTopicsEnabled != null) {
       map['weakTopicsEnabled'] = weakTopicsEnabled;
     }
+    if (experimentalModeEnabled != null) {
+      map['experimentalModeEnabled'] = experimentalModeEnabled;
+    }
+    if (uiStyle != null) map['uiStyle'] = uiStyle!.storageKey;
     return map;
   }
 }

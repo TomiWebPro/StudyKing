@@ -343,15 +343,27 @@ class BulkIngestionService extends ChangeNotifier {
   Future<Result<void>> retryPersistenceInit() => _openJobsBox();
 
   Future<Result<void>> _openJobsBox() async {
+    final Box<dynamic> box;
     try {
-      _box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
+      box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
     } catch (e) {
       _logger.w('Failed to open bulk ingestion jobs box', e);
       _persistenceInitResult =
           Result.failure('Failed to open bulk ingestion jobs box: $e');
-      notifyListeners();
+      if (!_disposed) notifyListeners();
       return _persistenceInitResult!;
     }
+    if (_disposed) {
+      // The box open resumed after the service was disposed (container
+      // teardown, locale-driven rebuild, app shutdown). Restoring jobs and
+      // registering executor handlers would touch a disposed owner, and
+      // notifying a disposed ChangeNotifier throws
+      // "Bad state: ... used after being disposed" (#4148).
+      _persistenceInitResult =
+          Result.failure('BulkIngestionService disposed during init');
+      return _persistenceInitResult!;
+    }
+    _box = box;
     _loadJobsFromBox();
     // Persist the merged list so jobs enqueued while the box was still
     // opening (whose `_persistJobs` was a no-op while `_box` was null)
@@ -538,7 +550,7 @@ class BulkIngestionService extends ChangeNotifier {
 
       // Stamp the job id onto the idle task so the [TaskReconstructor] can
       // rebuild the `_processJob(job)` closure after a restart.
-      await _idleExecutor.enqueuePrepTool(
+      final enqueued = await _idleExecutor.enqueuePrepTool(
         'Ingest "${file.fileName}"',
         () => _processJob(job),
         requiresHeavy: true,
@@ -549,6 +561,12 @@ class BulkIngestionService extends ChangeNotifier {
         estimatedOutputTokens: estimatedIngestionOutputTokens,
         jobId: job.id,
       );
+      if (enqueued.isFailure) {
+        _logger.w(
+          'Ingestion job "${file.fileName}" was queued in memory but could '
+          'not be persisted; it is lost on restart: ${enqueued.error}',
+        );
+      }
     }
 
     _persistJobs();
@@ -691,7 +709,7 @@ class BulkIngestionService extends ChangeNotifier {
           // The retry closure must not resurrect a job cancelled during
           // the backoff window (issue #1900).
           if (job.isCancelled) return;
-          await _idleExecutor.enqueuePrepTool(
+          final enqueued = await _idleExecutor.enqueuePrepTool(
             'Retry "${job.fileName}"',
             () => _processJob(job),
             requiresHeavy: true,
@@ -702,6 +720,12 @@ class BulkIngestionService extends ChangeNotifier {
             estimatedOutputTokens: estimatedIngestionOutputTokens,
             jobId: job.id,
           );
+          if (enqueued.isFailure) {
+            _logger.w(
+              'Retry task for "${job.fileName}" could not be persisted; '
+              'it is lost on restart: ${enqueued.error}',
+            );
+          }
         },
       );
     } else {
@@ -725,7 +749,7 @@ class BulkIngestionService extends ChangeNotifier {
     job.description = '';
     notifyListeners();
 
-    await _idleExecutor.enqueuePrepTool(
+    final enqueued = await _idleExecutor.enqueuePrepTool(
       'Retry "${job.fileName}"',
       () => _processJob(job),
       requiresHeavy: true,
@@ -736,6 +760,12 @@ class BulkIngestionService extends ChangeNotifier {
       estimatedOutputTokens: estimatedIngestionOutputTokens,
       jobId: job.id,
     );
+    if (enqueued.isFailure) {
+      _logger.w(
+        'Retry task for "${job.fileName}" could not be persisted; '
+        'it is lost on restart: ${enqueued.error}',
+      );
+    }
     _persistJobs();
   }
 
@@ -787,6 +817,14 @@ class BulkIngestionService extends ChangeNotifier {
         lower.contains('connection') ||
         lower.contains('econnrefused') ||
         lower.contains('etimedout');
+  }
+
+  /// A run started before [dispose] may finish after it; there is nobody left
+  /// to tell then.
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
   }
 
   @override

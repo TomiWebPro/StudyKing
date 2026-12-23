@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../../../../core/constants/app_runtime_config.dart';
 import '../../../../core/constants/spaced_repetition_config.dart';
@@ -15,6 +16,7 @@ class SettingsBox {
   static const int defaultBreakDurationSeconds = 300;
   static const int defaultDailyReminderHour = 9;
   static const String defaultOcrMode = 'hybrid';
+  static const String defaultUiStyle = 'standard';
 
   late String apiKey;
 
@@ -117,25 +119,34 @@ class SettingsBox {
   @HiveField(33)
   late bool weakTopicsEnabled;
 
-  // SR / focus configuration used to live as untyped raw Hive keys ('srMin
-  // IntervalDays', 'dailyCapMinutes', ...) read by static SettingsService
-  // getters. They are typed fields now so one channel (SettingsBox via
-  // SettingsController) owns every setting; the repository migrates legacy
-  // raw keys on first read. New HiveField ids with defaults are
-  // read-compatible with older boxes.
+  /// Unlocks the interface styles that are still being tried out.
   @HiveField(34)
+  late bool experimentalModeEnabled;
+
+  /// Storage key of the chosen [AppUiStyle]. Kept while experimental mode is
+  /// off, so turning it on again restores the student's choice.
+  @HiveField(35)
+  late String uiStyle;
+
+  // SR / focus configuration used to live as untyped raw Hive keys
+  // ('srMinIntervalDays', 'dailyCapMinutes', ...) read by static
+  // SettingsService getters. They are typed fields now so one channel
+  // (SettingsBox via SettingsController) owns every setting; the repository
+  // migrates legacy raw keys on first read. New HiveField ids with defaults
+  // are read-compatible with older boxes.
+  @HiveField(36)
   late int srMinIntervalDays;
 
-  @HiveField(35)
+  @HiveField(37)
   late int srMaxIntervalDays;
 
-  @HiveField(36)
+  @HiveField(38)
   late int srDailyReviewLimit;
 
-  @HiveField(37)
+  @HiveField(39)
   late int dailyCapMinutes;
 
-  @HiveField(38)
+  @HiveField(40)
   late int autoBackupIntervalDays;
 
   SettingsBox({
@@ -173,6 +184,8 @@ class SettingsBox {
     this.weeklyDigestEnabled = true,
     this.ocrMode = defaultOcrMode,
     this.weakTopicsEnabled = true,
+    this.experimentalModeEnabled = false,
+    this.uiStyle = defaultUiStyle,
     this.srMinIntervalDays = SrConfig.defaultMinIntervalDays,
     this.srMaxIntervalDays = SrConfig.defaultMaxIntervalDays,
     this.srDailyReviewLimit = SrConfig.defaultDailyReviewLimit,
@@ -190,6 +203,12 @@ class SettingsBox {
   }
 
   OcrMode get ocrModeEnum => OcrMode.fromString(ocrMode);
+
+  AppUiStyle get uiStyleEnum => AppUiStyle.fromStorage(uiStyle);
+
+  /// The style to render: experimental styles need experimental mode.
+  AppUiStyle get effectiveUiStyle =>
+      experimentalModeEnabled ? uiStyleEnum : AppUiStyle.standard;
 
   Map<String, dynamic> toJson() {
     return {
@@ -225,6 +244,8 @@ class SettingsBox {
       'weeklyDigestEnabled': weeklyDigestEnabled,
       'ocrMode': ocrMode,
       'weakTopicsEnabled': weakTopicsEnabled,
+      'experimentalModeEnabled': experimentalModeEnabled,
+      'uiStyle': uiStyle,
       'srMinIntervalDays': srMinIntervalDays,
       'srMaxIntervalDays': srMaxIntervalDays,
       'srDailyReviewLimit': srDailyReviewLimit,
@@ -313,6 +334,10 @@ class SettingsBox {
       weakTopicsEnabled: json['weakTopicsEnabled'] is bool
           ? json['weakTopicsEnabled'] as bool
           : true,
+      experimentalModeEnabled: json['experimentalModeEnabled'] is bool
+          ? json['experimentalModeEnabled'] as bool
+          : false,
+      uiStyle: AppUiStyle.fromStorage(json['uiStyle']).storageKey,
       srMinIntervalDays: (json['srMinIntervalDays'] as num?)?.toInt() ??
           SrConfig.defaultMinIntervalDays,
       srMaxIntervalDays: (json['srMaxIntervalDays'] as num?)?.toInt() ??
@@ -360,6 +385,8 @@ class SettingsBox {
     bool? weeklyDigestEnabled,
     String? ocrMode,
     bool? weakTopicsEnabled,
+    bool? experimentalModeEnabled,
+    String? uiStyle,
     int? srMinIntervalDays,
     int? srMaxIntervalDays,
     int? srDailyReviewLimit,
@@ -401,6 +428,9 @@ class SettingsBox {
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
       ocrMode: ocrMode ?? this.ocrMode,
       weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
+      experimentalModeEnabled:
+          experimentalModeEnabled ?? this.experimentalModeEnabled,
+      uiStyle: uiStyle ?? this.uiStyle,
       srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
       srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
       srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,

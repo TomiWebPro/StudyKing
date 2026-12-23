@@ -3,6 +3,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/study_streak.dart';
@@ -248,21 +249,22 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       final rest = restDays.map((d) => d.dateOnly).toSet();
 
       // Adherence records are written per finished session (several per
-      // day), so collapse to one mean score per calendar day first:
-      // three bad sessions on one day must count as a single low day.
-      // Rest-day records are dropped for the same reason a rest day is
-      // neutral in the streak walk (#520/#3372).
-      final dayTotals = <DateTime, double>{};
-      final dayCounts = <DateTime, int>{};
-      for (final metric in metrics) {
-        final day = metric.date.dateOnly;
-        if (rest.contains(day)) continue;
-        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
-        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
-      }
+      // day), so collapse to one mean score per calendar day with the
+      // canonical aggregator (#521) - the same definition as
+      // [getAverageAdherence], never a second counting rule. Rest-day
+      // records are dropped for the same reason a rest day is neutral in
+      // the streak walk (#520/#3372).
+      final aggregator = AdherenceDayAggregator(clock: _clock);
+      final days = aggregator.aggregate(
+        sessions: metrics.map(
+          (m) => AdherenceSession(date: m.date, score: m.adherenceScore),
+        ),
+        planDays:
+            rest.map((day) => AdherencePlanDay(date: day, isRestDay: true)),
+      );
       final dayScores = <DateTime, double>{
-        for (final day in dayTotals.keys)
-          day: dayTotals[day]! / dayCounts[day]!,
+        for (final day in days)
+          if (!day.isRestDay) day.date: day.score,
       };
 
       // Canonical streak semantics (#351): a low day qualifies when
@@ -335,6 +337,12 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     }
   }
 
+  /// Returns the latest adherence row for today, or null when the
+  /// student has no row today. Several rows are written per day (one
+  /// per finished session, #2823), so "today" is defined as the row
+  /// with the greatest [PlanAdherenceModel.date] - never the first row
+  /// in box (insertion) order, which would resurface the morning row
+  /// after later sessions. [newestBy] is the one shared rule for that.
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
     return Result.capture(() async {
       final today = _clock.now();
@@ -344,7 +352,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       final endOfDay = DateTime(startOfDay.year, startOfDay.month, startOfDay.day + 1);
       final todayMetrics = filterBy((m) => m.studentId, studentId).where(
           (m) => !m.date.isBefore(startOfDay) && m.date.isBefore(endOfDay));
-      return todayMetrics.isNotEmpty ? todayMetrics.first : null;
+      return newestBy(todayMetrics, at: (m) => m.date);
     }, context: 'getToday');
   }
 
