@@ -4,6 +4,7 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
@@ -12,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -480,25 +482,38 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
       final model = _selectedModel;
-      final response = await http.post(
-        Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
-        headers: {
-          'Content-Type': 'application/json',
-          if (!isOllama && apiKey.isNotEmpty)
-            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-        },
-        body: jsonEncode({
-          'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
-          'messages': [
-            {'role': 'user', 'content': 'Reply with exactly: OK'},
-          ],
-          if (isOllama) ...{
-            'stream': false,
-            'options': {'num_predict': 10},
-          } else
-            'max_tokens': 10,
-        }),
-      ).timeout(Timeouts.apiCall);
+      // Single-hop client: a validated provider URL must never redirect the
+      // request to an unvalidated host (#3692). A 3xx is surfaced below as a
+      // failed connection instead of being followed.
+      final client = NoRedirectHttpClient(http.Client());
+      final http.Response response;
+      try {
+        final request = http.Request(
+          'POST',
+          Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
+        )
+          ..headers.addAll({
+            'Content-Type': 'application/json',
+            if (!isOllama && apiKey.isNotEmpty)
+              'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          })
+          ..body = jsonEncode({
+            'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
+            'messages': [
+              {'role': 'user', 'content': 'Reply with exactly: OK'},
+            ],
+            if (isOllama) ...{
+              'stream': false,
+              'options': {'num_predict': 10},
+            } else
+              'max_tokens': 10,
+          });
+        final streamed = await client.send(request).timeout(Timeouts.apiCall);
+        response = await http.Response.fromStream(streamed)
+            .timeout(Timeouts.apiCall);
+      } finally {
+        client.close();
+      }
       stopwatch.stop();
 
       if (!mounted) return;
@@ -571,7 +586,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
       }
-      final models = List<AiModel>.from(result.data ?? [])
+      final models = List<AiModel>.from(
+        (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
+      )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       setState(() => _availableModels = models);
     } catch (e) {
@@ -871,7 +888,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: AppRadius.circularXs,
                   ),
                   child: Text(
                     l10n.recommended,
@@ -908,7 +925,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
                 color: theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 l10n.recommended,
@@ -1004,7 +1021,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
@@ -1235,7 +1252,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
