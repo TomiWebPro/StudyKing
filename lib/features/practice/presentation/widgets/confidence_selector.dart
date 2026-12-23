@@ -83,7 +83,7 @@ class ConfidenceSelector extends StatelessWidget {
                 excludeSemantics: true,
                 child: InkWell(
                   onTap: () => onChanged(rating),
-                  borderRadius: BorderRadius.circular(AppRadius.xl),
+                  borderRadius: AppRadius.circularXl,
                   child: SizedBox(
                     width: ResponsiveUtils.minTouchTarget,
                     height: ResponsiveUtils.minTouchTarget,

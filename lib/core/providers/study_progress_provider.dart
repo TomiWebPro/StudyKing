@@ -4,6 +4,7 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/question_lookup.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show l10nProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
@@ -65,5 +66,30 @@ final studyProgressTrackerProvider = Provider<StudyProgressTracker>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     sessionRepo: ref.watch(sessionRepositoryProvider),
     questionRepo: ref.watch(questionRepositoryProvider),
+  );
+});
+
+/// What the student has done in all: sessions, answered questions and time.
+typedef StudyTotals = ({int sessions, int questions, Duration time});
+
+/// Null while it is not known, for example because a box cannot be read.
+final studyTotalsProvider = FutureProvider.autoDispose<StudyTotals?>((
+  ref,
+) async {
+  final studentId = ref.watch(studentIdValueProvider);
+  if (studentId.isEmpty) return null;
+  final result = await ref
+      .watch(studyProgressTrackerProvider)
+      .getOverallStats(studentId);
+  final stats = result.data;
+  if (result.isFailure || stats == null) {
+    _studyProgressLogger.w('Could not read the totals', result.error);
+    return null;
+  }
+  final hours = (stats['totalStudyTimeHours'] as num?) ?? 0;
+  return (
+    sessions: (stats['sessionCount'] as num?)?.toInt() ?? 0,
+    questions: (stats['totalAttempts'] as num?)?.toInt() ?? 0,
+    time: Duration(milliseconds: (hours * 3600000).round()),
   );
 });

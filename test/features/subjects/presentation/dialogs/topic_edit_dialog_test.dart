@@ -76,7 +76,7 @@ void main() {
       expect(find.text('New Syllabus'), findsOneWidget);
     });
 
-    testWidgets('save button is disabled when title is empty', (tester) async {
+    testWidgets('an empty title is asked for until it is filled in', (tester) async {
       await tester.pumpWidget(buildTestApp(
         TopicEditDialog(
           title: 'Add Topic',
@@ -93,6 +93,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TopicEditDialog), findsOneWidget);
+      expect(find.text('Required field'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'A');
+      await tester.pumpAndSettle();
+      expect(find.text('Required field'), findsNothing);
     });
 
     testWidgets('save returns Topic via Navigator.pop', (tester) async {
@@ -459,6 +464,43 @@ void main() {
       // #2353: a topic created from a subject must carry that
       // subject's id, otherwise subject-scoped queries hide it.
       expect(result!.subjectId, 'sub-99');
+      expect(result!.parentId, isNull);
+    });
+
+    testWidgets('new topic defaults to empty subjectId when none provided',
+        (tester) async {
+      Topic? result;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          return ElevatedButton(
+            onPressed: () async {
+              result = await showDialog<Topic>(
+                context: context,
+                builder: (_) => TopicEditDialog(
+                  title: 'Add Topic',
+                  existingTopics: [existingTopics.first],
+                  existingDependencies: const [],
+                ),
+              );
+            },
+            child: const Text('Open'),
+          );
+        }),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'Calculus');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.subjectId, '');
       expect(result!.parentId, isNull);
     });
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -32,7 +33,7 @@ class _Subjects extends SubjectRepository {
   final response = Completer<Result<List<Subject>>>();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() => response.future;
@@ -56,6 +57,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('');
   }
@@ -63,7 +65,7 @@ class _FakeLlmService extends LlmService {
 
 class _FakeSourceRepo extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async => Result.success(null);
@@ -81,7 +83,7 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeQuestionRepo extends QuestionRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeContentPipeline extends ContentPipeline {
@@ -513,7 +515,7 @@ class _PendingFetchPipeline extends _FakeContentPipeline {
 /// real delays.
 class _SyncIdleExecutor extends IdleExecutor {
   @override
-  Future<void> enqueue(
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
@@ -521,6 +523,24 @@ class _SyncIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     await task();
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) async {
+    await task();
+    return Result.success(null);
   }
 }
 
@@ -684,6 +704,25 @@ Widget _buildWidget({
       ),
     ),
   );
+}
+
+/// Every live-region label currently in the semantics tree, in traversal
+/// order. Used by the #3861 announcement tests.
+List<String> _liveRegionLabels(WidgetTester tester) {
+  final labels = <String>[];
+  void visit(SemanticsNode node) {
+    if (node.getSemanticsData().flagsCollection.isLiveRegion) {
+      labels.add(node.getSemanticsData().label);
+    }
+    node.visitChildren((child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  visit(tester.binding.renderViews.first.owner!.semanticsOwner!
+      .rootSemanticsNode!);
+  return labels;
 }
 
 void main() {
@@ -888,8 +927,12 @@ void main() {
 
         await enterTextAndSubmit(tester);
 
-        expect(
-            find.text('Please fill in all required fields.'), findsOneWidget);
+        // Title and content are both empty, and both say so.
+        expect(find.text('Required field'), findsNWidgets(2));
+
+        await tester.enterText(find.byType(TextField).first, 'Notes');
+        await tester.pump();
+        expect(find.text('Required field'), findsOneWidget);
       });
 
       testWidgets('shows error when content is empty on submit',
@@ -899,8 +942,7 @@ void main() {
 
         await enterTextAndSubmit(tester, title: 'Test Title');
 
-        expect(
-            find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
       });
     });
 
@@ -1281,6 +1323,106 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         expect(find.text('Content uploaded successfully!'), findsWidgets);
       });
+
+      testWidgets(
+          'announces each pipeline stage once via a live region, never the '
+          'elapsed time (#3861)', (tester) async {
+        final handle = tester.ensureSemantics();
+        final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+        final pipeline = _StagedProgressPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        List<String> stageLabels() => _liveRegionLabels(tester)
+            .where((label) => label.startsWith('Stage '))
+            .toList();
+
+        final announced = <String>[];
+        for (var i = 0; i < pipeline.gates.length; i++) {
+          await tester.pump();
+          final stages = stageLabels();
+          expect(stages, hasLength(1),
+              reason: 'exactly one stage live region at stage $i');
+          if (announced.isEmpty || stages.single != announced.last) {
+            announced.add(stages.single);
+          }
+          // The elapsed-time line is visible but outside every live region.
+          // (A real Stopwatch cannot advance in a widget test, so the
+          // elapsed-changes-only case is covered by the IngestionProgressCard
+          // test, which drives elapsedSeconds directly.)
+          final elapsedText = tester
+              .widget<Text>(find.textContaining('elapsed').first)
+              .data!;
+          expect(
+              _liveRegionLabels(tester)
+                  .where((label) => label.contains(elapsedText)),
+              isEmpty,
+              reason: 'elapsed seconds must never be part of a live region');
+          if (i < pipeline.gates.length - 1) {
+            pipeline.gates[i].complete();
+          }
+        }
+
+        expect(announced, hasLength(pipeline.gates.length),
+            reason: 'one distinct announcement per stage, no repeats');
+        expect(announced[0], contains('Validating questions'));
+        expect(announced[1], contains('Generating lesson'));
+        expect(announced[2], contains('Generating flashcards'));
+        expect(announced[3], contains('Complete'));
+
+        pipeline.gates.last.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(
+            _liveRegionLabels(tester)
+                .where((label) => label.contains(l10n.uploaded)),
+            hasLength(1),
+            reason: 'the final success band is announced exactly once');
+        handle.dispose();
+      });
+
+      testWidgets('announces the final error band once via a live region (#3861)',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+        final pipeline = _FailingPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(
+            _liveRegionLabels(tester)
+                .where((label) => label.contains(l10n.errorOccurred)),
+            hasLength(1),
+            reason: 'the final error band is announced exactly once');
+        handle.dispose();
+      });
     });
 
     group('URL fetch', () {
@@ -1641,6 +1783,50 @@ void main() {
     });
 
     group('bulk ingestion', () {
+      testWidgets(
+          'a failed jobs-box open shows a persistent retryable warning '
+          '(#4120)', (tester) async {
+        var openAttempts = 0;
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+          boxOpener: (name) async {
+            openAttempts++;
+            throw StateError('box unavailable');
+          },
+        );
+        addTearDown(bulkService.dispose);
+
+        final initResult = await bulkService.init();
+        expect(initResult.isFailure, isTrue);
+
+        await tester.pumpWidget(_buildWidgetWithBulkService(
+          bulkService: bulkService,
+        ));
+        await tester.pumpAndSettle();
+
+        final warning = find.byKey(
+          const Key('bulk-ingestion-persistence-warning'),
+        );
+        await tester.ensureVisible(warning);
+        await tester.pumpAndSettle();
+        expect(warning, findsOneWidget);
+        expect(
+          find.textContaining('will not survive a restart'),
+          findsOneWidget,
+        );
+        expect(openAttempts, equals(1));
+
+        await tester.tap(find.widgetWithText(TextButton, 'Retry'));
+        await tester.pumpAndSettle();
+
+        // Retry re-attempts the open; it still fails, so the warning stays
+        // and remains retryable.
+        expect(openAttempts, equals(2));
+        expect(warning, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
       testWidgets('leaving during enqueue avoids updates after disposal', (tester) async {
         final service = _DelayedBulkService();
         final previous = FilePickerPlatform.instance;
@@ -1685,7 +1871,7 @@ void main() {
         await tester.tap(uploadButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
         expect(service.started, isFalse);
         expect(service.enqueueCallCount, 0);
         expect(service.jobs, isEmpty);
@@ -1717,7 +1903,7 @@ void main() {
         await tester.tap(uploadButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
         expect(service.enqueueCallCount, 0);
       });
 
@@ -2324,6 +2510,32 @@ void main() {
         });
       }
 
+      testWidgets('infers video source type for YouTube shorts URLs (#1641)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Shorts Notes');
+        await tester.pump();
+        await enterTextInLastField(
+            tester, 'https://www.youtube.com/shorts/abc123');
+
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pump();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastSourceType, SourceType.video);
+      });
+
       testWidgets('keeps plain web URLs as external resources',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -2375,16 +2587,13 @@ void main() {
       await tester.tap(uploadButton);
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all required fields.'), findsOneWidget);
+      expect(find.text('Required field'), findsNWidgets(2));
 
       harnessKey.currentState!.switchLocale(const Locale('es'));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Por favor complete todos los campos requeridos.'),
-        findsOneWidget,
-      );
-      expect(find.text('Please fill in all required fields.'), findsNothing);
+      expect(find.text('Campo obligatorio'), findsNWidgets(2));
+      expect(find.text('Required field'), findsNothing);
     });
   });
 }

@@ -421,7 +421,7 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
 /// query sources.
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
@@ -486,7 +486,7 @@ class FakeLearningMethodAnalyticsService
 /// access in LessonsNeedingReviewCard.
 class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getAll() async =>
@@ -527,7 +527,7 @@ class _SettingsGoldenPageState extends State<_SettingsGoldenPage> {
 /// hand-written fakes (no Hive I/O) so the full dashboard renders its populated
 /// state deterministically. Each matrix cell gets a fresh tree with the correct
 /// locale/theme.
-Widget _buildDashboardApp({
+Widget buildDashboardGolden({
   required Locale locale,
   required ThemeMode theme,
   double textScale = 1.0,
@@ -543,8 +543,8 @@ Widget _buildDashboardApp({
             ? AppTheme.highContrastDarkTheme()
             : AppTheme.highContrastLightTheme())
       : (dark
-            ? AppTheme.darkTheme(largeTouchTargets: large)
-            : AppTheme.lightTheme(largeTouchTargets: large));
+            ? goldenTheme(theme, largeTouchTargets: large)
+            : goldenTheme(theme, largeTouchTargets: large));
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
@@ -683,7 +683,7 @@ Widget buildDashboardLoadingGolden(
   Locale locale,
   ThemeMode theme,
   double scale,
-) => _buildDashboardApp(
+) => buildDashboardGolden(
   locale: locale,
   theme: theme,
   textScale: scale,
@@ -699,7 +699,7 @@ void main() {
   );
   visualMatrix(
     'app_shell',
-    (locale, mode, scale) => _buildDashboardApp(
+    (locale, mode, scale) => buildDashboardGolden(
       locale: locale,
       theme: mode,
       textScale: scale,
@@ -716,7 +716,7 @@ void main() {
   ]) {
     visualMatrix(
       'app_shell_$variant',
-      (locale, mode, scale) => _buildDashboardApp(
+      (locale, mode, scale) => buildDashboardGolden(
         locale: locale,
         theme: mode,
         textScale: scale,
@@ -731,7 +731,7 @@ void main() {
   visualMatrix(
     'dashboard_screen',
     (locale, mode, scale) =>
-        _buildDashboardApp(locale: locale, theme: mode, textScale: scale),
+        buildDashboardGolden(locale: locale, theme: mode, textScale: scale),
     sizes: const [
       phone,
       landscape,

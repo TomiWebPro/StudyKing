@@ -62,7 +62,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   /// Collects one answered block for the session record written on leave.
   /// Blocks only report once (their submit button disappears afterwards);
   /// the id set keeps a rebuilt card from double-counting anyway.
-  void _onBlockAnswered(LessonBlock block, bool? isCorrect) {
+  void _onBlockAnswered(LessonBlock block, bool? isCorrect, String answer) {
     if (!_answeredBlockIds.add(block.id)) return;
     _outcomes.add(LessonStudyOutcome(blockId: block.id, isCorrect: isCorrect));
   }
@@ -208,7 +208,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.tertiaryContainer,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: AppRadius.circularMd,
       ),
       child: Row(
         children: [
@@ -244,7 +244,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   static const int _defaultDurationMinutes = Timeouts.defaultLessonDurationMinutes;
 
-  Future<void> _openTutorMode() async {
+  Future<void> _openTutorMode({bool byCall = false}) async {
     if (!mounted) return;
     final argsSubjectId = widget.args.subjectId ?? '';
     // #1853: carry the opened lesson id into the tutor so it reuses this
@@ -257,6 +257,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       context,
       AppRoutes.tutor,
       arguments: TutorArgs(
+        byCall: byCall,
         topicId: widget.args.topicId,
         topicTitle: widget.args.topicTitle,
         subjectId: argsSubjectId.isNotEmpty
@@ -321,15 +322,17 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                OverflowBar(
+                  alignment: MainAxisAlignment.center,
+                  overflowAlignment: OverflowBarAlignment.center,
+                  spacing: 12,
+                  overflowSpacing: 8,
                   children: [
                     OutlinedButton.icon(
                       onPressed: () => Navigator.pop(context),
                       icon: Icon(Icons.arrow_back),
                       label: Text(l10n.goBack),
                     ),
-                    const SizedBox(width: 12),
                     FilledButton.icon(
                       onPressed: _retryLoadLesson,
                       icon: const Icon(Icons.refresh),
@@ -419,6 +422,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       appBar: AppBar(
         title: Text(lesson.title),
         actions: [
+          IconButton(
+            tooltip: l10n.lessonByCall,
+            icon: const Icon(Icons.call_outlined),
+            onPressed: () => _openTutorMode(byCall: true),
+          ),
           Semantics(
             button: true,
             label: l10n.aiTutor,
@@ -468,7 +476,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       bottomNavigationBar: BottomAppBar(
         child: FocusTraversalGroup(
           child: Padding(
-            padding: ResponsiveUtils.screenPadding(context),
+            // The bar has its own space above and below: more of it would
+            // squash the button.
+            padding: EdgeInsets.symmetric(
+              horizontal: ResponsiveUtils.screenPadding(context).left,
+            ),
             child: Row(
               children: [
                 Text(
@@ -604,7 +616,7 @@ class _RecapMetric extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
