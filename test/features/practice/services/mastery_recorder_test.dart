@@ -121,11 +121,16 @@ class _FakeAttemptRepository extends AttemptRepository {
 class _FakeQuestionRepository extends QuestionRepository {
   final Map<String, Question> _questions = {};
 
+  /// When non-null, [get] returns this failure instead of a value.
+  String? getFailure;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Question?>> get(String id) async {
+    final failure = getFailure;
+    if (failure != null) return Result.failure(failure);
     return Result.success(_questions[id]);
   }
 
@@ -171,6 +176,46 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+    });
+
+    test('recordAttempt reports Question_not_found only for a successful null read',
+        () async {
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'missing',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'test answer',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Question_not_found: missing'));
+    });
+
+    test('recordAttempt propagates a question read failure unchanged',
+        () async {
+      fakeQuestionRepo.getFailure = 'HiveError: box is closed';
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'test answer',
+      );
+
+      expect(result.isFailure, isTrue);
+      // The storage error must survive instead of being reported as a
+      // permanently missing question.
+      expect(result.error, contains('HiveError: box is closed'));
+      expect(result.error, isNot(contains('Question_not_found')));
+      expect(fakeAttemptRepo.attempts, isEmpty);
     });
 
     test('recordAttempt coordinates all three systems', () async {
@@ -1066,12 +1111,16 @@ void main() {
       await questionRepo.save('v2', familyQuestion('v2', DateTime(2026, 1, 3)));
     }
 
-    Future<Result<void>> answer(String questionId) => recorder.recordAttempt(
+    Future<Result<void>> answer(
+      String questionId, {
+      bool isCorrect = true,
+    }) =>
+        recorder.recordAttempt(
           studentId: 's1',
           questionId: questionId,
           subjectId: 'sub1',
           topicId: 't1',
-          isCorrect: true,
+          isCorrect: isCorrect,
           timeSpentMs: 5000,
           confidence: 4,
           userAnswer: 'answer',
@@ -1127,6 +1176,138 @@ void main() {
       // Only one distinct variant demonstrated: the base is never marked.
       expect(qmsRepo.store['s1_base'], isNull);
     });
+
+    test(
+        'variant misses lower the base boost instead of keeping a historical maximum (#3315)',
+        () async {
+      await seedFamily();
+      // The base earned a modest mastery from its own attempts: one correct,
+      // two incorrect. That direct history is legitimate and must survive.
+      qmsRepo.store['s1_base'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'base',
+        correctCount: 1,
+        incorrectCount: 2,
+        lastAttempt: DateTime(2026, 1, 5),
+      );
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+      qmsRepo.store['s1_v2'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v2',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+
+      await answer('v2');
+      final promoted = qmsRepo.store['s1_base']!;
+      expect(promoted.reviewUrgency, 0.0);
+      final direct =
+          promoted.directMasteryLevel(now: DateTime(2026, 1, 10));
+      expect(promoted.masteryLevel, greaterThan(direct));
+
+      // Later misses collapse the family's current mastery evidence.
+      qmsRepo.store['s1_v1'] = qmsRepo.store['s1_v1']!
+          .copyWith(masteryLevel: 0.05, incorrectCount: 6);
+      qmsRepo.store['s1_v2'] = qmsRepo.store['s1_v2']!
+          .copyWith(masteryLevel: 0.05, incorrectCount: 6);
+
+      await answer('v1', isCorrect: false);
+
+      final recovered = qmsRepo.store['s1_base']!;
+      // The boost tracks current family evidence instead of the maximum ever
+      // seen, and never dips below the base's own direct history.
+      expect(recovered.masteryLevel, closeTo(direct, 1e-9));
+      expect(recovered.masteryLevel, lessThan(promoted.masteryLevel));
+      // Review priority is no longer suppressed by a stale promotion.
+      expect(recovered.reviewUrgency, greaterThan(0.0));
+    });
+
+    test(
+        'a family that loses concept status drops the boost and restores review priority',
+        () async {
+      await seedFamily();
+      // The base itself has never passed, so the family threshold rests on
+      // the two variants.
+      qmsRepo.store['s1_base'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'base',
+        incorrectCount: 2,
+        lastAttempt: DateTime(2026, 1, 5),
+      );
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+      qmsRepo.store['s1_v2'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v2',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+
+      await answer('v2');
+      expect(qmsRepo.store['s1_base']!.reviewUrgency, 0.0);
+
+      // The second demonstrated variant's record disappears, so the family no
+      // longer meets the concept threshold.
+      qmsRepo.store.remove('s1_v2');
+
+      await answer('v1');
+
+      final base = qmsRepo.store['s1_base']!;
+      expect(
+        base.masteryLevel,
+        closeTo(base.directMasteryLevel(now: DateTime(2026, 1, 10)), 1e-9),
+      );
+      expect(base.reviewUrgency, greaterThan(0.0));
+    });
+
+    test('promotion never lowers a base that already exceeds the family',
+        () async {
+      await seedFamily();
+      qmsRepo.store['s1_base'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'base',
+        correctCount: 5,
+        currentStreak: 5,
+        lastAttempt: DateTime(2026, 1, 9),
+      );
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.1,
+      );
+      qmsRepo.store['s1_v2'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v2',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.1,
+      );
+
+      await answer('v2');
+
+      final base = qmsRepo.store['s1_base']!;
+      expect(
+        base.masteryLevel,
+        greaterThanOrEqualTo(
+          base.directMasteryLevel(now: DateTime(2026, 1, 10)),
+        ),
+      );
+    });
   });
 }
 
@@ -1177,6 +1358,7 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
 class _FakeMasteryGraphSvc extends MasteryGraphService {
   bool shouldFail = false;
   bool? lastIsCorrect;
+  String? lastQuestionId;
   DateTime? lastSm2NextReview;
   DateTime? lastNow;
 
@@ -1196,6 +1378,7 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     DateTime? now,
   }) async {
     lastIsCorrect = isCorrect;
+    lastQuestionId = questionId;
     lastSm2NextReview = sm2NextReview;
     lastNow = now;
     if (shouldFail) return Result.failure('Mastery graph failure');

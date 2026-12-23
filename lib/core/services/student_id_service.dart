@@ -1,9 +1,11 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 /// Calendar-day difference `a - b` in whole days. Both
 /// arguments are local timestamps; the computation is done
@@ -17,6 +19,8 @@ int _calendarDayDiff(DateTime a, DateTime b) {
 }
 
 class StudentIdService {
+  static final Logger _logger = const Logger('StudentIdService');
+
   StudentIdService({Clock? clock}) : _clock = clock ?? SystemClock();
 
   static final StudentIdService shared = StudentIdService();
@@ -27,14 +31,12 @@ class StudentIdService {
   final Clock _clock;
   Box? _box;
   String? _cachedId;
-  int? _capturedDaysSinceLastActivity;
 
   Box? get _activeBox {
     if (_box?.isOpen == true) return _box;
     if (_box != null) {
       _box = null;
       _cachedId = null;
-      _capturedDaysSinceLastActivity = null;
     }
     if (Hive.isBoxOpen(_boxName)) _box = Hive.box(_boxName);
     return _box;
@@ -74,7 +76,6 @@ class StudentIdService {
   /// of the deleted account's data being silently merged into the next one.
   Future<Result<void>> reset() => Result.capture(() async {
     _cachedId = null;
-    _capturedDaysSinceLastActivity = null;
     await init();
     final box = _activeBox;
     await box?.delete(_idKey);
@@ -88,16 +89,36 @@ class StudentIdService {
     return null;
   }
 
+  /// Records real activity (session completion, app resume, or the
+  /// periodic in-use heartbeat) as of the current clock.
+  ///
+  /// Callers must NOT invoke this at app launch: the launch-time
+  /// absence gates (welcome-back banner, plan auto-extension,
+  /// adherence deviation) read [getDaysSinceLastActivity] against
+  /// the previous session's timestamp, and overwriting it at
+  /// launch would report every launch as "active today".
+  ///
+  /// The stored value stays a local ISO string (not an export):
+  /// [getDaysSinceLastActivity] counts calendar days on local
+  /// dates, so the local wall-clock fields must be preserved.
   Future<void> updateLastActivity() async {
-    _capturedDaysSinceLastActivity = getDaysSinceLastActivity();
-    final now = _clock.now();
-    await _activeBox?.put(_lastActivityKey, now.toIso8601String());
+    // Bookkeeping: a failed write must not turn a finished session or a
+    // recorded answer into an error (#3989).
+    try {
+      final now = _clock.now();
+      await _activeBox?.put(_lastActivityKey, now.toIso8601String());
+    } catch (e, st) {
+      _logger.w('Failed to record the last activity', e, st);
+    }
   }
 
   int getDaysSinceLastActivity() {
-    if (_capturedDaysSinceLastActivity != null) {
-      return _capturedDaysSinceLastActivity!;
-    }
+    // Always computed from the current clock against the latest
+    // recorded activity. The previous implementation froze the
+    // launch-time value for the whole process lifetime, so a
+    // long-running session kept reporting the pre-launch absence
+    // (firing the welcome-back banner and absence deviations) no
+    // matter how much the user studied in the meantime.
     final last = getLastActivityAt();
     if (last == null) return -1;
     // Calendar-day count, not elapsed 24h periods:

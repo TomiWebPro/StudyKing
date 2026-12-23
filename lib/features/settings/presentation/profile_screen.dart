@@ -1,9 +1,11 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
@@ -11,6 +13,7 @@ import 'package:studyking/core/providers/secure_api_key_provider.dart' show secu
 import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
+import 'llm_config_reset.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
 import '../../../../core/utils/string_extensions.dart';
@@ -25,6 +28,21 @@ extension _AppLocaleLabel on AppLocale {
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
+
+  /// Human-readable name for a stored avatar icon key, e.g.
+  /// `Icons.local_hospital` becomes `Local hospital`. Used for semantics
+  /// labels so screen readers never announce developer tokens like
+  /// `Icons.school` (#1501).
+  @visibleForTesting
+  static String avatarNameForKey(String iconKey) {
+    const iconPrefix = 'Icons.';
+    final rawName = iconKey.startsWith(iconPrefix)
+        ? iconKey.substring(iconPrefix.length)
+        : iconKey;
+    final words = rawName.replaceAll('_', ' ').trim();
+    if (words.isEmpty) return 'Avatar';
+    return words[0].toUpperCase() + words.substring(1);
+  }
 
   @override
   ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
@@ -50,6 +68,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   // so fields the form does not edit round-trip instead of being dropped.
   UserProfile? _loadedProfile;
   String _language = 'en';
+  // Language last known to be persisted in the profile, so backing out
+  // without Save can restore the app locale instead of keeping the preview
+  // (#2076).
+  String _persistedLanguage = 'en';
 
   @override
   void initState() {
@@ -114,6 +136,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _notificationsEnabled = effectiveNotifications;
           _persistedNotificationsEnabled = effectiveNotifications;
           _language = effectiveLanguage;
+          _persistedLanguage = effectiveLanguage;
         });
         ref.read(localeProvider.notifier).state = Locale(effectiveLanguage);
       } else if (mounted) {
@@ -123,6 +146,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _avatarIconKey = 'Icons.person';
           _notificationsEnabled = effectiveNotifications;
           _persistedNotificationsEnabled = effectiveNotifications;
+          _persistedLanguage = ref.read(localeProvider).languageCode;
         });
       }
     } catch (e) {
@@ -222,6 +246,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
 
       _loadedProfile = profile;
+      _persistedLanguage = _language;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -311,12 +336,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget _buildAvatarChoice(String iconKey) {
     final l10n = AppLocalizations.of(context);
     final IconData icon = _iconForKey(iconKey);
+    final String avatarName = ProfileScreen.avatarNameForKey(iconKey);
     final bool isSelected = _avatarIconKey == iconKey;
     final colorScheme = Theme.of(context).colorScheme;
     final primary = colorScheme.primary;
 
     return Semantics(
-      label: l10n?.selectAvatar(iconKey) ?? 'Select avatar $iconKey',
+      label: l10n?.selectAvatar(avatarName) ?? 'Select avatar $avatarName',
       selected: isSelected,
       button: true,
       child: InkWell(
@@ -381,6 +407,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget build(BuildContext context) {
     ref.watch(localeProvider);
     final l10n = AppLocalizations.of(context)!;
+    final languageDropdown = safeDropdown<String>(
+      items: AppLocale.values.map(
+        (appLocale) => DropdownMenuItem(
+          value: appLocale.locale.languageCode,
+          child: Text(appLocale.localizedLabel(l10n)),
+        ),
+      ),
+      current: _language,
+      fallback: AppLocale.values.first.locale.languageCode,
+    );
 
     if (_isLoading) {
       return const Scaffold(body: LoadingScreen());
@@ -420,7 +456,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      // The language dropdown previews instantly; without Save the persisted
+      // locale must win again when the screen is left (#2076).
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && _language != _persistedLanguage) {
+          ref.read(localeProvider.notifier).state = Locale(_persistedLanguage);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(l10n.profile),
         actions: [
@@ -531,13 +575,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               .firstOrNull
                               ?.displayName ?? _language),
                         trailing: DropdownButton<String>(
-                          value: _language,
-                          items: AppLocale.values.map((appLocale) {
-                            return DropdownMenuItem(
-                              value: appLocale.locale.languageCode,
-                              child: Text(appLocale.localizedLabel(l10n)),
-                            );
-                          }).toList(),
+                          value: languageDropdown.value,
+                          items: languageDropdown.items,
                           onChanged: (value) {
                             if (value != null) {
                               setState(() => _language = value);
@@ -592,6 +631,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -622,6 +662,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 // makes a restored pre-deletion backup look like the current
                 // account and get silently merged.
                 'student identity': () => ref.read(studentIdServiceProvider).reset(),
+                // Last: this closes Hive and deletes its key, so every
+                // box-backed step above must finish first (#1184).
+                'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
               };
               for (final step in purgeSteps.entries) {
                 final result = await step.value();
@@ -638,20 +681,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               // Drop the cached id so every reader sees the freshly minted one.
               ref.invalidate(studentIdProvider);
               if (!context.mounted) return;
-              Navigator.of(context).pop();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
+              final navigator = Navigator.of(context);
+              final messenger = ScaffoldMessenger.of(context);
+              // The purge only cleared storage: in-memory providers still hold
+              // the deleted account's key/model/settings (LlmService would keep
+              // using the removed key). One shared account reset drops the
+              // credentials (#1375) and rebuilds the data-backed providers
+              // (#2639) instead of a hand-maintained list per screen.
+              resetAccountScopedState(
+                ref,
+                currentStudentId:
+                    ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+              );
+              navigator.pop();
+              messenger.showSnackBar(
                 SnackBar(content: Text(l10n.profileDeleted)),
               );
-              if (!context.mounted) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              } else {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/dashboard',
-                  (route) => false,
-                );
-              }
+              // No profile/settings left to show: leave Settings behind and
+              // return to the dashboard (onboarding gate handles a fresh start).
+              navigator.pushNamedAndRemoveUntil(
+                '/dashboard',
+                (route) => false,
+              );
             },
             style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
             child: Text(l10n.delete),

@@ -11,7 +11,6 @@ const double lowAdherenceThreshold = 0.5;
 /// workload redistribution, low-today feedback, low-day tallies).
 const double criticalAdherenceThreshold = 0.3;
 
-const double defaultMasteryThreshold = 0.8;
 const double masteryLowAccuracy = 0.6;
 const double masteryHighAccuracy = 0.9;
 const int masteryStreakConsistency = 3;
@@ -34,7 +33,10 @@ double calculateAdherenceScore({
   required int plannedMinutes,
   required int actualMinutes,
 }) {
-  if (plannedQuestions == 0 && plannedMinutes == 0) return 1.0;
+  // Nothing planned means nothing to adhere to. A rest day (or a day
+  // outside the plan) must never score as perfect adherence, or it
+  // inflates averages and streaks just for existing (#520).
+  if (plannedQuestions == 0 && plannedMinutes == 0) return 0.0;
 
   final questionScore = plannedQuestions > 0
       ? (actualQuestions / plannedQuestions).clamp(0.0, 1.0)

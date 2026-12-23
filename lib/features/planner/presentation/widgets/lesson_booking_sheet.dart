@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:intl/intl.dart';
@@ -5,6 +6,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import '../../../../core/utils/time_utils.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../data/repositories/student_availability_repository.dart';
 import '../../services/planner_service.dart';
@@ -13,7 +15,7 @@ class LessonBookingSheet extends StatefulWidget {
   final String topicId;
   final String topicTitle;
   final String subjectId;
-  final Future<void> Function(DateTime scheduledTime, int durationMinutes)
+  final Future<bool> Function(DateTime scheduledTime, int durationMinutes)
       onSchedule;
   final PlannerService? plannerService;
   /// Test hook: injects the availability repository. Production builds use
@@ -70,6 +72,12 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       hour: (now.hour + 1) % TimeOfDay.hoursPerDay,
       minute: 0,
     );
+    // When the hour wraps past midnight (23:xx -> 00:00), the default
+    // slot is on the next calendar day; keeping today would pre-fill a
+    // lesson in the past.
+    if (widget.initialDate == null && now.hour == 23) {
+      date = addCalendarDays(now, 1);
+    }
     if (widget.initialDate != null) {
       date = widget.initialDate!;
       time = TimeOfDay.fromDateTime(widget.initialDate!);
@@ -129,6 +137,12 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
           }
         });
       }
+      // Conflict-check the (possibly availability-adjusted) initial
+      // time so pressing Schedule without touching any control cannot
+      // double-book.
+      if (mounted) {
+        await _checkConflicts(_buildScheduledTime());
+      }
     } catch (e) {
       _logger.w('Failed to load availability: $e');
       if (mounted) {
@@ -144,6 +158,20 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
+
+    // One clock anchor for the picker bounds: _selectedDate comes from the
+    // injected clock (or initialDate), so firstDate/lastDate must come from
+    // that same clock instead of wall time, or showDatePicker asserts when
+    // the two disagree (pinned clock, past reschedule, sheet open across
+    // midnight) (#1587).
+    final now = (widget.clock ?? SystemClock()).now();
+    final firstDate = DateTime(now.year, now.month, now.day);
+    final lastDate = firstDate.add(Timeouts.bookingHorizon);
+    // Clamp only the picker's starting date into the valid range; the
+    // scheduled time itself is not silently changed.
+    final pickerInitialDate = _selectedDate.isBefore(firstDate)
+        ? firstDate
+        : (_selectedDate.isAfter(lastDate) ? lastDate : _selectedDate);
 
     return Padding(
       padding: EdgeInsets.only(
@@ -185,10 +213,13 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               onPressed: () async {
                 final picked = await showDatePicker(
                   context: context,
-                  initialDate: _selectedDate,
-                  firstDate: DateTime.now(),
-                  lastDate: DateTime.now().add(Timeouts.bookingHorizon),
+                  initialDate: pickerInitialDate,
+                  firstDate: firstDate,
+                  lastDate: lastDate,
                 );
+                // The sheet route can be removed while the picker is open;
+                // resuming after that must not setState on a disposed State.
+                if (!mounted) return;
                 if (picked != null) {
                   setState(() => _selectedDate = picked);
                   _checkConflicts(_buildScheduledTime());
@@ -207,6 +238,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   context: context,
                   initialTime: _selectedTime,
                 );
+                if (!mounted) return;
                 if (picked != null) {
                   setState(() => _selectedTime = picked);
                   _checkConflicts(_buildScheduledTime());
@@ -254,7 +286,11 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
             ),
           ),
           if (_hasConflict || _conflictCheckFailed)
-            Padding(
+            // Appears after a pick, so it is announced (#4013).
+            Semantics(
+              container: true,
+              liveRegion: true,
+              child: Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Container(
                 padding: const EdgeInsets.all(8),
@@ -279,6 +315,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   ],
                 ),
               ),
+            ),
             ),
           Semantics(
             liveRegion: true,
@@ -310,6 +347,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   }
 
   Future<void> _checkConflicts(DateTime time) async {
+    if (!mounted) return;
     final service = widget.plannerService;
     if (service == null) return;
     setState(() => _isCheckingConflict = true);
@@ -357,15 +395,17 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   }
 
   Future<void> _schedule() async {
+    if (_isCheckingConflict) return;
     setState(() => _isScheduling = true);
     try {
-      final scheduledTime = DateTime(
-        _selectedDate.year,
-        _selectedDate.month,
-        _selectedDate.day,
-        _selectedTime.hour,
-        _selectedTime.minute,
-      );
+      final scheduledTime = _buildScheduledTime();
+      // Re-check the current slot at confirm time so the untouched
+      // default time (and any change since the last check) is never
+      // booked over an existing lesson (#972).
+      if (widget.plannerService != null) {
+        await _checkConflicts(scheduledTime);
+        if (!mounted) return;
+      }
       if (_conflictCheckFailed || _isCheckingConflict) {
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;
@@ -383,7 +423,6 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
             SnackBar(content: Text(l10n.timeConflict)),
           );
         }
-        setState(() => _isScheduling = false);
         return;
       }
 
@@ -417,9 +456,23 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         }
       }
 
-      await widget.onSchedule(scheduledTime, _durationMinutes);
-      if (mounted) {
+      bool success;
+      try {
+        success = await widget.onSchedule(scheduledTime, _durationMinutes);
+      } catch (e) {
+        _logger.w('Failed to schedule lesson', e);
+        success = false;
+      }
+      if (!mounted) return;
+      if (success) {
         Navigator.pop(context);
+      } else {
+        // Keep the sheet open so the user can retry; closing here would
+        // imply the lesson was booked when the write actually failed.
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToScheduleLesson)),
+        );
       }
     } finally {
       if (mounted) {

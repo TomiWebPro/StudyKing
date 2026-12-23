@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/questions/presentation/widgets/math_expression_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/math_input_toolbar.dart';
@@ -221,6 +222,7 @@ void main() {
         MathInputToolbar(controller: controller),
       ));
 
+      await tester.ensureVisible(find.text('≤'));
       await tester.tap(find.text('≤'));
       await tester.pumpAndSettle();
 
@@ -235,6 +237,7 @@ void main() {
         MathInputToolbar(controller: controller),
       ));
 
+      await tester.ensureVisible(find.text('≠'));
       await tester.tap(find.text('≠'));
       await tester.pumpAndSettle();
 
@@ -254,6 +257,39 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(controller.text, 'a^b');
+      expect(controller.selection.baseOffset, 2);
+    });
+
+    testWidgets('inserting with a non-collapsed selection replaces the selected text', (tester) async {
+      final controller = TextEditingController(text: 'abcd');
+      controller.selection = const TextSelection(baseOffset: 1, extentOffset: 3);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller),
+      ));
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pumpAndSettle();
+
+      expect(controller.text, 'a^d');
+      expect(controller.selection.isCollapsed, isTrue);
+      expect(controller.selection.baseOffset, 2);
+    });
+
+    testWidgets('reversed selection range is replaced from start to end', (tester) async {
+      final controller = TextEditingController(text: 'abcd');
+      controller.selection = const TextSelection(baseOffset: 3, extentOffset: 1);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller),
+      ));
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pumpAndSettle();
+
+      expect(controller.text, 'a^d');
       expect(controller.selection.baseOffset, 2);
     });
 
@@ -288,6 +324,104 @@ void main() {
         matching: find.bySemanticsLabel(RegExp(r'.+')),
       );
       expect(semantics, findsNWidgets(17));
+    });
+
+    testWidgets('every symbol button has a minimum 48x48 tap target (#3375)', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller),
+      ));
+
+      final buttons = find.byType(InkWell);
+      expect(buttons, findsNWidgets(17));
+      for (var i = 0; i < 17; i++) {
+        final rect = tester.getRect(buttons.at(i));
+        expect(
+          rect.width,
+          greaterThanOrEqualTo(48.0),
+          reason: 'button $i width',
+        );
+        expect(
+          rect.height,
+          greaterThanOrEqualTo(48.0),
+          reason: 'button $i height',
+        );
+      }
+    });
+
+    testWidgets('buttons grow instead of clipping at 2x text scale (#3375)', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Scaffold(
+            body: MathInputToolbar(controller: controller),
+          ),
+        ),
+      ));
+
+      expect(tester.takeException(), isNull);
+      final rect = tester.getRect(find.byType(InkWell).first);
+      expect(rect.width, greaterThanOrEqualTo(48.0));
+      expect(rect.height, greaterThanOrEqualTo(48.0));
+    });
+
+    testWidgets('symbol button semantics announce human labels, not LaTeX (#3375)', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller),
+      ));
+
+      final l10n = AppLocalizations.of(tester.element(find.byType(MathInputToolbar)))!;
+      final expected = [
+        l10n.insertMathSymbol(l10n.mathSymbolPower),
+        l10n.insertMathSymbol(l10n.mathSymbolSubscript),
+        l10n.insertMathSymbol(l10n.mathSymbolSquareRoot),
+        l10n.insertMathSymbol(l10n.mathSymbolPi),
+        l10n.insertMathSymbol(l10n.mathSymbolTheta),
+        l10n.insertMathSymbol(l10n.mathSymbolAlpha),
+        l10n.insertMathSymbol(l10n.mathSymbolBeta),
+        l10n.insertMathSymbol(l10n.mathSymbolInfinity),
+        l10n.insertMathSymbol(l10n.mathSymbolSum),
+        l10n.insertMathSymbol(l10n.mathSymbolIntegral),
+        l10n.insertMathSymbol(l10n.mathSymbolFraction),
+        l10n.insertMathSymbol(l10n.mathSymbolPlusMinus),
+        l10n.insertMathSymbol(l10n.mathSymbolTimes),
+        l10n.insertMathSymbol(l10n.mathSymbolRightArrow),
+        l10n.insertMathSymbol(l10n.mathSymbolGreaterOrEqual),
+        l10n.insertMathSymbol(l10n.mathSymbolLessOrEqual),
+        l10n.insertMathSymbol(l10n.mathSymbolNotEqual),
+      ];
+
+      final handle = tester.ensureSemantics();
+      final targets = find.byType(InkWell);
+      expect(targets, findsNWidgets(17));
+      for (var i = 0; i < 17; i++) {
+        final node = tester.getSemantics(targets.at(i));
+        expect(node.label, expected[i], reason: 'button $i label');
+        expect(node.label.startsWith(r'\'), isFalse, reason: 'button $i announces LaTeX');
+        expect(node.label.contains('{'), isFalse, reason: 'button $i announces LaTeX');
+        expect(
+          node.getSemanticsData().hasAction(SemanticsAction.tap),
+          isTrue,
+          reason: 'button $i is announced but not actionable',
+        );
+      }
+
+      // The announced action must actually insert, not just exist.
+      final firstNode = tester.getSemantics(targets.first);
+      firstNode.owner!.performAction(firstNode.id, SemanticsAction.tap);
+      await tester.pump();
+      expect(controller.text, '^');
+      handle.dispose();
     });
 
     testWidgets('handles empty controller gracefully', (tester) async {
@@ -348,6 +482,34 @@ void main() {
       }
     });
 
+    // #2454: once the answer is graded the toolbar must not edit it.
+    testWidgets('disabled toolbar does not insert symbols', (tester) async {
+      final controller = TextEditingController(text: 'x');
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller, enabled: false),
+      ));
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pumpAndSettle();
+
+      expect(controller.text, 'x');
+    });
+
+    testWidgets('disabled toolbar renders inert symbol buttons', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller, enabled: false),
+      ));
+
+      final inkWells = tester.widgetList<InkWell>(find.byType(InkWell));
+      expect(inkWells, isNotEmpty);
+      expect(inkWells.every((w) => w.onTap == null), isTrue);
+    });
+
     testWidgets('every symbol button renders its symbol in the preview', (tester) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
@@ -386,6 +548,7 @@ void main() {
       for (final entry in expectedSymbols.entries) {
         controller.clear();
         await tester.pump();
+        await tester.ensureVisible(find.text(entry.key));
         await tester.tap(find.text(entry.key));
         await tester.pumpAndSettle();
 

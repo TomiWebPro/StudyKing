@@ -98,6 +98,96 @@ abstract class AppLocalizations {
     Locale('es'),
   ];
 
+  /// No description provided for @lessonByCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Lesson by call'**
+  String get lessonByCall;
+
+  /// No description provided for @callConsent.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.'**
+  String get callConsent;
+
+  /// No description provided for @liveMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get liveMute;
+
+  /// No description provided for @liveUnmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get liveUnmute;
+
+  /// No description provided for @liveMuted.
+  ///
+  /// In en, this message translates to:
+  /// **'Muted · Call time is still billed.'**
+  String get liveMuted;
+
+  /// No description provided for @liveVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Live voice'**
+  String get liveVoice;
+
+  /// No description provided for @liveUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.'**
+  String get liveUnavailable;
+
+  /// No description provided for @liveConsent.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.'**
+  String get liveConsent;
+
+  /// No description provided for @liveConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting microphone…'**
+  String get liveConnecting;
+
+  /// No description provided for @liveActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone on · Speak whenever you’re ready.'**
+  String get liveActive;
+
+  /// No description provided for @liveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Live voice stopped. Check microphone permissions, connection and API limits.'**
+  String get liveFailed;
+
+  /// No description provided for @liveDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your API key and model access.'**
+  String get liveDenied;
+
+  /// No description provided for @liveEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'End call'**
+  String get liveEnd;
+
+  /// No description provided for @liveEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'Call ended'**
+  String get liveEnded;
+
+  /// No description provided for @liveBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop recording before starting live voice.'**
+  String get liveBusy;
+
   /// Could not load lessons.
   ///
   /// In en, this message translates to:
@@ -518,6 +608,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 random question} other{{count} random questions}}'**
   String randomQuestions(int count);
 
+  /// Quick practice subtitle when the session is capped and readiness-ordered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}'**
+  String quickPracticeUpToQuestions(int count);
+
   /// Label for unavailable features
   ///
   /// In en, this message translates to:
@@ -692,6 +788,12 @@ abstract class AppLocalizations {
   /// **'No questions available for your weak areas.'**
   String get noWeakAreasQuestions;
 
+  /// Message when the weak areas span several subjects and a practice session needs one subject
+  ///
+  /// In en, this message translates to:
+  /// **'Select a syllabus to practice all your weak areas together.'**
+  String get selectSyllabusToPracticeWeakAreas;
+
   /// Dialog title when no questions available
   ///
   /// In en, this message translates to:
@@ -728,6 +830,12 @@ abstract class AppLocalizations {
   /// **'Your Answer'**
   String get yourAnswer;
 
+  /// Shown instead of the raw payload when the answer was a drawing or image
+  ///
+  /// In en, this message translates to:
+  /// **'Drawing or image answer'**
+  String get binaryAnswerPlaceholder;
+
   /// Label for essay answer input with character count
   ///
   /// In en, this message translates to:
@@ -739,6 +847,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Submit Answer'**
   String get submitAnswer;
+
+  /// Announced while a submitted answer is being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Grading your answer…'**
+  String get gradingAnswer;
 
   /// Feedback message for correct answer
   ///
@@ -799,6 +913,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Accuracy'**
   String get accuracy;
+
+  /// Screen-reader label for a topic's accuracy progress bar
+  ///
+  /// In en, this message translates to:
+  /// **'{percent} accuracy'**
+  String topicAccuracySemantics(String percent);
 
   /// Heading for exam configuration screen
   ///
@@ -907,6 +1027,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No reviews scheduled.'**
   String get noReviewsScheduled;
+
+  /// Empty state when topic-scoped spaced-repetition practice has no due questions in the topic; the pool is not widened unless the student chooses the whole-subject action
+  ///
+  /// In en, this message translates to:
+  /// **'No due questions for {topic}.'**
+  String noDueQuestionsForTopic(String topic);
+
+  /// Action offered when a topic-scoped practice session has no due questions, explicitly widening the session to the whole subject
+  ///
+  /// In en, this message translates to:
+  /// **'Practice whole subject'**
+  String get practiceWholeSubject;
 
   /// Badge showing number of due questions
   ///
@@ -1043,8 +1175,8 @@ abstract class AppLocalizations {
   /// Semantic label for avatar selection
   ///
   /// In en, this message translates to:
-  /// **'Select avatar {iconKey}'**
-  String selectAvatar(String iconKey);
+  /// **'Select avatar {avatarName}'**
+  String selectAvatar(String avatarName);
 
   /// Label for full name input field
   ///
@@ -1370,6 +1502,18 @@ abstract class AppLocalizations {
   /// **'Please configure your API key first.'**
   String get pleaseConfigureApiKey;
 
+  /// Streamed setup error when the selected LLM provider needs an API key and none is configured
+  ///
+  /// In en, this message translates to:
+  /// **'API key not configured. Please set up an API key in Settings to use AI features.'**
+  String get llmSetupMissingApiKey;
+
+  /// Streamed setup error when a custom LLM provider has no base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL not configured. Please set up your AI provider in Settings to use AI features.'**
+  String get llmSetupMissingCustomBaseUrl;
+
   /// OK button label
   ///
   /// In en, this message translates to:
@@ -1610,6 +1754,12 @@ abstract class AppLocalizations {
   /// **'Nothing was restored: every selected record was skipped.'**
   String get importNothingRestored;
 
+  /// Shown when the restore wrote data but the follow-up legacy session migration failed
+  ///
+  /// In en, this message translates to:
+  /// **'Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.'**
+  String importRestoredWithMigrationError(String error);
+
   /// Shown when clearing study data failed, with the boxes that could not be recovered
   ///
   /// In en, this message translates to:
@@ -1777,6 +1927,20 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Are you sure you want to delete this subject? This will also delete all associated lessons and questions.'**
   String get deleteSubjectConfirmation;
+
+  /// Confirmation text for subject deletion when dependent rows exist
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this subject?\n\nContent to delete - topics: {topics}, lessons: {lessons}, questions: {questions}, sources: {sources}, mastery records: {masteryStates}\n\nHistory kept without the subject link - sessions: {sessions}, attempts: {attempts}'**
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  );
 
   /// Title for session details dialog
   ///
@@ -2047,6 +2211,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pie Chart'**
   String get pieChart;
+
+  /// Table chart title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Table'**
+  String get tableChart;
+
+  /// Flowchart diagram title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Flowchart'**
+  String get flowchart;
+
+  /// Empty state for a chart with no data points
+  ///
+  /// In en, this message translates to:
+  /// **'No data'**
+  String get noData;
 
   /// Section title for LLM validation
   ///
@@ -2702,6 +2884,18 @@ abstract class AppLocalizations {
   /// **'API key cannot be empty'**
   String get apiKeyCannotBeEmpty;
 
+  /// Error when saving a custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL is required for a custom provider.'**
+  String get customProviderBaseUrlRequired;
+
+  /// Error when saving a custom backup provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL is required for a custom backup provider.'**
+  String get customBackupProviderBaseUrlRequired;
+
   /// Success message when API keys are saved
   ///
   /// In en, this message translates to:
@@ -2954,6 +3148,18 @@ abstract class AppLocalizations {
   /// **'This Week'**
   String get thisWeek;
 
+  /// Label for days with adherence below the low threshold on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'Low Days'**
+  String get lowAdherenceDays;
+
+  /// Heading for the last-7-days adherence trend on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'7-Day Trend'**
+  String get adherenceWeeklyTrend;
+
   /// Label for total topics stat
   ///
   /// In en, this message translates to:
@@ -2965,6 +3171,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Mastered'**
   String get mastered;
+
+  /// Mastered topics out of the total; both counts are preformatted for the locale
+  ///
+  /// In en, this message translates to:
+  /// **'Mastered {mastered} / {total}'**
+  String masteredOfTotal(String mastered, String total);
 
   /// Label for topics count
   ///
@@ -3158,6 +3370,12 @@ abstract class AppLocalizations {
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
 
+  /// Number of files picked for upload
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file selected} other{{count} files selected}}'**
+  String selectedFilesCount(int count);
+
   /// Section title for plan summary
   ///
   /// In en, this message translates to:
@@ -3332,7 +3550,7 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
-  /// Button to dismiss a nudge
+  /// Affirmative button that dismisses the stale session
   ///
   /// In en, this message translates to:
   /// **'Dismiss'**
@@ -3524,6 +3742,12 @@ abstract class AppLocalizations {
   /// **'An error occurred. Please try again.'**
   String get errorOccurred;
 
+  /// Label for syllabus topics that are neither mastered nor weak
+  ///
+  /// In en, this message translates to:
+  /// **'Remaining'**
+  String get remainingTopics;
+
   /// Status label for in-progress items
   ///
   /// In en, this message translates to:
@@ -3583,6 +3807,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Summary'**
   String get blockTypeSummary;
+
+  /// Label for text block type
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get blockTypeText;
 
   /// Label for visual/diagram block type
   ///
@@ -3685,6 +3915,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Review Mistakes'**
   String get reviewMistakes;
+
+  /// Title for the practice screen entry listing uncorrected mistakes from earlier sessions
+  ///
+  /// In en, this message translates to:
+  /// **'Review Pending Mistakes'**
+  String get reviewPendingMistakes;
+
+  /// Description for the pending mistake review entry
+  ///
+  /// In en, this message translates to:
+  /// **'Re-practice mistakes from earlier sessions'**
+  String get reviewPendingMistakesDescription;
 
   /// Description for mistake review
   ///
@@ -3877,24 +4119,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Message input for Quick Guide'**
   String get semanticsMessageInput;
-
-  /// Fallback AI response when user asks for explanation
-  ///
-  /// In en, this message translates to:
-  /// **'Sure! I can help explain concepts. What topic would you like me to explain?'**
-  String get fallbackExplainResponse;
-
-  /// Fallback AI response when user asks for quiz
-  ///
-  /// In en, this message translates to:
-  /// **'I can help with questions! Ask away and I\'ll do my best.'**
-  String get fallbackQuizResponse;
-
-  /// Fallback AI response when user asks for math help
-  ///
-  /// In en, this message translates to:
-  /// **'I\'d be happy to help with math! What specific problem or topic would you like to work on?'**
-  String get fallbackMathResponse;
 
   /// Fallback AI response for general questions
   ///
@@ -4772,6 +4996,48 @@ abstract class AppLocalizations {
   /// **'{title} - Due {deadline}'**
   String milestoneOfWithDeadline(String title, String deadline);
 
+  /// No description provided for @toggleSlideControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Show or hide slide controls'**
+  String get toggleSlideControls;
+
+  /// No description provided for @noQuestionsMatchFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'No questions match your filters'**
+  String get noQuestionsMatchFilters;
+
+  /// No description provided for @voiceListeningFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to start listening'**
+  String get voiceListeningFailed;
+
+  /// No description provided for @weakTopicAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Weak topic reminders'**
+  String get weakTopicAlerts;
+
+  /// No description provided for @weakTopicAlertsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges about topics where your mastery is low.'**
+  String get weakTopicAlertsDescription;
+
+  /// No description provided for @milestoneStatusOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get milestoneStatusOverdue;
+
+  /// No description provided for @milestoneStatusUpcoming.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming'**
+  String get milestoneStatusUpcoming;
+
   /// Toggle to enable notifications
   ///
   /// In en, this message translates to:
@@ -4885,6 +5151,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Progress Analytics: plan adherence and mastery improvement metrics for analysis.'**
   String get exportInstrumentationDetail;
+
+  /// Confirm button label in export confirmation dialogs
+  ///
+  /// In en, this message translates to:
+  /// **'Export'**
+  String get exportAction;
+
+  /// Imperative description for CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as CSV.'**
+  String get exportCsvPrompt;
+
+  /// Imperative description for PDF export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as PDF.'**
+  String get exportPdfPrompt;
+
+  /// Imperative description for JSON export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as JSON.'**
+  String get exportJsonPrompt;
+
+  /// Imperative description for progress CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress statistics as CSV.'**
+  String get exportProgressCsvPrompt;
+
+  /// Imperative description for instrumentation export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress analytics data.'**
+  String get exportInstrumentationPrompt;
+
+  /// Neutral message when the share sheet is dismissed without sharing
+  ///
+  /// In en, this message translates to:
+  /// **'Export cancelled'**
+  String get exportCancelled;
+
+  /// Message when the platform cannot report the share outcome
+  ///
+  /// In en, this message translates to:
+  /// **'Shared, but this device cannot confirm the result'**
+  String get shareResultUnavailable;
 
   /// Hint text suggesting to use Settings for full data backup
   ///
@@ -5024,6 +5338,18 @@ abstract class AppLocalizations {
   /// **'Refresh stats'**
   String get refreshStats;
 
+  /// Title of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Focus session storage is unavailable'**
+  String get focusStorageUnavailable;
+
+  /// Body of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Your practice results can\'t be saved right now. Check the device storage and try again.'**
+  String get focusStorageUnavailableBody;
+
   /// Error message when starting a session fails
   ///
   /// In en, this message translates to:
@@ -5101,6 +5427,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Resume'**
   String get resume;
+
+  /// Title of the dialog offering to resume an interrupted practice or exam session
+  ///
+  /// In en, this message translates to:
+  /// **'Resume session?'**
+  String get resumeSessionTitle;
+
+  /// Body of the dialog offering to resume an interrupted session
+  ///
+  /// In en, this message translates to:
+  /// **'You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?'**
+  String resumeSessionBody(int answered, int total);
+
+  /// Title of the dialog shown when an interrupted exam draft is older than the exam time limit
+  ///
+  /// In en, this message translates to:
+  /// **'Exam draft expired'**
+  String get examDraftExpiredTitle;
+
+  /// Body of the dialog shown when an interrupted exam draft has expired
+  ///
+  /// In en, this message translates to:
+  /// **'This unfinished exam is older than its {minutes}-minute time limit, so it cannot be resumed. {answered} of {total} questions were answered. View the result, or discard the draft?'**
+  String examDraftExpiredBody(int answered, int total, int minutes);
+
+  /// Button label to open the result report of an expired exam draft
+  ///
+  /// In en, this message translates to:
+  /// **'View results'**
+  String get viewResults;
 
   /// Button label to pause a running timer
   ///
@@ -5546,6 +5902,24 @@ abstract class AppLocalizations {
   /// **'Plan adjustment suggested'**
   String get planAdjustmentTitle;
 
+  /// Action title for a mentor-proposed study plan awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Create study plan'**
+  String get createPlanActionTitle;
+
+  /// Details of a mentor-proposed study plan in the pending actions list
+  ///
+  /// In en, this message translates to:
+  /// **'A {days}-day plan for {course}'**
+  String createPlanActionDetail(String course, int days);
+
+  /// Rejection shown when the active plan differs from the one a pending action was proposed against
+  ///
+  /// In en, this message translates to:
+  /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
+  String get planChangedSinceProposal;
+
   /// Fallback action title
   ///
   /// In en, this message translates to:
@@ -5941,6 +6315,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A weekly summary of your study time, accuracy, weak areas, and badges.'**
   String get weeklyDigestDescription;
+
+  /// Caption in notification settings disclosing that proactive nudges are delivered in the foreground only
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.'**
+  String get foregroundDeliveryNotice;
 
   /// Body of revision reminder notification
   ///
@@ -6548,6 +6928,12 @@ abstract class AppLocalizations {
   /// **'{hours}h'**
   String hoursAbbreviation(String hours);
 
+  /// Short hours unit suffix, painted smaller than the KPI number
+  ///
+  /// In en, this message translates to:
+  /// **'h'**
+  String get hoursUnit;
+
   /// Token count label with formatted number
   ///
   /// In en, this message translates to:
@@ -6782,6 +7168,12 @@ abstract class AppLocalizations {
   /// **'Failed to load subjects'**
   String get failedToLoadSubjects;
 
+  /// Hint shown in the subject selector slot while the subjects list is still loading
+  ///
+  /// In en, this message translates to:
+  /// **'Loading subjects...'**
+  String get loadingSubjects;
+
   /// Message shown when user has too few attempts to determine weak areas
   ///
   /// In en, this message translates to:
@@ -7015,6 +7407,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Dismiss All Missed'**
   String get dismissAllMissed;
+
+  /// Row action to dismiss a single stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss session'**
+  String get dismissSession;
+
+  /// Confirmation body when dismissing a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
+  String get dismissStaleSessionConfirmation;
+
+  /// Negative button that keeps the stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Keep session'**
+  String get keepSession;
 
   /// Section header for missed lessons with count
   ///
@@ -7371,13 +7781,13 @@ abstract class AppLocalizations {
   /// System prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'You are a content classifier. Respond only with the topic name.'**
+  /// **'You are a content classifier. Answer only with the JSON choice object requested by the user.'**
   String get classifySystemPrompt;
 
   /// User prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'Classify the following content into one of these topics: {topics}.\n\nContent:\n{content}\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.'**
+  /// **'Classify the following content into one of these topics:\n{topics}\n\nContent:\n{content}\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.'**
   String classifyUserPrompt(String topics, String content);
 
   /// System prompt for content summarization
@@ -7709,6 +8119,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
   String backupPartialWarning(String boxes);
+
+  /// Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys
+  ///
+  /// In en, this message translates to:
+  /// **'These records could not be read and will be missing from this backup: {records}. Export anyway?'**
+  String backupUnreadableRecordsWarning(String records);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -8370,6 +8786,12 @@ abstract class AppLocalizations {
   /// **'All types'**
   String get allTypes;
 
+  /// Filter label showing all question provenance models (AI or manual)
+  ///
+  /// In en, this message translates to:
+  /// **'All models'**
+  String get allModels;
+
   /// Label for the task-type filter dropdown in the LLM task manager
   ///
   /// In en, this message translates to:
@@ -8387,6 +8809,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All sessions'**
   String get allSessions;
+
+  /// Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager
+  ///
+  /// In en, this message translates to:
+  /// **'Session Usage'**
+  String get sessionUsageTitle;
+
+  /// Shown when the selected teaching session has no metered LLM usage records
+  ///
+  /// In en, this message translates to:
+  /// **'No metered usage recorded for this session yet.'**
+  String get sessionUsageEmpty;
 
   /// Filter label showing all sources
   ///
@@ -9749,10 +10183,10 @@ abstract class AppLocalizations {
   /// **'This topic requires mastery of: {topicNames}. Would you like to practice those first?'**
   String prerequisiteMasteryRequired(String topicNames);
 
-  /// Subtitle for inline practice option in focus mode
+  /// Subtitle for inline practice option in focus mode; practice and the timer are exclusive
   ///
   /// In en, this message translates to:
-  /// **'Practice directly in focus mode — timer keeps running'**
+  /// **'Practice directly in focus mode — no timer during practice'**
   String get inlinePracticeSubtitle;
 
   /// Subtitle for full practice session option in focus mode
@@ -9839,6 +10273,12 @@ abstract class AppLocalizations {
   /// **'Share'**
   String get share;
 
+  /// Snackbar shown when sharing the practice results fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not share the results.'**
+  String get shareFailed;
+
   /// Share text for backup file
   ///
   /// In en, this message translates to:
@@ -9914,7 +10354,7 @@ abstract class AppLocalizations {
   /// Prompt for generating lesson blocks from LLM
   ///
   /// In en, this message translates to:
-  /// **'Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.'**
+  /// **'Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For quiz blocks also include \"answerKey\" (the correct answer, \"||\" between alternatives) and \"options\" (a JSON array of choice labels; omit it or use an empty array for open-ended questions).'**
   String lessonBuildPrompt(String topicTitle, String localeName);
 
   /// Prompt for generating lesson from source material
@@ -9998,6 +10438,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Incorrect answer'**
   String get incorrectAnswer;
+
+  /// Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Answer submitted for review'**
+  String get answerSubmittedForReview;
 
   /// Accessible label for shimmer loading state
   ///
@@ -10299,6 +10745,30 @@ abstract class AppLocalizations {
   /// **'Marks this upload as a syllabus for structured topic generation'**
   String get syllabusUploadToggleHint;
 
+  /// Marker shown next to a suggested curriculum that has seed topics
+  ///
+  /// In en, this message translates to:
+  /// **'Curriculum topics available'**
+  String get curriculumTopicsAvailable;
+
+  /// Shown after creating a subject whose name matches no curriculum seed
+  ///
+  /// In en, this message translates to:
+  /// **'No curriculum topics found for \"{name}\". You can add topics manually.'**
+  String noCurriculumTopicsFor(String name);
+
+  /// Inline error in the source detail topic card when topics cannot be read
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load topics'**
+  String get failedToLoadTopics;
+
+  /// Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten
+  ///
+  /// In en, this message translates to:
+  /// **'Undo skipped: this source already exists again.'**
+  String get undoSkippedSourceExists;
+
   /// Section title for backup AI provider configuration
   ///
   /// In en, this message translates to:
@@ -10316,6 +10786,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Backup API Key'**
   String get backupApiKey;
+
+  /// No description provided for @jevTopicClassification.
+  ///
+  /// In en, this message translates to:
+  /// **'Document preparation with Jev'**
+  String get jevTopicClassification;
+
+  /// No description provided for @jevApiKey.
+  ///
+  /// In en, this message translates to:
+  /// **'TypeSafe API key (optional)'**
+  String get jevApiKey;
+
+  /// No description provided for @jevApiKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.'**
+  String get jevApiKeyDescription;
 
   /// Description text for backup API key
   ///
@@ -10364,6 +10852,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Response interrupted. Please try again.'**
   String get responseInterrupted;
+
+  /// Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)
+  ///
+  /// In en, this message translates to:
+  /// **'The primary AI provider failed, so this reply came from a backup provider.'**
+  String get providerFailoverNotice;
 
   /// Expandable section title in onboarding asking what an API key is
   ///
@@ -10563,6 +11057,42 @@ abstract class AppLocalizations {
   /// **'Leave empty for no encryption'**
   String get backupEncryptionPasswordHint;
 
+  /// Label for the backup password confirmation field
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm password'**
+  String get backupPasswordConfirm;
+
+  /// Inline error when the backup password and its confirmation differ
+  ///
+  /// In en, this message translates to:
+  /// **'Passwords do not match'**
+  String get backupPasswordMismatch;
+
+  /// Inline error when the backup encryption password is too short
+  ///
+  /// In en, this message translates to:
+  /// **'Use at least {minLength} characters'**
+  String backupPasswordTooShort(int minLength);
+
+  /// Tooltip for the button that reveals a password field
+  ///
+  /// In en, this message translates to:
+  /// **'Show password'**
+  String get showPassword;
+
+  /// Tooltip for the button that hides a password field
+  ///
+  /// In en, this message translates to:
+  /// **'Hide password'**
+  String get hidePassword;
+
+  /// Explains why backup actions are disabled on web
+  ///
+  /// In en, this message translates to:
+  /// **'Backup and restore are not available in the web app. Use the mobile or desktop app.'**
+  String get backupUnavailableOnWeb;
+
   /// Button label in lesson summary to practice lesson topics in study hub
   ///
   /// In en, this message translates to:
@@ -10722,7 +11252,7 @@ abstract class AppLocalizations {
   /// AlertDialog body when changing AI provider
   ///
   /// In en, this message translates to:
-  /// **'Changing the provider will clear the selected model. You\'ll need to select a new model.'**
+  /// **'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.'**
   String get providerChangedBody;
 
   /// ActionChip label for practice questions
@@ -10862,6 +11392,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Mastery progress'**
   String get masteryProgress;
+
+  /// Estimated lessons remaining as a range from pace uncertainty
+  ///
+  /// In en, this message translates to:
+  /// **'~{min}-{max} lessons'**
+  String lessonsRange(int min, int max);
+
+  /// Label shown when the question pace is an assumption (new learner or sparse data)
+  ///
+  /// In en, this message translates to:
+  /// **'Assuming a typical pace - practice more for a personal estimate'**
+  String get lessonPaceAssumed;
 
   /// Label for the active study plan switcher
   ///
@@ -11079,11 +11621,35 @@ abstract class AppLocalizations {
   /// **'Full screen'**
   String get fullScreenTooltip;
 
+  /// Explanation stored for a correct quiz/exercise answer submitted from the slides view
+  ///
+  /// In en, this message translates to:
+  /// **'Correct answer from the slide deck'**
+  String get slideAnswerCorrect;
+
+  /// Explanation stored for an incorrect quiz/exercise answer submitted from the slides view
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect answer from the slide deck'**
+  String get slideAnswerIncorrect;
+
+  /// Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded
+  ///
+  /// In en, this message translates to:
+  /// **'The slide answer could not be graded'**
+  String get slideAnswerUngraded;
+
   /// Tooltip for toggling the slide thumbnail grid
   ///
   /// In en, this message translates to:
   /// **'Slide grid'**
   String get slideGridTooltip;
+
+  /// Semantics label for a slide thumbnail button in the slide grid
+  ///
+  /// In en, this message translates to:
+  /// **'Slide {number}'**
+  String slideThumbnailLabel(int number);
 
   /// Error when adding a subject that is already in the study plan
   ///
@@ -11163,6 +11729,18 @@ abstract class AppLocalizations {
   /// **'Could not read this file. Make sure it\'s a valid PDF or document.'**
   String get pipelineErrorUnreadableFile;
 
+  /// Content pipeline error: encrypted source file
+  ///
+  /// In en, this message translates to:
+  /// **'This document is password-protected or encrypted, so its content cannot be read.'**
+  String get pipelineErrorEncryptedFile;
+
+  /// Content pipeline error: file has no extractable text
+  ///
+  /// In en, this message translates to:
+  /// **'No readable text was found in this file. It may be a scanned or image-only document.'**
+  String get pipelineErrorNoTextFound;
+
   /// Content pipeline error: duplicate upload with no known title
   ///
   /// In en, this message translates to:
@@ -11174,6 +11752,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
+
+  /// Content pipeline error: the student cancelled the run
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was cancelled.'**
+  String get pipelineErrorCancelled;
+
+  /// Content pipeline error: the syllabus topic list could not be parsed and no topics were created
+  ///
+  /// In en, this message translates to:
+  /// **'Topic extraction from the syllabus failed; no topics were created.'**
+  String get pipelineErrorSyllabusTopicExtractionFailed;
+
+  /// Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run
+  ///
+  /// In en, this message translates to:
+  /// **'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.'**
+  String get pipelineErrorSyllabusTopicExtractionSkipped;
+
+  /// Content pipeline warning: the topic suggestion call failed or returned no usable topic names
+  ///
+  /// In en, this message translates to:
+  /// **'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'**
+  String get pipelineErrorTopicSuggestionFailed;
+
+  /// Button label while a cancelled upload waits for its run to end
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling...'**
+  String get cancelling;
 
   /// Content pipeline progress stage: extracting text
   ///
@@ -11313,6 +11921,12 @@ abstract class AppLocalizations {
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
 
+  /// Total share of the preparation budget allocated across all category caps, which partition one reference budget
+  ///
+  /// In en, this message translates to:
+  /// **'Total allocated: {percent}% of the preparation budget'**
+  String prepBudgetTotalShare(int percent);
+
   /// Section title listing off-period prep jobs that are waiting to run
   ///
   /// In en, this message translates to:
@@ -11348,6 +11962,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Try now'**
   String get prepTryNow;
+
+  /// Snackbar shown when trying to run a queued prep job now fails unexpectedly
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t start this task — it will retry automatically'**
+  String get prepTryNowFailed;
 
   /// Section title for the prep-vs-live token allocation split
   ///
@@ -11432,6 +12052,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Background Queue'**
   String get backgroundQueue;
+
+  /// Warning shown when the durable background job list could not be opened; retry action follows
+  ///
+  /// In en, this message translates to:
+  /// **'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'**
+  String get bulkQueuePersistenceWarning;
 
   /// Empty state for the background queue section
   ///
@@ -11583,6 +12209,36 @@ abstract class AppLocalizations {
   /// **'{provider} runs locally - no API key is needed.'**
   String localProviderNoKeyNeeded(String provider);
 
+  /// Provider picker label for a user-defined endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get providerLabelCustom;
+
+  /// API key field hint for the local Ollama provider
+  ///
+  /// In en, this message translates to:
+  /// **'Not required for local Ollama'**
+  String get localProviderNoKeyHint;
+
+  /// API key field hint for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'your-api-key'**
+  String get apiKeyHintCustom;
+
+  /// Explains where the OpenAI API key is sent and where to get it
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'**
+  String get openAiKeyDescription;
+
+  /// Explains how the API key is sent to a custom endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Sent as a Bearer token to your custom endpoint.'**
+  String get customEndpointKeyDescription;
+
   /// Tooltip for reloading the model list from the provider
   ///
   /// In en, this message translates to:
@@ -11642,6 +12298,264 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Validation message shown when a question is saved with an empty stem
+  ///
+  /// In en, this message translates to:
+  /// **'Question text is required'**
+  String get questionTextRequired;
+
+  /// Validation message shown on a blank choice option when saving a question
+  ///
+  /// In en, this message translates to:
+  /// **'Option cannot be empty'**
+  String get optionCannotBeEmpty;
+
+  /// Error when no ASR or LLM service is configured for transcription
+  ///
+  /// In en, this message translates to:
+  /// **'Transcription is not available. Configure a speech-recognition or AI model in Settings.'**
+  String get transcriptionUnavailable;
+
+  /// Error when the audio file for transcription is missing or unreadable
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file could not be read.'**
+  String get transcriptionFileUnreadable;
+
+  /// Generic transcription failure (ASR/LLM/network error)
+  ///
+  /// In en, this message translates to:
+  /// **'The transcription service failed. Try again later.'**
+  String get transcriptionServiceFailed;
+
+  /// Error when a YouTube video has no captions and cannot be transcribed
+  ///
+  /// In en, this message translates to:
+  /// **'No transcript is available for this video.'**
+  String get transcriptionVideoUnavailable;
+
+  /// Error when speech recognition returned no text for silent audio
+  ///
+  /// In en, this message translates to:
+  /// **'No speech was detected in the recording.'**
+  String get transcriptionNoSpeech;
+
+  /// Error when the audio container cannot be chunked for transcription
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.'**
+  String get transcriptionUnsupportedFormat;
+
+  /// Error when an audio file exceeds the chunked-transcription size limit
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file is too large to transcribe safely (limit {limit} MB). Split the recording into shorter segments or configure an ASR key in Settings.'**
+  String transcriptionFileTooLarge(String limit);
+
+  /// Error when an audio URL exceeds the download ceiling
+  ///
+  /// In en, this message translates to:
+  /// **'The audio URL is larger than the {limit} MB download limit. Download a shorter segment or import the file locally.'**
+  String transcriptionDownloadTooLarge(String limit);
+
+  /// Error when downloading audio from a URL stalls
+  ///
+  /// In en, this message translates to:
+  /// **'Timed out downloading the audio. Try again, or download the file locally and import it.'**
+  String get transcriptionDownloadTimeout;
+
+  /// Settings tile for how often the proactive mentor wellbeing check runs
+  ///
+  /// In en, this message translates to:
+  /// **'Mentor check-in frequency'**
+  String get mentorCheckinFrequency;
+
+  /// Mentor check-in cadence value; 0 disables the check
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=0{Off} =1{Every day} other{Every {count} days}}'**
+  String mentorCheckinFrequencyDaysValue(int count);
+
+  /// Button on the startup error screen that deletes unusable local data after confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Reset local data'**
+  String get resetLocalData;
+
+  /// Title of the destructive confirmation dialog shown when the storage key is permanently unusable
+  ///
+  /// In en, this message translates to:
+  /// **'Reset local data?'**
+  String get resetLocalDataTitle;
+
+  /// Explanation in the destructive reset confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.'**
+  String get resetLocalDataBody;
+
+  /// Instruction above the confirmation text field
+  ///
+  /// In en, this message translates to:
+  /// **'Type {word} to confirm.'**
+  String resetLocalDataTypeToConfirm(String word);
+
+  /// Exact word the user must type to enable the destructive reset action
+  ///
+  /// In en, this message translates to:
+  /// **'RESET'**
+  String get resetLocalDataConfirmWord;
+
+  /// Shown on the startup error screen when the confirmed local-data reset fails or times out
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reset local data. Try again or restart the app.'**
+  String get resetLocalDataFailed;
+
+  /// Snackbar shown after a reset-initiated startup succeeds
+  ///
+  /// In en, this message translates to:
+  /// **'Local data was reset. You can restore a backup if you have one.'**
+  String get localDataResetRestoreHint;
+
+  /// Action label that opens the backup import
+  ///
+  /// In en, this message translates to:
+  /// **'Restore backup'**
+  String get restoreBackup;
+
+  /// Screen-reader label for the drag handle that reorders topics
+  ///
+  /// In en, this message translates to:
+  /// **'Reorder topic'**
+  String get reorderTopic;
+
+  /// Menu action that moves a topic one position up
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get moveTopicUp;
+
+  /// Menu action that moves a topic one position down
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get moveTopicDown;
+
+  /// Accessible label for a math toolbar button; {name} is the spoken name of the symbol
+  ///
+  /// In en, this message translates to:
+  /// **'Insert {name}'**
+  String insertMathSymbol(String name);
+
+  /// No description provided for @mathSymbolPower.
+  ///
+  /// In en, this message translates to:
+  /// **'power'**
+  String get mathSymbolPower;
+
+  /// No description provided for @mathSymbolSubscript.
+  ///
+  /// In en, this message translates to:
+  /// **'subscript'**
+  String get mathSymbolSubscript;
+
+  /// No description provided for @mathSymbolSquareRoot.
+  ///
+  /// In en, this message translates to:
+  /// **'square root'**
+  String get mathSymbolSquareRoot;
+
+  /// No description provided for @mathSymbolPi.
+  ///
+  /// In en, this message translates to:
+  /// **'pi'**
+  String get mathSymbolPi;
+
+  /// No description provided for @mathSymbolTheta.
+  ///
+  /// In en, this message translates to:
+  /// **'theta'**
+  String get mathSymbolTheta;
+
+  /// No description provided for @mathSymbolAlpha.
+  ///
+  /// In en, this message translates to:
+  /// **'alpha'**
+  String get mathSymbolAlpha;
+
+  /// No description provided for @mathSymbolBeta.
+  ///
+  /// In en, this message translates to:
+  /// **'beta'**
+  String get mathSymbolBeta;
+
+  /// No description provided for @mathSymbolInfinity.
+  ///
+  /// In en, this message translates to:
+  /// **'infinity'**
+  String get mathSymbolInfinity;
+
+  /// No description provided for @mathSymbolSum.
+  ///
+  /// In en, this message translates to:
+  /// **'sum'**
+  String get mathSymbolSum;
+
+  /// No description provided for @mathSymbolIntegral.
+  ///
+  /// In en, this message translates to:
+  /// **'integral'**
+  String get mathSymbolIntegral;
+
+  /// No description provided for @mathSymbolFraction.
+  ///
+  /// In en, this message translates to:
+  /// **'fraction'**
+  String get mathSymbolFraction;
+
+  /// No description provided for @mathSymbolPlusMinus.
+  ///
+  /// In en, this message translates to:
+  /// **'plus-minus'**
+  String get mathSymbolPlusMinus;
+
+  /// No description provided for @mathSymbolTimes.
+  ///
+  /// In en, this message translates to:
+  /// **'times'**
+  String get mathSymbolTimes;
+
+  /// No description provided for @mathSymbolRightArrow.
+  ///
+  /// In en, this message translates to:
+  /// **'right arrow'**
+  String get mathSymbolRightArrow;
+
+  /// No description provided for @mathSymbolGreaterOrEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'greater than or equal'**
+  String get mathSymbolGreaterOrEqual;
+
+  /// No description provided for @mathSymbolLessOrEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'less than or equal'**
+  String get mathSymbolLessOrEqual;
+
+  /// No description provided for @mathSymbolNotEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'not equal'**
+  String get mathSymbolNotEqual;
+
+  /// Error shown when reading the question bank fails, with a retry action
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load questions.'**
+  String get failedToLoadQuestions;
 }
 
 class _AppLocalizationsDelegate

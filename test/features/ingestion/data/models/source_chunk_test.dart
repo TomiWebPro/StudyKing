@@ -368,12 +368,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final chunk = SourceChunk(chunkIndex: 5, text: 'hash test');
-        expect(chunk.hashCode, chunk.hashCode);
-        expect(chunk.hashCode, isNotNull);
-      });
-
       test('different instances have different hashCodes', () {
         final a = SourceChunk(chunkIndex: 1, text: 'a');
         final b = SourceChunk(chunkIndex: 2, text: 'b');
