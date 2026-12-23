@@ -9,6 +9,7 @@ Widget buildWidget({
   String? correctAnswer,
   String? selectedAnswer,
   bool isSubmitted = false,
+  bool? isCorrect,
   bool isFeedbackVisible = true,
   ValueChanged<String?>? onAnswerSelected,
   bool reduceMotion = false,
@@ -30,6 +31,7 @@ Widget buildWidget({
         correctAnswer: correctAnswer,
         selectedAnswer: selectedAnswer,
         isSubmitted: isSubmitted,
+        isCorrect: isCorrect,
         isFeedbackVisible: isFeedbackVisible,
         onAnswerSelected: onAnswerSelected ?? (_) {},
         reduceMotion: reduceMotion,
@@ -129,6 +131,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
           isFeedbackVisible: true,
         ));
 
@@ -141,6 +144,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
           isFeedbackVisible: true,
         ));
 
@@ -153,6 +157,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
           isFeedbackVisible: false,
         ));
 
@@ -179,6 +184,7 @@ void main() {
           correctAnswer: 'Option C',
           selectedAnswer: 'Option C',
           isSubmitted: true,
+          isCorrect: true,
         ));
 
         expect(find.byIcon(Icons.check_circle), findsOneWidget);
@@ -189,6 +195,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.byIcon(Icons.error_outline), findsOneWidget);
@@ -201,6 +208,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
         ));
 
         final containers = tester.widgetList<Container>(find.descendant(
@@ -215,6 +223,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         final containers = tester.widgetList<Container>(find.descendant(
@@ -268,6 +277,7 @@ void main() {
           correctAnswer: 'Option D',
           selectedAnswer: 'Option D',
           isSubmitted: true,
+          isCorrect: true,
           isFeedbackVisible: true,
         ));
 
@@ -295,6 +305,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
         ));
 
         expect(find.bySemanticsLabel(RegExp('Correct!')), findsWidgets);
@@ -305,6 +316,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.bySemanticsLabel(RegExp('Incorrect')), findsWidgets);
@@ -327,6 +339,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
           isFeedbackVisible: true,
           reduceMotion: true,
         ));
@@ -340,6 +353,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
           isFeedbackVisible: true,
           reduceMotion: false,
         ));
@@ -353,6 +367,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
           isFeedbackVisible: false,
           reduceMotion: true,
         ));
@@ -390,6 +405,7 @@ void main() {
           correctAnswer: 'Option C',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.byIcon(Icons.radio_button_checked), findsOneWidget);
@@ -401,6 +417,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.byIcon(Icons.error_outline), findsOneWidget);
@@ -411,6 +428,7 @@ void main() {
           correctAnswer: 'Option C',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(3));
@@ -421,6 +439,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.byType(InkWell), findsNWidgets(4));
@@ -438,6 +457,7 @@ void main() {
       testWidgets('no hint when submitted', (tester) async {
         await tester.pumpWidget(buildWidget(
           isSubmitted: true,
+          isCorrect: true,
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
         ));
@@ -463,6 +483,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
         ));
 
         expect(find.bySemanticsLabel(RegExp('Option A.*Correct!')), findsOneWidget);
@@ -473,6 +494,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.bySemanticsLabel(RegExp('Option A.*Correct!')), findsOneWidget);
@@ -496,6 +518,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
           isFeedbackVisible: true,
         ));
 
@@ -507,6 +530,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
           isFeedbackVisible: true,
         ));
 
@@ -520,6 +544,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.byIcon(Icons.error_outline), findsOneWidget);
@@ -546,6 +571,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option A',
           isSubmitted: true,
+          isCorrect: true,
           isFeedbackVisible: true,
           reduceMotion: false,
         ));
@@ -561,6 +587,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.bySemanticsLabel(RegExp('Option A.*Correct!')), findsOneWidget);
@@ -571,6 +598,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
         ));
 
         expect(find.bySemanticsLabel(RegExp('Option B.*Incorrect')), findsOneWidget);
@@ -620,6 +648,7 @@ void main() {
           correctAnswer: 'Option A',
           selectedAnswer: 'Option B',
           isSubmitted: true,
+          isCorrect: false,
           isFeedbackVisible: true,
           reduceMotion: true,
         ));
@@ -652,13 +681,29 @@ void main() {
         expect(find.bySemanticsLabel(RegExp('Incorrect')), findsNothing);
       });
     });
-    group('normalized answer comparison', () {
+    group('model verdicts', () {
+      testWidgets('a matching key alone never produces a verdict', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          selectedAnswer: 'Option A', correctAnswer: 'Option A', isSubmitted: true,
+        ));
+        expect(find.text('Correct!'), findsNothing);
+        expect(find.text('Incorrect'), findsNothing);
+      });
+
+      testWidgets('the model overrides a matching option', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          selectedAnswer: 'Option A', correctAnswer: 'Option A', isSubmitted: true, isCorrect: false,
+        ));
+        expect(find.text('Incorrect'), findsOneWidget);
+      });
+
       testWidgets('markscheme "Paris" vs option "paris" renders as correct', (tester) async {
         await tester.pumpWidget(buildWidget(
           options: const ['paris', 'London'],
           correctAnswer: 'Paris',
           selectedAnswer: 'paris',
           isSubmitted: true,
+          isCorrect: true,
           isFeedbackVisible: true,
         ));
 
@@ -675,6 +720,7 @@ void main() {
           correctAnswer: ' Paris ',
           selectedAnswer: 'paris',
           isSubmitted: true,
+          isCorrect: true,
         ));
 
         expect(find.bySemanticsLabel(RegExp('paris.*Correct!')), findsOneWidget);
@@ -687,6 +733,7 @@ void main() {
           correctAnswer: 'Paris',
           selectedAnswer: 'London',
           isSubmitted: true,
+          isCorrect: false,
           isFeedbackVisible: true,
         ));
 

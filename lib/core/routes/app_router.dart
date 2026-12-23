@@ -154,7 +154,10 @@ class TutorArgs {
   /// this id, so the detail screen can read it back (#1853).
   final String? lessonId;
 
+  final bool byCall;
+
   const TutorArgs({
+    this.byCall = false,
     required this.topicId,
     required this.topicTitle,
     required this.subjectId,
@@ -283,6 +286,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
       if (args is TutorArgs) {
         return _materialPageRoute(
           TutorScreen(
+            byCall: args.byCall,
             topicId: args.topicId,
             topicTitle: args.topicTitle,
             subjectId: args.subjectId,

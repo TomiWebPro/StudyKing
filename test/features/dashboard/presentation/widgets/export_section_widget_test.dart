@@ -122,6 +122,9 @@ class _FailingExportService extends ProgressExportService {
 
 /// Records the box set the backup widget decided to export (#1597).
 class _FakeBackupService extends DataBackupService {
+  _FakeBackupService({this.unreadableRecords = const {}});
+
+  final Map<String, List<String>> unreadableRecords;
   final exportedBoxData = <Map<String, List<Map<String, dynamic>>>>[];
 
   @override
@@ -143,6 +146,7 @@ class _FakeBackupService extends DataBackupService {
             ],
           },
           skippedBoxes: const [],
+          unreadableRecords: unreadableRecords,
         ),
       );
 
@@ -396,6 +400,47 @@ void main() {
     }
 
     // #1597: the dialog copy must match the box set actually exported.
+    testWidgets(
+        'backup warns about unreadable records and proceeds when confirmed',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backupService = _FakeBackupService(
+        unreadableRecords: {
+          HiveBoxNames.sessions: ['bad-key'],
+        },
+      );
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: backupService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export Backup'));
+      await tester.pumpAndSettle();
+
+      // Default choice excludes sensitive data, so the export starts right
+      // away and must stop at the unreadable-record warning.
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'These records could not be read and will be missing from this '
+          'backup: sessions: bad-key. Export anyway?',
+        ),
+        findsOneWidget,
+      );
+      expect(backupService.exportedBoxData, isEmpty);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+    });
+
     testWidgets('backup dialog excludes settings box when exclusion is kept',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
@@ -483,6 +528,34 @@ void main() {
       expect(
         backupService.exportedBoxData.single.keys,
         contains(HiveBoxNames.settings),
+      );
+    });
+
+    testWidgets('backup export failure shows the failure in an error SnackBar',
+        (tester) async {
+      // Regression (#980): a Result.failure from exportAllData fell through
+      // silently after the confirmation dialog closed.
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backupService = _FakeBackupService();
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: backupService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+      expect(
+        find.text('Failed to export backup: stopped by fake'),
+        findsOneWidget,
       );
     });
   });

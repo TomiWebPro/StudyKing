@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class TopicEditDialog extends StatefulWidget {
   final String title;
   final Topic? topic;
+
+  /// Owning subject used for newly created topics. Edit mode keeps the
+  /// existing topic's subjectId. When null, new topics default to ''.
   final String? subjectId;
+
   final List<Topic> existingTopics;
   final List<TopicDependency> existingDependencies;
 
@@ -124,6 +129,15 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final eligibleParentTopics = _eligibleParentTopics();
+    final parentDropdown = safeDropdown<String>(
+      items: [
+        DropdownMenuItem(value: '', child: Text(l10n.rootTopic)),
+        ...eligibleParentTopics.map(
+          (t) => DropdownMenuItem(value: t.id, child: Text(t.title)),
+        ),
+      ],
+      current: _parentId.isEmpty ? null : _parentId,
+    );
 
     return AlertDialog(
       title: Text(widget.title),
@@ -168,19 +182,12 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
             if (eligibleParentTopics.any((t) => t.parentId == null)) ...[
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
-                initialValue: _parentId.isEmpty ? null : _parentId,
+                initialValue: parentDropdown.value,
                 decoration: InputDecoration(
                   labelText: l10n.parentTopic,
                   border: const OutlineInputBorder(),
                 ),
-                items: [
-                  DropdownMenuItem(value: '', child: Text(l10n.rootTopic)),
-                  ...eligibleParentTopics
-                    .map((t) => DropdownMenuItem(
-                      value: t.id,
-                      child: Text(t.title),
-                    )),
-                ],
+                items: parentDropdown.items,
                 onChanged: (v) => setState(() => _parentId = v ?? ''),
               ),
             ],
