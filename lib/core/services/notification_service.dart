@@ -15,7 +15,16 @@ import '../utils/number_format_utils.dart';
 class NotificationService {
   static final _logger = const Logger('NotificationService');
 
-  NotificationService();
+  NotificationService({bool Function()? isDeliveryEnabled})
+      : _isDeliveryEnabled = isDeliveryEnabled;
+
+  /// Master-switch gate (#1221): the "Enable Notifications" setting is
+  /// injected here so every delivery path (immediate posts and OS-scheduled
+  /// alarms), not only the scheduler's per-channel checks, honors it.
+  /// Null means no gate: deliver everything (tests, early startup).
+  final bool Function()? _isDeliveryEnabled;
+
+  bool get _deliveryEnabled => _isDeliveryEnabled?.call() ?? true;
 
   @visibleForTesting
   FlutterLocalNotificationsPlugin plugin = FlutterLocalNotificationsPlugin();
@@ -26,6 +35,23 @@ class NotificationService {
 
   void setAppLocalizations(AppLocalizations l10n) {
     _l10n = l10n;
+    if (_initialized) {
+      // init() may have run before localizations were available (app startup
+      // wires the scheduler before l10n resolves), which skips channel
+      // creation while still marking init final. Retry now that l10n arrived
+      // so the Android channels actually exist (and pick up the locale).
+      unawaited(_refreshChannels());
+    }
+  }
+
+  /// (Re)creates the Android notification channels, logging instead of
+  /// throwing so late-l10n retries from [setAppLocalizations] stay silent.
+  Future<void> _refreshChannels() async {
+    try {
+      await _createNotificationChannels();
+    } catch (e) {
+      _logger.w('Failed to (re)create notification channels', e);
+    }
   }
 
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
@@ -131,6 +157,17 @@ class NotificationService {
     }
   }
 
+  /// Resolves the device's current time zone, for callers that must include
+  /// it in the identity of a scheduled reminder: a repeating OS alarm stays
+  /// bound to the zone it was armed in, so an unchanged wall-clock time in a
+  /// new zone is a different schedule and has to be re-armed (#1576).
+  ///
+  /// Falls back to UTC (logged) when the platform lookup fails, matching the
+  /// scheduling fallback (#881).
+  Future<Result<tz.Location>> resolveLocalLocation() async {
+    return Result.success(await _resolveLocalLocation());
+  }
+
   /// Lazily initializes the embedded time zone database and resolves the
   /// device's current time zone so scheduled alarms fire at the wall-clock
   /// time the user picked (not 24 hours from "now").
@@ -167,6 +204,10 @@ class NotificationService {
     String? channelName,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d('Notification $id suppressed: notifications disabled');
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
       final androidDetails = AndroidNotificationDetails(
@@ -232,14 +273,25 @@ class NotificationService {
     return today;
   }
 
+  /// Arms the repeating daily reminder at [remindAt].
+  ///
+  /// [location] pins the zone the alarm is armed in. Callers that already
+  /// resolved the zone for their applied-spec check must pass it so the armed
+  /// alarm and the recorded spec cannot disagree (#1576); when omitted the
+  /// device zone is resolved here.
   Future<Result<void>> showDailyReminder({
     required int id,
     required String title,
     required String body,
     required TimeOfDay remindAt,
     String? payload,
+    tz.Location? location,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d('Daily reminder $id suppressed: notifications disabled');
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
       final androidDetails = AndroidNotificationDetails(
@@ -260,7 +312,7 @@ class NotificationService {
       );
 
       try {
-        final local = await _resolveLocalLocation();
+        final local = location ?? await _resolveLocalLocation();
         final scheduledDate = nextDailyOccurrence(
           tz.TZDateTime.now(local),
           remindAt,
@@ -304,6 +356,9 @@ class NotificationService {
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
+    // Kept for the tap payload: [topicName] is display text, the payload
+    // must stay an id so a consumer can target the topic.
+    String? topicId,
     required int daysSinceLastPractice,
   }) async {
     try {
@@ -313,7 +368,7 @@ class NotificationService {
         id: id,
         title: l10n.notifTitleTimeToReview,
         body: l10n.notificationTimeToReviewBody(daysSinceLastPractice, topicName),
-        payload: 'topic_$topicName',
+        payload: 'topic_${topicId ?? topicName}',
         channelId: NotificationChannelIds.revision,
         channelName: l10n.notifChannelRevision,
       );
@@ -453,6 +508,11 @@ class NotificationService {
     }
   }
 
+  /// [base] plus [hash], folded so the plugin's int32 limit is never passed.
+  /// Ids that already fitted are unchanged (#4031).
+  static int _inBand(int base, int hash) =>
+      base + hash % (0x7FFFFFFF - base + 1);
+
   /// Derives a stable OS notification ID for a lesson session.
   ///
   /// Uses a deterministic string hash (not Dart's runtime-salted
@@ -464,7 +524,7 @@ class NotificationService {
     for (final c in sessionId.codeUnits) {
       hash = ((hash << 5) + hash + c) & 0x7FFFFFFF;
     }
-    return NotificationIds.lessonReminderBase + hash;
+    return _inBand(NotificationIds.lessonReminderBase, hash);
   }
 
   /// Derives a stable OS notification ID for a "lesson ready" notification
@@ -479,7 +539,7 @@ class NotificationService {
     for (final c in lessonId.codeUnits) {
       hash = ((hash << 5) + hash + c) & 0x7FFFFFFF;
     }
-    return NotificationIds.lessonReadyBase + hash;
+    return _inBand(NotificationIds.lessonReadyBase, hash);
   }
 
   /// Schedules a one-shot OS-level lesson-reminder alarm via
@@ -492,13 +552,20 @@ class NotificationService {
   /// final lead window.
   ///
   /// The derived ID (see [lessonNotificationId]) is returned so the caller
-  /// can track or cancel it later with [cancelLessonReminder].
-  Future<Result<int>> scheduleLessonReminder({
+  /// can track or cancel it later with [cancelLessonReminder]; a null
+  /// payload means the alarm was suppressed by the delivery gate (#1221).
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d(
+          'Lesson reminder $sessionId suppressed: notifications disabled',
+        );
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
 
@@ -657,6 +724,23 @@ class NotificationService {
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to cancel notification $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// IDs of the notifications the OS currently holds (pending one-shots and
+  /// repeating alarms).
+  ///
+  /// Used to reconcile persisted "armed" flags with reality: the OS silently
+  /// drops scheduled alarms on force-stop, reboot, permission revocation or
+  /// when iOS hits its 64-notification cap, and a flag that trusts the last
+  /// successful arm would then suppress the fallback forever (#476).
+  Future<Result<Set<int>>> pendingNotificationIds() async {
+    try {
+      final pending = await plugin.pendingNotificationRequests();
+      return Result.success(pending.map((p) => p.id).toSet());
+    } catch (e) {
+      _logger.w('Failed to read pending notifications', e);
       return Result.failure(e.toString());
     }
   }

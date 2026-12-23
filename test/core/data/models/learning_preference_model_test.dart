@@ -56,6 +56,21 @@ void main() {
       expect(updated.lastUpdated.isAfter(pref.lastUpdated), isTrue);
     });
 
+    test('fromMap without lastUpdated uses epoch sentinel, not now', () {
+      final before = DateTime.now();
+      final restored = LearningPreference.fromMap({'studentId': 'stu2'});
+      expect(restored.lastUpdated, DateTime.fromMillisecondsSinceEpoch(0));
+      expect(restored.lastUpdated.isBefore(before), isTrue);
+    });
+
+    test('fromMap with invalid lastUpdated uses epoch sentinel', () {
+      final restored = LearningPreference.fromMap({
+        'studentId': 'stu2',
+        'lastUpdated': 'not-a-date',
+      });
+      expect(restored.lastUpdated, DateTime.fromMillisecondsSinceEpoch(0));
+    });
+
     test('fromMap handles missing fields with defaults', () {
       final restored = LearningPreference.fromMap({'studentId': 'stu2'});
       expect(restored.studentId, 'stu2');

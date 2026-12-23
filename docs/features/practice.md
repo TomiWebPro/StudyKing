@@ -11,7 +11,7 @@ The Practice feature is the adaptive question practice system. It combines multi
 | Services | `PracticeSessionService`, `ExamSessionService`, `SpacedRepetitionService`, `SpacedRepetitionEngine`, `MasteryRecorder`, `MistakeReviewService`, `PracticeDataService`, `ReadinessScorer`, `QuestionTypeLocalizer` |
 | Repositories | `MasteryGraphRepository`, `QuestionEvaluationRepository`, `TopicDependencyRepository` |
 | Models | `PracticeAnswerRecord`, `PracticeSessionResult`, `StudentAttempt`, `ScoredQuestion`, `MistakeEntry`, `ExamConfig`, `ExamQuestionResult`, `ExamResult`, `QuestionSRData`, `ReviewLogEntry`, `SM2Result` |
-| Screens | `PracticeScreen`, `PracticeSessionScreen`, `ExamSessionScreen`, `PracticeResultsScreen`, `ReviewAnswersScreen` |
+| Screens | `PracticeScreen`, `PracticeSessionScreen`, `ExamSessionScreen`, `PracticeResultsScreen` |
 | Widgets | `PracticeModeCard`, `PracticeModeGrid`, `PracticeModeOption`, `PracticeModeSheet`, `PracticeSessionQuestionCard`, `PracticeEmptyState`, `PracticeFeedbackWidget`, `ConfidenceSelector`, `SubjectSelectionSheet`, `TopicSelectionSheet`, `WeakAreasSheet`, `SpacedRepetitionSheet`, `SourcePracticeSheet`, `MistakeReviewWidget`, `PracticeSessionNavButtons`, `PracticeSessionStatsBar`, `PracticeSheetTemplate`, `SubjectPracticeCard` |
 
 ## Core Services
@@ -68,7 +68,7 @@ Manages review of incorrect answers:
 
 - `getMistakesFromSession(studentId, subjectId, after?)` — Get mistakes from a session period, deduplicated by question
 - `getPendingMistakes(studentId, subjectId)` — Get mistakes where the last attempt was incorrect and no subsequent correct attempt exists
-- `isQuestionCorrected(questionId)` — Check if a question has ever been answered correctly
+- `isQuestionCorrected(questionId, studentId: ...)` — Check if that student has ever answered a question correctly (another student's correct attempt does not count)
 - `extractRedoQuestions(mistakes)` — Extract `Question` list from `MistakeEntry` list for re-practice
 - Each `MistakeEntry` contains the question, attempt, correct answer, and explanation
 
@@ -77,7 +77,7 @@ Manages review of incorrect answers:
 Pre-session readiness assessment:
 
 - `scoreQuestions(questions)` — Scores a list of questions by urgency (40%), readiness inverse (30%), days since last attempt (20%), confidence gap (10%), and question difficulty (5%)
-- Returns `List<ScoredQuestion>` sorted by descending score for optimal review ordering
+- Returns `Result<List<ScoredQuestion>>` (sorted by descending score for optimal review ordering); the failure carries the mastery-load error so callers can distinguish "no data" from "load failed"
 - Loads topic and question mastery data lazily from `MasteryGraphService`
 
 ### PracticeDataService
@@ -85,10 +85,10 @@ Pre-session readiness assessment:
 Data aggregation for practice metrics:
 
 - `fetchSubjects()` — Get all subjects
-- `loadDueCounts(subjects)` — Load due review counts per subject
-- `loadTopicsWithNames(questionRepo)` — Build topic ID → name map
-- `loadTopicIds(questionRepo)` — Get all unique topic IDs from questions
-- `loadWeakAreaQuestions(masteryService)` — Get questions from weak topics
+- `loadDueCounts(subjects)` → `Result<Map<String, int>>` — Load due review counts per subject; a subject's failed read fails the whole load instead of becoming `0`
+- `loadTopicsWithNames(questionRepo)` → `Result<Map<String, String>>` — Build topic ID → name map (repository failures propagate)
+- `loadTopicIds(questionRepo)` → `Result<List<String>>` — Get all unique topic IDs from questions (repository failures propagate)
+- `loadWeakAreaQuestions(masteryService)` → `Result<List<Question>>` — Get questions from weak topics (student-id, mastery and question failures propagate)
 
 ### QuestionTypeLocalizer
 
@@ -153,4 +153,4 @@ Mastery is tracked at two levels:
 4. **Feedback:** Correct answer is shown with explanation via `PracticeFeedbackWidget`, including option to view detailed markscheme
 5. **Mastery Update:** `MasteryRecorder.recordAttempt()` updates SM-2 state, topic mastery, question mastery, and creates attempt record
 6. **Completion:** `PracticeResultsScreen` shows stats with topic breakdown and review option
-7. **Review:** `ReviewAnswersScreen` for session review, `MistakeReviewWidget` for pending mistake review
+7. **Review:** the review dialog on `PracticeResultsScreen` for session review, `MistakeReviewWidget` for pending mistake review

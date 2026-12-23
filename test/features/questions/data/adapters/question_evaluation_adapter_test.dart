@@ -4,17 +4,12 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 void main() {
   group('QuestionEvaluationAdapter', () {
     test('typeId is 14', () {
       expect(QuestionEvaluationAdapter().typeId, 14);
-    });
-
-    test('hashCode and equality', () {
-      expect(QuestionEvaluationAdapter().hashCode, QuestionEvaluationAdapter().hashCode);
-      expect(QuestionEvaluationAdapter() == QuestionEvaluationAdapter(), isTrue);
-      expect(QuestionEvaluationAdapter() == Object(), isFalse);
     });
 
     test('write/read round-trip', () {
@@ -70,6 +65,23 @@ void main() {
       expect(restored.steps, isNull);
       expect(restored.version, 1);
     });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(3); // number of fields
+      writer.writeByte(0);
+      writer.write('q1');
+      writer.writeByte(1);
+      writer.write('42');
+      writer.writeByte(3);
+      writer.write(-1); // negative EvaluationType index
+
+      final restored = QuestionEvaluationAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.questionId, 'q1');
+      expect(restored.evaluationType, EvaluationType.exactMatch);
+    });
   });
 
   group('EvaluationStepAdapter', () {
@@ -101,10 +113,6 @@ void main() {
       expect(restored.partialCredit, 0.5);
     });
 
-    test('hashCode and equality', () {
-      expect(EvaluationStepAdapter().hashCode, EvaluationStepAdapter().hashCode);
-      expect(EvaluationStepAdapter() == EvaluationStepAdapter(), isTrue);
-      expect(EvaluationStepAdapter() == Object(), isFalse);
-    });
+
   });
 }

@@ -1,6 +1,8 @@
+import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
@@ -47,6 +49,14 @@ class _AdherenceSnapshot {
 }
 
 class GetAdherenceTrendsTool extends AgentTool {
+  static final Logger _logger = const Logger('GetAdherenceTrendsTool');
+
+  /// Bounds for the `days` window: a day of history minimum, a year
+  /// maximum. Negative or zero values would otherwise query a future or
+  /// empty window and print a nonsensical "-30 days" to the model.
+  static const int minDays = 1;
+  static const int maxDays = 365;
+
   final PlanAdherenceOrchestrator _orchestrator;
   final StudentIdService _studentIdService;
 
@@ -72,7 +82,10 @@ class GetAdherenceTrendsTool extends AgentTool {
           'days': {
             'type': 'integer',
             'description':
-                'Number of past days to analyze (default 14). Use 7 for weekly, 30 for monthly trends.',
+                'Number of past days to analyze (default 14, clamped to '
+                '$minDays-$maxDays). Use 7 for weekly, 30 for monthly trends.',
+            'minimum': minDays,
+            'maximum': maxDays,
           },
         },
         'required': [],
@@ -80,15 +93,45 @@ class GetAdherenceTrendsTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final days = AgentTool.intArg(args, 'days') ?? 14;
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    final days = (AgentTool.intArg(args, 'days') ?? 14)
+        .clamp(minDays, maxDays)
+        .toInt();
+    final (studentId: id, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
+    final studentId = id!;
 
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
 
     final now = DateTime.now();
-    final start = now.subtract(Duration(days: days));
-    final recordsResult = await repo.getByDateRange(studentId, start, now);
+    final today = now.dateOnly;
+    // The analysed window is the last `days` calendar days including today:
+    // start inclusive, end exclusive (tomorrow). A calendar day inside it
+    // with no session is a missed day, not an absent one.
+    final windowStart = addCalendarDays(today, -(days - 1));
+    final windowEnd = addCalendarDays(today, 1);
+    final recordsResult =
+        await repo.getByDateRange(studentId, windowStart, windowEnd);
+    if (recordsResult.isFailure) {
+      // A read failure is not "the student did nothing": report it as an
+      // error so the model never tells the student they had no activity.
+      _logger.w(
+        'Failed to load adherence records for the past $days days',
+        recordsResult.error,
+      );
+      return {
+        'success': false,
+        'error': 'Failed to load adherence records: '
+            '${recordsResult.error ?? 'unknown error'}',
+        'recommendation':
+            'Could not read adherence data for the past $days days. This is '
+            'a read failure, not an absence of activity - do not tell the '
+            'student they had no activity; retry or report the failure.',
+      };
+    }
     final records = recordsResult.data ?? [];
 
     if (records.isEmpty) {
@@ -96,15 +139,16 @@ class GetAdherenceTrendsTool extends AgentTool {
         'averageAdherence': 0.0,
         'trend': 'insufficient_data',
         'lowAdherenceDays': <String>[],
-        'missedDays': 0,
-        'totalDays': 0,
+        'missedDays': days,
+        'totalDays': days,
+        'activeDays': 0,
         'perDayBreakdown': <Map<String, dynamic>>[],
         'weeklyAdherence': <double>[],
         'recommendation': 'No adherence data available for the past $days days.',
       };
     }
 
-    final dailySummaries = _aggregateByDay(
+    final studiedDays = _aggregateByDay(
       records.map(
         (record) => _AdherenceSnapshot(
           date: record.date,
@@ -116,17 +160,43 @@ class GetAdherenceTrendsTool extends AgentTool {
       ).toList(),
     );
 
-    final avgAdherence = dailySummaries.fold<double>(0.0, (s, d) => s + d.adherence) /
-        dailySummaries.length;
+    // Expand the studied days to the full window through the canonical
+    // aggregator (#521): unstudied calendar days become missed days with a
+    // zero score, so the average, trend and missed count describe the whole
+    // window instead of only the days that happen to have records.
+    final aggregator = AdherenceDayAggregator();
+    final windowDays = aggregator.aggregate(
+      sessions: [
+        for (final day in studiedDays)
+          AdherenceSession(
+            date: day.date,
+            score: day.adherence,
+            plannedQuestions: day.plannedQuestions,
+            actualQuestions: day.actualQuestions,
+            plannedMinutes: day.plannedMinutes,
+            actualMinutes: day.actualMinutes,
+          ),
+      ],
+      window: (start: windowStart, end: windowEnd),
+    );
 
-    final lowAdherenceDays = dailySummaries
+    final avgAdherence = aggregator.averageScore(windowDays);
+
+    final lowAdherenceDays = studiedDays
         .where((d) => d.adherence < 0.5)
         .map((d) => _formatDate(d.date))
         .toList();
 
-    final missedDays = dailySummaries.where((d) => d.adherence == 0.0).length;
+    // Active days are the window days that scored above zero: with no rest
+    // days known, activeDays + missedDays == totalDays.
+    final activeDays =
+        windowDays.where((d) => d.status != AdherenceDayStatus.missed).length;
 
-    final perDayBreakdown = dailySummaries.reversed.map((d) => {
+    final missedDays = windowDays
+        .where((d) => d.status == AdherenceDayStatus.missed)
+        .length;
+
+    final perDayBreakdown = studiedDays.reversed.map((d) => {
           'date': _formatDate(d.date),
           'plannedMinutes': d.plannedMinutes,
           'actualMinutes': d.actualMinutes,
@@ -135,9 +205,14 @@ class GetAdherenceTrendsTool extends AgentTool {
           'adherence': double.parse(d.adherence.toStringAsFixed(2)),
         }).toList();
 
-    final weeklyAdherence = _computeWeeklyBuckets(dailySummaries);
+    final weeklyAdherence = _computeWeeklyBuckets(studiedDays);
 
-    final trend = _computeTrend(dailySummaries);
+    // Fewer than four studied days carry no trend signal; beyond that the
+    // window (missed days included as 0) decides, so a student who stopped
+    // studying reads as declining instead of steady.
+    final trend = studiedDays.length < 4
+        ? 'insufficient_data'
+        : _computeTrend(windowDays.map((d) => d.score).toList());
 
     final recommendation = _buildRecommendation(trend, avgAdherence, lowAdherenceDays.length, missedDays);
 
@@ -146,7 +221,8 @@ class GetAdherenceTrendsTool extends AgentTool {
       'trend': trend,
       'lowAdherenceDays': lowAdherenceDays,
       'missedDays': missedDays,
-      'totalDays': dailySummaries.length,
+      'totalDays': windowDays.length,
+      'activeDays': activeDays,
       'perDayBreakdown': perDayBreakdown,
       'weeklyAdherence': weeklyAdherence,
       'recommendation': recommendation,
@@ -164,10 +240,13 @@ class GetAdherenceTrendsTool extends AgentTool {
     }
 
     final days = byDay.entries.map((entry) {
-      final dayRecords = entry.value;
-      // Plan targets are constant within a day; the latest record
-      // carries the day's final snapshot. Actuals are summed across
+      // The repository returns records newest-first, but the plan target is
+      // NOT constant within a day (regeneration or a pace adjustment can
+      // change it mid-day). Sort explicitly so the latest record always
+      // carries the day's final target snapshot; actuals are summed across
       // the day's sessions.
+      final dayRecords = [...entry.value]
+        ..sort((a, b) => a.date.compareTo(b.date));
       final plannedQuestions = dayRecords.last.plannedQuestions;
       final plannedMinutes = dayRecords.last.plannedMinutes;
       final actualQuestions = dayRecords.fold<int>(
@@ -237,20 +316,18 @@ class GetAdherenceTrendsTool extends AgentTool {
     return day.subtract(Duration(days: day.weekday - DateTime.monday));
   }
 
-  static String _computeTrend(List<_DayAdherence> days) {
-    if (days.length < 4) return 'insufficient_data';
+  /// Compares the mean adherence of the older and newer halves of the
+  /// window (missed days count as 0), so the trend reflects the whole window
+  /// instead of only the days with records. [dailyScores] is date-ascending.
+  static String _computeTrend(List<double> dailyScores) {
+    if (dailyScores.length < 4) return 'insufficient_data';
 
-    final sorted = [...days]..sort((a, b) => a.date.compareTo(b.date));
-    final mid = sorted.length ~/ 2;
-    final firstHalf = sorted.sublist(0, mid);
-    final secondHalf = sorted.sublist(mid);
+    final mid = dailyScores.length ~/ 2;
+    final firstHalf = dailyScores.sublist(0, mid);
+    final secondHalf = dailyScores.sublist(mid);
 
-    final firstAvg =
-        firstHalf.fold<double>(0.0, (s, d) => s + d.adherence) /
-            firstHalf.length;
-    final secondAvg =
-        secondHalf.fold<double>(0.0, (s, d) => s + d.adherence) /
-            secondHalf.length;
+    final firstAvg = firstHalf.reduce((a, b) => a + b) / firstHalf.length;
+    final secondAvg = secondHalf.reduce((a, b) => a + b) / secondHalf.length;
 
     final diff = secondAvg - firstAvg;
     if (diff > 0.1) return 'improving';

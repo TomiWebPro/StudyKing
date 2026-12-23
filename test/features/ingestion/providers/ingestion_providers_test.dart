@@ -1,14 +1,19 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
-import 'dart:io' show Directory, InternetAddress;
+import 'dart:io' show Directory, InternetAddress, HttpClient, HttpOverrides;
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
@@ -24,9 +29,16 @@ import 'package:studyking/features/lessons/providers/lesson_providers.dart'
     show slideDeckGeneratorProvider;
 import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/idle_executor_providers.dart';
+import 'package:studyking/core/providers/prep_budget_providers.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/prep_budget_repository.dart';
+import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show TaskModelConfig;
 import 'package:studyking/core/providers/app_providers.dart' show selectedModelProvider;
-import 'package:studyking/core/providers/shared_providers.dart' show initSettingsRepository;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show initSettingsRepository, localeProvider;
 import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -115,6 +127,7 @@ class _FailingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.failure('LLM service failure');
   }
@@ -145,10 +158,12 @@ class _ModelCapturingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     capturedFeatures.add(feature);
-    return Result.success('transcribed');
+    // The extractor validates the structured transcription contract (#1102).
+    return Result.success('{"transcript": "transcribed"}');
   }
 }
 
@@ -184,6 +199,34 @@ class _FakeSlideDeckGenerator extends SlideDeckGenerator {
   }
 }
 
+/// Hand-written fake recording disposal so a provider rebuild can be
+/// verified to dispose the [DocumentExtractor] it replaces (#2537).
+class _RecordingTranscriptionPipeline extends TranscriptionPipeline {
+  int disposeCalls = 0;
+
+  bool get disposed => disposeCalls > 0;
+
+  _RecordingTranscriptionPipeline()
+      : super(
+          extractor: TranscriptionExtractor(
+            llmService: LlmService(
+              config: const LlmConfiguration(
+                provider: LlmProvider.openRouter,
+                apiKey: 'test-key',
+              ),
+            ),
+            modelId: 'test-model',
+            localeName: 'en',
+          ),
+        );
+
+  @override
+  void dispose() {
+    disposeCalls++;
+    super.dispose();
+  }
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box = SettingsBox();
 
@@ -194,11 +237,78 @@ class _FakeSettingsRepository extends SettingsRepository {
   Future<Result<void>> updateSettings(SettingsUpdate update) async => Result.success(null);
 }
 
+class _FakeTaskManager extends LlmTaskManager {
+  @override
+  Future<void> init() async {}
+}
+
+class _FakeUsageMeter extends LlmUsageMeter {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Map<String, int> getTotalTokensPerTaskType() => {};
+
+  @override
+  Map<String, double> getTotalCostPerTaskType() => {};
+}
+
+/// Hand-written in-memory budget repository (no Hive I/O) so the prep-budget
+/// providers resolve deterministically in provider tests.
+class _SeededBudgetRepository extends PrepBudgetRepository {
+  _SeededBudgetRepository(this.budget);
+
+  PrepBudget budget;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Result<PrepBudget> load() => Result.success(budget);
+
+  @override
+  Future<Result<void>> save(PrepBudget updated) async {
+    budget = updated;
+    return Result.success(null);
+  }
+}
+
+/// [HttpClient] that only records [close], so a test can observe that a
+/// provider's `ref.onDispose` released the client it created. Every other
+/// member is unused and forwarded to [noSuchMethod].
+class _RecordingHttpClient implements HttpClient {
+  bool closed = false;
+
+  @override
+  void close({bool force = false}) {
+    closed = true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
+}
+
 void main() {
   group('ingestionProviders', () {
     setUp(() {
       AppConstants.initialize();
       initSettingsRepository(_FakeSettingsRepository());
+    });
+
+    test('Jev is opt-in and disabled again when its key is removed', () {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      final container = ProviderContainer(overrides: [
+        llmUsageMeterProvider.overrideWithValue(meter),
+      ]);
+      addTearDown(container.dispose);
+      expect(container.read(jevDocumentServiceProvider), isNull);
+      final key = container.read(jevApiKeyProvider.notifier);
+      key.state = const ApiCredential('decision');
+      expect(container.read(jevDocumentServiceProvider), isNotNull);
+      key.state = const ApiCredential('');
+      expect(container.read(jevDocumentServiceProvider), isNull);
     });
 
     group('documentExtractorProvider', () {
@@ -275,6 +385,39 @@ void main() {
 
         final extractor = container.read(documentExtractorProvider);
         expect(extractor.modelId, equals(customModelId));
+      });
+
+      test('behavioral: invalidating the provider does not dispose the shared pipeline (#2537)', () {
+        final fakePipeline = _RecordingTranscriptionPipeline();
+        final container = ProviderContainer(
+          overrides: [
+            llmServiceProvider.overrideWithValue(
+              LlmService(
+                config: const LlmConfiguration(
+                  provider: LlmProvider.openRouter,
+                  apiKey: 'test-key',
+                ),
+              ),
+            ),
+            transcriptionPipelineProvider.overrideWithValue(fakePipeline),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        container.read(documentExtractorProvider);
+        expect(fakePipeline.disposed, isFalse);
+
+        container.invalidate(documentExtractorProvider);
+        container.read(documentExtractorProvider);
+
+        expect(fakePipeline.disposeCalls, 0,
+            reason: 'transcriptionPipelineProvider owns the pipeline and '
+                'keeps serving it after the extractor rebuilds');
+        expect(fakePipeline.disposed, isFalse,
+            reason: 'the replacement extractor must receive a usable '
+                'pipeline, not one disposed by its predecessor');
+        expect(container.read(transcriptionPipelineProvider),
+            same(fakePipeline));
       });
     });
 
@@ -416,8 +559,9 @@ void main() {
         () async {
           final dir = await Directory.systemTemp.createTemp();
           addTearDown(() async {
-            final cacheName = HiveScrapeCache().boxName;
-            if (Hive.isBoxOpen(cacheName)) await Hive.box(cacheName).close();
+            // Other providers also open boxes under this temporary Hive root.
+            // Windows cannot remove the directory while any handle is open.
+            await Hive.close();
             await dir.delete(recursive: true);
           });
           Hive.init(dir.path);
@@ -776,6 +920,148 @@ void main() {
 
         final pipeline = container.read(contentPipelineProvider);
         expect(pipeline, isA<ContentPipeline>());
+      });
+    });
+
+    group('disposal wiring', () {
+      // Each provider owns the http.Client it creates; ref.onDispose must
+      // release exactly those and leave injected/shared objects alone. The
+      // zone-level HttpOverrides makes the internally created clients
+      // observable through their close() call.
+      List<_RecordingHttpClient> runInRecordingZone(
+        void Function(List<_RecordingHttpClient> created) body,
+      ) {
+        final created = <_RecordingHttpClient>[];
+        HttpOverrides.runZoned(
+          () => body(created),
+          createHttpClient: (_) {
+            final client = _RecordingHttpClient();
+            created.add(client);
+            return client;
+          },
+        );
+        return created;
+      }
+
+      test('container dispose closes the client created by '
+          'transcriptionExtractorProvider', () {
+        // Constructed outside the recording zone so only the client created
+        // by the provider under test is observed.
+        final fakeLlm = _ModelCapturingLlmService();
+        final created = runInRecordingZone((created) {
+          final container = ProviderContainer(
+            overrides: [llmServiceProvider.overrideWithValue(fakeLlm)],
+          );
+          container.read(transcriptionExtractorProvider);
+          expect(created, hasLength(1));
+          expect(created.single.closed, isFalse);
+          container.dispose();
+        });
+
+        expect(created.single.closed, isTrue);
+      });
+
+      test('container dispose closes the clients created by '
+          'transcriptionPipelineProvider and its extractor', () {
+        final fakeLlm = _ModelCapturingLlmService();
+        final created = runInRecordingZone((created) {
+          final container = ProviderContainer(
+            overrides: [llmServiceProvider.overrideWithValue(fakeLlm)],
+          );
+          container.read(transcriptionPipelineProvider);
+          // one client for the extractor, one for the pipeline.
+          expect(created, hasLength(2));
+          expect(created.every((c) => c.closed), isFalse);
+          container.dispose();
+        });
+
+        expect(created.every((c) => c.closed), isTrue);
+      });
+
+    });
+
+    group('bulkIngestionServiceProvider', () {
+      ProviderContainer buildContainer({List<Override> overrides = const []}) {
+        final meter = _FakeUsageMeter();
+        final repository = _SeededBudgetRepository(PrepBudget.defaults);
+        return ProviderContainer(
+          overrides: [
+            ...overrides,
+            llmServiceProvider.overrideWithValue(
+              LlmService(
+                config: const LlmConfiguration(
+                  provider: LlmProvider.openRouter,
+                  apiKey: 'test-key',
+                ),
+              ),
+            ),
+            llmTaskManagerProvider.overrideWithValue(_FakeTaskManager()),
+            llmUsageMeterProvider.overrideWithValue(meter),
+            systemMonitorServiceProvider
+                .overrideWithValue(const NoopSystemMonitorService()),
+            prepBudgetRepositoryProvider.overrideWithValue(repository),
+            prepBudgetServiceProvider.overrideWithValue(
+              PrepBudgetService(meter: meter, budget: PrepBudget.defaults),
+            ),
+          ],
+        );
+      }
+
+      test(
+          'locale change keeps the service and the shared IdleExecutor alive '
+          '(#1983)', () async {
+        final container = buildContainer();
+        addTearDown(container.dispose);
+
+        final executorBefore = container.read(idleExecutorProvider);
+        final serviceBefore = container.read(bulkIngestionServiceProvider);
+
+        // A language switch rebuilds contentPipelineProvider (it watches
+        // localeProvider). That used to rebuild this provider too, disposing
+        // the app-wide IdleExecutor out from under every prep producer.
+        container.read(localeProvider.notifier).state = const Locale('es');
+
+        expect(
+          identical(container.read(idleExecutorProvider), executorBefore),
+          isTrue,
+          reason: 'the shared executor must survive a locale change',
+        );
+        expect(
+          identical(
+            container.read(bulkIngestionServiceProvider),
+            serviceBefore,
+          ),
+          isTrue,
+          reason: 'locale changes must not recreate the bulk ingestion service',
+        );
+      });
+
+      test(
+          'a failed jobs-box open is exposed on the stable service '
+          '(#4120, #1983)', () async {
+        final container = buildContainer(overrides: [
+          bulkIngestionBoxOpenerProvider.overrideWithValue(
+            (name) => Future<Box<dynamic>>.error(StateError('box unavailable')),
+          ),
+        ]);
+        addTearDown(container.dispose);
+
+        final service = container.read(bulkIngestionServiceProvider);
+        // The provider is synchronous and fires init() unawaited; let the
+        // failed open settle before inspecting the exposed state.
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+        expect(
+          service.persistenceInitResult!.error,
+          contains('box unavailable'),
+        );
+        expect(
+          identical(container.read(bulkIngestionServiceProvider), service),
+          isTrue,
+          reason: 'a persistence failure must not recreate the service',
+        );
       });
     });
   });

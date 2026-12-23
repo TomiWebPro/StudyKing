@@ -5,6 +5,32 @@ import '../errors/result.dart';
 import '../utils/logger.dart';
 import 'hive_box_names.dart';
 
+/// The on-disk database was written by a newer app version than this build
+/// supports (an app downgrade).
+///
+/// [message] is user-facing: the startup error screen shows it with the
+/// retry action, so a downgrade explains itself instead of rendering the
+/// normal shell over an uninitialized database (#2417). The data on disk is
+/// never modified in this state.
+class UnsupportedDatabaseVersionException implements Exception {
+  final int storedVersion;
+  final int supportedVersion;
+
+  const UnsupportedDatabaseVersionException({
+    required this.storedVersion,
+    required this.supportedVersion,
+  });
+
+  String get message =>
+      'Your study data was saved by a newer version of StudyKing '
+      '(database version $storedVersion; this build supports up to '
+      '$supportedVersion). Downgrading is not supported - install the '
+      'newer version again. Your data has not been changed.';
+
+  @override
+  String toString() => message;
+}
+
 class DatabaseMigration {
   static final Logger _logger = const Logger('DatabaseMigration');
   static const String versionBoxName = HiveBoxNames.dbVersion;
@@ -14,6 +40,16 @@ class DatabaseMigration {
     final versions = await HiveInitializer.box<int>(versionBoxName);
     final version = versions.get('version') ?? 0;
     if (version < 0 || version > currentVersionNum) {
+      if (version > currentVersionNum) {
+        _logger.w(
+          'Refusing to open database version $version with a build that '
+          'supports only up to $currentVersionNum (downgrade)',
+        );
+        throw UnsupportedDatabaseVersionException(
+          storedVersion: version,
+          supportedVersion: currentVersionNum,
+        );
+      }
       throw StateError('Unsupported database version $version');
     }
     for (var step = version + 1; step <= currentVersionNum; step++) {
@@ -29,6 +65,17 @@ class DatabaseMigration {
           throw StateError('Missing database migration $step');
       }
       await versions.put('version', step);
+    }
+    // The session drain is idempotent and flag-guarded, so run it on every
+    // startup. A restore clears the flag before migrating (see
+    // [resumeSessionMigrationAfterRestore]); when that drain fails or the app
+    // is killed mid-way, the restore is already committed and `version` stays
+    // at [currentVersionNum], so the step loop above never re-runs step 2 and
+    // the legacy rows would stay invisible forever (#3456). Re-running here
+    // retries the drain; a completed migration is a no-op.
+    final stranded = await SessionMigrationService.migrateIfNeeded();
+    if (stranded.isFailure) {
+      throw StateError(stranded.error ?? 'Session migration failed');
     }
   }
 

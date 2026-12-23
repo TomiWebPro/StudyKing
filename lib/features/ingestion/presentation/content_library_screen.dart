@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -12,6 +13,8 @@ import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show contentPipelineProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
@@ -203,7 +206,16 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         case SortField.title:
           cmp = a.title.compareTo(b.title);
         case SortField.uploadDate:
-          cmp = a.id.compareTo(b.id);
+          // Ids are only approximately chronological (src_<millis>_<n>)
+          // and arbitrary for imported sources, so sort on the real
+          // timestamp with the id as a deterministic tiebreaker (#1395).
+          // A missing createdAt sorts as the oldest possible upload.
+          final aCreated =
+              a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final bCreated =
+              b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          cmp = aCreated.compareTo(bCreated);
+          if (cmp == 0) cmp = a.id.compareTo(b.id);
         case SortField.status:
           cmp = a.processingStatus.compareTo(b.processingStatus);
         case SortField.type:
@@ -290,6 +302,18 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         }
       }
 
+      // Cancel the in-flight pipeline run that owns this source (the shared
+      // singleton also backs bulk ingestion) so it cannot re-save this source
+      // by id after the delete and resurrect the deleted record (#2602).
+      // Scoped to this source's run: an unrelated run processing another
+      // source must keep going (#484). Mirrors the SourceDetailScreen flow.
+      try {
+        ref.read(contentPipelineProvider).cancelForSource(source.id);
+      } catch (e) {
+        _logger.w(
+            'Failed to cancel pipeline before deleting source ${source.id}', e);
+      }
+
       // Delete the source FIRST: if this fails the row stays and its
       // questions must not already be destroyed.
       final result = await _sourceRepo.delete(source.id);
@@ -369,6 +393,31 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         action: SnackBarAction(
           label: l10n.undo,
           onPressed: () async {
+            // The pipeline (or another writer) may have re-created this
+            // source after the delete; never overwrite the live record with
+            // the deletion snapshot (#2602).
+            final existingResult = await _sourceRepo.get(source.id);
+            if (existingResult.isFailure) {
+              _logger.w('Failed to check source ${source.id} before undo',
+                  existingResult.error);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.somethingWentWrong)),
+                );
+              }
+              return;
+            }
+            if (existingResult.data != null) {
+              _logger.w(
+                  'Undo skipped: source ${source.id} was re-created after delete');
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.undoSkippedSourceExists)),
+                );
+              }
+              return;
+            }
+
             final deletedQuestions =
                 _deletedQuestionsBySourceId[source.id] ?? const <Question>[];
             // Recreate the questions first so a restored source never
@@ -644,6 +693,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
           children: [
             ListTile(
               title: Text(l10n.allSubjects),
+              selected: _subjectFilter.isEmpty,
               trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
               onTap: () {
                 Navigator.pop(ctx);
@@ -655,6 +705,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                 children: [
                   ..._subjects.map((s) => ListTile(
                         title: Text(s.name),
+                        selected: _subjectFilter == s.id,
                         trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
                         onTap: () {
                           Navigator.pop(ctx);
@@ -685,6 +736,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
             children: [
               ListTile(
                 title: Text(l10n.allTypes),
+                selected: _typeFilters.isEmpty,
                 trailing: _typeFilters.isEmpty ? const Icon(Icons.check) : null,
                 onTap: () {
                   Navigator.pop(ctx);
@@ -733,6 +785,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
             children: [
               ListTile(
                 title: Text(l10n.allStatuses),
+                selected: _statusFilters.isEmpty,
                 trailing: _statusFilters.isEmpty ? const Icon(Icons.check) : null,
                 onTap: () {
                   Navigator.pop(ctx);
@@ -875,6 +928,17 @@ class _SourceListTile extends StatelessWidget {
                     tooltip: l10n.reprocess,
                     onPressed: onReprocess,
                   ),
+                // Same confirm-and-delete flow as the swipe, exposed as a
+                // focusable button so keyboard and screen-reader users can
+                // delete a source without performing a gesture (#3904).
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  tooltip: l10n.deleteSourceTitle,
+                  onPressed: () async {
+                    final deleted = await onConfirmDismiss();
+                    if (deleted) onDismissed();
+                  },
+                ),
                 const SizedBox(width: 4),
                 DirectionalChevron(),
               ],
