@@ -287,6 +287,21 @@ class BulkIngestionService extends ChangeNotifier {
   Future<void> _saveChain = Future<void>.value();
   bool _disposed = false;
 
+  /// Outcome of the most recent attempt to open the durable jobs box
+  /// (#4120); `null` until [init] completes.
+  ///
+  /// A failure means queued jobs still run from memory but will not survive
+  /// a restart. [BulkIngestionService] is a [ChangeNotifier], so the upload
+  /// screen can render a persistent warning with a retry action whenever
+  /// this is a failure.
+  Result<void>? _persistenceInitResult;
+  Result<void>? get persistenceInitResult => _persistenceInitResult;
+
+  /// Whether the idle-executor reconstructor/cancellation handlers have been
+  /// registered. Retries after a failed box open must not register them a
+  /// second time (#4120): registration is additive on the executor (#573).
+  bool _taskHandlersRegistered = false;
+
   /// Test seam for the box-open await in [init]: lets tests simulate a
   /// delayed box open while jobs are enqueued (issue #1899). Production
   /// callers omit it and get [HiveInitializer.box].
@@ -313,18 +328,44 @@ class BulkIngestionService extends ChangeNotifier {
   /// Opens the jobs box, restores persisted jobs and registers a
   /// [TaskReconstructor] with the [IdleExecutor] so that idle tasks for these
   /// jobs can be re-attached (and thus resumed) after a restart.
-  Future<void> init() async {
+  ///
+  /// Returns the box-open outcome (#4120). A failed open keeps the in-memory
+  /// queue usable but disables persistence; [persistenceInitResult] exposes
+  /// the failure to the UI and [retryPersistenceInit] retries the open.
+  Future<Result<void>> init() => _openJobsBox();
+
+  /// Retries the durable jobs box open after a failed [init] (#4120).
+  ///
+  /// On success the same restore-merge/flush/handler-registration path runs,
+  /// so jobs enqueued while persistence was unavailable reach disk and
+  /// handlers are still registered only once. On another failure the failure
+  /// state is kept and the retry remains available.
+  Future<Result<void>> retryPersistenceInit() => _openJobsBox();
+
+  Future<Result<void>> _openJobsBox() async {
     try {
       _box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
     } catch (e) {
       _logger.w('Failed to open bulk ingestion jobs box', e);
-      return;
+      _persistenceInitResult =
+          Result.failure('Failed to open bulk ingestion jobs box: $e');
+      notifyListeners();
+      return _persistenceInitResult!;
     }
     _loadJobsFromBox();
     // Persist the merged list so jobs enqueued while the box was still
     // opening (whose `_persistJobs` was a no-op while `_box` was null)
     // reach disk instead of living only in memory (issue #1899).
     _persistJobs();
+    _registerTaskHandlersOnce();
+    _persistenceInitResult = Result.success(null);
+    notifyListeners();
+    return _persistenceInitResult!;
+  }
+
+  void _registerTaskHandlersOnce() {
+    if (_taskHandlersRegistered) return;
+    _taskHandlersRegistered = true;
     _registerTaskReconstructor();
     _registerTaskCancellationHandler();
   }
