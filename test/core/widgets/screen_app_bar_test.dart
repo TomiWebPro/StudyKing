@@ -66,14 +66,19 @@ void main() {
           find.text(l10n.studyDashboard),
         );
         expect(title.didExceedMaxLines, isFalse);
-        final settings = find.byTooltip(l10n.settings);
-        if (settings.evaluate().isNotEmpty) {
-          await tester.tap(settings);
-        } else {
-          await tester.tap(find.byTooltip(l10n.moreOptions));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text(l10n.settings));
-        }
+        final inlineSettings = find.byTooltip(l10n.settings);
+        final overflow = find.byTooltip(l10n.moreOptions);
+        final hasInlineSettings = inlineSettings.evaluate().isNotEmpty;
+        expect(
+          hasInlineSettings || overflow.evaluate().isNotEmpty,
+          isTrue,
+          reason: 'settings must be reachable inline or through the overflow',
+        );
+        await tester.tap(hasInlineSettings ? inlineSettings : overflow);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          hasInlineSettings ? inlineSettings : find.text(l10n.settings),
+        );
         await tester.pumpAndSettle();
         expect(activated, isTrue);
       }
