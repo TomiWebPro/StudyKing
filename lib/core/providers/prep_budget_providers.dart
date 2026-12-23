@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,6 +48,8 @@ final prepBudgetSettingsProvider =
     ref.watch(prepBudgetRepositoryProvider),
     onLoadErrorChanged: (error) =>
         ref.read(prepBudgetLoadErrorProvider.notifier).state = error,
+    onSaveErrorChanged: (error) =>
+        ref.read(prepBudgetSaveErrorProvider.notifier).state = error,
   );
 });
 
@@ -56,16 +59,33 @@ final prepBudgetSettingsProvider =
 /// silently presenting permissive defaults (issue #1068).
 final prepBudgetLoadErrorProvider = StateProvider<String?>((ref) => null);
 
+/// Error from the most recent attempt to persist a prep-budget edit, or null
+/// when the last save succeeded. The controller reverts the optimistic edit on
+/// failure, so Settings shows this instead of a toggle that silently lies
+/// about what was saved (issue #1557).
+final prepBudgetSaveErrorProvider = StateProvider<String?>((ref) => null);
+
 class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   static final Logger _logger = const Logger('PrepBudgetSettingsController');
   final PrepBudgetRepository _repository;
   final void Function(String? error)? _onLoadErrorChanged;
+  final void Function(String? error)? _onSaveErrorChanged;
   bool _initialized = false;
+  bool _isLoading = false;
 
   /// Error from the most recent failed load/init, or null when the last
   /// load succeeded. Exposed so the Settings UI (and tests) can surface the
   /// failure and offer [reload] instead of presenting permissive defaults.
   String? loadError;
+
+  /// Error from the most recent failed save, or null when the last save
+  /// succeeded. The edit that failed has already been reverted from [state].
+  String? saveError;
+
+  /// Whether the initial (or a retried) load is still in flight. Settings
+  /// disables its controls while true, and edits are ignored, so a late load
+  /// can never silently revert a just-made toggle (issue #1557).
+  bool get isLoading => _isLoading;
 
   // Reactive preparation gate wired so IdleExecutor can always see fresh
   // budget predicates (subject-opt-in in particular must reflect the loaded
@@ -78,7 +98,9 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   PrepBudgetSettingsController(
     this._repository, {
     void Function(String? error)? onLoadErrorChanged,
+    void Function(String? error)? onSaveErrorChanged,
   })  : _onLoadErrorChanged = onLoadErrorChanged,
+        _onSaveErrorChanged = onSaveErrorChanged,
         super(PrepBudget.denyAll) {
     _load();
   }
@@ -86,6 +108,11 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   void _setLoadError(String? error) {
     loadError = error;
     _onLoadErrorChanged?.call(error);
+  }
+
+  void _setSaveError(String? error) {
+    saveError = error;
+    _onSaveErrorChanged?.call(error);
   }
 
   /// Retries loading the persisted budget (Settings "Retry" affordance).
@@ -97,15 +124,21 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   Future<void> _load() async {
     if (_initialized) return;
     _initialized = true;
+    _isLoading = true;
+    // Notify so a reload disables the Settings controls for its duration
+    // (issue #1557).
+    state = state.copyWith();
     final initResult = await _repository.init();
     if (!mounted) return;
     if (initResult.isFailure) {
       final error = initResult.error ?? 'Failed to open prep budget storage';
       _logger.w('Prep budget repository init failed: $error');
+      _isLoading = false;
       _failLoad(error);
       return;
     }
     final result = _repository.load();
+    _isLoading = false;
     if (result.isSuccess && result.data != null) {
       _setLoadError(null);
       state = result.data!;
@@ -128,19 +161,28 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     state = state.copyWith();
   }
 
-  /// Persists [updated] and only then publishes it as [state].
+  /// Persists [updated] and only then publishes it as [state] (#2430).
   ///
   /// The state is never assigned optimistically: a failed save leaves the
-  /// visible budget at its last persisted value and the failure is returned
-  /// to the caller (Settings surfaces it) instead of being logged only
-  /// (#2430).
+  /// visible budget at its last persisted value, mirrors the error to
+  /// [saveError] for the Settings banner (#1557) and returns the failure to
+  /// the caller. Edits are ignored while a load is in flight: the late load
+  /// result would silently overwrite them, and saving the fail-closed
+  /// placeholder would clobber the persisted budget.
   Future<Result<void>> _persist(PrepBudget updated, String what) async {
+    if (_isLoading) {
+      _logger.w('$what: edit ignored while the prep budget is loading');
+      return Result.failure('$what: still loading');
+    }
     final result = await _repository.save(updated);
+    if (!mounted) return result;
     if (result.isFailure) {
       _logger.w('Failed to persist $what: ${result.error}');
-      return Result.failure(result.error);
+      _setSaveError(result.error ?? 'Failed to persist $what');
+      return result;
     }
-    if (mounted) state = updated;
+    _setSaveError(null);
+    state = updated;
     return Result.success(null);
   }
 
@@ -148,10 +190,14 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   Future<Result<void>> setEnabled(bool value) =>
       _persist(state.copyWith(enabled: value), 'prep budget');
 
-  /// Sets an absolute token cap for [category].
+  /// Sets an absolute token cap for [category], clamped to the partition
+  /// room left by the other categories so the caps always sum to at most
+  /// [PrepBudget.referenceTotalTokens] (issue #1041).
   Future<Result<void>> setCategoryCap(PrepCategory category, int tokens) {
+    final room = state.roomForCategory(category);
+    final clamped = tokens < 0 ? 0 : (tokens > room ? room : tokens);
     final updated = state.copyWith(caps: {
-      for (final c in PrepCategory.values) c: c == category ? tokens : (state.caps[c] ?? 0),
+      for (final c in PrepCategory.values) c: c == category ? clamped : (state.caps[c] ?? 0),
     });
     return _persist(updated, 'prep budget');
   }
@@ -214,16 +260,16 @@ final prepBudgetServiceProvider = Provider<PrepBudgetService>((ref) {
 /// automatically via Riverpod rebuilds — eliminating the timing gap where a
 /// task would execute because `disabledSubjects` was still empty.
 ///
-/// Also exposes a static [current] reference so tests can install a hand-built
-/// gate (e.g. with known `disabledSubjects`) and have IdleExecutor pick it up
-/// without fighting Riverpod's override semantics. The provider wiring
-/// (`preparationGateProvider`) automatically assigns the constructed instance
-/// to [current].
+/// The last gate constructed by [preparationGateProvider] in this isolate, or
+/// null once its scope has been disposed. Kept for observability and assertions
+/// only: [IdleExecutor] takes its gate by injection, never from here, so a
+/// stale gate from a dead scope can never gate live work (issue #2163).
 class PreparationGate extends StateNotifier<PreparationGateState> {
   static final Logger _logger = const Logger('PreparationGate');
 
-  /// Current active gate — set by [preparationGateProvider] and also
-  /// accessible to tests that want to inject their own instance.
+  /// Current active gate — set by the [PreparationGate] constructor and
+  /// cleared by [preparationGateProvider]'s dispose hook. Never consulted for
+  /// gating decisions; inject a gate explicitly instead.
   static PreparationGate? current;
 
   PreparationGate() : super(const PreparationGateState()) {
@@ -263,6 +309,15 @@ final preparationGateProvider = Provider<PreparationGate>((ref) {
   gate.onBudgetChanged(budget);
   ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
     gate.onBudgetChanged(next);
+  });
+  // A disposed scope must not leave its gate installed (and never disposed):
+  // IdleExecutor no longer reads the static fallback, but clearing it keeps
+  // `current` honest for observers and tests, and disposing releases the
+  // StateNotifier so a dead scope can never gate live work (issue #2163).
+  ref.onDispose(() {
+    if (PreparationGate.current == gate) PreparationGate.current = null;
+    if (settings.preparationGate == gate) settings.preparationGate = null;
+    gate.dispose();
   });
   return gate;
 });

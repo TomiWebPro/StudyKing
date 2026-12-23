@@ -54,6 +54,23 @@ void main() {
       expect(first['overallProgress'], equals(0.5));
     });
 
+    test('empty ids behave like omitted ones (#2140)', () async {
+      subjectRepo = FakeSubjectRepository([Subject(id: 's1', name: 'Math')]);
+      topicRepo = FakeTopicRepository();
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: FakeTopicDependencyRepository(),
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'subjectId': '', 'topicId': ''});
+
+      expect(result['error'], isNull);
+      expect(result['subjectCount'], 1);
+    });
+
     test('returns topic details with mastery and prerequisites', () async {
       final subject = Subject(id: 's1', name: 'Math', topicIds: ['t1', 't2']);
       final topic = Topic(
@@ -290,6 +307,252 @@ void main() {
 
       final result = await tool.execute({'subjectId': 'missing'});
       expect(result['error'], contains('Subject not found'));
+    });
+
+    GetSyllabusStructureTool buildTool() => GetSyllabusStructureTool(
+          subjectRepo: subjectRepo,
+          topicRepo: topicRepo,
+          masteryService: mastery,
+          dependencyRepo: dependencyRepo,
+          studentIdService: studentIdService,
+        );
+
+    test('reads topic mastery at most once when listing subjects (#2065)',
+        () async {
+      final subjects = [
+        for (var i = 0; i < 5; i++)
+          Subject(id: 's$i', name: 'Subject $i', topicIds: ['t$i']),
+      ];
+      mastery.allMastery = [
+        for (var i = 0; i < 5; i++)
+          MasteryState.initial(studentId: 'student-1', topicId: 't$i')
+              .copyWith(readinessScore: 0.9),
+      ];
+      subjectRepo = FakeSubjectRepository(subjects);
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({});
+
+      expect(mastery.allMasteryCallCount, equals(1));
+      final entries = (result['subjects'] as List).cast<Map<String, dynamic>>();
+      expect(entries, hasLength(5));
+      for (final entry in entries) {
+        expect(entry['completedTopics'], equals(1));
+        expect(entry['overallProgress'], equals(1.0));
+      }
+    });
+
+    test('does not read topic mastery when includeProgress is false (#2065)',
+        () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({'includeProgress': false});
+
+        expect(mastery.allMasteryCallCount, equals(0));
+      final first = (result['subjects'] as List).first as Map<String, dynamic>;
+      expect(first.containsKey('completedTopics'), isFalse);
+      expect(first.containsKey('overallProgress'), isFalse);
+    });
+
+    test('reports a subject read failure instead of "Subject not found" '
+        '(#2308)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ])
+        ..getFailure = 'subject box closed';
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({'subjectId': 's1'});
+
+      expect(result['error'], contains('Failed to load subject s1'));
+      expect(result['error'], contains('subject box closed'));
+      expect(result['error'], isNot(contains('Subject not found')));
+    });
+
+    test('reports a topics read failure instead of an empty topic tree '
+        '(#2308)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository()
+        ..getBySubjectFailure = 'topic box closed';
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({'subjectId': 's1'});
+
+      expect(result['error'], contains('Failed to load topics'));
+      expect(result['error'], contains('topic box closed'));
+      expect(result.containsKey('topics'), isFalse);
+    });
+
+    test('reports a mastery read failure instead of novice progress (#2308)',
+        () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository([
+        Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository();
+      mastery.allMasteryFailure = 'mastery scan failed';
+
+      final result = await buildTool().execute({'subjectId': 's1'});
+
+      expect(result['error'], contains('Failed to load topic mastery'));
+      expect(result['error'], contains('mastery scan failed'));
+      expect(result.containsKey('topics'), isFalse);
+    });
+
+    test('reports a dependency read failure instead of an unblocked tree '
+        '(#2308)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository([
+        Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository()
+        ..getAllFailure = 'deps unavailable';
+
+      final result = await buildTool().execute({'subjectId': 's1'});
+
+      expect(result['error'], contains('Failed to load topic dependencies'));
+      expect(result['error'], contains('deps unavailable'));
+    });
+
+    test('reports a subject list read failure instead of an empty list '
+        '(#2308)', () async {
+      subjectRepo = FakeSubjectRepository()
+        ..getAllFailure = 'subject list failed';
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final result = await buildTool().execute({});
+
+      expect(result['error'], contains('Failed to list subjects'));
+      expect(result['error'], contains('subject list failed'));
+      expect(result.containsKey('subjects'), isFalse);
+    });
+
+    test('reports a topic-mastery read failure in topic details (#2308)',
+        () async {
+      subjectRepo = FakeSubjectRepository();
+      topicRepo = FakeTopicRepository([
+        Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository();
+      mastery.topicMasteryFailure = 'topic mastery failed';
+
+      final result =
+          await buildTool().execute({'subjectId': 's1', 'topicId': 't1'});
+
+      expect(result['error'], contains('Failed to load mastery for topic t1'));
+      expect(result['error'], contains('topic mastery failed'));
+    });
+
+    test('reports an all-mastery read failure in topic details (#2308)',
+        () async {
+      subjectRepo = FakeSubjectRepository();
+      topicRepo = FakeTopicRepository([
+        Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository();
+      mastery.allMasteryFailure = 'all mastery failed';
+
+      final result =
+          await buildTool().execute({'subjectId': 's1', 'topicId': 't1'});
+
+      expect(result['error'], contains('Failed to load topic mastery'));
+      expect(result['error'], contains('all mastery failed'));
+    });
+
+    test('reports a prerequisite read failure in topic details (#2308)',
+        () async {
+      subjectRepo = FakeSubjectRepository();
+      topicRepo = FakeTopicRepository([
+        Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository()
+        ..getTopicFailure = 'dep read failed';
+
+      final result =
+          await buildTool().execute({'subjectId': 's1', 'topicId': 't1'});
+
+      expect(result['error'], contains('Failed to load prerequisites'));
+      expect(result['error'], contains('dep read failed'));
+    });
+
+    group('arg coercion (#739)', () {
+      test('accepts a numeric subjectId and string bool without throwing',
+          () async {
+        subjectRepo = FakeSubjectRepository();
+        topicRepo = FakeTopicRepository();
+        dependencyRepo = FakeTopicDependencyRepository();
+
+        final result = await buildTool()
+            .execute({'subjectId': 42, 'includeProgress': 'false'});
+
+        // 42 coerces to "42": a structured not-found error, never a TypeError.
+        expect(result['error'], contains('Subject not found: 42'));
+      });
+
+      test('coerced includeProgress=false omits progress fields', () async {
+        subjectRepo = FakeSubjectRepository([
+          Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+        ]);
+        topicRepo = FakeTopicRepository();
+        dependencyRepo = FakeTopicDependencyRepository();
+        mastery.allMastery = [
+          MasteryState.initial(studentId: 'student-1', topicId: 't1')
+              .copyWith(readinessScore: 0.9),
+        ];
+
+        final result = await buildTool().execute({'includeProgress': '0'});
+
+        final entry =
+            (result['subjects'] as List).first as Map<String, dynamic>;
+        expect(entry['topicCount'], equals(1));
+        expect(entry.containsKey('overallProgress'), isFalse);
+        expect(entry.containsKey('completedTopics'), isFalse);
+        // includeProgress=false must also skip the mastery scan entirely.
+        expect(mastery.allMasteryCallCount, equals(0));
+      });
     });
   });
 }

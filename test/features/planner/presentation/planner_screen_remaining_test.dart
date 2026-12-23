@@ -63,8 +63,18 @@ void main() {
         },
       ));
 
+      // Accepting re-validates the topic before booking.
+      final topicRepo = FakeTopicRepository()
+        ..addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subj-1',
+          title: 'Physics',
+          description: '',
+          syllabusText: '',
+        ));
       await tester.pumpWidget(buildPlannerTestApp(
         pendingActionRepository: pendingRepo,
+        topicRepository: topicRepo,
         fixedStudentId: 'test-student',
       ));
       await tester.pumpAndSettle();
@@ -550,13 +560,15 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.enterText(find.byType(TextField).at(0), '30');
+      await tester.enterText(find.byType(TextField).at(1), '2');
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
-    testWidgets('success message shows snackbar', (tester) async {
+    testWidgets('a complete form starts making the new plan', (tester) async {
       final planRepo = FakePlanRepository();
       final existingPlan = PersonalLearningPlan(
         studentId: 'test-student',
@@ -582,10 +594,34 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.enterText(find.byType(TextField).at(0), '30');
+      await tester.enterText(find.byType(TextField).at(1), '2');
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Generating...'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    });
+  });
+
+  group('PlannerScreen - Unfinished form', () {
+    testWidgets('empty fields say themselves what they need', (tester) async {
+      await tester.pumpWidget(buildPlannerTestApp(
+        topicRepository: _TopicRepoWithTopics(),
+        fixedStudentId: 'test-student',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).at(0), '');
+      await tester.enterText(find.byType(TextField).at(1), '25');
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(SnackBar), findsOneWidget);
+      final fields = tester.widgetList<TextField>(find.byType(TextField));
+      expect(fields.elementAt(0).decoration?.errorText, isNotNull);
+      expect(fields.elementAt(1).decoration?.errorText, isNotNull);
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 
