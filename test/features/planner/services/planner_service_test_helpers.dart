@@ -82,11 +82,13 @@ class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _plans = {};
   bool throwOnLoad = false;
   bool throwOnSave = false;
+  bool failOnInit = false;
   bool failOnSave = false;
   bool failOnDelete = false;
 
   @override
   Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan init failed');
     return Result.success(null);
   }
 
@@ -332,6 +334,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 
   bool returnFailureForAdherence = false;
   bool returnFailureForCheck = false;
+  AdherenceDeviation deviationValue = const AdherenceDeviation();
   PersonalLearningPlan? _regeneratedPlan;
 
   void setRegeneratedPlan(PersonalLearningPlan p) => _regeneratedPlan = p;
@@ -339,7 +342,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   @override
   Future<Result<AdherenceDeviation>> checkAdherence(String studentId) async {
     if (returnFailureForCheck) return Result.failure('adherence check failed');
-    return Result.success(const AdherenceDeviation());
+    return Result.success(deviationValue);
   }
 
   @override
@@ -409,12 +412,16 @@ class StubLessonAgentService implements LessonAgentService {
 
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
+  bool failOnInit = false;
   bool failOnGetActive = false;
   bool failOnSetActive = false;
   bool failOnClear = false;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan context init failed');
+    return Result.success(null);
+  }
 
   @override
   Future<Result<String?>> getActivePlanId(String studentId) async {
@@ -488,7 +495,7 @@ class RecordingIdleExecutor extends IdleExecutor {
   RecordingIdleExecutor() : super();
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -514,6 +521,7 @@ class RecordingIdleExecutor extends IdleExecutor {
         payload: payload,
       ),
     );
+    return Result.success(null);
   }
 }
 
@@ -552,6 +560,7 @@ class RecordingNotificationService extends NotificationService {
       scheduled = [];
   final List<String> cancelled = [];
   bool failCancels = false;
+  bool failSchedules = false;
 
   /// IDs the fake OS still holds, fed to [pendingNotificationIds].
   final Set<int> pendingIds = {};
@@ -566,6 +575,9 @@ class RecordingNotificationService extends NotificationService {
     required String lessonTitle,
     required DateTime startTime,
   }) async {
+    if (failSchedules) {
+      return Result.failure('simulated lesson reminder schedule failure');
+    }
     scheduled.add(
       (sessionId: sessionId, lessonTitle: lessonTitle, startTime: startTime),
     );

@@ -18,9 +18,11 @@ class MlKitOcrEngine implements OcrEngine {
   final TextRecognitionScript script;
 
   /// Directory the bytes-based input temp image is written to. Defaults to
-  /// [Directory.systemTemp]; tests inject their own directory so the leak
-  /// assertion never touches the shared temp dir.
-  final Directory _tempDirectory;
+  /// [Directory.systemTemp], looked up only when a file is written: the web has
+  /// none, and asking for it there would keep the whole ingestion pipeline from
+  /// being built. Tests inject their own directory so the leak assertion never
+  /// touches the shared temp dir.
+  final Directory? _tempDirectory;
 
   /// Overrides the platform-support check in tests. Null in production, where
   /// support is derived from [kIsWeb]/[Platform].
@@ -30,7 +32,7 @@ class MlKitOcrEngine implements OcrEngine {
     this.script = TextRecognitionScript.latin,
     @visibleForTesting Directory? tempDirectory,
     @visibleForTesting bool? supportedOverride,
-  })  : _tempDirectory = tempDirectory ?? Directory.systemTemp,
+  })  : _tempDirectory = tempDirectory,
         _supportedOverride = supportedOverride;
 
   @override
@@ -134,7 +136,7 @@ class MlKitOcrEngine implements OcrEngine {
     }
     if (input.bytes != null) {
       final temp = File(
-        '${_tempDirectory.path}/ocr_${DateTime.now().microsecondsSinceEpoch}.png',
+        '${(_tempDirectory ?? Directory.systemTemp).path}/ocr_${DateTime.now().microsecondsSinceEpoch}.png',
       );
       // Report the path before writing so a partial write is cleaned up too.
       onTempFile?.call(temp);

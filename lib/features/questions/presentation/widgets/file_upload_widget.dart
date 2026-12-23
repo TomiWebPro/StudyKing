@@ -85,28 +85,26 @@ class _FileUploadWidgetState extends State<FileUploadWidget> {
     final l10n = AppLocalizations.of(context)!;
     final hasFile = _localAnswer != null && _localAnswer!.isNotEmpty;
     final fileName = hasFile ? _localAnswer!.split('||').first : null;
-    return Semantics(
-      button: true,
-      label: l10n.uploadFile,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          OutlinedButton.icon(
-            onPressed: widget.isSubmitted ? null : _pickFile,
-            icon: Icon(hasFile ? Icons.check_circle : Icons.upload_file),
-            label: Text(hasFile ? l10n.fileAttached : l10n.uploadFile),
-          ),
-          if (hasFile && fileName != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                fileName,
-                style: Theme.of(context).textTheme.bodySmall,
-                overflow: TextOverflow.ellipsis,
-              ),
+    // The button already exposes one labelled button node; an extra Semantics
+    // wrapper would duplicate it with a conflicting name (#3784).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          onPressed: widget.isSubmitted ? null : _pickFile,
+          icon: Icon(hasFile ? Icons.check_circle : Icons.upload_file),
+          label: Text(hasFile ? l10n.fileAttached : l10n.uploadFile),
+        ),
+        if (hasFile && fileName != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              fileName,
+              style: Theme.of(context).textTheme.bodySmall,
+              overflow: TextOverflow.ellipsis,
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
