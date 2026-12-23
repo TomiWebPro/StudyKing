@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -33,6 +34,34 @@ class _FixedClock implements Clock {
 
   @override
   DateTime now() => _fixed;
+}
+
+/// Counts syllabus-driven plan generation, so the #2124 convergence test can
+/// prove a failed subject reconstruction aborts before regenerating anything.
+class _RecordingPlanService extends PersonalLearningPlanService {
+  _RecordingPlanService({
+    super.masteryService,
+    super.repository,
+    super.topicRepository,
+    super.planRepository,
+    super.adherenceRepository,
+    super.roadmapRepository,
+    super.l10n,
+  });
+
+  int syllabusGenerationCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlanFromSyllabus({
+    required String studentId,
+    required List<SyllabusGoal> syllabusGoals,
+  }) {
+    syllabusGenerationCalls++;
+    return super.generatePlanFromSyllabus(
+      studentId: studentId,
+      syllabusGoals: syllabusGoals,
+    );
+  }
 }
 
 void main() {
@@ -1077,6 +1106,119 @@ void main() {
       // The plan was not overwritten with a new-goal-only version.
       final stored = (await planRepo.loadPlanById('legacy-plan-no-topics')).data!;
       expect(stored.dailyPlans, isEmpty);
+      expect(stored.syllabusGoals, isEmpty);
+    });
+
+    test('fails loudly when a topic read fails while reconstructing goals',
+        () async {
+      // #2124: one existing topic resolves, the other read fails. Pre-fix the
+      // failed subject was silently dropped and the plan regenerated without
+      // it; now the add aborts with the read error and changes nothing.
+      topicRepo.addTopic(Topic(
+        id: 'topic-math',
+        subjectId: 'sub_math',
+        title: 'Algebra',
+        description: '',
+        syllabusText: '',
+      ));
+      topicRepo.failingTopicIds.add('topic-physics');
+
+      final existingPlan = PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'legacy-plan-failing-topic',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 1, 2),
+            dayNumber: 1,
+            priorityTopics: [
+              PlannedTopic(
+                topicId: 'topic-physics',
+                topicTitle: 'Physics',
+                priority: 1,
+                reason: 'test',
+                readinessScore: 0.5,
+                reviewUrgency: 0,
+                estimatedQuestions: 1,
+                estimatedMinutes: 30,
+                reasons: const ['test'],
+                subjectId: '',
+              ),
+              PlannedTopic(
+                topicId: 'topic-math',
+                topicTitle: 'Math',
+                priority: 1,
+                reason: 'test',
+                readinessScore: 0.5,
+                reviewUrgency: 0,
+                estimatedQuestions: 1,
+                estimatedMinutes: 30,
+                reasons: const ['test'],
+                subjectId: '',
+              ),
+            ],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 5,
+            targetMinutes: 60,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 5,
+          totalMinutes: 60,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+        targetMinutesPerDay: 60,
+      );
+      await planRepo.savePlan(existingPlan);
+
+      final recordingPlanService = _RecordingPlanService(
+        masteryService: MasteryGraphService(),
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepository: planRepo,
+        adherenceRepository: adherenceRepo,
+        roadmapRepository: roadmapRepo,
+        l10n: l10n,
+      );
+      final recordingService = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        planService: recordingPlanService,
+        adherenceRepo: adherenceRepo,
+        planContextRepo: FakePlanContextRepository(),
+        syllabusResolver: SyllabusResolver(
+          topicRepository: topicRepo,
+          masteryRepository: masteryRepo,
+        ),
+      );
+
+      final result = await recordingService.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_biology',
+          subjectTitle: 'Biology',
+        ),
+        existingPlan: existingPlan,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('not open'));
+      // The topics box was opened before the fallback lookup, and the plan was
+      // never regenerated or saved after the failed read.
+      expect(topicRepo.initCalls, 1);
+      expect(recordingPlanService.syllabusGenerationCalls, 0);
+      final stored =
+          (await planRepo.loadPlanById('legacy-plan-failing-topic')).data!;
+      expect(stored.dailyPlans, hasLength(1));
       expect(stored.syllabusGoals, isEmpty);
     });
 

@@ -566,9 +566,21 @@ class PlannerService {
       // the new goal would silently drop every existing subject, so
       // reconstruct the existing goals from the plan itself first and refuse
       // the add when nothing can be reconstructed.
-      final effectiveGoals = existingGoals.isEmpty
-          ? await _synthesizeSyllabusGoals(existingPlan)
-          : existingGoals;
+      final List<SyllabusGoal> effectiveGoals;
+      if (existingGoals.isEmpty) {
+        final synthesized = await _synthesizeSyllabusGoals(existingPlan);
+        if (synthesized.isFailure) {
+          _logger.w(
+            'addSubjectToPlan failed to reconstruct plan subjects',
+            synthesized.error,
+          );
+          return Result.failure(synthesized.error ??
+              'Could not reconstruct the plan subjects; nothing was changed');
+        }
+        effectiveGoals = synthesized.data ?? const <SyllabusGoal>[];
+      } else {
+        effectiveGoals = existingGoals;
+      }
       if (effectiveGoals.isEmpty) {
         _logger.w(
           'addSubjectToPlan refused: plan ${existingPlan.planId} has no '
@@ -691,17 +703,42 @@ class PlannerService {
   /// every existing subject in the regenerated plan when a subject is added
   /// (#2124) instead of rebuilding from the new goal alone. Returns an empty
   /// list when no scheduled topic resolves to a subject, so the caller can
-  /// refuse rather than drop subjects.
-  Future<List<SyllabusGoal>> _synthesizeSyllabusGoals(
+  /// refuse rather than drop subjects; returns a failure (never a partial
+  /// list) when the topics box cannot be initialized or a topic read fails,
+  /// so a failed subject is never silently dropped.
+  Future<Result<List<SyllabusGoal>>> _synthesizeSyllabusGoals(
     PersonalLearningPlan plan,
   ) async {
     final minutesBySubject = <String, int>{};
     final daysBySubject = <String, Set<DateTime>>{};
+    var topicsInitialized = false;
     for (final day in plan.dailyPlans) {
       for (final topic in day.priorityTopics) {
         var subjectId = topic.subjectId;
         if (subjectId.isEmpty) {
+          // #2124: the topics box may not be open yet on this path
+          // (addSubjectToPlan only initialized plan and roadmap). Open it
+          // lazily, propagating failure, before the fallback lookups.
+          if (!topicsInitialized) {
+            final initResult = await topicRepository.init();
+            if (initResult.isFailure) {
+              _logger.w(
+                'Failed to initialize the topics box while reconstructing '
+                'syllabus goals for plan ${plan.planId}',
+                initResult.error,
+              );
+              return Result.failure(
+                initResult.error ?? 'Failed to initialize the topics box',
+              );
+            }
+            topicsInitialized = true;
+          }
           final topicResult = await topicRepository.get(topic.topicId);
+          if (topicResult.isFailure) {
+            _logger.w('Failed to read topic ${topic.topicId}', topicResult.error);
+            return Result.failure(
+                topicResult.error ?? 'Failed to read topic ${topic.topicId}');
+          }
           subjectId = topicResult.data?.subjectId ?? '';
         }
         if (subjectId.isEmpty) continue;
@@ -713,7 +750,7 @@ class PlannerService {
       }
     }
     final targetDays = plan.planDurationDays > 0 ? plan.planDurationDays : 30;
-    return minutesBySubject.entries.map((entry) {
+    return Result.success(minutesBySubject.entries.map((entry) {
       final studyDays = daysBySubject[entry.key]!.length;
       final perDayMinutes = studyDays > 0 ? entry.value / studyDays : 0.0;
       return SyllabusGoal(
@@ -722,7 +759,7 @@ class PlannerService {
         targetDays: targetDays,
         targetHoursPerDay: (perDayMinutes / 60).round().clamp(1, 8),
       );
-    }).toList();
+    }).toList());
   }
 
   /// Carries the student's scheduling decisions (manual rest days and
