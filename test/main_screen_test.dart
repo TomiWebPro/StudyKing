@@ -23,7 +23,7 @@ import 'package:studyking/features/planner/providers/planner_providers.dart'
     show plannerServiceProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdServiceProvider, studentIdValueProvider;
+    show studentIdProvider, studentIdServiceProvider, studentIdValueProvider;
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -71,17 +71,19 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
-import 'package:studyking/features/planner/data/repositories/advisor_suggestions_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
+import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
+import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 
 class _FakeSubjectRepository extends SubjectRepository {
   @override
@@ -177,6 +179,8 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Mock response';
   }
@@ -249,12 +253,20 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
 /// (#2647), and a controllable absence length for the catch-up check
 /// (#2649).
 class _StubStudentIdService extends StudentIdService {
-  _StubStudentIdService({this.daysSinceLastActivity = -1});
+  _StubStudentIdService({
+    this.studentId = 'service-student',
+    this.daysSinceLastActivity = -1,
+  });
 
+  final String studentId;
   final int daysSinceLastActivity;
 
+  // No Hive in widget tests: the real init opens the student-id box.
   @override
-  Result<String> getStudentId() => Result.success('service-student');
+  Future<void> init() async {}
+
+  @override
+  Result<String> getStudentId() => Result.success(studentId);
 
   @override
   int getDaysSinceLastActivity() => daysSinceLastActivity;
@@ -277,10 +289,14 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
     startTime: DateTime(2026, 12, 15, 10),
   );
   int saveSessionCalls = 0;
+  String? lastRequestedStudentId;
 
   @override
   Future<Result<List<TutorSession>>> getActiveSessions(
       String studentId) async {
+    lastRequestedStudentId = studentId;
+    // One orphaned session regardless of the id: this fake only drives the
+    // orphaned-session dialog in its own test.
     return Result.success([session]);
   }
 
@@ -288,6 +304,16 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
   Future<Result<void>> saveSession(TutorSession session) async {
     saveSessionCalls++;
     return saveResult;
+  }
+}
+
+/// Tutor-session stub with no in-progress sessions, for flows that must not
+/// open the orphaned-session dialog (#3403).
+class _NoTutorSessionsRepository extends TutorSessionRepository {
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
+    return Result.success(const <TutorSession>[]);
   }
 }
 
@@ -352,13 +378,20 @@ Widget _buildTestApp({
   SettingsRepository? settingsRepository,
   StudentIdService? studentIdService,
   PlannerService? plannerService,
+  String? fixedStudentId = 'test-student',
 }) {
   return ProviderScope(
     overrides: [
       if (databaseService != null)
         databaseProvider.overrideWithValue(databaseService),
-      if (studentIdService != null)
+      if (studentIdService != null) ...[
         studentIdServiceProvider.overrideWithValue(studentIdService),
+        // Resolve the id without the Hive-backed init: real box IO does not
+        // complete under the widget-test fake async zone.
+        studentIdProvider.overrideWith(
+          (ref) async => studentIdService.getStudentId().data ?? '',
+        ),
+      ],
       if (plannerService != null)
         plannerServiceProvider.overrideWithValue(plannerService),
       if (onboardingService != null)
@@ -376,8 +409,18 @@ Widget _buildTestApp({
         _FakeStudyProgressTracker(),
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
+      // Resolve due reviews immediately: the real provider awaits
+      // dashboardInitProvider, whose Hive box opens never complete under
+      // FakeAsync in this harness. NextUpCard now shows a spinner while
+      // loading (previously static "All caught up"), which would block
+      // pumpAndSettle in the settings navigation tests below.
+      dashboardDueReviewsProvider.overrideWith(
+        (ref, id) async =>
+            const DueReviewsData(totalDue: 0, subjectBreakdown: []),
+      ),
       settingsProvider.overrideWith(
-        (ref) => SettingsController(settingsRepository ?? SettingsRepository()),
+        (ref) =>
+            SettingsController(settingsRepository ?? _FakeSettingsRepository()),
       ),
     ],
     child: MaterialApp(
@@ -385,7 +428,7 @@ Widget _buildTestApp({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       routes: {AppRoutes.settings: (_) => const SettingsScreen()},
-      home: const MainScreen(fixedStudentId: 'test-student'),
+      home: MainScreen(fixedStudentId: fixedStudentId),
     ),
   );
 }
@@ -445,6 +488,94 @@ void main() {
     }
     expect(tester.getSize(content).width, closeTo(maxWidth, 1));
   });
+
+  testWidgets('banner visible: banner starts below the top inset and the tab '
+      'AppBar adds no extra top gap (#2667)', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 800);
+    addTearDown(tester.view.reset);
+    const topInset = 24.0;
+    const bannerHeight = 48.0;
+    const bannerKey = ValueKey('shell-banner');
+    const contentKey = ValueKey('shell-content');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(375, 800),
+            padding: EdgeInsets.only(top: topInset),
+            viewPadding: EdgeInsets.only(top: topInset),
+          ),
+          child: StudyKingShell(
+            selectedIndex: 0,
+            onSelected: (_) {},
+            banner: const SizedBox(key: bannerKey, height: bannerHeight),
+            bodyContent: Scaffold(
+              appBar: AppBar(title: const Text('Heading')),
+              body: const SizedBox(key: contentKey),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The banner consumes the status-bar inset exactly once...
+    expect(tester.getTopLeft(find.byKey(bannerKey)).dy, topInset);
+    // ...and the tab AppBar starts right below it with no second inset.
+    expect(tester.getTopLeft(find.byType(AppBar)).dy, topInset + bannerHeight);
+    expect(find.byKey(contentKey), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'banner hidden: tab AppBar still accounts for the top inset (#2667)',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      addTearDown(tester.view.reset);
+      const topInset = 24.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(375, 800),
+              padding: EdgeInsets.only(top: topInset),
+              viewPadding: EdgeInsets.only(top: topInset),
+            ),
+            child: StudyKingShell(
+              selectedIndex: 0,
+              onSelected: (_) {},
+              bodyContent: Scaffold(
+                appBar: AppBar(title: const Text('Heading')),
+                body: const SizedBox(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // No banner: the inset is left in the subtree for the tab AppBar,
+      // which folds it into its own height exactly once (the AppBar widget
+      // itself sits at the top and pads its toolbar internally).
+      expect(
+        tester.getSize(find.byType(AppBar)).height,
+        kToolbarHeight + topInset,
+      );
+      expect(
+        tester.getTopLeft(find.text('Heading')).dy,
+        greaterThanOrEqualTo(topInset),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('large rail labels stay visible with full tap targets', (
     tester,
@@ -521,8 +652,8 @@ void main() {
     setUpAll(() async {
       try {
         Hive.init(Directory.systemTemp.createTempSync('main_screen_').path);
-      } catch (_) {
-        // Hive may already be initialized by the global test bootstrap.
+      } catch (e) {
+        debugPrint('Ignored test fixture error: $e');
       }
       HiveInitializer.registerAdapters();
       await SubjectRepository().init();
@@ -536,7 +667,6 @@ void main() {
       await SessionRepository().init();
       await PlanAdherenceRepository().init();
       await RoadmapRepository().init();
-      await AdvisorSuggestionsRepository().init();
       await PendingActionRepository().init();
       await StudentAvailabilityRepository().init();
       await ConversationRepository().init();
@@ -595,6 +725,25 @@ void main() {
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(navBar.selectedIndex, 2);
+    });
+
+    testWidgets('checklist Start Practicing switches to the Practice tab', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_buildTestApp());
+      await pumpAndSettleSafe(tester);
+
+      final startPracticing = find.text('Start Practicing');
+      expect(startPracticing, findsOneWidget);
+      await tester.ensureVisible(startPracticing);
+      await pumpAndSettleSafe(tester);
+      await tester.tap(startPracticing);
+      await pumpAndSettleSafe(tester);
+
+      final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      expect(navBar.selectedIndex, 2);
+      expect(find.byType(PracticeScreen), findsOneWidget);
+      expect(find.byType(SubjectSelectionScreen), findsNothing);
     });
 
     testWidgets('switching to mentor tab updates selected index', (
@@ -993,7 +1142,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(
@@ -1008,6 +1157,149 @@ void main() {
         await pumpAndSettleSafe(tester);
 
         expect(find.byType(MainScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a reset-initiated startup offers the backup restore entry (#3403)',
+      (tester) async {
+        const pickerChannel = MethodChannel(
+          'miguelruivo.flutter.plugins.filepicker',
+          StandardMethodCodec(),
+        );
+        var pickerCalls = 0;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          pickerChannel,
+          (call) async {
+            if (call.method == 'custom') pickerCalls++;
+            // The user dismisses the picker.
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger
+              .setMockMethodCallHandler(pickerChannel, null),
+        );
+
+        var startupCalls = 0;
+        var resetCalls = 0;
+        final mentor = MentorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _FakeLlmService(apiKey: 'test-key'),
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeStudyProgressTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: PlannerService(),
+          localeName: 'en',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentIdValueProvider.overrideWithValue('test-student'),
+              // Resolve the id without the Hive-backed init: real box IO
+              // does not complete under the widget-test fake async zone
+              // (#3403).
+              studentIdProvider.overrideWith((ref) async => 'test-student'),
+              // The fixed-id startup seam reads the tutor-session
+              // repository; real Hive IO never completes in a widget test's
+              // fake-async zone (#3403), so keep the read on an in-memory
+              // stub.
+              databaseProvider.overrideWithValue(
+                DatabaseService(
+                  topicRepository: TopicRepository(),
+                  questionRepository: QuestionRepository(),
+                  attemptRepository: AttemptRepository(),
+                  lessonRepository: LessonRepository(),
+                  sessionRepository: SessionRepository(),
+                  subjectRepository: SubjectRepository(),
+                  conversationRepository: ConversationRepository(),
+                  tutorSessionRepository: _NoTutorSessionsRepository(),
+                ),
+              ),
+              mentorServiceProvider('test-student').overrideWithValue(mentor),
+              subjectsRepositoryProvider.overrideWith(
+                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+              ),
+              spacedRepetitionServiceProvider.overrideWithValue(
+                _FakeSpacedRepetitionService(),
+              ),
+              questionRepositoryProvider
+                  .overrideWithValue(_FakeQuestionRepository()),
+              masteryGraphServiceProvider
+                  .overrideWithValue(_FakeMasteryGraphService()),
+              llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              mentorProgressTrackerProvider
+                  .overrideWithValue(_FakeStudyProgressTracker()),
+              mentorModelIdProvider.overrideWithValue('test-model'),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(_FakeSettingsRepository()),
+              ),
+              // No onboarding modal over the shell: it would block the
+              // restore entry this test taps.
+              onboardingServiceProvider.overrideWithValue(
+                OnboardingService(
+                  storage: InMemoryOnboardingStorage({
+                    OnboardingService.onboardingKey: true,
+                  }),
+                ),
+              ),
+            ],
+            child: StudyKingApp(
+              startupInitializer: () async {
+                startupCalls++;
+                if (startupCalls == 1) {
+                  throw const HiveKeyUnavailableException.missingKey();
+                }
+                return Result<void>.success(null);
+              },
+              storageResetter: () async => resetCalls++,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Permanent key loss: the destructive action is offered.
+        expect(find.text('Reset local data'), findsOneWidget);
+        await tester.tap(find.text('Reset local data'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'RESET');
+        await tester.pump();
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Reset local data'),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpAndSettleSafe(tester);
+
+        expect(resetCalls, 1);
+        expect(startupCalls, 2);
+        expect(find.byType(MainScreen), findsOneWidget);
+
+        // The shell points the user at the existing backup import.
+        expect(
+          find.text(
+            'Local data was reset. You can restore a backup if you have one.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Restore backup'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SettingsScreen), findsOneWidget);
+        expect(pickerCalls, 1);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1055,7 +1347,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(
@@ -1158,6 +1450,66 @@ void main() {
     );
 
     testWidgets(
+      'a tab Navigator survives a switch away past the fade and back (#2011)',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        // Push a route onto the dashboard tab's own Navigator and keep the
+        // state instance to prove it is the same one after the switch.
+        final dashboardNavigator =
+            Navigator.of(tester.element(find.byType(DashboardScreen)));
+        dashboardNavigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                const Scaffold(body: Center(child: Text('rapid-switch-route'))),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        final practiceTab = find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Practice'),
+        );
+        final homeTab = find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Home'),
+        );
+
+        // Switch away, wait out the old 200 ms fade, then switch back.
+        // With the pre-#2635 AnimatedSwitcher the outgoing tab stayed
+        // mounted during the fade and was disposed when it finished, so
+        // switching back after the fade remounted the tab at its root and
+        // lost the Navigator (and the route pushed in it). Switching back
+        // inside the fade still passes on the old mechanism, so the 300 ms
+        // pump is what makes this test discriminate.
+        await tester.tap(practiceTab);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(homeTab);
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+
+        await pumpAndSettleSafe(tester);
+
+        // The tab's Navigator was never unmounted or rebuilt, and the route
+        // pushed in it is still on the stack.
+        expect(dashboardNavigator.mounted, isTrue);
+        expect(dashboardNavigator.canPop(), isTrue);
+        expect(find.text('rapid-switch-route'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'fixedStudentId is used instead of the student id service (#2647)',
       (tester) async {
         final studentIdService = _StubStudentIdService();
@@ -1194,11 +1546,15 @@ void main() {
           planResult: Result.success(_testPlan()),
         );
         final studentIdService = _StubStudentIdService(
+          studentId: 'test-student',
           daysSinceLastActivity: 10,
         );
 
         await tester.pumpWidget(
           _buildTestApp(
+            // The absence gate needs the real service path; the fixed-id
+            // seam deliberately skips it (#1566).
+            fixedStudentId: null,
             studentIdService: studentIdService,
             plannerService: plannerService,
             onboardingService: OnboardingService(
@@ -1232,6 +1588,38 @@ void main() {
     );
 
     testWidgets(
+      'fixedStudentId skips the Hive-backed absence check (#1566)',
+      (tester) async {
+        final planService = _FakePersonalLearningPlanService(
+          Result<void>.success(null),
+        );
+        final plannerService = _FakePlannerService(
+          planService: planService,
+          planResult: Result.success(_testPlan()),
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            studentIdService: _StubStudentIdService(daysSinceLastActivity: 10),
+            plannerService: plannerService,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.absenceDetectedTitle), findsNothing);
+        expect(planService.extendPlanCalls, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'a failed orphaned-session discard surfaces an error with retry (#2650)',
       (tester) async {
         final tutorRepo = _OrphanedSessionTutorSessionRepository(
@@ -1251,6 +1639,9 @@ void main() {
         await tester.pumpWidget(
           _buildTestApp(
             databaseService: databaseService,
+            // The orphaned-session check reads studentIdProvider; the real
+            // service needs Hive, which widget tests do not set up.
+            studentIdService: _StubStudentIdService(),
             onboardingService: OnboardingService(
               storage: InMemoryOnboardingStorage({
                 OnboardingService.onboardingKey: true,
@@ -1263,6 +1654,9 @@ void main() {
 
         final l10n = lookupAppLocalizations(const Locale('en'));
         expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
+        // The fixed-id seam reaches the repository instead of a UUID minted
+        // by the shared service (#1566).
+        expect(tutorRepo.lastRequestedStudentId, 'test-student');
 
         await tester.tap(
           find.widgetWithText(FilledButton, l10n.discardAndExit),

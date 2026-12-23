@@ -8,9 +8,11 @@ class _FakeRepo extends LessonFeedbackRepository {
   final List<LessonFeedbackModel> _store = [];
   bool failGetByStudent = false;
   bool failGetReported = false;
+  bool throwOnGetByStudent = false;
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getByStudent(String studentId) async {
+    if (throwOnGetByStudent) throw Exception('storage unavailable');
     if (failGetByStudent) return Result.failure('boom');
     return Result.success(
         _store.where((f) => f.studentId == studentId).toList());
@@ -86,22 +88,57 @@ void main() {
       expect(analysis.contextNote, contains('step-by-step'));
     });
 
-    test('buildTutorContextNote degrades to empty on repository failure',
-        () async {
+    test('buildTutorContextNote propagates repository failure', () async {
       repo.failGetByStudent = true;
       repo.failGetReported = true;
       final result = await analyzer.buildTutorContextNote('s1');
-      expect(result.isSuccess, isTrue);
-      expect(result.data, '');
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotEmpty);
     });
 
-    test('analyzeStudent degrades gracefully on repository failure', () async {
+    test('analyzeStudent returns a failure when both feedback reads fail',
+        () async {
       repo.failGetByStudent = true;
       repo.failGetReported = true;
       final result = await analyzer.analyzeStudent('s1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('s1'));
+    });
+
+    test('analyzeStudent returns a failure when the reported read fails',
+        () async {
+      repo.add(feedback(id: 'ok1', starRating: 4, sentiment: 'positive'));
+      repo.failGetReported = true;
+      final result = await analyzer.analyzeStudent('s1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('s1'));
+      expect(result.error, contains('reported feedback'));
+    });
+
+    test('analyzeStudent returns a failure when the student read fails',
+        () async {
+      repo.add(feedback(id: 'ok1', starRating: 4, sentiment: 'positive'));
+      repo.failGetByStudent = true;
+      final result = await analyzer.analyzeStudent('s1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('s1'));
+      expect(result.error, contains('feedback:'));
+    });
+
+    test('analyzeStudent returns a failure when a read throws', () async {
+      repo.throwOnGetByStudent = true;
+      final result = await analyzer.analyzeStudent('s1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotEmpty);
+    });
+
+    test('analyzeStudent returns the full analysis when both reads succeed',
+        () async {
+      repo.add(feedback(id: 'ok1', starRating: 4, sentiment: 'positive'));
+      final result = await analyzer.analyzeStudent('s1');
       expect(result.isSuccess, isTrue);
-      expect(result.data!.feedbackCount, 0);
-      expect(result.data!.hasConcerns, isFalse);
+      expect(result.data!.feedbackCount, 1);
+      expect(result.data!.reportedCount, 0);
     });
   });
 }
