@@ -2662,6 +2662,78 @@ void main() {
     });
   });
 
+  // --- #4155: chunks feed classification and question generation, so the
+  // [img:] no-leak invariant must hold for them and not only for `text`. ---
+  group('DocumentExtractor placeholder-free chunks (#4155)', () {
+    test('EPUB chunks carry no [img:] placeholders and figures are kept',
+        () async {
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      final archive = Archive();
+      void addTextFile(String name, String content) {
+        final bytes = utf8.encode(content);
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
+
+      addTextFile(
+        'META-INF/container.xml',
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+            'version="1.0"><rootfiles>'
+            '<rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/>'
+            '</rootfiles></container>',
+      );
+      addTextFile(
+        'OEBPS/content.opf',
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<manifest>'
+            '<item id="c1" href="chapter1.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '<item id="i1" href="image1.png" media-type="image/png"/>'
+            '</manifest>'
+            '<spine><itemref idref="c1"/></spine></package>',
+      );
+      addTextFile(
+        'OEBPS/chapter1.xhtml',
+        '<html><body><p>Some text [img:word/media/image1.png] more</p>'
+            '</body></html>',
+      );
+      archive.addFile(
+        ArchiveFile('OEBPS/image1.png', pngBytes.length, pngBytes),
+      );
+
+      final dir = await Directory.systemTemp.createTemp('sk_epub_4155');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        final result = outcome.data!;
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.extractionMethod, 'epub_parsed');
+        // Figures are still collected from the archive.
+        expect(result.figures, isNotEmpty);
+        expect(result.text, isNot(contains('[img:')));
+        // Every returned chunk is placeholder-free too.
+        expect(result.chunks, isNotEmpty);
+        for (final chunk in result.chunks) {
+          expect(chunk.text, isNot(contains('[img:')), reason: chunk.text);
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   // --- #820: EPUB spine hrefs are URI references and must be resolved
   // (percent-decode, strip fragment, normalize ./ ../) before ZIP lookup. ---
   group('DocumentExtractor EPUB spine href resolution (#820)', () {
