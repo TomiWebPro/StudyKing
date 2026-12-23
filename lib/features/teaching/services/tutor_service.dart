@@ -784,7 +784,7 @@ class TutorService {
   /// Only exercises the evaluator actually graded count: an evaluator failure
   /// is recorded with a neutral 0.5 placeholder and `evaluable: false`, and
   /// averaging that placeholder would drag the learning-method outcome toward
-  /// a score the student never earned (#2183). Falls back to the binary
+  /// a score the student never earned (#2183, #1010). Falls back to the binary
   /// session accuracy when no per-exercise grade exists (legacy/offline path),
   /// so the learning-method signal still records something meaningful.
   double _lessonOutcomeScore(TutorSession session) {
@@ -1271,8 +1271,28 @@ class TutorService {
       return result;
     }
 
-    final linked = scheduled.copyWith(
-      lessonIds: [lessonId],
+    // The generation call above can take minutes: the student may have
+    // started, finished or rescheduled the booked lesson meanwhile. Re-read
+    // before linking and never save the pre-call snapshot back over a live
+    // row (#4003) - the planner's linker guards the same way.
+    final currentResult = await _database.sessionRepository.get(scheduled.id);
+    final current = currentResult.data;
+    if (currentResult.isFailure ||
+        current == null ||
+        current.status != SessionStatus.planned ||
+        current.completed ||
+        current.endTime != null) {
+      _logger.w(
+        'Skipping link of prepared lesson $lessonId to scheduled session '
+        '${scheduled.id}: the session is no longer planned '
+        '(${currentResult.error ?? current?.status.name ?? 'missing'})',
+      );
+      return result;
+    }
+    final lessonIds = [...current.lessonIds];
+    if (!lessonIds.contains(lessonId)) lessonIds.add(lessonId);
+    final linked = current.copyWith(
+      lessonIds: lessonIds,
       lessonReady: true,
     );
     final saveResult =
@@ -1506,8 +1526,9 @@ class TutorService {
   }
 
   int _elapsedMinutes(TutorSession session) {
-    final end = session.endTime ?? _clock.now();
-    return end.difference(session.startTime).inMinutes;
+    // Canonical study-time rule (#448): endTime wins, a running session uses
+    // the injected clock, and a negative span never leaks out.
+    return session.durationAt(_clock.now()).inMinutes;
   }
 
   /// Persists every exercise answered this lesson as a question and records a

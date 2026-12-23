@@ -128,6 +128,24 @@ void main() {
       expect(restored.totalQuestions, 0);
     });
 
+    test('fromJson clamps a persisted font size above the slider range', () {
+      final restored = SettingsBox.fromJson({'fontSize': 32});
+
+      expect(restored.fontSize, 30.0);
+    });
+
+    test('fromJson clamps a persisted font size below the slider range', () {
+      final restored = SettingsBox.fromJson({'fontSize': 4});
+
+      expect(restored.fontSize, 10.0);
+    });
+
+    test('fromJson keeps an in-range persisted font size', () {
+      final restored = SettingsBox.fromJson({'fontSize': 18.5});
+
+      expect(restored.fontSize, 18.5);
+    });
+
     test('toString masks api key and includes readable values', () {
       final hidden = SettingsBox(apiKey: '', themeMode: 1, fontSize: 15.6);
       final shown = SettingsBox(apiKey: 'abcdefgh12345678', themeMode: 2, fontSize: 21.2);

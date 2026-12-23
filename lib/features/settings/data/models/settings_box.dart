@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import '../../../../core/constants/app_api_config.dart';
+import '../../../../core/constants/app_runtime_config.dart';
 import '../../../../core/constants/spaced_repetition_config.dart';
 
 part 'settings_box.g.dart';
@@ -240,7 +241,9 @@ class SettingsBox {
       selectedModel:
           json['selectedModel'] is String ? json['selectedModel'] as String : '',
       themeMode: (json['themeMode'] as num?)?.toInt() ?? 0,
-      fontSize: (json['fontSize'] as num?)?.toDouble() ?? defaultFontSize,
+      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? defaultFontSize)
+          .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
+          .toDouble(),
       totalSessionCount: (json['totalSessionCount'] as num?)?.toInt() ?? 0,
       totalStudyTimeMs: (json['totalStudyTimeMs'] as num?)?.toInt() ?? 0,
       totalQuestions: (json['totalQuestions'] as num?)?.toInt() ?? 0,

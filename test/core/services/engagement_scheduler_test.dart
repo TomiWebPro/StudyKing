@@ -2695,11 +2695,11 @@ void main() {
                 .data!
                 .map((n) => n.nudgeType);
 
-        scheduler.updateSettings(SettingsBox(weakTopicsEnabled: false));
+        await scheduler.updateSettings(SettingsBox(weakTopicsEnabled: false));
         await scheduler.runDailyChecksNow();
         expect(await nudgeTypes(), isNot(contains(NudgeType.weakTopics.name)));
 
-        scheduler.updateSettings(SettingsBox());
+        await scheduler.updateSettings(SettingsBox());
         await scheduler.runDailyChecksNow();
         expect(await nudgeTypes(), contains(NudgeType.weakTopics.name));
       });
