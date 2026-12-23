@@ -106,8 +106,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-      'legacy identity boxes are deselected and never overwrite the device '
-      'student id (#2358)', (tester) async {
+      'legacy identity boxes are never offered and never overwrite the '
+      'device student id (#2358)', (tester) async {
     await _openHiveBoxes(
       tester,
       [HiveBoxNames.studentId, HiveBoxNames.sessions],
@@ -133,15 +133,9 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, 'Import Backup'));
     await tester.pumpAndSettle();
 
-    // The legacy box is listed but deselected by default, so the default
-    // selection is restorable.
-    final identityTile = tester.widget<CheckboxListTile>(
-      find.ancestor(
-        of: find.text('Student ID'),
-        matching: find.byType(CheckboxListTile),
-      ),
-    );
-    expect(identityTile.value, isFalse);
+    // The legacy box is dropped before the dialog: the default selection is
+    // restorable and the device identity can never be selected.
+    expect(find.text('Student ID'), findsNothing);
 
     await tester.tap(find.widgetWithText(FilledButton, 'Import Backup'));
     await tester.pumpAndSettle();
