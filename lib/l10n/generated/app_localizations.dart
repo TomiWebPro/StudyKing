@@ -6001,6 +6001,12 @@ abstract class AppLocalizations {
   /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
   String get planChangedSinceProposal;
 
+  /// Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal
+  ///
+  /// In en, this message translates to:
+  /// **'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.'**
+  String get rescheduleChangedSinceProposal;
+
   /// Fallback action title
   ///
   /// In en, this message translates to:
