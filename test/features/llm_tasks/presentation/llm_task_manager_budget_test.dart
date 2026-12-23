@@ -6,16 +6,22 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 
 class _FakeMeter extends LlmUsageMeter {
   final Map<String, int> _perTaskTypeTokens;
+  final Map<String, double> _perTaskTypeCost;
 
-  _FakeMeter(this._perTaskTypeTokens);
+  _FakeMeter(
+    this._perTaskTypeTokens, {
+    Map<String, double> perTaskTypeCost = const {},
+  }) : _perTaskTypeCost = perTaskTypeCost;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
@@ -26,12 +32,14 @@ class _FakeMeter extends LlmUsageMeter {
       _perTaskTypeTokens;
 
   @override
-  Map<String, double> getTotalCostPerTaskType() =>
-      {for (final k in _perTaskTypeTokens.keys) k: 0.0};
+  Map<String, double> getTotalCostPerTaskType() {
+    final keys = {..._perTaskTypeTokens.keys, ..._perTaskTypeCost.keys};
+    return {for (final k in keys) k: _perTaskTypeCost[k] ?? 0.0};
+  }
 
   @override
   Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
-      {for (final k in _perTaskTypeTokens.keys) k: 0.0};
+      getTotalCostPerTaskType();
 }
 
 class _FakeTaskManager extends LlmTaskManager {
@@ -47,7 +55,7 @@ class _FakeTaskManager extends LlmTaskManager {
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   String createTask({
@@ -56,6 +64,7 @@ class _FakeTaskManager extends LlmTaskManager {
     String? description,
     String? sessionId,
     String? taskType,
+    String? sourceId,
   }) {
     final id = 'task_${_tasks.length + 1}';
     _tasks.add(LlmTask(
@@ -65,6 +74,7 @@ class _FakeTaskManager extends LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
+      sourceId: sourceId,
     ));
     _notify();
     return id;
@@ -185,16 +195,16 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // 50K spent out of 200K for PDF ingestion
+      // 50K spent out of 180K for PDF ingestion (default cap, issue #1041)
       expect(find.textContaining('50K'), findsWidgets);
-      expect(find.textContaining('200K'), findsWidgets);
+      expect(find.textContaining('180K'), findsWidgets);
     });
 
     testWidgets('progress bars reflect spend ratios', (tester) async {
       final manager = _FakeTaskManager();
       manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final meter = _FakeMeter({
-        'pdf_ingestion': 100000, // 50% of 200K cap
+        'pdf_ingestion': 100000, // ~56% of the 180K default cap
       });
 
       await tester.pumpWidget(_buildTestApp(
@@ -242,6 +252,65 @@ void main() {
 
       expect(find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
+    });
+
+    testWidgets('shows estimated cost and remaining tokens per category',
+        (tester) async {
+      // Regression (issue #896): each budget bar must surface the
+      // per-category estimated cost (locale-aware currency) and the
+      // remaining token amount alongside the spent/cap counter.
+      final manager = _FakeTaskManager();
+      manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final meter = _FakeMeter(
+        {'pdf_ingestion': 50000},
+        perTaskTypeCost: {'pdf_ingestion': 1.23},
+      );
+
+      await tester.pumpWidget(_buildTestApp(
+        taskManager: manager,
+        usageMeter: meter,
+      ));
+      await tester.pumpAndSettle();
+
+      // PDF ingestion: 1.23 spent, 50K used, so remaining = cap - 50K.
+      // Caps come from PrepBudget.defaults (a partition of one budget,
+      // #1041), so derive them instead of hardcoding today's numbers.
+      final pdfRemaining =
+          PrepBudget.defaults.caps[PrepCategory.pdfIngestion]! - 50000;
+      final questionVariantsCap =
+          PrepBudget.defaults.caps[PrepCategory.questionVariants]!;
+      // Assert on the formatted amounts (currency symbol is locale-dependent).
+      expect(
+          find.textContaining(
+              '1.23 · ${formatCompactNumber(pdfRemaining, 'en')} tokens remaining'),
+          findsOneWidget);
+      // A category with no spend still shows its zero cost and full
+      // remaining allowance (question variants: full cap, 0 spent).
+      expect(
+          find.textContaining(
+              '${formatCompactNumber(questionVariantsCap, 'en')} tokens remaining'),
+          findsOneWidget);
+      expect(find.textContaining('0.00'), findsWidgets);
+    });
+
+    testWidgets('shows over-budget warning when a category reaches its cap',
+        (tester) async {
+      final manager = _FakeTaskManager();
+      manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final meter = _FakeMeter(
+        // Exactly the PDF-ingestion cap, so the bar is at (not over) its limit.
+        {'pdf_ingestion': PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!},
+        perTaskTypeCost: {'pdf_ingestion': 2.50},
+      );
+
+      await tester.pumpWidget(_buildTestApp(
+        taskManager: manager,
+        usageMeter: meter,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('2.50 · 0 tokens remaining'), findsOneWidget);
+      expect(find.text('Over budget'), findsOneWidget);
     });
 
     testWidgets('budget bars are above task list', (tester) async {

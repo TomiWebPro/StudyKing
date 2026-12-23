@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 
 class StatTile extends StatelessWidget {
   const StatTile({
@@ -9,19 +11,30 @@ class StatTile extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.value,
+    this.unit,
     this.accent,
     this.startAligned = false,
     this.valueColor,
     this.minLabelHeight = 0,
+    this.valueScale,
   });
 
   final IconData icon;
   final String label;
   final String value;
+
+  /// Optional suffix painted next to [value] in a smaller, muted style, e.g.
+  /// the `h` of an hours figure. Word-like units only: `%` and compact
+  /// suffixes (`K`, `mil`) stay part of [value].
+  final String? unit;
   final Color? accent;
   final bool startAligned;
   final Color? valueColor;
   final double minLabelHeight;
+
+  /// Shared scale for the value text so sibling tiles keep one effective KPI
+  /// size. Null keeps the per-value [FittedBox] behaviour.
+  final double? valueScale;
 
   /// Keep the three figures aligned when they fit. In narrow layouts give
   /// each label a full row so scaled words never collide with their neighbors.
@@ -57,12 +70,33 @@ class StatTile extends StatelessWidget {
           ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(
-              value,
-              style: AppTheme.kpiStyle(context, color: valueColor),
-            ),
+            child: Text.rich(_valueSpan(context), maxLines: 1, softWrap: false),
           ),
         ),
+      ],
+    );
+  }
+
+  /// [value] in the KPI style plus the optional [unit] span. One rich span
+  /// keeps both on a single baseline inside the shared `FittedBox`.
+  TextSpan _valueSpan(BuildContext context) {
+    final theme = Theme.of(context);
+    final unitText = unit;
+    final valueStyle = AppTheme.kpiStyle(context, color: valueColor);
+    final scale = valueScale;
+    return TextSpan(
+      text: value,
+      style: scale == null
+          ? valueStyle
+          : valueStyle?.apply(fontSizeFactor: scale),
+      children: [
+        if (unitText != null)
+          TextSpan(
+            text: unitText,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
       ],
     );
   }
@@ -75,6 +109,18 @@ class StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (R99Style.maybeOf(context) case final archive?) {
+      return R99Figure(
+        style: archive,
+        value: value,
+        unit: unit,
+        label: label,
+        color: valueColor,
+        scale: valueScale ?? 1,
+        minLabelHeight: minLabelHeight,
+        ruled: false,
+      );
+    }
     final theme = Theme.of(context);
     final alignment = startAligned ? TextAlign.start : TextAlign.center;
     return Column(
@@ -87,12 +133,11 @@ class StatTile extends StatelessWidget {
         _icon(context),
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(
-            value,
+          child: Text.rich(
+            _valueSpan(context),
             maxLines: 1,
             softWrap: false,
             textAlign: alignment,
-            style: AppTheme.kpiStyle(context, color: valueColor),
           ),
         ),
         ConstrainedBox(
