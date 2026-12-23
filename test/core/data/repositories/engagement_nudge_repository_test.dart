@@ -411,6 +411,26 @@ void main() {
       expect(result.error, contains('Failed to delete'));
     });
 
+    test('deleteOld purges past a mid-loop failure and names the stuck id '
+        '(#2822)', () async {
+      final old = DateTime.now().subtract(const Duration(days: 10));
+      final repository = EngagementNudgeRepository()
+        ..attachBox(_FakeNudgeBox(
+          storage: {
+            'old1': createTestNudge(id: 'old1', studentId: 's1', sentAt: old),
+            'old2': createTestNudge(id: 'old2', studentId: 's1', sentAt: old),
+            'old3': createTestNudge(id: 'old3', studentId: 's1', sentAt: old),
+          },
+          failDeleteIds: {'old2'},
+        ));
+      final result = await repository.deleteOld(7);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('old2'));
+      // The failure of old2 must not stop old3 from being purged.
+      final remaining = (await repository.getByStudent('s1')).data!;
+      expect(remaining.map((n) => n.id), ['old2']);
+    });
+
     test('deleteOld removes old nudges and succeeds when writes succeed',
         () async {
       final repository = EngagementNudgeRepository()
@@ -664,10 +684,12 @@ class _TestEngagementNudgeAdapter extends TypeAdapter<EngagementNudgeModel> {
 class _FakeNudgeBox implements Box<EngagementNudgeModel> {
   final Map<dynamic, EngagementNudgeModel> _storage;
   final bool failWrites;
+  final Set<dynamic> failDeleteIds;
 
   _FakeNudgeBox({
     Map<dynamic, EngagementNudgeModel>? storage,
     this.failWrites = false,
+    this.failDeleteIds = const {},
   }) : _storage = Map<dynamic, EngagementNudgeModel>.of(storage ?? {});
 
   @override
@@ -688,7 +710,7 @@ class _FakeNudgeBox implements Box<EngagementNudgeModel> {
 
   @override
   Future<void> delete(dynamic key) async {
-    if (failWrites) {
+    if (failWrites || failDeleteIds.contains(key)) {
       throw HiveError('simulated delete failure');
     }
     _storage.remove(key);
