@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -131,7 +132,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
                   // buttons are chrome and must stay out of the saved PNG.
                   Positioned.fill(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                       child: RepaintBoundary(
                         key: _paintKey,
                         child: Stack(
@@ -188,7 +189,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
                                 : Theme.of(context).colorScheme.outline,
                             width: _isDrawing ? 2 : 1,
                           ),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: AppRadius.circularSm,
                         ),
                       ),
                     ),
@@ -268,10 +269,10 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       label: label,
       child: Material(
         color: isSelected ? Theme.of(context).colorScheme.primaryContainer : Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         child: InkWell(
           onTap: () => setState(() => _currentTool = tool),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: const EdgeInsets.all(8),
             child: Icon(icon, size: 20,
@@ -289,10 +290,10 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       button: true,
       child: Material(
         color: isSelected ? Theme.of(context).colorScheme.primaryContainer : Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         child: InkWell(
           onTap: () => setState(() => _currentStrokeWidth = width),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: const EdgeInsets.all(8),
             child: Icon(icon, size: 20,
@@ -363,11 +364,11 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       label: label,
       child: Material(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         elevation: 2,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: EdgeInsets.all(effectivePadding),
             child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),

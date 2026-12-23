@@ -43,6 +43,31 @@ void main() {
       expect(find.text('Claude 3'), findsOneWidget);
     });
 
+    testWidgets('non-chat models are not offered in the AI model picker (#2580)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: '{"data": ['
+            '{"id": "anthropic/claude-3", "name": "Claude 3", "providers": {"openrouter": {"id": "openrouter"}}},'
+            '{"id": "openai/text-embedding-3-small", "name": "Embedding Small", "providers": {"openrouter": {"id": "openrouter"}}}'
+            ']}',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Embedding Small'), findsNothing,
+          reason: 'embedding models must not be selectable as the chat model');
+    });
+
     testWidgets('empty model list handled gracefully', (tester) async {
       HttpOverrides.global = FakeSettingsHttpOverride(
         responseStatusCode: 200,
