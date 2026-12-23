@@ -649,8 +649,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           );
           if (mounted) {
             setState(() {
-              _error = _UploadError.uploadFailed;
-              _errorDetail = studentIdResult.error ?? '';
+              _error = _UploadError.studentIdUnavailable;
               _isUploading = false;
             });
           }
@@ -662,8 +661,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _logger.w('Cannot upload: student identity is empty');
         if (mounted) {
           setState(() {
-            _error = _UploadError.uploadFailed;
-            _errorDetail = 'Student id is empty';
+            _error = _UploadError.studentIdUnavailable;
             _isUploading = false;
           });
         }
@@ -762,6 +760,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             ? 'file://${_selectedFiles.first.path}'
             : content;
 
+        final studentId = _resolveStudentId();
+        if (studentId == null) return;
+
         final stageOrder = ProcessingStatus.values
             .where((s) => s != ProcessingStatus.pending && s != ProcessingStatus.failed)
             .map((s) => s.name)
@@ -816,6 +817,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         final actualContent = (_useFilePicker && _selectedFiles.isNotEmpty)
             ? 'file://${_selectedFiles.first.path}'
             : content;
+
+        final studentId = _resolveStudentId();
+        if (studentId == null) return;
 
         final result = await pipeline.processUpload(
           title: title,

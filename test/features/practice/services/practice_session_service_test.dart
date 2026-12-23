@@ -22,6 +22,8 @@ class _FakeSessionRepository extends SessionRepository {
   @override
   Future<Result<void>> save(String key, Session session) async {
     if (shouldThrowOnSave) return Result.failure('Session save error');
+    // Mirror the real repository's put-by-key semantics: one row per id.
+    sessions.removeWhere((s) => s.id == session.id);
     sessions.add(session);
     saveCalled = true;
     return Result.success(null);
@@ -252,23 +254,58 @@ void main() {
 
       test('aborts without persisting when student identity is unavailable (#2208)',
           () async {
+        final idService = FakeStudentIdService()..setShouldFail(true);
+        // An existing draft for this study period: the failed save must leave
+        // it untouched, not merely leave the box empty.
+        final draft = Session(
+          id: 'draft-1',
+          studentId: '',
+          startTime: DateTime(2026, 1, 1, 10),
+          status: SessionStatus.inProgress,
+          questionsAnswered: 1,
+        );
+        sessionRepo.sessions.add(draft);
         final serviceWithFailingId = PracticeSessionService(
           sessionRepo: sessionRepo,
           srService: srService,
-          studentIdService: FakeStudentIdService()..setShouldFail(true),
+          studentIdService: idService,
           subjectId: 'subj-1',
         );
 
         final result = await serviceWithFailingId.autoSaveSession(
           questionsAnswered: 3,
           correctAnswers: 2,
+          sessionId: draft.id,
         );
 
         expect(result.isFailure, isTrue,
             reason: 'the failure must be surfaced, not swallowed');
         expect(sessionRepo.saveCalled, isFalse,
             reason: 'no session may be persisted under an empty owner');
-        expect(sessionRepo.sessions, isEmpty);
+        expect(sessionRepo.sessions, hasLength(1));
+        final unchanged = sessionRepo.sessions.single;
+        expect(unchanged.id, draft.id);
+        expect(unchanged.status, SessionStatus.inProgress);
+        expect(unchanged.studentId, isEmpty);
+        expect(unchanged.questionsAnswered, 1);
+
+        // Identity restored: retrying with the same key replaces the draft
+        // with exactly one completed row owned by the real student (#3482).
+        idService.setShouldFail(false);
+        final retry = await serviceWithFailingId.autoSaveSession(
+          questionsAnswered: 3,
+          correctAnswers: 2,
+          sessionId: draft.id,
+        );
+
+        expect(retry.isSuccess, isTrue);
+        expect(sessionRepo.sessions, hasLength(1));
+        final saved = sessionRepo.sessions.single;
+        expect(saved.id, draft.id);
+        expect(saved.status, SessionStatus.completed);
+        expect(saved.completed, isTrue);
+        expect(saved.studentId, 'test-student');
+        expect(saved.questionsAnswered, 3);
       });
     });
 
