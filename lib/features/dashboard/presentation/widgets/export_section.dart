@@ -15,6 +15,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -491,9 +492,12 @@ class ExportSection extends ConsumerWidget {
       final boxData = snapshot.data!.boxData;
 
       // Exclude sensitive data if the user chose so: strip only credential
-      // material, keeping the rest of the settings preferences (#2077).
+      // material, keeping the rest of the settings preferences (#2077), and
+      // drop the profile PII box entirely (name, student id, learning goal -
+      // #2262).
       if (scope == BackupSensitiveDataScope.excludeSensitiveData) {
         DataBackupService.stripSensitiveSettings(boxData);
+        boxData.remove(HiveBoxNames.profile);
       }
 
       // Warn before sharing an incomplete backup instead of proceeding
