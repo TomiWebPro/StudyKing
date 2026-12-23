@@ -3183,6 +3183,17 @@
   "@accessibility": {
     "description": "Section title for accessibility settings"
   },
+  "experimentalMode": "Experimental Mode",
+  "experimentalModeDescription": "Try interface ideas that are still in progress. Your study data is not affected.",
+  "interfaceStyle": "Interface Style",
+  "interfaceStyleStandard": "Standard",
+  "interfaceStyleStandardDescription": "The regular StudyKing look",
+  "interfaceStyle1999": "1999",
+  "interfaceStyle1999Description": "Rain, film grain and a clock tower",
+  "interfaceStyleHighContrastNote": "High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.",
+  "interfaceStyleReplay": "Replay the opening",
+  "archiveRewindCaption": "The rain is going back up",
+  "archiveCoverTitle": "Before the rain stops",
   "highContrastMode": "High Contrast Mode",
   "@highContrastMode": {
     "description": "Title for high contrast toggle"
@@ -4075,6 +4086,14 @@
   "refreshStats": "Refresh stats",
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
+  },
+  "focusStorageUnavailable": "Focus session storage is unavailable",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Your practice results can't be saved right now. Check the device storage and try again.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
   },
   "errorStartingSession": "Error starting session: {error}",
   "@errorStartingSession": {
@@ -9899,15 +9918,8 @@
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
   "mathSymbolNotEqual": "not equal",
-  "experimentalMode": "Experimental Mode",
-  "experimentalModeDescription": "Try interface ideas that are still in progress. Your study data is not affected.",
-  "interfaceStyle": "Interface Style",
-  "interfaceStyleStandard": "Standard",
-  "interfaceStyleStandardDescription": "The regular StudyKing look",
-  "interfaceStyle1999": "1999",
-  "interfaceStyle1999Description": "Rain, film grain and a clock tower",
-  "interfaceStyleHighContrastNote": "High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.",
-  "interfaceStyleReplay": "Replay the opening",
-  "archiveRewindCaption": "The rain is going back up",
-  "archiveCoverTitle": "Before the rain stops"
+  "failedToLoadQuestions": "Could not load questions.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }

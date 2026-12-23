@@ -2507,6 +2507,42 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accessibility => 'Accessibility';
 
   @override
+  String get experimentalMode => 'Experimental Mode';
+
+  @override
+  String get experimentalModeDescription =>
+      'Try interface ideas that are still in progress. Your study data is not affected.';
+
+  @override
+  String get interfaceStyle => 'Interface Style';
+
+  @override
+  String get interfaceStyleStandard => 'Standard';
+
+  @override
+  String get interfaceStyleStandardDescription => 'The regular StudyKing look';
+
+  @override
+  String get interfaceStyle1999 => '1999';
+
+  @override
+  String get interfaceStyle1999Description =>
+      'Rain, film grain and a clock tower';
+
+  @override
+  String get interfaceStyleHighContrastNote =>
+      'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.';
+
+  @override
+  String get interfaceStyleReplay => 'Replay the opening';
+
+  @override
+  String get archiveRewindCaption => 'The rain is going back up';
+
+  @override
+  String get archiveCoverTitle => 'Before the rain stops';
+
+  @override
   String get highContrastMode => 'High Contrast Mode';
 
   @override
@@ -3202,6 +3238,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get refreshStats => 'Refresh stats';
+
+  @override
+  String get focusStorageUnavailable => 'Focus session storage is unavailable';
+
+  @override
+  String get focusStorageUnavailableBody =>
+      'Your practice results can\'t be saved right now. Check the device storage and try again.';
 
   @override
   String errorStartingSession(String error) {
@@ -7790,38 +7833,5 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mathSymbolNotEqual => 'not equal';
 
   @override
-  String get experimentalMode => 'Experimental Mode';
-
-  @override
-  String get experimentalModeDescription =>
-      'Try interface ideas that are still in progress. Your study data is not affected.';
-
-  @override
-  String get interfaceStyle => 'Interface Style';
-
-  @override
-  String get interfaceStyleStandard => 'Standard';
-
-  @override
-  String get interfaceStyleStandardDescription => 'The regular StudyKing look';
-
-  @override
-  String get interfaceStyle1999 => '1999';
-
-  @override
-  String get interfaceStyle1999Description =>
-      'Rain, film grain and a clock tower';
-
-  @override
-  String get interfaceStyleHighContrastNote =>
-      'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.';
-
-  @override
-  String get interfaceStyleReplay => 'Replay the opening';
-
-  @override
-  String get archiveRewindCaption => 'The rain is going back up';
-
-  @override
-  String get archiveCoverTitle => 'Before the rain stops';
+  String get failedToLoadQuestions => 'Could not load questions.';
 }
