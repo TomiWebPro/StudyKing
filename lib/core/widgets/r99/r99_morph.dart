@@ -33,7 +33,7 @@ class R99Morph extends StatefulWidget {
   /// begins to change.
   final ValueChanged<R99Plate?>? onStand;
 
-  static const Duration change = Duration(milliseconds: 1080);
+  static const Duration change = R99Reel.length;
 
   /// The last frame shows what the second plate shows, and gives way to it.
   static const Duration settle = Duration(milliseconds: 160);
@@ -45,7 +45,12 @@ class R99Morph extends StatefulWidget {
 class _R99MorphState extends State<R99Morph>
     with SingleTickerProviderStateMixin {
   static final Logger _logger = const Logger('R99Morph');
-  static const _hurry = Duration(milliseconds: 260);
+  static const _hurry = Duration(milliseconds: 300);
+
+  /// What turns round on its way brakes first, and what has to hurry gets
+  /// faster from the speed it has: nothing heavy changes its pace at once.
+  static const _turn = Cubic(0.12, -0.1, 0.5, 0.42),
+      _rush = Cubic(0.35, 0.15, 0.8, 0.9);
 
   /// Where a film starts whose object was already on the move.
   static const double _running = 0.07;
@@ -71,13 +76,11 @@ class _R99MorphState extends State<R99Morph>
 
   /// The film for the change, or null while there is none.
   R99Strip? _strip;
-  R99Reel? _reel;
   bool _hung = false, _opened = false;
   int _request = 0;
 
   void _seek() {
-    final reel = _reel;
-    if (reel != null) _strip?.seek(reel.at(math.min(1, _controller.value)));
+    _strip?.seek(math.min(1, _controller.value));
   }
 
   @override
@@ -105,20 +108,34 @@ class _R99MorphState extends State<R99Morph>
       _drop();
       if (_shown != plate) _start();
     } else if (plate == _shown) {
-      _controller.reverse();
+      if (_controller.status != AnimationStatus.reverse) {
+        _controller.animateBack(
+          0,
+          duration: R99Morph.change * (_controller.value + 0.1),
+          curve: _turn,
+        );
+      }
     } else if (plate == _next) {
-      _controller.forward();
+      if (_controller.status != AnimationStatus.forward) {
+        _controller.animateTo(
+          _film,
+          duration: R99Morph.change * (_film - _controller.value + 0.1),
+          curve: _turn,
+        );
+      }
     } else {
       final back = _controller.value < 0.35;
       if (back) {
         _controller.animateBack(
           0,
           duration: _hurry * (_controller.value + 0.5),
+          curve: _controller.status == AnimationStatus.reverse ? _rush : _turn,
         );
       } else {
         _controller.animateTo(
           _film,
           duration: _hurry * (1.5 - _controller.value),
+          curve: _controller.status == AnimationStatus.forward ? _rush : _turn,
         );
       }
       // The object hurries home, and what comes after is made ready.
@@ -133,7 +150,7 @@ class _R99MorphState extends State<R99Morph>
   void _start({bool running = false}) {
     final request = ++_request;
     final next = _next = widget.plate;
-    final reel = _reel = R99Reel(_shown, next, widget.brightness);
+    final reel = R99Reel(_shown, next, widget.brightness);
     _tellStanding();
     var loaded = false, beat = running;
     void run() {
@@ -151,7 +168,7 @@ class _R99MorphState extends State<R99Morph>
         strip?.dispose();
         return;
       }
-      _strip = strip?..seek(running ? reel.at(_running) : 0);
+      _strip = strip?..seek(running ? _running : 0);
       loaded = true;
       run();
     }
@@ -183,7 +200,6 @@ class _R99MorphState extends State<R99Morph>
   void _drop() {
     _request++;
     _next = null;
-    _reel = null;
     _strip?.dispose();
     _strip = null;
   }
@@ -274,10 +290,7 @@ class _R99MorphState extends State<R99Morph>
         if (next != null && _controller.isAnimating) ...[
           KeyedSubtree(
             key: ValueKey(next),
-            child: _plate(
-              next,
-              opacity: _controller.drive(_LightTween(_reel!)),
-            ),
+            child: _plate(next, opacity: _controller.drive(_LightTween(strip))),
           ),
           if (strip != null)
             CustomPaint(
@@ -294,12 +307,13 @@ class _R99MorphState extends State<R99Morph>
 }
 
 class _LightTween extends Animatable<double> {
-  const _LightTween(this.reel);
+  const _LightTween(this.strip);
 
-  final R99Reel reel;
+  final R99Strip? strip;
 
   @override
-  double transform(double t) => R99Reel.light(reel.at(math.min(1, t)));
+  double transform(double t) =>
+      R99Reel.light(strip?.progress ?? math.min(1, t));
 }
 
 /// Shows the frame of the moment over the plates.

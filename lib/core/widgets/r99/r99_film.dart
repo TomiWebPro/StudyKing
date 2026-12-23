@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/widgets/r99/r99_picture.dart'
+    if (dart.library.js_interop) 'package:studyking/core/widgets/r99/r99_picture_web.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 
 /// The film between two plates: every part of one object grows into a part of
@@ -35,20 +37,11 @@ class R99Reel {
     return 'assets/r99/morph/${a.name}_${b.name}_$light.r99';
   }
 
-  /// Where the film is when [t] of its time is over.
-  ///
-  /// The things in it stop gently, one after the other, which takes longer
-  /// than it is worth watching. So the last third runs faster, or the first
-  /// one on the way back, when the same frames are waiting for a start.
-  double at(double t) => backwards ? 1 - _pace(1 - t) : _pace(t);
-
-  static double _pace(double t) {
-    const from = 0.6, over = 0.3, calm = 5 / 6, brisk = 1.5;
-    final x = ((t - from) / over).clamp(0.0, 1.0);
-    final gained =
-        over * (x * x * x - x * x * x * x / 2) + math.max(0, t - from - over);
-    return calm * t + (brisk - calm) * gained;
-  }
+  /// How long a film runs. It has one frame for every picture of a 60 Hz
+  /// screen, and time runs evenly: all weight and rhythm is in the frames. A
+  /// film that is played faster here and slower there holds some frames for
+  /// one picture and others for two, and that is what a judder is.
+  static const Duration length = Duration(milliseconds: 1200);
 
   /// How far the light of the second plate has come, on the way from [from].
   /// The frames were lit by the same curve, so the room beside them agrees.
@@ -100,14 +93,7 @@ class R99Film {
   Uint8List picture(int index) =>
       Uint8List.sublistView(_data, _starts[index], _starts[index + 1]);
 
-  Future<ui.Image> decode(int index) async {
-    final codec = await ui.instantiateImageCodec(picture(index));
-    try {
-      return (await codec.getNextFrame()).image;
-    } finally {
-      codec.dispose();
-    }
-  }
+  Future<ui.Image> decode(int index) => decodePicture(picture(index));
 }
 
 /// Paints [picture] into [place], with soft edges and as clear as [opacity]
@@ -235,8 +221,8 @@ class R99Strip {
 
   static final Logger _logger = const Logger('R99Strip');
 
-  /// Frames kept ready, and how many are decoded at a time.
-  static const int ahead = 8, _jobs = 3;
+  /// Frames kept ready.
+  static const int ahead = 8;
 
   final Map<int, ui.Image> _frames = {};
   final Set<int> _busy = {};
@@ -247,12 +233,24 @@ class R99Strip {
   int get length => film.length;
 
   /// Decodes the first [count] frames.
-  Future<void> warm([int count = 3]) =>
+  Future<void> warm([int count = 5]) =>
       Future.wait([for (var i = 0; i < count && i < length; i++) _decode(i)]);
+
+  /// The frame at [t], from 0 to 1, of a film with [length] frames.
+  ///
+  /// A frame begins a little before its time. On a screen that keeps step with
+  /// the film a moment is then never half way between two frames, where a
+  /// hair would decide which one is shown.
+  static int frameAt(double t, int length) =>
+      (t * (length - 1) + 0.25).floor().clamp(0, length - 1);
+
+  /// How much of the film is over with the frame of the moment. The light in
+  /// the room follows it, and so agrees with the light in the frame.
+  double get progress => _at / (length - 1);
 
   /// Goes to the frame at [t], from 0 to 1.
   void seek(double t) {
-    final at = (t * (length - 1)).round().clamp(0, length - 1);
+    final at = frameAt(t, length);
     if (at != _at) _onward = at > _at;
     _at = at;
     final keep = _latest;
@@ -279,7 +277,7 @@ class R99Strip {
   }
 
   void _fill() {
-    for (var i = 0; i <= ahead && _busy.length < _jobs; i++) {
+    for (var i = 0; i <= ahead && _busy.length < decoders; i++) {
       final k = _onward ? _at + i : _at - i;
       if (k < 0 || k >= length) return;
       if (_frames.containsKey(k) || _busy.contains(k)) continue;

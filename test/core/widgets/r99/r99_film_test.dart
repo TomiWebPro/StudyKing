@@ -30,7 +30,7 @@ void main() {
           expect(file.existsSync(), isTrue, reason: file.path);
           expect(
             file.lengthSync(),
-            lessThan(720 * 1024),
+            lessThan(960 * 1024),
             reason: '${file.path} is shipped to every phone',
           );
           expect(_film(reel).length, greaterThan(40), reason: file.path);
@@ -39,17 +39,24 @@ void main() {
     }
   });
 
-  test('a film gets faster towards its end, forwards and backwards', () {
-    const back = R99Reel(R99Plate.subjects, R99Plate.home, Brightness.dark);
-    for (final reel in [_night, back]) {
-      expect(reel.at(0), closeTo(0, 1e-9));
-      expect(reel.at(1), closeTo(1, 1e-9));
-      for (var t = 0.0; t < 0.99; t += 0.01) {
-        expect(reel.at(t + 0.01), greaterThan(reel.at(t)));
+  test('a film has one frame for every picture of a 60 Hz screen', () {
+    final length = _film().length;
+    expect(R99Reel.length.inMicroseconds / (length - 1), closeTo(1e6 / 60, 1));
+    // Whenever the first picture comes, the next ones miss no frame and show
+    // none twice, though a screen is never quite on time.
+    final random = math.Random(1);
+    for (final start in [0.0, 0.1, 0.4, 0.7]) {
+      int? before;
+      for (var i = 0; start + i < length - 1; i++) {
+        final late = (random.nextDouble() - 0.5) * 0.04;
+        final t = math.max(0.0, (start + i + late) / (length - 1));
+        final at = R99Strip.frameAt(t, length);
+        if (before != null) expect(at, before + 1, reason: '$start, $i');
+        before = at;
       }
     }
-    expect(1 - _night.at(0.9), greaterThan(0.1));
-    expect(back.at(0.3), closeTo(1 - _night.at(0.7), 1e-9));
+    expect(R99Strip.frameAt(0, length), 0);
+    expect(R99Strip.frameAt(1, length), length - 1);
   });
 
   test('the glass has a level for every part of a session', () {

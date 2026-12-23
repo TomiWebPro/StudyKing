@@ -31,7 +31,7 @@ On a *sheet* the camera turns until the plinth stands in a strip beside the navi
 
 A change of tab is one movement, and nothing in it is a fade between two things. Every part of the object becomes a part of the next one, one after the other: each book of the house grows into one drawer of the catalogue, from the ground up, the walls close around them, and the roof lies down as the lid. The camera moves at the same time, the sheet follows behind the object, and the page turns in like a leaf. The light is never out: whatever shines in one object is carried to the place where the next one shines.
 
-The frames in between are pictures too. `bin/morph.dart` in `tool/r99_plates` traces them, 52 to a film, for each two objects by night and by day (`assets/r99/morph/*.r99`). The way back is the same film run backwards.
+The frames in between are pictures too. `bin/morph.dart` in `tool/r99_plates` traces them, 73 to a film, for each two objects by night and by day (`assets/r99/morph/*.r99`). The way back is the same film run backwards.
 
 Everything starts on one beat. `R99Conductor` waits up to 150 ms for the film and the plate, and then lets the camera, the object, the old page and the caption go together. The first beat of all, when the app opens, waits up to 900 ms for the room.
 
@@ -39,16 +39,17 @@ Everything starts on one beat. `R99Conductor` waits up to 150 ms for the film an
 |---|---|
 | Old page out (`R99PageTurn`) | 0 to 140 ms |
 | Mark in the navigation | 0 to 260 ms |
-| Camera (`R99Room`) | 0 to 850 ms, slowing down |
+| Camera (`R99Room`) | 0 to 1000 ms, fastest before the object is |
 | Sheet | with the camera, never over the object |
 | New page in | 380 to 840 ms; back to Home 480 to 940 ms |
-| Object (`R99Morph`) | 0 to 1080 ms, then 160 ms in which the last frame gives way to the plate |
-| Caption over the strip | 640 to 990 ms |
+| Object (`R99Morph`) | 0 to 1200 ms, then 160 ms in which the last frame gives way to the plate |
+| Caption over the strip | 720 to 1070 ms |
 
-- `R99Reel.at` sets the pace: things in a film stop gently one after the other, so its last third runs faster than the rest.
+- A film has one frame for every picture of a 60 Hz screen and runs evenly. All weight and rhythm is in the frames. To play a film faster here and slower there would hold some frames twice as long as others, which is what a judder is. The light in the room follows the frame that is shown, not the clock.
+- The camera moves a finished picture. Nothing in the room is laid out or painted again for it, and the rain is cut where the glass ends (`RainPane`), so the canvas needs no arched clip in every frame.
 - The frames are smaller than the plates and lose their grain. `R99Grain` puts it back while a film runs, or things would look out of focus as soon as they move.
 - `R99Films` opens the four films that can come next while nothing moves. `R99Strip` decodes a few frames ahead and drops the ones that were shown.
-- Going back during a change runs the film backwards. A third tab lets the change finish quickly first. Tapping is never blocked.
+- Going back during a change brakes, and then runs the film backwards. A third tab lets the change finish quickly first, faster and faster from the speed it has. The camera keeps its speed too when it is sent elsewhere (`R99Glide`). Tapping is never blocked.
 - If the film cannot be read, the plates cross-fade.
 
 The pictures are computed by the program in `tool/r99_plates`; its README says how to render them again. Four things in the room are alive: the tower outside tells the real time, the rain in the window rises instead of falling, sand falls through the hourglass as long as a focus session runs, and at night the lamp on the object breathes (`R99Lamplight`): it gives up to a tenth less in the middle of its pool and a quarter at the rim, once in seven or eight seconds. What is left of that session stands beside the Focus tab. Both follow one `Countdown`, which also tells when the clock rests.
@@ -82,6 +83,7 @@ Change the theme first, a shared widget second (`MetricCard`, `EmptyStateWidget`
 | `lib/core/widgets/r99/r99_conductor.dart` | The beat on which a change starts |
 | `lib/core/widgets/r99/r99_morph.dart` | The object on the plinth and how it becomes the next one |
 | `lib/core/widgets/r99/r99_film.dart` | Reading, decoding and keeping the films |
+| `lib/core/widgets/r99/r99_picture.dart` | Decoding one frame; `r99_picture_web.dart` does it in a browser, beside the main thread |
 | `lib/core/widgets/r99/r99_page_turn.dart` | The change between tabs, and the place each tab has in the room |
 | `lib/core/widgets/r99/r99_cover.dart` | Tells the room whether a page lies over Home, and how far Home is scrolled |
 | `lib/core/widgets/r99/r99_sand.dart` | The sand of a running session |
