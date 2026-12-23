@@ -587,6 +587,72 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('records a submitted answer when closed before Next (#2159)',
+        (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      // The confidence selector stays editable after Submit: pick a
+      // non-default value and close the practice instead of tapping Next.
+      await tester.tap(
+        find.descendant(of: find.byType(ConfidenceSelector), matching: find.text('2')),
+      );
+      await tester.pumpAndSettle();
+
+      // Close/unmount the practice before Next.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 1);
+      expect(recorder.recordedConfidences, [2]);
+      expect(recorder.lastIsCorrect, isTrue);
+      expect(recorder.recordedQuestionIds, hasLength(1));
+    });
+
+    testWidgets('closing after Next does not record the attempt twice (#2159)',
+        (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(recorder.recordAttemptCallCount, 1);
+
+      // Unmounting after Next must not flush the already-recorded attempt.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 1);
+    });
+
     testWidgets('filters questions by subjectId when provided', (tester) async {
       final questions = [
         typedQuestion(id: 'q1'),

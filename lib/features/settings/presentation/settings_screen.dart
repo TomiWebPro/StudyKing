@@ -2055,6 +2055,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ref.invalidate(studyProgressTrackerProvider);
         ref.invalidate(mentorServiceProvider(currentStudentId));
         ref.invalidate(engagementSchedulerProvider);
+        // The prep budget lives in the settings box, so the restored keys
+        // leave the cached controller stale: without this the next toggle
+        // would persist the pre-import state over the restored values.
+        ref.invalidate(prepBudgetSettingsProvider);
+        ref.invalidate(prepBudgetLoadErrorProvider);
         if (restored.allSkipped) {
           // Nothing was written (an all-skipped merge): reporting the
           // backup counts as a success would hide the dropped records.
@@ -2482,14 +2487,13 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
-    // A retry must clear the previous error first, otherwise a successful
-    // reload would still render the stale error view.
-    if (_error != null) {
-      setState(() {
-        _error = null;
-        _isLoading = true;
-      });
-    }
+    // A retry must re-enter the loading state and clear the previous error,
+    // otherwise build() keeps rendering the error panel even when the retry
+    // succeeds (it checks _isLoading first, then _error).
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
     try {
       final modelService = ModelListingService(
         apiKey: widget.apiKey,
@@ -2524,6 +2528,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
           .toList();
       setState(() {
         _models = items;
+        _error = null;
         _isLoading = false;
       });
     } on TimeoutException {
