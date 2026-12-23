@@ -2641,6 +2641,54 @@ void main() {
         expect(fakePlan.lastActualMinutes, greaterThan(0));
       });
 
+      test('pause/resume lifecycle: background time is not lesson time',
+          () async {
+        // Same scenario in focus, practice and tutor (#2451):
+        // 5 active + 30 background + 5 active = 10 study minutes.
+        final clock = MutableClock(DateTime(2026, 1, 1, 10));
+        final fakePlan = FakePlanAdherenceOrchestrator();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: fakePlan,
+          clock: clock,
+        );
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        clock.advance(const Duration(minutes: 5));
+        expect(service.lessonElapsedMinutes, 5);
+
+        // App leaves the foreground: the screen pauses the lesson clock.
+        service.pauseLessonTimer();
+        clock.advance(const Duration(minutes: 30));
+        expect(
+          service.lessonElapsedMinutes,
+          5,
+          reason: 'suspended app time must never count as lesson time',
+        );
+
+        // App returns: resume and study five more minutes.
+        service.resumeLessonTimer();
+        clock.advance(const Duration(minutes: 5));
+
+        await service.endLesson();
+
+        expect(fakePlan.lastActualMinutes, equals(10),
+            reason: 'adherence gets active lesson minutes, not wall clock');
+      });
+
       // ─────────────────────────────────────────────────────────────
       // Post-lesson off-period prep deferral (Vision Next-Term §4.1/§4.3).
       // These tests prove that ending a tutoring lesson enqueues three

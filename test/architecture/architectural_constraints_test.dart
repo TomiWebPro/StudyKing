@@ -101,6 +101,9 @@ void main() {
         'lib/features/mentor/services/tools/revisit_sources_tool.dart',
         'lib/features/mentor/services/tools/schedule_rest_day_tool.dart',
         'lib/features/mentor/services/tools/search_sources_tool.dart',
+        // Validates LLM-supplied subject ids against the student's plan
+        // before persisting a syllabus focus (#2506).
+        'lib/features/mentor/services/tools/switch_syllabus_focus_tool.dart',
         // Mentor screen needs access to planner, session, and teaching providers
         'lib/features/mentor/presentation/mentor_screen.dart',
         'lib/features/mentor/presentation/widgets/',
@@ -257,6 +260,9 @@ void main() {
         'lib/core/services/handwriting_recognition_service.dart',
         'lib/core/services/conversation_memory.dart',
         'lib/core/services/plan_adherence_orchestrator.dart',
+        // Consumes the planner's Hive adherence rows for the shared
+        // missed-minutes walk (same reason as the orchestrator above).
+        'lib/core/services/missed_minutes_calculator.dart',
         'lib/core/services/answer_validation_service.dart',
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',

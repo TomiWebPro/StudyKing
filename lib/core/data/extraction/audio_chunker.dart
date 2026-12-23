@@ -139,7 +139,7 @@ class AudioChunker {
         failure: AudioChunkFailure(AudioChunkErrorCode.emptyAudio),
       );
     }
-    final container = _detectContainer(bytes);
+    final container = detectContainer(bytes);
     switch (container) {
       case AudioContainer.mp3:
         return _chunkMp3(bytes);
@@ -453,7 +453,15 @@ class AudioChunker {
   // Container detection
   // ---------------------------------------------------------------------------
 
-  static AudioContainer _detectContainer(Uint8List b) {
+  /// Detects the container from (a prefix of) an audio buffer.
+  ///
+  /// Exposed so callers can sniff a bounded header prefix and reject
+  /// unsupported containers before reading a whole oversized file into
+  /// memory. A buffer truncated before the first MP3 frame may report
+  /// [AudioContainer.unknown]; callers sniffing a prefix of an ID3-tagged
+  /// file should re-sniff at the first-frame offset (see
+  /// `TranscriptionPipeline`).
+  static AudioContainer detectContainer(Uint8List b) {
     // Skip a leading ID3v2 tag (common on real MP3 files) so detection and
     // frame scanning start at the first real audio frame.
     int start = 0;

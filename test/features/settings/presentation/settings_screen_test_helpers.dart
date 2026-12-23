@@ -114,6 +114,9 @@ class FakeSettingsRepository implements SettingsRepository {
       lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
       lastLlmError: update.lastLlmError ?? settings.lastLlmError,
       ocrMode: update.ocrMode ?? settings.ocrMode,
+      experimentalModeEnabled:
+          update.experimentalModeEnabled ?? settings.experimentalModeEnabled,
+      uiStyle: update.uiStyle?.storageKey ?? settings.uiStyle,
     );
     return Result.success(null);
   }

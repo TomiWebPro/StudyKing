@@ -8,6 +8,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -583,6 +584,24 @@ void main() {
     group('updateSettings', () {
       setUp(() async {
         await repository.init();
+      });
+
+      test('the interface style survives turning experimental mode off', () async {
+        await repository.updateSettings(
+          const SettingsUpdate(
+            experimentalModeEnabled: true,
+            uiStyle: AppUiStyle.archive1999,
+          ),
+        );
+        var settings = (await repository.getSettings()).data!;
+        expect(settings.effectiveUiStyle, AppUiStyle.archive1999);
+
+        await repository.updateSettings(
+          const SettingsUpdate(experimentalModeEnabled: false),
+        );
+        settings = (await repository.getSettings()).data!;
+        expect(settings.effectiveUiStyle, AppUiStyle.standard);
+        expect(settings.uiStyleEnum, AppUiStyle.archive1999);
       });
 
       test('concurrent updateSettings calls do not lose each other (#2611)', () async {

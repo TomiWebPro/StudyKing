@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/utils/countdown.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -31,6 +32,38 @@ final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
   return service;
 });
 
+/// What is left of the running session, for what shows it outside its page:
+/// the navigation, and the sand in the glass.
+final focusCountdownProvider = Provider<Countdown>((ref) {
+  final service = ref.watch(studyTimerServiceProvider);
+  final time = Countdown();
+  void update() {
+    final session = service.currentSession;
+    if (session == null) {
+      time.stop();
+      return;
+    }
+    final whole = Duration(minutes: session.plannedDurationMinutes ?? 25);
+    time.run(
+      whole - Duration(seconds: service.elapsedSeconds),
+      whole: whole,
+      resting: service.isPaused,
+    );
+  }
+
+  void onTick(int elapsedMs) => update();
+  service
+    ..addOnTick(onTick)
+    ..addOnChange(update);
+  update();
+  ref.onDispose(() {
+    service
+      ..removeOnTick(onTick)
+      ..removeOnChange(update);
+    time.dispose();
+  });
+  return time;
+});
 final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {
   return FocusPracticeService(
     srService: ref.watch(spacedRepetitionServiceProvider),

@@ -516,6 +516,16 @@ class LlmAnswerEvaluator {
       return Result.success(_manualReview(_messages.markschemeUnavailable));
     }
 
+    // A keyless markscheme guarantees manual review, so check it before the
+    // paid ASR + LLM calls instead of grading against an empty rubric (#1939).
+    if (!_hasAnswerKey(markscheme)) {
+      _logger.w(
+        'Audio evaluation markscheme has no resolvable answer key; '
+        'flagging manual review instead of grading from a partial key',
+      );
+      return Result.success(_manualReview(_messages.markschemeUnavailable));
+    }
+
     final transcriptResult = await _transcriptionService.transcribe(audioData);
     if (transcriptResult.isFailure) {
       _logger.w('Audio transcription failed; flagging manual review', transcriptResult.error);
@@ -565,6 +575,14 @@ class LlmAnswerEvaluator {
     );
   }
 
+  /// Whether the markscheme carries at least one non-empty answer key.
+  ///
+  /// `Markscheme.fromJson` can leave `correctAnswer` empty when the stored key
+  /// lives only in `acceptableAnswers`, so both sources count (#1939).
+  static bool _hasAnswerKey(Markscheme markscheme) =>
+      markscheme.correctAnswer.trim().isNotEmpty ||
+      markscheme.acceptableAnswers.any((a) => a.trim().isNotEmpty);
+
   Future<Result<EvaluationResult>> evaluateTextAnswer({
     required String question,
     required String answer,
@@ -572,7 +590,11 @@ class LlmAnswerEvaluator {
     List<String> options = const [],
     String kind = 'written answer',
   }) async {
-    if (answer.trim().isEmpty || markscheme.correctAnswer.trim().isEmpty) {
+    // An empty correctAnswer is not a verdict on its own: Markscheme.fromJson
+    // leaves it empty when the stored key lives only in acceptableAnswers, so
+    // only a markscheme with no non-empty key at all short-circuits (#1939).
+    final hasAnswerKey = _hasAnswerKey(markscheme);
+    if (answer.trim().isEmpty || !hasAnswerKey) {
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
     final submission = jsonEncode({

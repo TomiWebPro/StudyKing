@@ -73,7 +73,7 @@ class _PendingProbeNotificationService extends NotificationService {
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(defaultModelForProvider(LlmProvider.openRouter), equals('google/gemini-3.5-flash'));
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });
@@ -99,6 +99,20 @@ void main() {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
       expect(container.read(shellTabProvider), equals(ShellTab.home));
+    });
+
+    test('a tab can be asked for twice', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final asked = <ShellTab>[];
+      container.listen(shellTabRequestProvider, (_, request) {
+        asked.add(request!.tab);
+      });
+      for (var i = 0; i < 2; i++) {
+        container.read(shellTabRequestProvider.notifier).state =
+            ShellTabRequest(ShellTab.practice);
+      }
+      expect(asked, [ShellTab.practice, ShellTab.practice]);
     });
 
     test('themeModeProvider defaults to light', () {
