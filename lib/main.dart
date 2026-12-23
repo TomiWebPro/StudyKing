@@ -12,6 +12,7 @@ import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
 import 'core/utils/logger.dart';
 import 'core/errors/result.dart';
+import 'core/utils/date_utils.dart';
 import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -1721,7 +1722,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 
-      final session = sessions.first;
+      // Several sessions can be in progress; pick the newest deterministically
+      // instead of trusting list order (box order is insertion order).
+      final session = newestBy(sessions, at: (s) => s.startTime);
+      if (session == null) return;
       final l10n =
           AppLocalizations.of(context) ??
           lookupAppLocalizations(const Locale('en'));
