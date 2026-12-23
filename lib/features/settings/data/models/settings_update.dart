@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 
 class SettingsUpdate {
   final String? apiKey;
@@ -31,6 +32,9 @@ class SettingsUpdate {
   final String? backupBaseUrl;
   final String? backupModel;
   final String? ocrMode;
+  final bool? weakTopicsEnabled;
+  final bool? experimentalModeEnabled;
+  final AppUiStyle? uiStyle;
 
   const SettingsUpdate({
     this.apiKey,
@@ -63,6 +67,9 @@ class SettingsUpdate {
     this.backupBaseUrl,
     this.backupModel,
     this.ocrMode,
+    this.weakTopicsEnabled,
+    this.experimentalModeEnabled,
+    this.uiStyle,
   });
 
   SettingsUpdate copyWith({
@@ -96,6 +103,9 @@ class SettingsUpdate {
     String? backupBaseUrl,
     String? backupModel,
     String? ocrMode,
+    bool? weakTopicsEnabled,
+    bool? experimentalModeEnabled,
+    AppUiStyle? uiStyle,
   }) {
     return SettingsUpdate(
       apiKey: apiKey ?? this.apiKey,
@@ -128,6 +138,10 @@ class SettingsUpdate {
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
       ocrMode: ocrMode ?? this.ocrMode,
+      weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
+      experimentalModeEnabled:
+          experimentalModeEnabled ?? this.experimentalModeEnabled,
+      uiStyle: uiStyle ?? this.uiStyle,
     );
   }
 
@@ -167,6 +181,13 @@ class SettingsUpdate {
     if (backupBaseUrl != null) map['backupBaseUrl'] = backupBaseUrl;
     if (backupModel != null) map['backupModel'] = backupModel;
     if (ocrMode != null) map['ocrMode'] = ocrMode;
+    if (weakTopicsEnabled != null) {
+      map['weakTopicsEnabled'] = weakTopicsEnabled;
+    }
+    if (experimentalModeEnabled != null) {
+      map['experimentalModeEnabled'] = experimentalModeEnabled;
+    }
+    if (uiStyle != null) map['uiStyle'] = uiStyle!.storageKey;
     return map;
   }
 }

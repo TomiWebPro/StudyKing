@@ -44,7 +44,8 @@ Future<void> _pumpUntilFound(
 }) async {
   for (var i = 0; i < maxFrames; i++) {
     await tester.pump(const Duration(milliseconds: 50));
-    if (finder.evaluate().isNotEmpty) return;
+    final found = finder.evaluate().isNotEmpty;
+    if (found) return;
   }
 }
 

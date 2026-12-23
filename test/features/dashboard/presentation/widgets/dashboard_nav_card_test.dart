@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/dashboard_nav_card.dart';
 
@@ -67,6 +68,49 @@ void main() {
 
       await tester.tap(find.text('Settings'));
       expect(tapped, isTrue);
+    });
+
+    testWidgets('disabled card paints no chevron and is not a button', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildApp(
+        DashboardNavCard(
+          icon: Icons.book,
+          iconColor: Colors.green,
+          title: 'Library',
+          subtitle: 'Browse resources',
+          onTap: null,
+        ),
+      ));
+
+      // A disabled row must not promise navigation it cannot perform.
+      expect(find.byIcon(Icons.chevron_right), findsNothing);
+      final data = tester
+          .getSemantics(find.bySemanticsLabel('Library, Browse resources'))
+          .getSemanticsData();
+      expect(data.flagsCollection.isButton, isFalse);
+      expect(data.hasAction(SemanticsAction.tap), isFalse);
+      handle.dispose();
+    });
+
+    testWidgets('enabled card paints the chevron and is a button', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildApp(
+        DashboardNavCard(
+          icon: Icons.book,
+          iconColor: Colors.green,
+          title: 'Library',
+          subtitle: 'Browse resources',
+          onTap: () {},
+        ),
+      ));
+
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+      final data = tester
+          .getSemantics(find.bySemanticsLabel('Library, Browse resources'))
+          .getSemanticsData();
+      expect(data.flagsCollection.isButton, isTrue);
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      handle.dispose();
     });
 
     testWidgets('is tappable via Semantics', (tester) async {

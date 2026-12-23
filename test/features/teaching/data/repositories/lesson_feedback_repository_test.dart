@@ -88,6 +88,14 @@ LessonFeedbackModel makeFeedback({
   );
 }
 
+class _FailingOpenBoxLessonFeedbackRepository
+    extends LessonFeedbackRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
+}
+
 void main() {
   group('LessonFeedbackRepository (fake)', () {
     late FakeLessonFeedbackRepository repo;
@@ -214,6 +222,13 @@ void main() {
       await Hive.deleteBoxFromDisk('lesson_feedback');
     });
 
+    test('init returns Result.failure when box open fails', () async {
+      final failingRepo = _FailingOpenBoxLessonFeedbackRepository();
+      final result = await failingRepo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to open box'));
+    });
+
     test('init opens box and saveFeedback persists', () async {
       final submit = await repo.submitFeedback(
         studentId: 's1',
@@ -234,6 +249,19 @@ void main() {
       final reported = await repo.getReported();
       expect(reported.data, hasLength(1));
       expect(reported.data!.first.id, 'r1');
+    });
+
+    test('getReportedByStudent only returns the requested student (#2818)',
+        () async {
+      await repo.saveFeedback(makeFeedback(
+          id: 'mine', studentId: 's1', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(
+          id: 'theirs', studentId: 's2', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(
+          id: 'mine-unreported', studentId: 's1', reportedIncorrect: false));
+      final reported = await repo.getReportedByStudent('s1');
+      expect(reported.data, hasLength(1));
+      expect(reported.data!.first.id, 'mine');
     });
 
     test('submitFeedback twice for one message stores exactly one row (#1749)',
