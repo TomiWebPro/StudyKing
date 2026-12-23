@@ -16,6 +16,7 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart'
     show subjectListProvider;
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 
 /// Clears every in-memory LLM credential and selection after the persisted
 /// keys were deleted.
@@ -50,6 +51,8 @@ void invalidateAccountScopedProviders(WidgetRef ref, String currentStudentId) {
   ref.invalidate(settingsProvider);
   ref.invalidate(databaseProvider);
   ref.invalidate(subjectListProvider);
+  // Screens that hold their own copy of the subjects load them again.
+  ref.read(subjectsRevisionProvider.notifier).state++;
   ref.invalidate(masteryGraphServiceProvider);
   ref.invalidate(studyProgressTrackerProvider);
   ref.invalidate(mentorServiceProvider(currentStudentId));

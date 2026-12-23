@@ -84,7 +84,7 @@ class _WeakAreasCardState extends ConsumerState<WeakAreasCard>
                       onTap: widget.onTopicTap != null
                           ? () => widget.onTopicTap!(state.topicId)
                           : null,
-                      borderRadius: BorderRadius.circular(AppRadius.xs),
+                      borderRadius: AppRadius.circularXs,
                       child: Text(
                         widget.resolveTopicName(state.topicId),
                         style: Theme.of(context).textTheme.bodyMedium,
