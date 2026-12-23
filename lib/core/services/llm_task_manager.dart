@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
@@ -48,6 +49,13 @@ class LlmTask {
   /// portal totals and per-feature breakdowns, which count the children.
   final bool isAggregatedParent;
 
+  /// Id of the aggregated parent task that summed this task's per-call spend,
+  /// or `null` when this task carries its own spend. Explicit lineage
+  /// (#2003/#2004) replaces the old time-window/identical-sum heuristic:
+  /// children are linked when the parent aggregates them, and legacy records
+  /// are migrated from the prep attribution stamp (`sessionId == parent.id`).
+  final String? parentTaskId;
+
   /// Identifier of the durable entity that produced (and can re-run) this
   /// task, e.g. the `IdleTask.id` of the off-period prep job behind a
   /// background task. [LlmTaskManager.retryTask] hands the task to the
@@ -73,6 +81,7 @@ class LlmTask {
     this.taskType,
     this.sessionId,
     this.isAggregatedParent = false,
+    this.parentTaskId,
     this.sourceId,
   });
 
@@ -92,6 +101,7 @@ class LlmTask {
     'taskType': taskType,
     'sessionId': sessionId,
     'isAggregatedParent': isAggregatedParent,
+    'parentTaskId': parentTaskId,
     'sourceId': sourceId,
   };
 
@@ -121,6 +131,7 @@ class LlmTask {
     taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
     sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
     isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
+    parentTaskId: JsonDecode.nullableString(json['parentTaskId'], 'parentTaskId'),
     sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
   );
 
@@ -141,6 +152,7 @@ class LlmTask {
     String? taskType,
     String? sessionId,
     bool? isAggregatedParent,
+    String? parentTaskId,
     String? sourceId,
   }) {
     return LlmTask(
@@ -160,6 +172,7 @@ class LlmTask {
       taskType: taskType ?? this.taskType,
       sessionId: sessionId ?? this.sessionId,
       isAggregatedParent: isAggregatedParent ?? this.isAggregatedParent,
+      parentTaskId: parentTaskId ?? this.parentTaskId,
       sourceId: sourceId ?? this.sourceId,
     );
   }
@@ -176,6 +189,10 @@ class LlmTaskManager with InitGate {
   static final Logger _logger = const Logger('LlmTaskManager');
   final List<LlmTask> _tasks = [];
   int _counter = 0;
+  // Bumped on every mutation. Consumers (e.g. LlmTaskService totals) cache
+  // derived views keyed by this revision so a rebuild does not rescan the
+  // whole task list repeatedly (issue #2003).
+  int _revision = 0;
   Box? _box;
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
@@ -189,6 +206,11 @@ class LlmTaskManager with InitGate {
   LlmTaskManager({@visibleForTesting Box<dynamic>? box}) : _box = box;
 
   List<LlmTask> get tasks => List.unmodifiable(_tasks);
+
+  /// Monotonic version of the task list, bumped on every mutation. Lets
+  /// consumers cache derived aggregates (e.g. portal totals) and recompute
+  /// them once per list version instead of once per accessor (#2003).
+  int get revision => _revision;
 
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
@@ -288,8 +310,39 @@ class LlmTaskManager with InitGate {
       }).fold(0, (a, b) => a > b ? a : b);
       _counter = maxId;
     }
+    _migrateLegacyParentLinks();
     return reconciled;
   }
+
+  /// One-time migration of records persisted before explicit lineage existed
+  /// (#2003/#2004): a child created inside a prep run carries the run's task
+  /// id as its `sessionId` (the prep attribution stamp), so that stamp is real
+  /// lineage and can be promoted to [LlmTask.parentTaskId]. No sum matching
+  /// and no time-window guessing: anything without that explicit stamp is
+  /// counted as its own task.
+  void _migrateLegacyParentLinks() {
+    final byId = {for (final task in _tasks) task.id: task};
+    var migrated = 0;
+    for (var i = 0; i < _tasks.length; i++) {
+      final task = _tasks[i];
+      final sessionId = task.sessionId;
+      if (task.parentTaskId != null || sessionId == null) continue;
+      final parent = byId[sessionId];
+      if (parent == null || parent.id == task.id) continue;
+      _tasks[i] = task.copyWith(parentTaskId: sessionId);
+      migrated++;
+    }
+    if (migrated > 0) {
+      _logger.d('Migrated $migrated task(s) to explicit parent lineage');
+      _persist();
+    }
+  }
+
+  /// Test seam: injects the backing box directly (a hand-written fake with
+  /// a gated `put`) so a save can be held mid-flight while the live task
+  /// list is mutated, proving the save writes its snapshot (issue #1037).
+  @visibleForTesting
+  set boxForTesting(Box<dynamic> box) => _box = box;
 
   Future<void> _saveToBox() async {
     final box = _box;
@@ -314,14 +367,15 @@ class LlmTaskManager with InitGate {
     // own save, so writing this snapshot never loses state permanently.
     final snapshot = List<LlmTask>.of(_tasks);
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // tasks or leaves stale ones behind for the next init().
-      await box.clear();
-      for (final task in snapshot) {
-        await box.put(task.id, task.toJson());
-      }
+      // The snapshot above is taken before the first await: createTask/
+      // startTask/completeTask mutate _tasks synchronously while this save is
+      // suspended on a Hive write, and iterating the live list across those
+      // awaits threw ConcurrentModificationError (issue #1037), aborting the
+      // save with a partially written box (issue #2170). The chained
+      // follow-up save still persists the newer state afterwards.
+      await rewriteBox(box, {
+        for (final task in snapshot) task.id: task.toJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist LLM tasks to box', e);
     }
@@ -352,6 +406,7 @@ class LlmTaskManager with InitGate {
     String? description,
     String? taskType,
     String? sessionId,
+    String? parentTaskId,
     String? sourceId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
@@ -369,6 +424,7 @@ class LlmTaskManager with InitGate {
       // concurrent foreground work (issue #575). Callers with an explicit
       // sessionId (e.g. foreground lesson turns) are never re-stamped.
       sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
+      parentTaskId: parentTaskId,
     ));
     _pruneTasksOverCap();
     _persist();
@@ -500,13 +556,39 @@ class LlmTaskManager with InitGate {
   /// Completes [taskId] with aggregated child totals and flags it via
   /// [markAggregatedParent] (#889). Delegates to [completeTask] so
   /// subclasses/fakes overriding it still observe the completion.
+  ///
+  /// [childTaskIds] records explicit lineage (#2003/#2004): each listed child
+  /// is stamped with [LlmTask.parentTaskId] = [taskId] so totals can tell an
+  /// aggregate from a genuine leaf without re-deriving it from overlapping
+  /// time windows or identical sums.
   void completeAggregatedTask(
     String taskId, {
     int tokensUsed = 0,
     double estimatedCost = 0.0,
+    Iterable<String> childTaskIds = const <String>[],
   }) {
     completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
     markAggregatedParent(taskId);
+    _linkChildren(taskId, childTaskIds);
+  }
+
+  /// Stamps [parentTaskId] onto every listed child that is still unlinked.
+  /// Children that already belong to another aggregate (or no longer exist)
+  /// are left untouched: lineage is recorded once and never guessed twice.
+  void _linkChildren(String parentTaskId, Iterable<String> childTaskIds) {
+    var linked = 0;
+    for (final childId in childTaskIds) {
+      final idx = _tasks.indexWhere((t) => t.id == childId);
+      if (idx == -1) continue;
+      final child = _tasks[idx];
+      if (child.parentTaskId != null || child.id == parentTaskId) continue;
+      _tasks[idx] = child.copyWith(parentTaskId: parentTaskId);
+      linked++;
+    }
+    if (linked > 0) {
+      _persist();
+      _notify();
+    }
   }
 
   void failTask(String taskId, String error) {
@@ -617,8 +699,16 @@ class LlmTaskManager with InitGate {
   /// Retry affordance via [canRetry]) instead of queueing a dead task.
   void Function(LlmTask task)? onRetry;
 
+  /// Which failed tasks the [onRetry] handler can actually re-run. Null means
+  /// all of them.
+  bool Function(LlmTask task)? retryableTask;
+
   /// Whether a [retryTask] handler is registered.
   bool get canRetry => onRetry != null;
+
+  /// Whether Retry would do anything for [task].
+  bool canRetryTask(LlmTask task) =>
+      canRetry && (retryableTask?.call(task) ?? true);
 
   void Function(String feature, String error)? onTaskFailed;
 
@@ -626,6 +716,7 @@ class LlmTaskManager with InitGate {
   void addListener(VoidCallback listener) => _listeners.add(listener);
   void removeListener(VoidCallback listener) => _listeners.remove(listener);
   void _notify() {
+    _revision++;
     for (final listener in _listeners) {
       listener();
     }

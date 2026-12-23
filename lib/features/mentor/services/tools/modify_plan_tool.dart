@@ -40,10 +40,16 @@ class ModifyPlanTool extends AgentTool {
   final String _localeName;
   final ConfirmationGate _gate;
 
+  /// Invoked after this tool successfully mutates the active plan, so plan-
+  /// scoped UI providers (the planner progress card, #2122) can recompute
+  /// instead of serving stale data.
+  final void Function()? onPlanChanged;
+
   ModifyPlanTool({
     required PlannerService plannerService,
     required String localeName,
     ConfirmationGate? confirmationGate,
+    this.onPlanChanged,
   })  : _plannerService = plannerService,
         _localeName = localeName,
         _gate = confirmationGate ?? ConfirmationGate();
@@ -451,6 +457,7 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
+    onPlanChanged?.call();
     return {
       'success': true,
       'planId': plan.planId,
@@ -515,6 +522,7 @@ class ModifyPlanTool extends AgentTool {
 
     final newTotalDays = plan.dailyPlans.length + extendDays;
 
+    onPlanChanged?.call();
     return {
       'success': true,
       'planId': plan.planId,
@@ -565,6 +573,7 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
+    onPlanChanged?.call();
     return {
       'success': true,
       'planId': plan.planId,
@@ -703,6 +712,7 @@ class ModifyPlanTool extends AgentTool {
       }
     }
 
+    onPlanChanged?.call();
     return {
       'success': true,
       'planId': plan.planId,

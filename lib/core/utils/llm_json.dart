@@ -65,6 +65,32 @@ class LlmJson {
     return Result.failure('$context: expected a JSON object');
   }
 
+  /// Decodes [raw] and requires the payload to be a JSON array.
+  ///
+  /// A decodable non-array (e.g. a metadata object printed before the array)
+  /// never wins over a later array candidate, so callers that own an array
+  /// contract do not have to re-scan the raw text themselves.
+  static Result<List<dynamic>> decodeList(
+    String raw, {
+    required String context,
+  }) {
+    final found = _firstDecodable(raw, accept: (value) => value is List);
+    if (found != null) {
+      return Result.success(found.value as List<dynamic>);
+    }
+
+    final any = _firstDecodable(raw);
+    if (any == null) {
+      return Result.failure(_noJsonError(raw, context: context));
+    }
+
+    _logger.w(
+      '$context: expected a JSON array, got ${any.value.runtimeType}: '
+      '${_preview(raw)}',
+    );
+    return Result.failure('$context: expected a JSON array');
+  }
+
   /// Decodes [raw] and extracts an item list that is either a bare JSON array
   /// or an object whose [itemsKey] holds the array.
   ///
