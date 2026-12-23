@@ -1415,8 +1415,8 @@ class DocumentExtractor {
         extractionMethod: result.extractionMethod,
         durationSeconds: result.durationSeconds,
         transcriptionConfidence: result.confidence,
-        warnings: result.isError && result.errorMessage != null
-            ? [result.errorMessage!]
+        warnings: result.isError
+            ? [_transcriptionFailureMessage(result.failure!)]
             : const [],
       );
     }

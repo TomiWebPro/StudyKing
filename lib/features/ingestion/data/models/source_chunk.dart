@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 class SourceChunk {
@@ -94,14 +93,6 @@ class SourceChunk {
       chunks: chunks,
       corruptCount: corruptCount,
       firstError: firstError,
-    );
-  }
-
-  static Map<String, dynamic> _asChunkMap(dynamic element) {
-    if (element is Map<String, dynamic>) return element;
-    if (element is Map) return Map<String, dynamic>.from(element);
-    throw FormatException(
-      'Expected a JSON object for a source chunk, got ${element.runtimeType}',
     );
   }
 

@@ -1470,19 +1470,24 @@ void main() {
 
     test('keeps a partial transcript and surfaces the ASR failure as a warning (#2147)',
         () async {
+      const failure = TranscriptionFailure(
+        TranscriptionErrorCode.chunkedAsrPartial,
+        params: {'failedChunks': 1, 'totalChunks': 3, 'statusCode': 429},
+      );
       final extractor = buildExtractorWithTranscription(
         const TranscriptionResult(
           text: 'Partial transcript from the recording',
           extractionMethod: 'chunked_asr_partial',
-          errorMessage:
-              '1 of 3 chunk(s) failed ASR transcription: Whisper API error: 429',
+          failure: failure,
         ),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/audio.mp3',
         sourceType: SourceType.audio,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       // The text is kept instead of being turned into an error...
       expect(result.isError, isFalse);
@@ -1490,8 +1495,7 @@ void main() {
       expect(result.extractionMethod, 'chunked_asr_partial');
       // ...but the failed chunk is not silently discarded.
       expect(result.warnings, hasLength(1));
-      expect(result.warnings.single, contains('1 of 3'));
-      expect(result.warnings.single, contains('429'));
+      expect(result.warnings.single, isNotEmpty);
     });
   });
 

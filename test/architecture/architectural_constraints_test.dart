@@ -563,6 +563,11 @@ void main() {
         'lib/features/focus_mode/data/repositories/focus_session_repository.dart': 1,
         'lib/features/teaching/data/repositories/lesson_feedback_repository.dart': 0,
         'lib/features/practice/services/exam_session_service.dart': 0,
+        // Private element decoder for QuestionParser.parseWithOutcome: its
+        // only caller, decodeListElementWise, catches the FormatException and
+        // records it as a dropped-element error (#1637) - it never escapes as
+        // an unhandled throw.
+        'lib/features/ingestion/services/chunked_content_processor.dart': 1,
         // Private helpers whose every caller in this file converts the error
         // to Result.failure: _applyRestoreWrites throws _AtomicBatchException
         // (1) and _openBackupBox rethrows HiveError (1) into restore/collect

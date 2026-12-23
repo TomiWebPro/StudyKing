@@ -501,9 +501,9 @@ void main() {
         final parsed = SourceChunk.parse(json);
 
         // The bad map no longer discards its valid siblings.
-        expect(parsed.length, 2);
-        expect(parsed[0].text, 'valid');
-        expect(parsed[1].text, 'also valid');
+        expect(parsed.chunks.length, 2);
+        expect(parsed.chunks[0].text, 'valid');
+        expect(parsed.chunks[1].text, 'also valid');
       });
 
       test('handles chunks with empty text', () {
