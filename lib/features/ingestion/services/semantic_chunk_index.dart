@@ -47,6 +47,15 @@ class SemanticChunkIndex {
   final Map<String, String> _modelIds = {};
   Box<dynamic>? _box;
 
+  /// The one in-flight or completed [init] call.
+  ///
+  /// Memoized so concurrent callers (the eager provider start plus any
+  /// put/remove that arrives while the box is still opening) share a single
+  /// box open and a single [_loadFromBox] - otherwise a delete or a write
+  /// could run against a half-initialized store and be silently skipped,
+  /// and a later load could resurrect rows that were already deleted.
+  Future<Result<void>>? _initFuture;
+
   /// Persistence seam: replaces the Hive box write so storage failures can
   /// be simulated with a hand-written fake (AGENTS.md: no mocking framework).
   final Future<void> Function(String key, Map<String, dynamic> value)? _persist;
@@ -82,7 +91,14 @@ class SemanticChunkIndex {
   int get embeddingCount => _embeddings.length;
 
   /// Opens the Hive box and loads persisted vectors into memory.
-  Future<Result<void>> init() async {
+  ///
+  /// Only the first call opens the box; every later call (concurrent or
+  /// after completion) gets the same future.
+  Future<Result<void>> init() {
+    return _initFuture ??= _openBox();
+  }
+
+  Future<Result<void>> _openBox() async {
     try {
       _box = await HiveInitializer.box<dynamic>(
         HiveBoxNames.chunkEmbeddings,
@@ -93,6 +109,24 @@ class SemanticChunkIndex {
       _logger.w('Failed to init chunk embedding store', e, stack);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Waits for an [init] that was started (eager provider start, or a caller
+  /// racing the box open) so persistence decisions never run against a
+  /// half-initialized store.
+  ///
+  /// Returns whether this instance is in true memory-only mode: no box was
+  /// ever requested (pure unit tests that never call [init]). When [init]
+  /// failed the box stays closed and this returns false, so the caller
+  /// reports a failure instead of a silent success.
+  Future<bool> _awaitInitIfStarted() async {
+    final pending = _initFuture;
+    if (pending != null) {
+      await pending;
+    }
+    final box = _box;
+    if (box != null && box.isOpen) return true;
+    return pending == null;
   }
 
   void _loadFromBox() {
@@ -119,6 +153,12 @@ class SemanticChunkIndex {
       if (persist != null) {
         await persist(entry.key, entry.toJson());
         return Result.success(null);
+      }
+      final ready = await _awaitInitIfStarted();
+      if (!ready) {
+        return Result.failure(
+          'Chunk embedding store unavailable: init did not open the box',
+        );
       }
       final box = _box;
       if (box == null || !box.isOpen) {
@@ -205,6 +245,12 @@ class SemanticChunkIndex {
       return Result.failure('sourceId must not be empty');
     }
     try {
+      final ready = await _awaitInitIfStarted();
+      if (!ready) {
+        return Result.failure(
+          'Chunk embedding store unavailable: init did not open the box',
+        );
+      }
       final prefix = '$sourceId:';
       final box = _box;
       final persistedKeys = <String>[

@@ -615,6 +615,112 @@ void main() {
       expect(box.get('orphan:7'), isNull);
     });
 
+    test(
+        'removeForSource awaits a pending init and deletes the rows it loads',
+        () async {
+      final box = await HiveInitializer.box<dynamic>(
+        HiveBoxNames.chunkEmbeddings,
+      );
+      await box.put('src-1:0', {
+        'sourceId': 'src-1',
+        'chunkIndex': 0,
+        'embedding': [1.0, 0.0],
+        'modelId': 'm1',
+      });
+
+      final index = SemanticChunkIndex();
+      // Eager provider start: init is in flight but not awaited.
+      final initFuture = index.init();
+      final removed = await index.removeForSource('src-1');
+      expect(removed.isSuccess, isTrue);
+      expect((await initFuture).isSuccess, isTrue);
+
+      // The row is gone from disk and was not resurrected into memory by the
+      // load that finished after the delete request.
+      expect(box.get('src-1:0'), isNull);
+      expect(index.embeddingFor('src-1', 0), isNull);
+      expect(index.embeddingCount, 0);
+    });
+
+    test(
+        'putEmbedding awaits a pending init and persists before exposing',
+        () async {
+      final box = await HiveInitializer.box<dynamic>(
+        HiveBoxNames.chunkEmbeddings,
+      );
+      await box.put('src-old:0', {
+        'sourceId': 'src-old',
+        'chunkIndex': 0,
+        'embedding': [1.0, 0.0],
+        'modelId': 'm1',
+      });
+
+      final index = SemanticChunkIndex();
+      final initFuture = index.init();
+      final put = await index.putEmbedding(
+        'src-new',
+        0,
+        const [0.0, 1.0],
+        modelId: 'm2',
+      );
+      expect(put.isSuccess, isTrue);
+      expect((await initFuture).isSuccess, isTrue);
+
+      // Persisted in the box, not only exposed in memory.
+      expect(box.get('src-new:0'), isNotNull);
+      expect(index.embeddingFor('src-new', 0), [0.0, 1.0]);
+    });
+
+    test('concurrent init calls share one box open', () async {
+      final index = SemanticChunkIndex();
+      final first = index.init();
+      final second = index.init();
+      expect(identical(first, second), isTrue);
+      expect((await first).isSuccess, isTrue);
+      expect((await second).isSuccess, isTrue);
+    });
+
+    test('putEmbedding and removeForSource fail when init failed', () async {
+      // Force an init failure the same way as the vault-key test: open the
+      // encrypted box, close it, then swap the stored key so reopening fails.
+      final box = await HiveInitializer.box<dynamic>(
+        HiveBoxNames.chunkEmbeddings,
+      );
+      await box.put('src-1:0', {
+        'sourceId': 'src-1',
+        'chunkIndex': 0,
+        'embedding': [1.0],
+        'modelId': 'm1',
+      });
+      await HiveInitializer.closeAll();
+
+      const storage = FlutterSecureStorage();
+      const name = 'studyking_data_key_v1';
+      final original = await storage.read(key: name);
+      expect(original, isNotNull);
+      await storage.write(
+        key: name,
+        value: base64Encode(Hive.generateSecureKey()),
+      );
+
+      final index = SemanticChunkIndex();
+      final init = await index.init();
+      expect(init.isFailure, isTrue);
+
+      final put = await index.putEmbedding('s1', 0, const [1.0]);
+      expect(put.isFailure, isTrue);
+      expect(put.error, isNotEmpty);
+      expect(index.embeddingFor('s1', 0), isNull);
+
+      final removed = await index.removeForSource('src-1');
+      expect(removed.isFailure, isTrue);
+      expect(removed.error, isNotEmpty);
+
+      if (original != null) {
+        await storage.write(key: name, value: original);
+      }
+    });
+
     test('init returns failure when the vault key no longer matches',
         () async {      // Provision an encrypted box with the generated key (same pattern as
       // hive_encryption_test), close everything, then swap the stored key:
