@@ -36,7 +36,7 @@ void main() {
         ),
       ));
 
-      expect(find.text('25 00'), findsOneWidget);
+      expect(find.text('25:00'), findsOneWidget);
       expect(find.text('remaining'), findsOneWidget);
     });
 
@@ -48,7 +48,7 @@ void main() {
         ),
       ));
 
-      expect(find.text('20 00'), findsOneWidget);
+      expect(find.text('20:00'), findsOneWidget);
     });
 
     testWidgets('shows PAUSED state', (tester) async {
@@ -255,7 +255,7 @@ void main() {
         ),
       ));
 
-      expect(find.text('02 00 00'), findsOneWidget);
+      expect(find.text('02:00:00'), findsOneWidget);
     });
 
     testWidgets('handles zero planned duration', (tester) async {
@@ -266,7 +266,7 @@ void main() {
         ),
       ));
 
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
     });
 
     testWidgets('shows circular progress indicator', (tester) async {
@@ -610,7 +610,7 @@ void main() {
       );
       expect(progress.value, 1.0);
       expect(find.text('DONE!'), findsOneWidget);
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
     });
 
     testWidgets('clamps progress for a large elapsed overshoot (#2797)',
@@ -641,11 +641,11 @@ void main() {
         ),
       ));
 
-      final timeFinder = find.bySemanticsLabel(RegExp('24 00'));
+      final timeFinder = find.bySemanticsLabel(RegExp('24:00'));
       expect(timeFinder, findsOneWidget);
       final timeNode = tester.getSemantics(timeFinder);
       expect(timeNode.flagsCollection.isLiveRegion, isFalse);
-      expect(timeNode.label, 'remaining, 24 00');
+      expect(timeNode.label, 'remaining, 24:00');
       handle.dispose();
     });
 
@@ -683,7 +683,7 @@ void main() {
           isActive: true,
         ),
       ));
-      expect(find.bySemanticsLabel(RegExp('23 59')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('23:59')), findsOneWidget);
       expect(liveLabels().where((l) => l.isNotEmpty), isEmpty);
 
       // Pause transition announces once.

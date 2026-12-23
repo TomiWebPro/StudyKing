@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
@@ -194,9 +195,26 @@ class ConfigurableTranscriptionExtractor extends TranscriptionExtractor {
   }) async => resultToReturn;
 }
 
+class FakeAsrEngine implements AsrEngine {
+  final bool available;
+
+  FakeAsrEngine({required this.available});
+
+  @override
+  bool get isAvailable => available;
+
+  @override
+  Future<TranscriptionResult> transcribeFile({
+    required String filePath,
+    String? language,
+  }) async =>
+      const TranscriptionResult(text: '', extractionMethod: 'fake_asr');
+}
+
 DocumentExtractor buildExtractorWithTranscription(
-  TranscriptionResult transcriptionResult,
-) {
+  TranscriptionResult transcriptionResult, {
+  AsrEngine? asrEngine,
+}) {
   return DocumentExtractor(
     modelId: 'm',
     localeName: 'en',
@@ -207,6 +225,7 @@ DocumentExtractor buildExtractorWithTranscription(
     transcriptionExtractor: ConfigurableTranscriptionExtractor(
       transcriptionResult,
     ),
+    asrEngine: asrEngine,
   );
 }
 
@@ -1265,6 +1284,54 @@ void main() {
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'youtube_transcript_missing');
       expect(result.errorMessage, isNotNull);
+    });
+
+    test('invalid YouTube URL reports invalid URL, not missing ASR (#1101)',
+        () async {
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: '',
+          extractionMethod: 'youtube_invalid_url',
+        ),
+        asrEngine: FakeAsrEngine(available: true),
+      );
+
+      final result = (await extractor.extractText(
+        rawContent: 'https://youtube.com/',
+        sourceType: SourceType.video,
+      )).data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'youtube_invalid_url');
+      expect(result.errorMessage, contains('Invalid YouTube URL'));
+      expect(result.errorMessage, isNot(contains('no offline ASR')));
+    });
+
+    test('YouTube captions-required failure explains the configured ASR '
+        'engine instead of claiming it is missing (#1101)', () async {
+      // The pipeline returns this exact typed failure for a caption-less
+      // YouTube video when an ASR engine is configured.
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: '',
+          extractionMethod: 'youtube_captions_required',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.youtubeNoCaptions,
+          ),
+        ),
+        asrEngine: FakeAsrEngine(available: true),
+      );
+
+      final result = (await extractor.extractText(
+        rawContent: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        sourceType: SourceType.video,
+      )).data!;
+
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'youtube_captions_required');
+      expect(result.errorMessage, contains('ASR engine is configured'));
+      expect(result.errorMessage, isNot(contains('no offline ASR')));
     });
 
     test('returns error for non-YouTube video URL', () async {
@@ -3137,6 +3204,44 @@ void main() {
       expect(cells[26], 'lastcol');
     });
 
+    test('rejects column references beyond the XLSX limit (#3954)', () async {
+      // XFE is one column past the format maximum (XFD = 16384): the
+      // reference is malformed, so it must fall back to sequential
+      // placement instead of sizing the row to 16385 columns.
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="XFE1"><v>overflow</v></c><c r="B1"><v>second</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      expect(text.split('\t'), ['overflow', 'second'], reason: text);
+    });
+
+    test('accepts the last valid column (XFD) (#3954)', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>first</v></c><c r="XFD1"><v>edge</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final cells = text.split('\t');
+      expect(cells.length, 16384, reason: 'cells=${cells.length}');
+      expect(cells.first, 'first');
+      expect(cells.last, 'edge');
+    });
+
+    test('crafted huge column reference cannot size the row (#3954)', () async {
+      // `ZZZZZZZZZZ1` parses to ~1.4e14 without a cap: generating that
+      // many row cells would OOM the app from a few KB of XML.
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="ZZZZZZZZZZ1"><v>crafted</v></c><c r="B1"><v>kept</v></c>'
+        '</row></sheetData></worksheet>',
+      );
+
+      expect(text.split('\t'), ['crafted', 'kept'], reason: text);
+    });
+
     test('entirely empty rows are skipped', () async {
       final text = await extractXlsx(
         '<worksheet><sheetData>'
@@ -4197,6 +4302,30 @@ void main() {
       });
 
       expect(text.split('\n').first.trim(), '| A |  | B |');
+    });
+
+    test('caps an oversized DOCX w:gridSpan (#3954)', () async {
+      // A billion-column span used as a loop bound would OOM the app; the
+      // per-row padding budget caps each cell and does not reset between
+      // cells, and both real cell texts survive.
+      final text = await extractOffice('span-huge.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr>'
+          '<w:tc><w:tcPr><w:gridSpan w:val="1000000000"/></w:tcPr>'
+          '<w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:tcPr><w:gridSpan w:val="1000000000"/></w:tcPr>'
+          '<w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>'
+          '</w:tr></w:tbl>',
+        ),
+      });
+
+      final firstRow = text.split('\n').first.trim();
+      final cells = firstRow.split('|').length - 2;
+      // 1024 budgeted padding columns plus the two real cells; the lower
+      // bound proves padding still happens for the first span.
+      expect(cells, inInclusiveRange(1001, 1026), reason: 'cells=$cells');
+      expect(firstRow, contains('A'));
+      expect(firstRow, contains('B'));
     });
   });
   // --- Binary-container fallback (issue: failed PDF extraction persists
