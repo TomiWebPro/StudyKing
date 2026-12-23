@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 
 /// An action can move into the overflow menu without losing its label,
@@ -76,6 +77,13 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
         ? commands.where((action) => action.primary).take(2).toList()
         : commands;
     final menu = commands.where((action) => !visible.contains(action)).toList();
+    // A menu with one entry only hides it.
+    if (visible.isNotEmpty &&
+        menu.length == 1 &&
+        !menu.single.destructive &&
+        R99Style.maybeOf(context) != null) {
+      visible.add(menu.removeLast());
+    }
     return [
       ...?actions,
       for (final action in visible)
@@ -126,11 +134,14 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
         );
         final route = ModalRoute.of(context);
         final canPop = route?.impliesAppBarDismissal ?? false;
+        // The icon has air around it. In the 1999 interface that air is in the
+        // margin, so that the arrow stands above the text.
+        final start = R99Style.maybeOf(context) == null ? inset : inset - 12;
         return AppBar(
-          leadingWidth: canPop ? inset + 48 : null,
+          leadingWidth: canPop ? start + 48 : null,
           leading: canPop
               ? Padding(
-                  padding: EdgeInsetsDirectional.only(start: inset),
+                  padding: EdgeInsetsDirectional.only(start: start),
                   child: route is PageRoute && route.fullscreenDialog
                       ? const CloseButton()
                       : const BackButton(),

@@ -13,6 +13,19 @@ void main() {
       expect(engine.supportsConfidence, isTrue);
     });
 
+    test('can be created where there is no file system', () async {
+      // On the web this lookup throws; it used to take the whole ingestion
+      // pipeline down, so not even pasted text could be saved.
+      final result = await IOOverrides.runZoned(
+        () => MlKitOcrEngine().recognize(
+          const OcrImageInput(rawContent: 'aGVsbG8=', bytes: [1]),
+        ),
+        getSystemTempDirectory: () =>
+            throw UnsupportedError('no file system'),
+      );
+      expect(result.error, contains('ml_kit_unavailable'));
+    });
+
     test('returns a failure result on unsupported platforms without throwing',
         () async {
       final result = await engine.recognize(

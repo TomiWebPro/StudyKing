@@ -780,6 +780,8 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   int tutorReplyCallCount = 0;
   ConversationPhase? lastPhase;
   String? lastPendingExerciseQuestion;
+  String? lastCurrentSyllabusTitle;
+  String lastLocaleName = 'en';
 
   /// When true, [classifyStudentMessage] throws instead of returning a
   /// decision, exercising the manager's defensive catch (#2792).
@@ -805,12 +807,15 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
     required String message,
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
+    String? currentSyllabusTitle,
     String localeName = 'en',
   }) async {
     studentCallCount++;
     studentMessages.add(message);
     lastPhase = phase;
     lastPendingExerciseQuestion = pendingExerciseQuestion;
+    lastCurrentSyllabusTitle = currentSyllabusTitle;
+    lastLocaleName = localeName;
     if (throwOnStudentMessage) {
       throw StateError('student intent classification failed');
     }
