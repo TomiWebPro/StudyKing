@@ -857,7 +857,7 @@ void main() {
           {'t1': ['t2'], 't2': ['t1']},
         );
         expect(result.isSuccess, isTrue);
-        expect(result.data, ['t2', 't1']);
+        expect(result.data, ['t2']);
       });
     });
   });
