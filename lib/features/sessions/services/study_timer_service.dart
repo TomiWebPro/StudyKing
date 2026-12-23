@@ -469,12 +469,14 @@ class StudyTimerService {
       _autoCompleteRetryTimer = null;
       _autoCompleteFailures = 0;
       _currentSession = session;
-      _elapsedMs = reconciledMs;
-      _isPaused = _elapsedMs >= plannedMs;
-      if (_isPaused) {
+      _activeElapsed.start(from: Duration(milliseconds: reconciledMs));
+      _isPaused = reconciledMs >= plannedMs;
+      if (isPaused) {
+        // At the cap: freeze the measurement so the student ends it
+        // explicitly instead of the first tick auto-completing it.
+        _activeElapsed.pause();
         _timer?.cancel();
         _timer = null;
-        _lastTickTime = null;
       } else {
         _startTimer();
       }
