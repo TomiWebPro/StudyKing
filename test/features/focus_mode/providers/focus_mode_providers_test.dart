@@ -1,8 +1,14 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
+import 'package:studyking/core/providers/shared_providers.dart' show l10nProvider;
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart';
@@ -124,7 +130,69 @@ class _FailingSessionRepository extends SessionRepository {
 }
 
 void main() {
+  group('focusCountdownProvider', () {
+    test('counts down while a session runs and forgets it afterwards', () {
+      fakeAsync((async) {
+        final container = ProviderContainer(
+          overrides: [
+            sessionRepositoryProvider.overrideWithValue(
+              FakeSessionRepository(),
+            ),
+          ],
+        );
+        final left = container.read(focusCountdownProvider);
+        final service = container.read(studyTimerServiceProvider);
+        expect(left.value, isNull);
+
+        unawaited(service.startSession(plannedDurationMinutes: 10));
+        async.elapse(const Duration(milliseconds: 1100));
+        expect(left.value, isNotNull);
+        expect(
+          left.value!.inSeconds,
+          10 * 60 - service.elapsedSeconds,
+        );
+
+        expect(left.share, inInclusiveRange(0.99, 1));
+
+        service.pauseSession();
+        expect(left.resting, isTrue, reason: 'nobody waits for a tick');
+        async.elapse(const Duration(seconds: 5));
+        expect(left.value, isNotNull, reason: 'a pause is not the end');
+        service.resumeSession();
+        expect(left.resting, isFalse);
+
+        unawaited(service.cancelSession());
+        async.flushMicrotasks();
+        expect(left.value, isNull);
+
+        container.dispose();
+        async.elapse(const Duration(seconds: 3));
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+  });
+
   group('FocusModeProviders', () {
+    test('a change of language does not replace the running timer', () {
+      final container = ProviderContainer(
+        overrides: [
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final service = container.read(studyTimerServiceProvider);
+      final notifications = container.read(notificationServiceProvider);
+      container.read(l10nProvider.notifier).state = lookupAppLocalizations(
+        const Locale('es'),
+      );
+      expect(container.read(studyTimerServiceProvider), same(service));
+      expect(
+        container.read(notificationServiceProvider),
+        same(notifications),
+      );
+    });
+
     test('sessionRepositoryProvider creates SessionRepository and is singleton', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -374,7 +376,7 @@ void main() {
       ));
 
       expect(find.byIcon(Icons.schedule), findsOneWidget);
-      expect(find.byIcon(Icons.cancel), findsNothing);
+      expect(find.byIcon(Icons.stop_circle_outlined), findsNothing);
     });
 
     testWidgets(
@@ -411,7 +413,37 @@ void main() {
 
       expect(find.byIcon(Icons.timelapse), findsOneWidget);
       expect(find.byIcon(Icons.schedule), findsOneWidget);
-      expect(find.byIcon(Icons.cancel), findsOneWidget);
+      expect(find.byIcon(Icons.stop_circle_outlined), findsOneWidget);
+    });
+
+    testWidgets('1999: three figures of one size stand side by side on a phone',
+        (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(360, 800);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(
+          body: SessionSummaryCard(
+            todayStats: {'totalMs': 38155000, 'totalSessions': 8},
+            weeklyMs: 38155000,
+          ),
+        ),
+      ));
+      expect(find.byType(R99Figure), findsNWidgets(3));
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(SessionSummaryCard)),
+      )!;
+      // The names stand on one line, so the numbers above are equally tall.
+      final names = [l10n.today, l10n.thisWeek, l10n.sessionsLabel];
+      expect(
+        {for (final name in names) tester.getRect(find.text(name)).top.round()},
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('never shows the cancel icon for running or upcoming sessions (#2798)',
@@ -436,7 +468,7 @@ void main() {
         SessionSummaryCard(recentSessions: sessions),
       ));
 
-      final cancelIcon = tester.widgetList<Icon>(find.byIcon(Icons.cancel));
+      final cancelIcon = tester.widgetList<Icon>(find.byIcon(Icons.stop_circle_outlined));
       expect(cancelIcon, isEmpty);
       final errorIcons = tester
           .widgetList<Icon>(find.byType(Icon))

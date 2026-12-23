@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -57,14 +58,23 @@ class ExportSection extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
+        // One filled button per page in the 1999 interface, and here it is
+        // the ticket.
+        if (R99Style.maybeOf(context) != null)
+          OutlinedButton.icon(
             onPressed: () => _exportPDF(context, exportService, studentId),
             icon: const Icon(Icons.picture_as_pdf),
             label: Text(l10n.exportPdf),
+          )
+        else
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => _exportPDF(context, exportService, studentId),
+              icon: const Icon(Icons.picture_as_pdf),
+              label: Text(l10n.exportPdf),
+            ),
           ),
-        ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,

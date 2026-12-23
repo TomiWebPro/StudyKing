@@ -308,6 +308,19 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
               onPressed: widget.onComplete,
               icon: const Icon(Icons.check_circle_outline),
               label: Text(l10n.markComplete),
+            )
+          else if (archive != null)
+            // Its place stays, so that what lies below does not jump.
+            Visibility(
+              visible: false,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: TextButton.icon(
+                onPressed: null,
+                icon: const Icon(Icons.check_circle_outline),
+                label: Text(l10n.markComplete),
+              ),
             ),
         ],
       ],

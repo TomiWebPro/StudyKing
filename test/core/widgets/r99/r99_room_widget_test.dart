@@ -86,7 +86,7 @@ void main() {
             selectedIndex: 1,
             onSelected: opened.add,
             year: 2026,
-            items: const [('Home', 'Home'), ('Practice', 'Practice')],
+            items: const ['Home', 'Practice'],
           ),
         ),
       ),

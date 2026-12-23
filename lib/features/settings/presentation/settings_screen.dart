@@ -45,7 +45,7 @@ import 'package:studyking/core/providers/app_providers.dart'
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
-import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
+import 'package:studyking/core/providers/study_progress_provider.dart' show StudyTotals, studyProgressTrackerProvider, studyTotalsProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
@@ -240,6 +240,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Widget _buildSettingsBody(BuildContext context, AppLocalizations l10n, SettingsBox settings, String apiKey, LlmProvider llmProvider, String apiBaseUrl) {
+    // What the student really did. The settings only hold what an old backup
+    // brought along.
+    final totals =
+        ref.watch(studyTotalsProvider).valueOrNull ??
+        (
+          sessions: settings.totalSessionCount,
+          questions: settings.totalQuestions,
+          time: Duration(milliseconds: settings.totalStudyTimeMs),
+        );
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -550,13 +559,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   () => Navigator.pushNamed(context, AppRoutes.sessionHistory)),
             ]),
             _section(l10n.studyAnalytics, [
-              _tile(l10n.totalStudySessions, l10n.sessionsCount(settings.totalSessionCount),
-                  Icons.show_chart, () => _showAnalytics(settings)),
+              _tile(l10n.totalStudySessions, l10n.sessionsCount(totals.sessions),
+                  Icons.show_chart, () => _showAnalytics(totals)),
               ListTile(
                 leading: const Icon(Icons.access_time),
                 title: Text(l10n.totalStudyTime),
                 subtitle: Text(formatDuration(
-                    Duration(milliseconds: settings.totalStudyTimeMs),
+                    totals.time,
                     showDays: true)),
               ),
             ]),
@@ -1352,15 +1361,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  void _showAnalytics(SettingsBox settings) {
+  void _showAnalytics(StudyTotals totals) {
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet(
       context: context,
       builder: (_) => Padding(
         padding: ResponsiveUtils.screenPadding(context),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(title: Text(l10n.sessionsLabel), subtitle: Text(formatCompactNumber(settings.totalSessionCount, l10n.localeName))),
-          ListTile(title: Text(l10n.questionsLabel), subtitle: Text(formatCompactNumber(settings.totalQuestions, l10n.localeName))),
+          ListTile(title: Text(l10n.sessionsLabel), subtitle: Text(formatCompactNumber(totals.sessions, l10n.localeName))),
+          ListTile(title: Text(l10n.questionsLabel), subtitle: Text(formatCompactNumber(totals.questions, l10n.localeName))),
         ]),
       ),
     );

@@ -33,6 +33,18 @@ enum ShellTab { home, subjects, practice, mentor, focus }
 /// (e.g. the getting-started checklist) can navigate between tabs.
 final shellTabProvider = StateProvider<ShellTab>((ref) => ShellTab.home);
 
+/// Asks the shell for the first page of a tab. [shellTabProvider] alone brings
+/// back whatever was left open there, which is not what an entry like
+/// "Start practice" promises. Every request is a new object, so the same one
+/// can be made twice.
+class ShellTabRequest {
+  ShellTabRequest(this.tab);
+
+  final ShellTab tab;
+}
+
+final shellTabRequestProvider = StateProvider<ShellTabRequest?>((ref) => null);
+
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
 final fontSizeProvider = StateProvider<double>((ref) => 16.0);
@@ -160,7 +172,10 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
     // service (and so construction touches no Hive box).
     isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
   );
-  service.setAppLocalizations(ref.watch(l10nProvider) ?? (() {
+  // Read, not watched: a new service would also replace the study timer that
+  // uses it, and a session may be running there. The listener below keeps the
+  // texts up to date.
+  service.setAppLocalizations(ref.read(l10nProvider) ?? (() {
     _appProvidersLogger.w(
         'l10nProvider returned null for notificationServiceProvider, using English fallback');
     return lookupAppLocalizations(const Locale('en'));

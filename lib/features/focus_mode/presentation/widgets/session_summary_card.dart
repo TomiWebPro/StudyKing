@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -49,22 +51,42 @@ class SessionSummaryCard extends StatelessWidget {
             SectionHeader(icon: Icons.timer, title: l10n.focusTime),
             LayoutBuilder(
               builder: (context, constraints) {
-                final narrow = constraints.maxWidth < 400;
+                // Figures without a frame fit side by side on a phone too.
+                final archive = R99Style.maybeOf(context);
+                final narrow =
+                    constraints.maxWidth < 400 &&
+                    (archive == null ||
+                        MediaQuery.textScalerOf(context).scale(16) >= 21);
+                final today = formatDurationFromContext(context, Duration(milliseconds: todayMs));
+                final week = formatDurationFromContext(context, Duration(milliseconds: weeklyMs));
+                // A long time makes all three figures smaller, so that they
+                // stay on one line.
+                final scale = archive == null || narrow
+                    ? null
+                    : R99Figure.scaleToFit(
+                        context,
+                        archive,
+                        [today, week],
+                        (constraints.maxWidth - 24) / 3,
+                      );
                 final cards = <Widget>[
                   MetricCard(
                     icon: Icons.access_time,
-                    value: formatDurationFromContext(context, Duration(milliseconds: todayMs)),
+                    valueScale: scale,
+                    value: today,
                     label: l10n.today,
                     accent: cs.primary,
                   ),
                   MetricCard(
                     icon: Icons.date_range,
-                    value: formatDurationFromContext(context, Duration(milliseconds: weeklyMs)),
+                    valueScale: scale,
+                    value: week,
                     label: l10n.thisWeek,
                     accent: cs.tertiary,
                   ),
                   MetricCard(
                     icon: Icons.check_circle,
+                    valueScale: scale,
                     value: '${formatDecimal(completed.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}',
                     label: l10n.sessionsLabel,
                     accent: cs.primary,
@@ -176,14 +198,15 @@ class SessionSummaryCard extends StatelessWidget {
 
   static IconData _statusIcon(SessionStatus status) => switch (status) {
         SessionStatus.completed => Icons.check_circle,
-        SessionStatus.cancelled => Icons.cancel,
+        // Ended early is still time spent, not a failure.
+        SessionStatus.cancelled => Icons.stop_circle_outlined,
         SessionStatus.inProgress => Icons.timelapse,
         SessionStatus.planned => Icons.schedule,
       };
 
   static Color _statusColor(SessionStatus status, ColorScheme cs) => switch (status) {
         SessionStatus.completed => cs.primary,
-        SessionStatus.cancelled => cs.error,
+        SessionStatus.cancelled => cs.onSurfaceVariant,
         SessionStatus.inProgress => cs.primary,
         SessionStatus.planned => cs.onSurfaceVariant,
       };

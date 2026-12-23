@@ -157,6 +157,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                     Semantics(
                       label: l10n.settings,
                       child: IconButton(
+                        key: _menuButton,
                         icon: const Icon(Icons.more_vert),
                         tooltip: l10n.moreOptions,
                         onPressed: _showMoreOptions,
@@ -279,7 +280,10 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 Tab(icon: const Icon(Icons.book), text: l10n.lessonsTab),
                 Tab(icon: const Icon(Icons.play_arrow), text: l10n.practiceTab),
                 Tab(icon: const Icon(Icons.topic), text: l10n.topics),
-                Tab(icon: const Icon(Icons.source), text: l10n.sources),
+                Tab(
+                  icon: const Icon(Icons.description_outlined),
+                  text: l10n.sources,
+                ),
                 Tab(icon: const Icon(Icons.history), text: l10n.historyTab),
                 Tab(icon: const Icon(Icons.bar_chart), text: l10n.statsTab),
               ],
@@ -327,7 +331,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
   Widget _volume(ThemeData theme, R99Style style, Color cloth) => Row(
     spacing: 18,
     children: [
-      R99Spine(color: cloth, width: 18, height: 66),
+      R99Spine(color: cloth, width: 18, height: 66, tag: _subject.id),
       Expanded(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -369,13 +373,64 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     );
   }
 
+  final _menuButton = GlobalKey();
+
+  /// Shows [entries] in a sheet. On a wide window the foot of it is far from
+  /// the button, so there the 1999 interface opens them right below that.
+  void _openMenu(WidgetBuilder entries) {
+    final button = _menuButton.currentContext?.findRenderObject();
+    if (button is! RenderBox || MediaQuery.sizeOf(context).width < 700) {
+      showModalBottomSheet(context: context, builder: entries);
+      return;
+    }
+    final corner = button.localToGlobal(button.size.bottomRight(Offset.zero));
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.transparent,
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      transitionBuilder: (context, animation, _, child) =>
+          FadeTransition(opacity: animation, child: child),
+      pageBuilder: (context, animation, _) => LayoutBuilder(
+        builder: (context, constraints) => Stack(
+          children: [
+            PositionedDirectional(
+              top: corner.dy + 4,
+              end: Directionality.of(context) == TextDirection.rtl
+                  ? corner.dx - button.size.width
+                  : constraints.maxWidth - corner.dx,
+              width: 300,
+              child: SizeTransition(
+                sizeFactor: CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeOutCubic,
+                ),
+                alignment: Alignment.topCenter,
+                child: Material(
+                  color: Theme.of(context).popupMenuTheme.color,
+                  shape: Theme.of(context).popupMenuTheme.shape,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: entries(context),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showMoreOptions() {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
-      context: context,
+    _openMenu(
       // StatefulBuilder so the source entry can switch between the count,
       // the failure/retry row and nothing when a retry finishes (#2246).
-      builder: (context) => StatefulBuilder(
+      (context) => StatefulBuilder(
         builder: (context, setSheetState) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -406,7 +461,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 Semantics(
                   label: l10n.viewSources,
                   child: ListTile(
-                    leading: const Icon(Icons.source),
+                    leading: const Icon(Icons.description_outlined),
                     title: Text(l10n.sourcesCountLabel(_sourceCount)),
                     onTap: () {
                       Navigator.pop(context);

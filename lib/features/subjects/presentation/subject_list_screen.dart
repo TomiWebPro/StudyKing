@@ -195,6 +195,7 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
         style: style,
         order: order,
         cloth: ColorUtils.stringToColor(subject.color),
+        volume: subject.id,
         title: subject.name,
         subtitle: code == null && wide
             ? null

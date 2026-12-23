@@ -103,6 +103,7 @@ flutter:
   assets:
     - assets/fonts/
     - assets/r99/
+    - assets/r99/morph/
 
   fonts:
     # Display and text face of the experimental 1999 interface.

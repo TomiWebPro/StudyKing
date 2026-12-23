@@ -560,6 +560,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
   }
 
+  /// What there is to read. A source that was only saved has not been
+  /// processed, but text that was pasted is there as it came. A file or an
+  /// address is no text.
+  static String _textOf(Source source) {
+    if (source.extractedText.isNotEmpty) return source.extractedText;
+    final isAddress =
+        source.sourceUrl.isNotEmpty || source.content.startsWith('file://');
+    return isAddress ? '' : source.content;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -599,8 +609,8 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             )
             .toList()
         : chunks;
-    final extractedTextHasMatch =
-        source.extractedText.normalized.contains(searchQuery);
+    final text = _textOf(source);
+    final extractedTextHasMatch = text.normalized.contains(searchQuery);
 
     return Scaffold(
       appBar: AppBar(
@@ -894,7 +904,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 ),
 
                 const SizedBox(height: 16),
-                _SectionHeader(title: l10n.extractedTextCount(source.extractedText.length)),
+                _SectionHeader(title: l10n.extractedTextCount(text.length)),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -920,7 +930,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             child: SingleChildScrollView(
                               controller: _scrollController,
                               physics: const AlwaysScrollableScrollPhysics(),
-                              child: source.extractedText.isEmpty
+                              child: text.isEmpty
                                   ? Text(
                                       l10n.noExtractedText,
                                       style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
@@ -933,10 +943,10 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                                       : isSearching
                                           ? _buildHighlightedText(
                                               context,
-                                              source.extractedText,
+                                              text,
                                               searchQuery,
                                             )
-                                          : Text(source.extractedText, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
+                                          : Text(text, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
                             ),
                           ),
                         ),

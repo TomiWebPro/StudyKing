@@ -1,11 +1,16 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/utils/countdown.dart';
+import 'package:studyking/core/widgets/r99/r99_conductor.dart';
 import 'package:studyking/core/widgets/r99/r99_dial.dart';
+import 'package:studyking/core/widgets/r99/r99_morph.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/widgets/r99/r99_rain.dart';
+import 'package:studyking/core/widgets/r99/r99_sand.dart';
 
 /// What stands on the plinth. The room, the window and the camera never
 /// change, so moving between tabs only changes the thing that is lit.
@@ -41,7 +46,7 @@ enum R99Page {
   cover,
 
   /// The page is read: a sheet covers the room except for a strip with the
-  /// figure, or all of it where there is no space for one.
+  /// figure at its side, or on top of it where the screen is narrow.
   sheet,
 }
 
@@ -57,6 +62,8 @@ class R99Room extends StatefulWidget {
     required this.plate,
     this.page = R99Page.cover,
     this.railWidth = 0,
+    this.remaining,
+    this.sunk,
     this.clock = DateTime.now,
   });
 
@@ -66,9 +73,21 @@ class R99Room extends StatefulWidget {
 
   /// Width of the navigation beside the page.
   final double railWidth;
+
+  /// What is left of the session that runs, if one does. The sand in the
+  /// hourglass falls as long as it does.
+  final Countdown? remaining;
+
+  /// How far the cover is scrolled over the room. The room goes dark behind
+  /// it, so that no line has to be read across the window.
+  final ValueListenable<double>? sunk;
   final DateTime Function() clock;
 
   static const double _ratio = 16 / 9;
+
+  /// Parts of the plate: the right side of the widest object, the edge the
+  /// objects stand on, and the height an object needs with some air above it.
+  static const double _side = 0.585, _foot = 0.625, _reach = 0.47;
 
   /// Whether the room fills the screen. Otherwise it is a band at the top and
   /// the text stands below it.
@@ -82,13 +101,37 @@ class R99Room extends StatefulWidget {
       ? 0
       : (size.width * 0.27).clamp(320.0, 460.0);
 
+  /// Height of the band that shows the figure above a page of [size] where
+  /// there is no strip. Zero when the page needs that space itself, as it does
+  /// while somebody is [typing].
+  static double bandIn(Size size, double railWidth, {bool typing = false}) =>
+      typing || size.height < 640 || asideIn(size, railWidth) > 0
+      ? 0
+      : (size.height * 0.19).clamp(128.0, 176.0);
+
   /// Where the whole plate lies for a canvas of [size]; parts of it may be
-  /// outside.
+  /// outside. The top [inset] of the screen belongs to the system.
   static Rect frameIn(
     Size size, {
     R99Page page = R99Page.cover,
     double railWidth = 0,
+    double inset = 0,
+    bool typing = false,
   }) {
+    final band = bandIn(size, railWidth, typing: typing);
+    if (page == R99Page.sheet && band > 0) {
+      // The camera steps back until the object fits into the band.
+      final height = band / _reach;
+      final width = height * _ratio;
+      var left = railWidth + (size.width - railWidth) / 2 - width * 0.53;
+      if (width >= size.width) left = left.clamp(size.width - width, 0.0);
+      return Rect.fromLTWH(
+        left,
+        inset + band - height * (_foot + 0.03),
+        width,
+        height,
+      );
+    }
     final aside = asideIn(size, railWidth);
     if (page == R99Page.sheet && aside > 0) {
       // The camera turns until the plinth stands in the strip.
@@ -129,113 +172,245 @@ class R99Room extends StatefulWidget {
   State<R99Room> createState() => _R99RoomState();
 }
 
-class _R99RoomState extends State<R99Room> {
-  static const _turn = Duration(milliseconds: 560);
+class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
+  static const _pan = Duration(milliseconds: 850);
+  static const _panCurve = Cubic(0.34, 0.03, 0.14, 1);
+
+  /// Both stand at 0 for a cover and at 1 for a sheet. The sheet is drawn over
+  /// the room behind the object and never overtakes it; on the way back it is
+  /// out of the way early.
+  late final AnimationController _camera = _controller(),
+      _sheet = _controller();
+
+  /// How deep the room lies in the dark behind a scrolled cover. A wheel goes
+  /// in steps, but the light does not.
+  late final AnimationController _depth = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+  );
 
   /// The first plate is on screen, so there is a window for the rain.
   bool _hung = false;
 
-  /// The camera is on its way. A resized window is followed at once.
-  bool _turning = false;
+  /// The object that stands on the plinth, or null while it is changing.
+  R99Plate? _standing;
+
+  AnimationController _controller() => AnimationController(
+    vsync: this,
+    value: widget.page == R99Page.sheet ? 1 : 0,
+  );
+
+  void _sink() {
+    final deep = ((widget.sunk?.value ?? 0) / 220).clamp(0.0, 1.0);
+    if (deep == _depth.value) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _depth.value = deep;
+    } else {
+      _depth.animateTo(deep, curve: Curves.easeOut);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.sunk?.addListener(_sink);
+    _camera.addStatusListener((status) {
+      // The rain begins and ends with the window in the picture.
+      if (!status.isAnimating) setState(() {});
+    });
+  }
 
   @override
   void didUpdateWidget(R99Room oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.page != widget.page) _turning = true;
+    if (oldWidget.sunk != widget.sunk) {
+      oldWidget.sunk?.removeListener(_sink);
+      widget.sunk?.addListener(_sink);
+      _sink();
+    }
+    if (oldWidget.page == widget.page) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _camera.value = _sheet.value = _goal;
+    } else {
+      R99Conductor.wait(context, _go);
+    }
+  }
+
+  double get _goal => widget.page == R99Page.sheet ? 1 : 0;
+
+  void _go() {
+    if (!mounted) return;
+    final goal = _goal, way = (goal - _camera.value).abs();
+    if (way == 0 && _sheet.value == goal) return;
+    // A change of mind has less far to go.
+    _camera.animateTo(goal, duration: _pan * (0.5 + way / 2), curve: _panCurve);
+    _sheet.animateTo(
+      goal,
+      // The ground is there when the page turns in, and gone before the
+      // window comes back.
+      duration: _pan * (0.5 + way / 2) * (goal == 1 ? 0.65 : 0.6),
+      curve: Curves.easeInOutCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    widget.sunk?.removeListener(_sink);
+    _depth.dispose();
+    _camera.dispose();
+    _sheet.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final R99Room(:style, :plate, :page, :railWidth, :clock) = widget;
     final still = MediaQuery.disableAnimationsOf(context);
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final inset = MediaQuery.paddingOf(context).top;
     final cover = page == R99Page.cover;
     return IgnorePointer(
       child: ExcludeSemantics(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final size = constraints.biggest;
-            final frame = R99Room.frameIn(
-              size,
-              page: page,
-              railWidth: railWidth,
-            );
             final aside = R99Room.asideIn(size, railWidth);
+            final band = R99Room.bandIn(size, railWidth, typing: typing);
+            final seen = cover || aside == 0 || _camera.value < 1;
+            final wide = R99Room.frameIn(size);
+            final close = R99Room.frameIn(
+              size,
+              page: R99Page.sheet,
+              railWidth: railWidth,
+              inset: inset,
+              typing: typing,
+            );
             return ClipRect(
               child: Stack(
                 fit: StackFit.expand,
                 children: [
                   ColoredBox(color: style.background),
-                  TweenAnimationBuilder<Rect?>(
-                    tween: RectTween(end: frame),
-                    duration: still || !_turning ? Duration.zero : _turn,
-                    curve: Curves.easeInOutCubic,
-                    onEnd: () => _turning = false,
-                    builder: (context, rect, child) => Stack(
+                  AnimatedBuilder(
+                    animation: _camera,
+                    builder: (context, child) => Stack(
                       children: [
-                        Positioned.fromRect(rect: rect ?? frame, child: child!),
+                        Positioned.fromRect(
+                          rect: Rect.lerp(wide, close, _camera.value)!,
+                          child: child!,
+                        ),
                       ],
                     ),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        _plate(still),
-                        // Beside a sheet the window is out of the picture.
-                        TickerMode(
-                          enabled: cover || aside == 0,
-                          child: _arrive(
-                            _hung && (cover || aside == 0),
-                            still,
-                            R99Window(style: style, clock: clock),
+                        AnimatedSwitcher(
+                          duration: still
+                              ? Duration.zero
+                              : const Duration(milliseconds: 560),
+                          switchInCurve: Curves.easeOut,
+                          // Day stays whole underneath until night covers it;
+                          // fading both would dip to black.
+                          switchOutCurve: const Threshold(0),
+                          layoutBuilder: (current, previous) => Stack(
+                            fit: StackFit.expand,
+                            children: [...previous, ?current],
+                          ),
+                          child: R99Morph(
+                            key: ValueKey(style.brightness),
+                            plate: plate,
+                            brightness: style.brightness,
+                            onHung: () {
+                              if (!_hung) setState(() => _hung = true);
+                            },
+                            onStand: (plate) {
+                              if (mounted && plate != _standing) {
+                                setState(() => _standing = plate);
+                              }
+                            },
                           ),
                         ),
+                        if (widget.remaining case final remaining? when !still)
+                          R99Sand(
+                            time: remaining,
+                            stands:
+                                plate == R99Plate.focus && _standing == plate,
+                            brightness: style.brightness,
+                          ),
+                        // Beside a sheet the window is out of the picture.
+                        TickerMode(
+                          enabled: seen,
+                          child: AnimatedOpacity(
+                            opacity: _hung ? 1 : 0,
+                            duration: still ? Duration.zero : R99Motion.enter,
+                            curve: Curves.easeOut,
+                            child: R99Window(style: style, clock: clock),
+                          ),
+                        ),
+                        // Up close, or from afar, the wall ends before the
+                        // screen does.
+                        if (aside > 0 || band > 0)
+                          CustomPaint(
+                            painter: _WallEndPainter(
+                              style.background,
+                              _camera,
+                              left: band > 0 && close.left > railWidth,
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                  _arrive(
-                    cover,
-                    still,
-                    RepaintBoundary(
-                      child: CustomPaint(
-                        painter: _ScrimPainter(
-                          style: style,
-                          frame: R99Room.frameIn(size),
-                          fills: R99Room.fills(size),
-                        ),
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _ScrimPainter(
+                        style: style,
+                        frame: wide,
+                        fills: R99Room.fills(size),
+                        turn: _camera,
                       ),
                     ),
                   ),
-                  _arrive(
-                    !cover,
-                    still,
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: aside == 0 && band == 0
+                          ? _VeilPainter(
+                              ground: style.background,
+                              dark: style.isDark,
+                              turn: _sheet,
+                            )
+                          : _SheetPainter(
+                              ground: style.background,
+                              rest: aside > 0
+                                  ? railWidth + aside
+                                  : inset + band,
+                              object: aside > 0
+                                  ? wide.left + wide.width * R99Room._side
+                                  : wide.top + wide.height * R99Room._foot,
+                              across: aside > 0,
+                              rail: railWidth,
+                              dark: style.isDark,
+                              sheet: _sheet,
+                              camera: _camera,
+                            ),
+                    ),
+                  ),
+                  if (widget.sunk != null)
                     RepaintBoundary(
                       child: CustomPaint(
-                        painter: _SheetVeilPainter(
-                          ground: style.background,
-                          from: aside == 0 ? null : railWidth + aside,
-                          rail: railWidth,
-                          dark: style.isDark,
+                        painter: _SinkingPainter(
+                          style.background,
+                          _depth,
+                          _camera,
                         ),
                       ),
                     ),
-                  ),
                   if (aside > 0)
                     Positioned(
                       left: railWidth,
                       top: 24,
                       width: aside,
-                      child: AnimatedSwitcher(
-                        duration: still ? Duration.zero : R99Motion.hover,
-                        layoutBuilder: (current, previous) => Stack(
-                          alignment: AlignmentDirectional.topStart,
-                          children: [...previous, ?current],
-                        ),
-                        child: cover
-                            ? const SizedBox.shrink()
-                            : _Caption(
-                                key: ValueKey(plate),
-                                style: style,
-                                plate: plate,
-                              ),
+                      child: _Caption(
+                        style: style,
+                        plate: cover ? null : plate,
                       ),
                     ),
                 ],
@@ -246,173 +421,268 @@ class _R99RoomState extends State<R99Room> {
       ),
     );
   }
-
-  Widget _plate(bool still) => AnimatedSwitcher(
-    duration: still ? Duration.zero : _turn,
-    switchInCurve: Curves.easeOut,
-    // The last plate stays whole underneath until the new one covers it;
-    // fading both would dip to black.
-    switchOutCurve: const Threshold(0),
-    layoutBuilder: (current, previous) =>
-        Stack(fit: StackFit.expand, children: [...previous, ?current]),
-    child: Image.asset(
-      widget.plate.asset(widget.style.brightness),
-      key: ValueKey((widget.plate, widget.style.brightness)),
-      fit: BoxFit.fill,
-      filterQuality: FilterQuality.medium,
-      frameBuilder: (context, child, frame, sync) {
-        if (frame != null && !_hung) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) setState(() => _hung = true);
-          });
-        }
-        return _arrive(frame != null, still, child);
-      },
-    ),
-  );
-
-  Widget _arrive(bool here, bool still, Widget child) => AnimatedOpacity(
-    opacity: here ? 1 : 0,
-    duration: still ? Duration.zero : R99Motion.enter,
-    curve: Curves.easeOut,
-    child: child,
-  );
 }
 
-/// The number of the figure and its caption, over the strip.
-class _Caption extends StatelessWidget {
-  const _Caption({super.key, required this.style, required this.plate});
-
-  final R99Style style;
-  final R99Plate plate;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsetsDirectional.only(start: 26),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 10,
-          children: [
-            Text(
-              '0${plate.index + 1}',
-              textScaler: TextScaler.noScaling,
-              style: R99Type.style(
-                size: 76,
-                color: style.titleTop,
-                height: 0.95,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: R99StarMark(color: style.star, size: 17),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          plate.caption,
-          textScaler: TextScaler.noScaling,
-          style: R99Type.voice(style.camel, size: 21),
-        ),
-      ],
-    ),
-  );
-}
-
-/// The sheet a page is read on. It has no edge: the light of the strip runs
-/// out into it. Without a strip it lies over the whole room, thinner at the
-/// top, where the figure still shows through behind the title.
-class _SheetVeilPainter extends CustomPainter {
-  const _SheetVeilPainter({
-    required this.ground,
-    required this.from,
-    required this.rail,
-    required this.dark,
-  });
+/// The dark behind a cover that is scrolled. A page beside the figure has the
+/// room lit again.
+class _SinkingPainter extends CustomPainter {
+  _SinkingPainter(this.ground, this.sunk, this.turn)
+    : super(repaint: Listenable.merge([sunk, turn]));
 
   final Color ground;
-  final double? from;
-  final double rail;
-  final bool dark;
+  final Animation<double> sunk;
+  final Animation<double> turn;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final edge = from;
-    if (edge == null) {
+    final deep = Curves.easeOut.transform(sunk.value);
+    final alpha = 0.9 * deep * (1 - turn.value.clamp(0.0, 1.0));
+    if (alpha > 0) {
       canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              ground.withValues(alpha: dark ? 0.62 : 0.7),
-              ground.withValues(alpha: dark ? 0.86 : 0.88),
-              // Whole before the band of a phone ends, or its edge shows.
-              ground,
-            ],
-            stops: const [0, 0.22, 0.5],
-          ).createShader(rect),
+        Offset.zero & size,
+        Paint()..color = ground.withValues(alpha: alpha),
       );
-      return;
     }
-    double at(double x) => (x / size.width).clamp(0.0, 1.0);
-    canvas
-      ..drawRect(
-        rect,
-        Paint()
-          ..shader = LinearGradient(
-            colors: [
-              ground.withValues(alpha: 0),
-              ground.withValues(alpha: 0.78),
-              ground,
-              ground,
-            ],
-            stops: [at(edge - 150), at(edge - 48), at(edge + 6), 1],
-          ).createShader(rect),
-      )
-      // The rail and the caption stand on the wall.
-      ..drawRect(
-        rect,
-        Paint()
-          ..shader = LinearGradient(
-            colors: [
-              ground.withValues(alpha: dark ? 0.6 : 0.66),
-              ground.withValues(alpha: 0),
-            ],
-            stops: [at(rail * 0.55), at(rail + 150)],
-          ).createShader(rect),
-      );
   }
 
   @override
-  bool shouldRepaint(_SheetVeilPainter oldDelegate) =>
+  bool shouldRepaint(_SinkingPainter oldDelegate) =>
       oldDelegate.ground != ground ||
-      oldDelegate.from != from ||
+      oldDelegate.sunk != sunk ||
+      oldDelegate.turn != turn;
+}
+
+/// The number of the figure and its caption, over the strip. They name what
+/// stands there: they go when it begins to change, and come back when there is
+/// something new to name.
+class _Caption extends StatefulWidget {
+  const _Caption({required this.style, required this.plate});
+
+  final R99Style style;
+
+  /// Null where the figure has no caption.
+  final R99Plate? plate;
+
+  @override
+  State<_Caption> createState() => _CaptionState();
+}
+
+class _CaptionState extends State<_Caption>
+    with SingleTickerProviderStateMixin {
+  static const _wait = Duration(milliseconds: 640),
+      _out = Duration(milliseconds: 110),
+      _in = Duration(milliseconds: 240);
+
+  late R99Plate? _shown = widget.plate;
+  late final AnimationController _ink =
+      AnimationController(vsync: this, value: 1)..addStatusListener((status) {
+        // The old ink has gone: set the new line.
+        if (!status.isDismissed || _shown == widget.plate) return;
+        setState(() => _shown = widget.plate);
+        if (widget.plate != null) _ink.animateTo(1, duration: _in);
+      });
+
+  @override
+  void didUpdateWidget(_Caption oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.plate == widget.plate) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _shown = widget.plate;
+      _ink.value = 1;
+    } else {
+      R99Conductor.wait(context, _go);
+    }
+  }
+
+  void _go() {
+    if (!mounted) return;
+    if (_shown == widget.plate) {
+      _ink.animateTo(1, duration: _in);
+      return;
+    }
+    // Without an old line there is still the time in which it would go.
+    _ink.value = _shown == null ? 0.001 : math.max(_ink.value, 0.001);
+    final total = widget.plate == null ? _out : _wait;
+    _ink.animateBack(
+      0,
+      duration: total,
+      curve: Interval(0, _out.inMicroseconds / total.inMicroseconds),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ink.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = widget.style, plate = _shown;
+    if (plate == null) return const SizedBox.shrink();
+    return FadeTransition(
+      opacity: _ink,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(start: 26),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
+              children: [
+                Text(
+                  '0${plate.index + 1}',
+                  textScaler: TextScaler.noScaling,
+                  style: R99Type.style(
+                    size: 76,
+                    color: style.titleTop,
+                    height: 0.95,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: R99StarMark(color: style.star, size: 17),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              plate.caption,
+              textScaler: TextScaler.noScaling,
+              style: R99Type.voice(style.camel, size: 21),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The sheet a page is read on. It has no edge: the light of the strip, or of
+/// the band, runs out into it. It is drawn over the room from the far side,
+/// or from below, and stays behind the object all the way.
+class _SheetPainter extends CustomPainter {
+  _SheetPainter({
+    required this.ground,
+    required this.rest,
+    required this.object,
+    required this.across,
+    required this.rail,
+    required this.dark,
+    required this.sheet,
+    required this.camera,
+  }) : super(repaint: Listenable.merge([sheet, camera]));
+
+  final Color ground;
+
+  /// Where the sheet ends at last, and where the object ends at first.
+  final double rest, object;
+
+  /// Whether it comes from the side.
+  final bool across;
+  final double rail;
+  final bool dark;
+  final Animation<double> sheet, camera;
+
+  /// How far the light reaches into the sheet.
+  static const double _soft = 130;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (sheet.value <= 0) return;
+    final rect = Offset.zero & size;
+    final far = across ? size.width : size.height;
+    final soft = across ? _soft : _soft * 0.4;
+    double mix(double a, double b, double t) => a + (b - a) * t;
+    final edge = math.max(
+      mix(far + soft, rest, sheet.value),
+      mix(math.min(object + soft + 30, far + soft), rest, camera.value),
+    );
+    double at(double x) => (x / far).clamp(0.0, 1.0);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: across ? Alignment.centerLeft : Alignment.topCenter,
+          end: across ? Alignment.centerRight : Alignment.bottomCenter,
+          colors: [
+            ground.withValues(alpha: 0),
+            ground.withValues(alpha: 0.2),
+            ground.withValues(alpha: 0.74),
+            ground,
+            ground,
+          ],
+          stops: [
+            at(edge - soft),
+            at(edge - soft * 0.52),
+            at(edge - soft * 0.2),
+            at(edge),
+            1,
+          ],
+        ).createShader(rect),
+    );
+    if (!across) return;
+    // The rail and the caption stand on the wall.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          colors: [
+            ground.withValues(alpha: (dark ? 0.6 : 0.66) * camera.value),
+            ground.withValues(alpha: 0),
+          ],
+          stops: [at(rail * 0.55), at(rail + 150)],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SheetPainter oldDelegate) =>
+      oldDelegate.ground != ground ||
+      oldDelegate.rest != rest ||
+      oldDelegate.object != object ||
+      oldDelegate.across != across ||
       oldDelegate.rail != rail ||
       oldDelegate.dark != dark;
 }
 
-/// Tells pushed pages that a sheet already lies between them and the room,
-/// so they do not bring a wall of their own.
-///
-/// It stays in the tree with [active] off, or every tab would lose its state
-/// on the way from a sheet to a cover.
-class R99OnSheet extends InheritedWidget {
-  const R99OnSheet({super.key, required this.active, required super.child});
+/// The sheet of a screen with no room beside or above it. It lies over the
+/// whole picture, thinner at the top, where the figure still shows through.
+class _VeilPainter extends CustomPainter {
+  _VeilPainter({required this.ground, required this.dark, required this.turn})
+    : super(repaint: turn);
 
-  final bool active;
-
-  static bool of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<R99OnSheet>()?.active ?? false;
+  final Color ground;
+  final bool dark;
+  final Animation<double> turn;
 
   @override
-  bool updateShouldNotify(R99OnSheet oldWidget) => oldWidget.active != active;
+  void paint(Canvas canvas, Size size) {
+    final t = turn.value;
+    if (t <= 0) return;
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            ground.withValues(alpha: (dark ? 0.62 : 0.7) * t),
+            ground.withValues(alpha: (dark ? 0.86 : 0.88) * t),
+            // Whole before the band of a phone ends, or its edge shows.
+            ground.withValues(alpha: t),
+          ],
+          stops: const [0, 0.22, 0.5],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_VeilPainter oldDelegate) =>
+      oldDelegate.ground != ground || oldDelegate.dark != dark;
 }
 
 /// Parts of the plate, as fractions of its width and height. The renderer
@@ -576,20 +846,26 @@ class _HandsPainter extends CustomPainter {
 }
 
 /// Lets the ground come up where text stands: the wall on the left and the
-/// floor at the bottom, or everything below the band.
+/// floor at the bottom, or everything below the band. A sheet has no use for
+/// it. It fades in its own colours: a layer over the whole screen would cost
+/// more than everything else that moves.
 class _ScrimPainter extends CustomPainter {
-  const _ScrimPainter({
+  _ScrimPainter({
     required this.style,
     required this.frame,
     required this.fills,
-  });
+    required this.turn,
+  }) : super(repaint: turn);
 
   final R99Style style;
   final Rect frame;
   final bool fills;
+  final Animation<double> turn;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final here = 1 - turn.value;
+    if (here <= 0) return;
     final ground = style.background;
     void wash(Rect rect, Alignment from, Alignment to, List<double> alphas) {
       canvas.drawRect(
@@ -599,7 +875,8 @@ class _ScrimPainter extends CustomPainter {
             begin: from,
             end: to,
             colors: [
-              for (final alpha in alphas) ground.withValues(alpha: alpha),
+              for (final alpha in alphas)
+                ground.withValues(alpha: alpha * here),
             ],
           ).createShader(rect),
       );
@@ -641,5 +918,52 @@ class _ScrimPainter extends CustomPainter {
   bool shouldRepaint(_ScrimPainter oldDelegate) =>
       oldDelegate.style != style ||
       oldDelegate.frame != frame ||
-      oldDelegate.fills != fills;
+      oldDelegate.fills != fills ||
+      oldDelegate.turn != turn;
+}
+
+/// Runs the wall out into the ground at its far end, which comes into view
+/// when the camera has moved, and at the near one if [left] is set.
+class _WallEndPainter extends CustomPainter {
+  _WallEndPainter(this.ground, this.turn, {this.left = false})
+    : super(repaint: turn);
+
+  final Color ground;
+  final Animation<double> turn;
+  final bool left;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final here = (turn.value * 20).clamp(0.0, 1.0);
+    if (here <= 0) return;
+    void end(double from, double to, Alignment begin, Alignment end) {
+      final rect = Rect.fromLTRB(from, 0, to, size.height);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: begin,
+            end: end,
+            colors: [
+              ground.withValues(alpha: 0),
+              ground.withValues(alpha: here),
+            ],
+          ).createShader(rect),
+      );
+    }
+
+    // A little over the edge, which may lie between two pixels.
+    end(
+      size.width * 0.8,
+      size.width + 1,
+      Alignment.centerLeft,
+      Alignment.centerRight,
+    );
+    if (!left) return;
+    end(-1, size.width * 0.26, Alignment.centerRight, Alignment.centerLeft);
+  }
+
+  @override
+  bool shouldRepaint(_WallEndPainter oldDelegate) =>
+      oldDelegate.ground != ground || oldDelegate.left != left;
 }

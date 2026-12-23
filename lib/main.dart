@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
-import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -11,13 +10,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
+import 'core/utils/countdown.dart';
 import 'core/utils/logger.dart';
 import 'core/errors/result.dart';
 import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_ui_style.dart';
 import 'core/theme/r99_style.dart';
+import 'core/widgets/app_messenger.dart';
+import 'core/widgets/r99/r99_conductor.dart';
+import 'core/widgets/r99/r99_cover.dart';
 import 'core/widgets/r99/r99_nav.dart';
+import 'core/widgets/r99/r99_page_turn.dart';
 import 'core/widgets/r99/r99_room.dart';
 import 'core/widgets/r99/r99_stage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -63,6 +67,7 @@ import 'features/settings/data/models/user_profile_model.dart';
 import 'core/utils/string_extensions.dart';
 import 'features/dashboard/presentation/dashboard_screen.dart';
 import 'features/focus_mode/presentation/focus_timer_screen.dart';
+import 'features/focus_mode/providers/focus_mode_providers.dart';
 import 'features/onboarding/providers/onboarding_providers.dart';
 import 'features/onboarding/presentation/onboarding_dialog.dart';
 import 'core/widgets/splash_screen.dart';
@@ -860,6 +865,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _initialized = false;
   bool _startupLaunched = false;
   bool _startupFailed = _preRunAppFailed;
+
+  /// Known soon after the start: the splash then looks like the app will.
+  SettingsBox? _splashSettings;
   String? _startupErrorDetail;
 
   /// Kind of the last storage-key failure, when there was one: gates the
@@ -916,6 +924,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         () => _runAppInitialization(
               onSettingsLoaded: (settings) {
                 if (!mounted) return;
+                setState(() => _splashSettings = settings);
                 ref
                     .read(settingsProvider.notifier)
                     .applyPreloadedSettings(settings);
@@ -1114,6 +1123,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   Widget _buildStartupMaterialApp({
     required Locale locale,
     required Widget home,
+    ThemeMode themeMode = ThemeMode.system,
   }) {
     return MaterialApp(
       locale: locale,
@@ -1125,7 +1135,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // splash.
       theme: AppTheme.lightTheme(),
       darkTheme: AppTheme.darkTheme(),
-      themeMode: ThemeMode.system,
+      themeMode: themeMode,
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -1175,7 +1185,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (!_initialized) {
       return _buildStartupMaterialApp(
         locale: locale,
-        home: const SplashScreen(),
+        home: SplashScreen(
+          pending: _splashSettings == null && widget.startupInitializer == null,
+          archive:
+              _splashSettings?.effectiveUiStyle == AppUiStyle.archive1999 &&
+              !_splashSettings!.highContrastEnabled &&
+              !MediaQuery.highContrastOf(context),
+        ),
+        themeMode: _splashSettings?.themeModeEnum ?? ThemeMode.system,
       );
     }
 
@@ -1308,7 +1325,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             disableAnimations:
                 settings.reduceMotion ||
                 MediaQuery.disableAnimationsOf(context),
-            child: R99Stage(child: child!),
+            child: AppMessenger(child: R99Stage(child: child!)),
           ),
         );
       },
@@ -1767,6 +1784,44 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return result.data ?? '';
   }
 
+  void _openFirstPage(ShellTab tab) {
+    final navigator = _navigatorKeys[tab.index].currentState;
+    if (ref.read(shellTabProvider) == tab) {
+      if (navigator != null) unawaited(_popToFirst(navigator));
+      return;
+    }
+    // Nobody sees the hidden tab, so its pages just go. One that asks before
+    // it is left, like a running session, stays.
+    while (navigator != null) {
+      final top = _topOf(navigator);
+      if (top == null ||
+          top.isFirst ||
+          top.popDisposition == RoutePopDisposition.doNotPop) {
+        break;
+      }
+      navigator.removeRoute(top);
+    }
+    ref.read(shellTabProvider.notifier).state = tab;
+  }
+
+  Future<void> _popToFirst(NavigatorState navigator) async {
+    while (navigator.mounted && navigator.canPop()) {
+      final top = _topOf(navigator);
+      await navigator.maybePop();
+      // It asks first, or has refused.
+      if (!navigator.mounted || _topOf(navigator) == top) return;
+    }
+  }
+
+  Route<dynamic>? _topOf(NavigatorState navigator) {
+    Route<dynamic>? top;
+    navigator.popUntil((route) {
+      top = route;
+      return true;
+    });
+    return top;
+  }
+
   List<Widget> _buildTabNavigators() {
     return [
       TabNavigator(
@@ -1803,6 +1858,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('en'));
     final selectedIndex = ref.watch(shellTabProvider).index;
+    ref.listen(shellTabRequestProvider, (_, request) {
+      if (request != null) _openFirstPage(request.tab);
+    });
 
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
@@ -1830,33 +1888,54 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // ExcludeFocus keeps hidden tabs out of the focus tree (the same
     // semantics IndexedStack applies). This trades the 200 ms switch
     // animation for stack preservation.
-    final bodyContent = Stack(
-      fit: StackFit.expand,
-      children: [
-        for (var i = 0; i < _tabNavigators.length; i++)
-          Offstage(
-            offstage: i != selectedIndex,
-            child: TickerMode(
-              enabled: i == selectedIndex,
-              child: ExcludeFocus(
-                excluding: i != selectedIndex,
-                // Per-tab error boundary (#856): a build error inside a tab
-                // shows the retryable fallback in the tab body while the
-                // shell navigation keeps working.
-                child: ErrorBoundary(
-                  child: RepaintBoundary(child: _tabNavigators[i]),
+    final bodyContent = Builder(
+      builder: (context) {
+        // In the 1999 interface the old tab stays until it is turned away.
+        final shown = R99PageTurn.pageOf(context) ?? selectedIndex;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            for (var i = 0; i < _tabNavigators.length; i++)
+              Offstage(
+                offstage: i != shown,
+                child: TickerMode(
+                  enabled: i == shown,
+                  child: ExcludeFocus(
+                    excluding: i != selectedIndex,
+                    child: IgnorePointer(
+                      ignoring: i != selectedIndex,
+                      child: R99Place(
+                        cover: i == ShellTab.home.index,
+                        // Per-tab error boundary (#856): a build error
+                        // inside a tab shows the retryable fallback in the
+                        // tab body while the shell navigation keeps working.
+                        child: ErrorBoundary(
+                          child: RepaintBoundary(child: _tabNavigators[i]),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
 
     return StudyKingShell(
       selectedIndex: selectedIndex,
-      onSelected: (index) =>
-          ref.read(shellTabProvider.notifier).state = ShellTab.values[index],
+      onSelected: (index) {
+        // The tab that is open already goes back to its first page.
+        if (index == selectedIndex) {
+          _openFirstPage(ShellTab.values[index]);
+        } else {
+          ref.read(shellTabProvider.notifier).state = ShellTab.values[index];
+        }
+      },
       bodyContent: bodyContent,
+      focusRemaining: R99Style.maybeOf(context) == null
+          ? null
+          : ref.watch(focusCountdownProvider),
       banner: _apiKeyBannerEligible &&
               !_apiKeyBannerDismissed &&
               !providerConfig.canUseProvider
@@ -1888,6 +1967,7 @@ class StudyKingShell extends StatelessWidget {
     required this.onSelected,
     required this.bodyContent,
     this.banner,
+    this.focusRemaining,
   });
 
   final int selectedIndex;
@@ -1895,8 +1975,15 @@ class StudyKingShell extends StatelessWidget {
   final Widget bodyContent;
   final Widget? banner;
 
+  /// What is left of a running focus session. Only the 1999 interface shows
+  /// it outside the page of the timer.
+  final Countdown? focusRemaining;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => R99Cover(builder: _build);
+
+  /// `entered` says whether a page lies over home.
+  Widget _build(BuildContext context, bool entered) {
     final l10n =
         AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('en'));
@@ -1904,18 +1991,30 @@ class StudyKingShell extends StatelessWidget {
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     final archive = R99Style.maybeOf(context);
     final destinations = _buildDestinations(l10n);
-    // Only home is a cover. The other tabs are read, beside their figure.
-    final page = selectedIndex == ShellTab.home.index
+    // Only home is a cover. The other tabs are read, beside their figure, and
+    // so are the pages opened on home.
+    final page = selectedIndex == ShellTab.home.index && !entered
         ? R99Page.cover
         : R99Page.sheet;
     final railWidth = isWideScreen ? R99Rail.widthIn(context) : 0.0;
-    final aside = archive == null || page == R99Page.cover
-        ? 0.0
-        : R99Room.asideIn(MediaQuery.sizeOf(context), railWidth);
-    // Tabs are strangers to each other, so none of them slides in.
-    final tab = R99FadeThrough(
-      page: archive == null ? null : selectedIndex,
-      child: bodyContent,
+    final media = MediaQuery.of(context);
+    final aside = R99Room.asideIn(media.size, railWidth);
+    final band = R99Room.bandIn(
+      media.size,
+      railWidth,
+      typing: media.viewInsets.bottom > 0,
+    );
+    // The banner lies on the sheet as well, so then it makes the space.
+    final tab = R99Plan(
+      active: archive != null,
+      aside: aside,
+      band: band == 0 || banner != null ? 0 : band + media.padding.top,
+      child: R99PageTurn(
+        page: archive == null ? null : selectedIndex,
+        cover: entered ? null : ShellTab.home.index,
+        aside: aside,
+        child: bodyContent,
+      ),
     );
     final chrome = Semantics(
       explicitChildNodes: true,
@@ -1932,7 +2031,12 @@ class StudyKingShell extends StatelessWidget {
           right: false,
           child: Column(
             children: [
-              if (banner != null) banner!,
+              if (banner != null) ...[
+                SizedBox(
+                  height: archive == null || page == R99Page.cover ? 0 : band,
+                ),
+                banner!,
+              ],
               Expanded(
                 child: isWideScreen
                     ? Row(
@@ -1943,10 +2047,11 @@ class StudyKingShell extends StatelessWidget {
                               selectedIndex: selectedIndex,
                               onSelected: onSelected,
                               year: DateTime.now().year,
-                              items: [
-                                for (final d in destinations)
-                                  (d.label, d.tooltip),
-                              ],
+                              running: switch (focusRemaining) {
+                                final left? => (ShellTab.focus.index, left),
+                                null => null,
+                              },
+                              items: [for (final d in destinations) d.label],
                             )
                           else
                             NavigationRail(
@@ -1980,9 +2085,7 @@ class StudyKingShell extends StatelessWidget {
                             VerticalDivider(
                               width: thickness,
                               thickness: thickness,
-                            )
-                          else
-                            SizedBox(width: aside),
+                            ),
                           Expanded(
                             child: LayoutBuilder(
                               builder: (context, constraints) {
@@ -2027,38 +2130,64 @@ class StudyKingShell extends StatelessWidget {
                     onDestinationSelected: onSelected,
                     labelBehavior:
                         NavigationDestinationLabelBehavior.alwaysShow,
-                    destinations: destinations.map((d) {
-                      return NavigationDestination(
-                        icon: Icon(d.icon),
-                        selectedIcon: Icon(d.selectedIcon),
-                        tooltip: d.tooltip,
-                        label: d.label,
-                      );
-                    }).toList(),
+                    destinations: [
+                      for (final (index, d) in destinations.indexed)
+                        NavigationDestination(
+                          icon: _withRemaining(index, Icon(d.icon)),
+                          selectedIcon: _withRemaining(
+                            index,
+                            Icon(d.selectedIcon),
+                          ),
+                          tooltip: d.tooltip,
+                          label: d.label,
+                        ),
+                    ],
                   ),
                 ),
               ),
       ),
     );
     // The page keeps its place in the tree when the interface changes.
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (archive != null)
-          R99Room(
-            style: archive,
-            plate: R99Plate.values[selectedIndex],
-            page: page,
-            railWidth: railWidth,
+    return R99Conductor(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (archive != null)
+            R99Room(
+              style: archive,
+              plate: R99Plate.values[selectedIndex],
+              page: page,
+              railWidth: railWidth,
+              remaining: focusRemaining,
+              sunk: R99Cover.maybeOf(context)?.sunk,
+            ),
+          KeyedSubtree(key: const ValueKey('shell-chrome'), child: chrome),
+        ],
+      ),
+    );
+  }
+
+  /// The minutes that are left, on the icon of the focus tab.
+  Widget _withRemaining(int index, Widget icon) {
+    final focusRemaining = this.focusRemaining;
+    if (focusRemaining == null || index != ShellTab.focus.index) return icon;
+    return ValueListenableBuilder(
+      valueListenable: focusRemaining,
+      builder: (context, left, child) {
+        final style = R99Style.maybeOf(context);
+        if (left == null || style == null) return child!;
+        return Badge(
+          backgroundColor: style.accent,
+          textColor: style.onAccent,
+          label: Text(
+            AppLocalizations.of(
+              context,
+            )!.minutesShort((left.inSeconds / 60).ceil()),
           ),
-        KeyedSubtree(
-          key: const ValueKey('shell-chrome'),
-          child: R99OnSheet(
-            active: archive != null && page == R99Page.sheet,
-            child: chrome,
-          ),
-        ),
-      ],
+          child: child,
+        );
+      },
+      child: icon,
     );
   }
 }

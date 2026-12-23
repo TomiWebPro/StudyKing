@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -757,6 +754,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Topic selection coming soon!'**
   String get topicSelectionComingSoon;
+
+  /// Shown instead of weak areas while no question has been answered yet
+  ///
+  /// In en, this message translates to:
+  /// **'Answer a few questions first, then your weak areas can be found.'**
+  String get noAnswersForWeakAreas;
 
   /// Message shown when the user has no weak topics
   ///
@@ -12094,6 +12097,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Easy'**
   String get flashcardEasy;
+
+  /// Message after a focus session was ended early; the time counts
+  ///
+  /// In en, this message translates to:
+  /// **'{time} saved'**
+  String studyTimeSaved(String time);
+
+  /// Button that looks again whether something is due
+  ///
+  /// In en, this message translates to:
+  /// **'Check again'**
+  String get checkAgain;
 
   /// Empty state when no flashcards are due for review
   ///

@@ -134,8 +134,8 @@ class _EmptyDashboardChecklistState
         subtitle: l10n.takePracticeQuizDesc,
         hint: l10n.uploadMaterial,
         stepNumber: 3,
-        onTap: () =>
-            ref.read(shellTabProvider.notifier).state = ShellTab.practice,
+        onTap: () => ref.read(shellTabRequestProvider.notifier).state =
+            ShellTabRequest(ShellTab.practice),
         completed: widget.progress.hasPracticeSessions,
       ),
       _ChecklistData(

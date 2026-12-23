@@ -54,7 +54,8 @@ class R99CoverBar extends StatelessWidget implements PreferredSizeWidget {
   final ValueNotifier<double> offset;
   final PreferredSizeWidget child;
 
-  static const double _reach = 90;
+  /// The first line of the cover is this far below the bar.
+  static const double _reach = 14;
 
   @override
   Size get preferredSize => child.preferredSize;
@@ -64,7 +65,7 @@ class R99CoverBar extends StatelessWidget implements PreferredSizeWidget {
     valueListenable: offset,
     builder: (context, offset, _) {
       final theme = Theme.of(context);
-      final shade = (offset / _reach).clamp(0.0, 1.0) * 0.96;
+      final shade = (offset / _reach).clamp(0.0, 1.0);
       return Theme(
         data: theme.copyWith(
           appBarTheme: theme.appBarTheme.copyWith(

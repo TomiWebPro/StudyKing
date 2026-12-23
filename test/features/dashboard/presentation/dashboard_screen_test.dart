@@ -837,7 +837,10 @@ void main() {
         final container = ProviderScope.containerOf(
           tester.element(find.byType(DashboardScreen)),
         );
-        expect(container.read(shellTabProvider), ShellTab.practice);
+        expect(
+          container.read(shellTabRequestProvider)?.tab,
+          ShellTab.practice,
+        );
       });
 
       testWidgets('shows dashboard title', (tester) async {

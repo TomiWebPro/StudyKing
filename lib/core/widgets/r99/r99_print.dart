@@ -3,21 +3,38 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_shapes.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_conductor.dart';
 
 /// Fades a line in and lifts it into place, a beat after the line above it.
-class R99Enter extends StatelessWidget {
+/// The first one waits until there is light in the room.
+class R99Enter extends StatefulWidget {
   const R99Enter({super.key, required this.order, required this.child});
 
   final int order;
   final Widget child;
 
   @override
+  State<R99Enter> createState() => _R99EnterState();
+}
+
+class _R99EnterState extends State<R99Enter> {
+  bool _lit = false;
+
+  @override
+  void initState() {
+    super.initState();
+    R99Conductor.wait(context, () {
+      if (mounted) setState(() => _lit = true);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) return child;
-    final wait = R99Motion.stagger * order;
+    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
+    final wait = R99Motion.stagger * widget.order;
     final total = R99Motion.enter.inMilliseconds + wait;
     return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
+      tween: Tween(begin: 0, end: _lit ? 1 : 0),
       duration: Duration(milliseconds: total),
       curve: Interval(wait / total, 1, curve: R99Motion.enterCurve),
       builder: (context, t, child) => Opacity(
@@ -27,7 +44,7 @@ class R99Enter extends StatelessWidget {
           child: child,
         ),
       ),
-      child: child,
+      child: widget.child,
     );
   }
 }
@@ -182,6 +199,12 @@ class _R99StarLinkState extends State<R99StarLink> {
   bool _hovered = false;
   bool _focused = false;
 
+  void _use() {
+    // The pointer is gone when the page comes back, and nobody says so.
+    setState(() => _hovered = false);
+    widget.onTap();
+  }
+
   @override
   Widget build(BuildContext context) {
     final style = widget.style;
@@ -191,7 +214,7 @@ class _R99StarLinkState extends State<R99StarLink> {
       child: Semantics(
         button: true,
         child: InkWell(
-          onTap: widget.onTap,
+          onTap: _use,
           onHover: (value) => setState(() => _hovered = value),
           onFocusChange: (value) => setState(() => _focused = value),
           hoverColor: Colors.transparent,
@@ -374,10 +397,53 @@ class R99Ticket extends StatefulWidget {
   State<R99Ticket> createState() => _R99TicketState();
 }
 
-class _R99TicketState extends State<R99Ticket> {
+class _R99TicketState extends State<R99Ticket>
+    with SingleTickerProviderStateMixin {
+  static const _tear = Duration(milliseconds: 160);
+
   bool _hovered = false;
   bool _focused = false;
   bool _pressed = false;
+
+  /// The stub is torn off when the ticket is used, and grows back while
+  /// nobody looks.
+  late final AnimationController _torn =
+      AnimationController(vsync: this, duration: _tear)
+        ..addListener(() {
+          if (_used && _torn.value > 0.7) _admit();
+        })
+        ..addStatusListener((status) {
+          if (!status.isCompleted) return;
+          _torn.animateBack(
+            0,
+            duration: _tear * 6,
+            curve: const Interval(0.6, 1, curve: Curves.easeInOutCubic),
+          );
+        });
+
+  /// Used, and the way is not open yet.
+  bool _used = false;
+
+  @override
+  void dispose() {
+    _torn.dispose();
+    super.dispose();
+  }
+
+  void _use() {
+    if (_used) return;
+    _used = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _admit();
+    } else {
+      _torn.forward(from: 0);
+    }
+  }
+
+  void _admit() {
+    _used = false;
+    widget.onTap();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -385,7 +451,7 @@ class _R99TicketState extends State<R99Ticket> {
     final still = MediaQuery.disableAnimationsOf(context);
     final note = widget.note;
     final rtl = Directionality.of(context) == TextDirection.rtl;
-    final print = R99Type.micro(style.ink.withValues(alpha: 0.72), size: 9.5);
+    final print = R99Type.micro(style.ink, size: 10.5);
     final lifted = (_hovered || _focused) && !_pressed;
     return MergeSemantics(
       child: Semantics(
@@ -393,7 +459,7 @@ class _R99TicketState extends State<R99Ticket> {
         child: Transform.rotate(
           angle: rtl ? 0.014 : -0.014,
           child: InkWell(
-            onTap: widget.onTap,
+            onTap: _use,
             onHover: (value) => setState(() => _hovered = value),
             onFocusChange: (value) => setState(() => _focused = value),
             onHighlightChanged: (value) => setState(() => _pressed = value),
@@ -411,6 +477,7 @@ class _R99TicketState extends State<R99Ticket> {
               builder: (context, t, child) => CustomPaint(
                 painter: _TicketPainter(
                   style: style,
+                  torn: _torn,
                   tear: t,
                   ring: _focused,
                   rtl: rtl,
@@ -482,14 +549,16 @@ class _R99TicketState extends State<R99Ticket> {
 }
 
 class _TicketPainter extends CustomPainter {
-  const _TicketPainter({
+  _TicketPainter({
     required this.style,
+    required this.torn,
     required this.tear,
     required this.ring,
     required this.rtl,
-  });
+  }) : super(repaint: torn);
 
   final R99Style style;
+  final Animation<double> torn;
   final double tear;
   final bool ring;
   final bool rtl;
@@ -572,10 +641,11 @@ class _TicketPainter extends CustomPainter {
       );
 
     // The stub tears from the top: it turns about its lower end.
+    final off = Curves.easeOutCubic.transform(torn.value);
     canvas
       ..save()
-      ..translate(fold, size.height)
-      ..rotate(0.075 * tear)
+      ..translate(fold + 24 * off, size.height + 5 * off)
+      ..rotate(0.075 * tear * (1 - off) + 0.21 * off)
       ..translate(-fold + 3 * tear, -size.height)
       ..drawPath(end.shift(const Offset(6, 9)), shade)
       ..drawPath(end, Paint()..color = style.accent);
@@ -726,8 +796,8 @@ class R99WeekRuler extends StatelessWidget {
   Color _ink(int index) => index == today
       ? style.accentText
       : index < today
-      ? style.textMuted
-      : style.textFaint;
+      ? style.text
+      : style.textMuted;
 }
 
 class _RulerPainter extends CustomPainter {

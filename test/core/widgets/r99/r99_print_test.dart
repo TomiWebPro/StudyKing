@@ -46,6 +46,35 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a used ticket is torn and is whole again later', (tester) async {
+    var used = 0;
+    await tester.pumpWidget(
+      _app(
+        R99Ticket(
+          style: R99Style.night,
+          label: 'Start Practice',
+          number: '0356',
+          stamp: '22 . 12 . 26',
+          onTap: () => used++,
+        ),
+        still: false,
+      ),
+    );
+    await tester.tap(find.byType(R99Ticket));
+    // A second tap on the way is the same ticket.
+    await tester.tap(find.byType(R99Ticket));
+    await tester.pump();
+    expect(used, 0);
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(used, 1, reason: 'the way is open when the stub is off');
+    await tester.pumpAndSettle();
+    expect(used, 1);
+
+    await tester.tap(find.byType(R99Ticket));
+    await tester.pumpAndSettle();
+    expect(used, 2);
+  });
+
   testWidgets('a poster title is read as one line', (tester) async {
     final handle = tester.ensureSemantics();
     await tester.pumpWidget(
@@ -96,6 +125,8 @@ void main() {
         )
         .opacity;
     await tester.pumpWidget(_app(lines, still: false));
+    // They wait for the light, which here is there after one frame.
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(opacity('first'), greaterThan(0.5));
     expect(opacity('last'), 0);

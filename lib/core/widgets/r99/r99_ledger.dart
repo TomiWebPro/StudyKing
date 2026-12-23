@@ -38,6 +38,7 @@ class R99LedgerRow extends StatefulWidget {
     required this.title,
     this.order,
     this.cloth,
+    this.volume,
     this.icon,
     this.subtitle,
     this.trailing,
@@ -60,6 +61,9 @@ class R99LedgerRow extends StatefulWidget {
   /// A disabled entry can still be tapped, to learn why.
   final bool enabled;
 
+  /// Which volume the [cloth] belongs to, see [R99Spine.tag].
+  final Object? volume;
+
   /// For plain facts, which nobody has to hit with a finger.
   final bool dense;
 
@@ -70,6 +74,12 @@ class R99LedgerRow extends StatefulWidget {
 class _R99LedgerRowState extends State<R99LedgerRow> {
   bool _hovered = false;
   bool _focused = false;
+
+  void _use() {
+    // The pointer is gone when the page comes back, and nobody says so.
+    setState(() => _hovered = false);
+    widget.onTap!();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +97,7 @@ class _R99LedgerRowState extends State<R99LedgerRow> {
     final cloth = widget.cloth;
     final order = tight ? null : widget.order;
     return InkWell(
-      onTap: widget.onTap,
+      onTap: widget.onTap == null ? null : _use,
       onHover: (value) => setState(() => _hovered = value),
       onFocusChange: (value) => setState(() => _focused = value),
       child: TweenAnimationBuilder<double>(
@@ -120,7 +130,7 @@ class _R99LedgerRowState extends State<R99LedgerRow> {
                     child: R99Index(order, color: faint),
                   ),
                 if (cloth != null) ...[
-                  R99Spine(color: cloth),
+                  R99Spine(color: cloth, tag: widget.volume),
                   const SizedBox(width: 16),
                 ],
                 if (icon != null) ...[
@@ -228,20 +238,37 @@ class R99Spine extends StatelessWidget {
     required this.color,
     this.width = 11,
     this.height = 40,
+    this.tag,
   });
 
   final Color color;
   final double width;
   final double height;
 
+  /// Which volume this is. The same one on the next page is this one, taken
+  /// off the shelf: it flies there.
+  final Object? tag;
+
+  /// Screen colours are dyes: with less of it, and a little umber, they are
+  /// cloth. The hue stays, so two subjects can still be told apart.
+  static Color clothOf(Color dye) {
+    final color = HSLColor.fromColor(dye);
+    final matt = color
+        .withSaturation(color.saturation * 0.62)
+        .withLightness(color.lightness.clamp(0.26, 0.5))
+        .toColor();
+    return Color.alphaBlend(const Color(0x3D3A2A1C), matt);
+  }
+
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    size: Size(width, height),
-    painter: _SpinePainter(
-      // Screen colours are dyes: a little umber makes them cloth.
-      Color.alphaBlend(const Color(0x4D3A2A1C), color),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final volume = CustomPaint(
+      size: Size(width, height),
+      painter: _SpinePainter(clothOf(color)),
+    );
+    final tag = this.tag;
+    return tag == null ? volume : Hero(tag: ('r99-volume', tag), child: volume);
+  }
 }
 
 class _SpinePainter extends CustomPainter {
@@ -339,6 +366,29 @@ class R99Figure extends StatelessWidget {
         height: 1.1,
         features: R99Type.tabular,
       );
+
+  /// The [scale] at which each of [values] fits into a figure [width] wide.
+  static double scaleToFit(
+    BuildContext context,
+    R99Style style,
+    List<String> values,
+    double width,
+  ) {
+    var widest = 0.0;
+    for (final value in values) {
+      final painter = TextPainter(
+        text: TextSpan(text: value, style: valueStyle(context, style)),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    // The figure keeps some space to its neighbour.
+    final inside = width - 8;
+    return widest <= inside || inside <= 0 ? 1 : inside / widest;
+  }
 
   @override
   Widget build(BuildContext context) {

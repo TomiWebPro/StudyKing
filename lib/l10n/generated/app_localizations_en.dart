@@ -463,6 +463,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get topicSelectionComingSoon => 'Topic selection coming soon!';
 
   @override
+  String get noAnswersForWeakAreas =>
+      'Answer a few questions first, then your weak areas can be found.';
+
+  @override
   String get noWeakAreasFound => 'No weak areas found. Keep up the great work!';
 
   @override
@@ -7486,6 +7490,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get flashcardEasy => 'Easy';
+
+  @override
+  String studyTimeSaved(String time) {
+    return '$time saved';
+  }
+
+  @override
+  String get checkAgain => 'Check again';
 
   @override
   String get flashcardNoDue =>

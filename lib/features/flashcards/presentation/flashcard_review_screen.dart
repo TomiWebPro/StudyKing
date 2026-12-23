@@ -2,6 +2,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
@@ -21,7 +22,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// Without this screen the flashcard subsystem was a dead end: the ingestion
 /// pipeline could generate cards and the [FlashcardReviewService] could schedule
 /// SM-2 reviews, but nothing in the app ever displayed a card. This screen
-/// closes the learning loop — due cards are listed, the answer can be revealed,
+/// closes the learning loop â€” due cards are listed, the answer can be revealed,
 /// and a recall grade is persisted so the next review date advances.
 class FlashcardReviewScreen extends ConsumerStatefulWidget {
   /// Optional subject scope. When omitted every due card is reviewed, which is
@@ -80,7 +81,7 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
     setState(() => _revealed = true);
   }
 
-  /// Persists a recall grade on the SM-2 scale (0–5, `>= 3` is a pass).
+  /// Persists a recall grade on the SM-2 scale (0â€“5, `>= 3` is a pass).
   ///
   /// A failed save must not advance the card: the student would otherwise
   /// "review" a card whose next review date never moved, silently losing the
@@ -179,7 +180,13 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
             FilledButton.tonalIcon(
               onPressed: _loadDueCards,
               icon: const Icon(Icons.refresh),
-              label: Text(l10n.retry),
+              label: Text(l10n.checkAgain),
+            ),
+            const SizedBox(height: 8),
+            // Cards are made from material, so this is where they come from.
+            TextButton(
+              onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
+              child: Text(l10n.uploadMaterials),
             ),
           ],
         ),

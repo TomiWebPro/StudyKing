@@ -856,6 +856,21 @@ void main() {
       expect(button.onPressed, isNull);
     });
 
+    testWidgets('a subject without questions is not called ready', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final subjects = [Subject(id: 's1', name: 'Math'), Subject(id: 's2', name: 'Art')];
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository(subjects),
+        questionRepo: _FakeQuestionRepository([
+          _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'),
+        ]),
+      ));
+
+      expect(find.text(l10n.readyForPractice), findsOneWidget);
+      expect(find.text(l10n.noQuestions), findsOneWidget);
+    });
+
     testWidgets('weak areas button shows no areas snackbar when empty', (tester) async {
       final subjects = [Subject(id: 's1', name: 'Math')];
       await pumpScreen(tester, _buildApp(

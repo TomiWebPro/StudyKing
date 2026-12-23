@@ -81,13 +81,55 @@ void main() {
       }
     });
 
-    test('shows no figure where the page needs the width', () {
+    test('steps back until the figure stands above a sheet', () {
+      const inset = 40.0;
+      for (final (size, rail) in const [
+        (Size(360, 640), 0.0),
+        (Size(390, 844), 0.0),
+        (Size(1100, 700), 132.0),
+      ]) {
+        final band = R99Room.bandIn(size, rail);
+        expect(band, inInclusiveRange(128, 176), reason: '$size');
+        final frame = R99Room.frameIn(
+          size,
+          page: R99Page.sheet,
+          railWidth: rail,
+          inset: inset,
+        );
+        expect(
+          plinth(frame),
+          inInclusiveRange(rail + 90, size.width - 90),
+          reason: '$size',
+        );
+        // From the top of the tallest object to the edge it stands on.
+        expect(
+          frame.top + frame.height * 0.2,
+          greaterThanOrEqualTo(inset),
+          reason: '$size',
+        );
+        expect(
+          frame.top + frame.height * 0.62,
+          inInclusiveRange(inset + band - 24, inset + band),
+          reason: '$size',
+        );
+      }
+    });
+
+    test('shows no figure where the page needs the whole screen', () {
+      for (final (size, typing) in const [
+        (Size(1440, 500), false),
+        (Size(800, 600), false),
+        (Size(390, 844), true),
+      ]) {
+        expect(R99Room.asideIn(size, 0), 0, reason: '$size');
+        expect(R99Room.bandIn(size, 0, typing: typing), 0, reason: '$size');
+        expect(
+          R99Room.frameIn(size, page: R99Page.sheet, typing: typing),
+          R99Room.frameIn(size),
+        );
+      }
       expect(R99Room.asideIn(const Size(1239, 900), 132), 0);
-      expect(R99Room.asideIn(const Size(1440, 500), 132), 0);
-      expect(
-        R99Room.frameIn(const Size(1100, 700), page: R99Page.sheet),
-        R99Room.frameIn(const Size(1100, 700)),
-      );
+      expect(R99Room.bandIn(const Size(1440, 900), 132), 0);
     });
   });
 

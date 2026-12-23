@@ -298,12 +298,12 @@ void main() {
       final container = ProviderScope.containerOf(
         tester.element(find.byType(EmptyDashboardChecklist)),
       );
-      expect(container.read(shellTabProvider), ShellTab.home);
+      expect(container.read(shellTabRequestProvider), isNull);
 
       await tester.tap(find.text('Start Practicing'));
       await tester.pumpAndSettle();
 
-      expect(container.read(shellTabProvider), ShellTab.practice);
+      expect(container.read(shellTabRequestProvider)?.tab, ShellTab.practice);
     });
   });
 }
