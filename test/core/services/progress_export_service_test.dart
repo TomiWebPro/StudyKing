@@ -24,6 +24,7 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 
 import '../utils/csv_utils_test.dart' show parseCsvRow, parseFirstCsvRecord;
@@ -457,6 +458,87 @@ Set<int> _extractToUnicodeCodepoints(List<int> pdfBytes) {
   return codepoints;
 }
 
+/// Every text run drawn into the PDF's content streams, in drawing order,
+/// paired with the fill colour in effect for it. The `pdf` package writes
+/// `r g b rg` before a run and splits a sentence into one run per word, so
+/// callers match runs by their drawn text.
+List<MapEntry<String, Color>> _extractPdfTextRuns(List<int> pdfBytes) {
+  final raw = latin1.decode(pdfBytes);
+  final runs = <MapEntry<String, Color>>[];
+  final streamRegex = RegExp(r'stream\r?\n(.*?)\r?\nendstream', dotAll: true);
+  final tokenRegex = RegExp(
+    r'([\d.]+) ([\d.]+) ([\d.]+) rg|\[((?:[^\[\]]|\\.)*)\]\s*TJ',
+  );
+  final literalRegex = RegExp(r'\(((?:[^()\\]|\\.)*)\)');
+  for (final match in streamRegex.allMatches(raw)) {
+    String content;
+    try {
+      content = latin1.decode(zlib.decode(latin1.encode(match.group(1)!)));
+    } catch (e) {
+      // Streams that are not zlib-deflated (metadata, font binaries)
+      // carry no drawn text.
+      debugPrint('Skipping non-deflate PDF stream: $e');
+      continue;
+    }
+    var ink = const Color(0xFF000000);
+    for (final token in tokenRegex.allMatches(content)) {
+      if (token.group(1) != null) {
+        ink = Color.fromARGB(
+          255,
+          (double.parse(token.group(1)!) * 255).round(),
+          (double.parse(token.group(2)!) * 255).round(),
+          (double.parse(token.group(3)!) * 255).round(),
+        );
+      } else {
+        // A TJ array may interleave kerning numbers with several
+        // literals; they form one drawn run.
+        final text = literalRegex
+            .allMatches(token.group(4)!)
+            .map((m) => m.group(1)!)
+            .join()
+            .replaceAll(r'\(', '(')
+            .replaceAll(r'\)', ')')
+            .replaceAll(r'\\', '\\');
+        runs.add(MapEntry(text, ink));
+      }
+    }
+  }
+  return runs;
+}
+
+/// Asserts every drawn occurrence of [sentence] renders at >= [minContrast]
+/// against the white page, matching its words run by run.
+void _expectTextContrast(
+  List<MapEntry<String, Color>> runs,
+  String sentence, {
+  double minContrast = 4.5,
+}) {
+  final words = sentence.split(' ');
+  final starts = <int>[];
+  for (var i = 0; i + words.length <= runs.length; i++) {
+    var matches = true;
+    for (var j = 0; j < words.length && matches; j++) {
+      matches = runs[i + j].key == words[j];
+    }
+    if (matches) starts.add(i);
+  }
+  expect(starts, isNotEmpty, reason: '"$sentence" was not drawn');
+  for (final start in starts) {
+    for (var j = 0; j < words.length; j++) {
+      final ratio = ColorUtils.contrastRatio(
+        runs[start + j].value,
+        const Color(0xFFFFFFFF),
+      );
+      expect(
+        ratio,
+        greaterThanOrEqualTo(minContrast),
+        reason: '"${words[j]}" of "$sentence" is drawn at '
+            '${ratio.toStringAsFixed(2)}:1 on white',
+      );
+    }
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   group('ProgressExportService', () {
@@ -777,6 +859,24 @@ void main() {
         final bytes = await service.exportComprehensivePDF("student1", l10n);
         expect(bytes.isSuccess, isTrue);
         expect(bytes.data, isNotEmpty);
+      });
+
+      // #4161: the empty-state sentences were drawn in grey500 (2.68:1 on
+      // white), below the WCAG 4.5:1 bar for body text, while neighbouring
+      // metadata in the same report already used grey600 (4.61:1).
+      test('empty-state sentences meet the 4.5:1 text contrast bar on white',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 0, 'correctAttempts': 0, 'accuracy': 0.0,
+          'avgTimePerQuestion': 0.0, 'totalStudyTimeHours': 0.0,
+          'weeklyActivity': 0, 'dailyActivity': 0, 'topicsStudied': 0,
+        };
+        final bytes = await service.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final runs = _extractPdfTextRuns(bytes.data!);
+        for (final sentence in [l10n.pdfNoMasteryData, l10n.pdfNoBadges]) {
+          _expectTextContrast(runs, sentence);
+        }
       });
 
       // #2000: non-Latin topic and badge text must be drawn as text

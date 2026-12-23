@@ -432,7 +432,7 @@ class ProgressExportService {
               l10n.pdfNoMasteryData,
               style: const pw.TextStyle(
                 fontSize: 11,
-                color: PdfColors.grey500,
+                color: PdfColors.grey600,
               ),
             ),
           pw.SizedBox(height: 24),
@@ -470,7 +470,7 @@ class ProgressExportService {
               l10n.pdfNoBadges,
               style: const pw.TextStyle(
                 fontSize: 11,
-                color: PdfColors.grey500,
+                color: PdfColors.grey600,
               ),
             ),
           pw.SizedBox(height: 24),
