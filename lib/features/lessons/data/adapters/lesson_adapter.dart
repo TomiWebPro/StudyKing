@@ -3,7 +3,6 @@ import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
-import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 class LessonAdapter extends TypeAdapter<Lesson> {
   @override

@@ -1,7 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 class MasteryStateAdapter extends TypeAdapter<MasteryState> {
   @override
