@@ -56,6 +56,19 @@ class PlanAdherenceModel extends HiveObject {
   /// Whether this record represents real planned work and may be counted.
   bool get countsTowardAdherence => !isOffPlan;
 
+  /// Whether this record may feed an adherence average or streak.
+  ///
+  /// [countsTowardAdherence] drops off-plan rows. The pre-#520 scorer also
+  /// rated a day with no planned work as perfectly adhered (1.0), and rows
+  /// written before [isOffPlan] existed cannot be flagged: that 0/0 row
+  /// scored 1.0 is the legacy artifact #2629 inflated averages and streaks
+  /// with. No current writer can produce it - 0/0 is flagged off-plan before
+  /// write - while a 0/0 row carrying a real (low) score stays an evaluated
+  /// day for streak semantics (#351/#1338).
+  bool get countsForAdherenceStats =>
+      countsTowardAdherence &&
+      !(plannedQuestions == 0 && plannedMinutes == 0 && adherenceScore >= 1.0);
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'studentId': studentId,

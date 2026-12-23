@@ -160,8 +160,16 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           metricsResult.error ?? 'Failed to read adherence records');
     }
     final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    // Off-plan rows (including legacy 0/0 days, see
+    // [PlanAdherenceModel.countsForAdherenceStats]) carry no adherence: the
+    // plan-scoped average must exclude them exactly like the student-wide
+    // one, or an active plan's average is pulled down/up by days it never
+    // covered (#2629).
     final aggregator = AdherenceDayAggregator(clock: _clock);
-    final days = aggregator.aggregate(sessions: metrics.map(_toSession));
+    final days = aggregator.aggregate(
+        sessions: metrics
+            .where((m) => m.countsForAdherenceStats)
+            .map(_toSession));
     return Result.success(aggregator.averageScore(days));
   }
 
@@ -206,12 +214,13 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     return Result.capture(() async {
       // One mean per calendar day before averaging (#521): raw-row means
       // let a day with three sessions weigh three times a day with one.
-      // Off-plan rows (see PlanAdherenceModel.isOffPlan) carry no adherence:
+      // Off-plan rows and the legacy 0/0-perfect artifact (see
+      // PlanAdherenceModel.countsForAdherenceStats) carry no adherence:
       // counting them would average in days the plan never covered.
       final aggregator = AdherenceDayAggregator(clock: _clock);
       final days = aggregator.aggregate(
         sessions: metrics
-            .where((m) => m.countsTowardAdherence)
+            .where((m) => m.countsForAdherenceStats)
             .map(
               (m) => AdherenceSession(
                 date: m.date,
@@ -247,9 +256,12 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      // Off-plan rows carry no adherence and must neither extend nor break
-      // the low-adherence chain: they are simply not part of it.
-      final metrics = (metricsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
+      // Off-plan rows (and the legacy 0/0-perfect artifact) carry no
+      // adherence and must neither extend nor break the low-adherence
+      // chain: they are simply not part of it.
+      final metrics = (metricsResult.data ?? [])
+          .where((m) => m.countsForAdherenceStats)
+          .toList();
       if (metrics.isEmpty) return Result.success(0);
       final rest = restDays.map((d) => d.dateOnly).toSet();
 
@@ -318,7 +330,11 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
             metricsResult.error ?? 'Failed to read adherence records');
       }
       final rest = restDays.map((d) => d.dateOnly).toSet();
+      // Off-plan rows (and the legacy 0/0-perfect artifact) carry no
+      // adherence and are not evaluated days: they must neither extend nor
+      // break the chain, same as the student-wide method (#2629).
       final dayScores = meanAdherenceByDay((metricsResult.data ?? [])
+          .where((m) => m.countsForAdherenceStats)
           .where((m) => !rest.contains(m.date.dateOnly)));
       if (dayScores.isEmpty) return Result.success(0);
       final lowDays = dayScores.entries
