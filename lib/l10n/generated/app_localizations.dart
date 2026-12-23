@@ -8786,6 +8786,18 @@ abstract class AppLocalizations {
   /// **'All sessions'**
   String get allSessions;
 
+  /// Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager
+  ///
+  /// In en, this message translates to:
+  /// **'Session Usage'**
+  String get sessionUsageTitle;
+
+  /// Shown when the selected teaching session has no metered LLM usage records
+  ///
+  /// In en, this message translates to:
+  /// **'No metered usage recorded for this session yet.'**
+  String get sessionUsageEmpty;
+
   /// Filter label showing all sources
   ///
   /// In en, this message translates to:
