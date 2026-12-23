@@ -7,10 +7,12 @@ final onboardingServiceProvider = Provider<OnboardingService>((ref) {
 
 final onboardingNeededProvider = FutureProvider<bool>((ref) async {
   final result = await ref.read(onboardingServiceProvider).isOnboardingNeeded();
-  return result.data ?? true;
+  // On a read failure (data == null) do not treat the user as new:
+  // skip the dialog for this launch and retry on the next one.
+  return result.data ?? false;
 });
 
 final isFirstLaunchProvider = FutureProvider<bool>((ref) async {
   final result = await ref.read(onboardingServiceProvider).isFirstLaunch();
-  return result.data ?? true;
+  return result.data ?? false;
 });

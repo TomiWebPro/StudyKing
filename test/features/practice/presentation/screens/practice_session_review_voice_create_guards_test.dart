@@ -5,9 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -40,6 +43,33 @@ class _MistakeReviewServiceWithMistakes extends FakeMistakeReviewService {
     required String subjectId,
     DateTime? after,
   }) async => Result.success([_mistake]);
+}
+
+class _NoopLlmService implements LlmService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Hand-written fake whose variant lookup only completes when the test
+/// resolves it, so a lookup can be left pending across a mistake redo.
+class _ControllableQuestionVariantService extends QuestionVariantService {
+  final Completer<Result<Question>> _completer = Completer<Result<Question>>();
+
+  _ControllableQuestionVariantService()
+      : super(
+          questionRepo: FakeQuestionRepository(Result.success([])),
+          llmService: _NoopLlmService(),
+          modelId: 'test',
+        );
+
+  void completeWith(Result<Question> result) => _completer.complete(result);
+
+  @override
+  Future<Result<Question>> selectVariantForRetry(
+    Question question, {
+    String? excludeVariantId,
+  }) =>
+      _completer.future;
 }
 
 class _MutableClock implements Clock {
@@ -227,10 +257,101 @@ void main() {
       await tester.tapAt(const Offset(20, 20));
       await tester.pumpAndSettle();
 
-      expect(find.text(_l10n.reviewMistakes), findsNothing);
-      expect(find.text('Open Session'), findsOneWidget);
+      // #2565: a session with mistakes finalises in place and shows the
+      // results screen; it must not pop back to the caller.
+      expect(find.byType(MistakeReviewWidget), findsNothing);
+      expect(find.text(_l10n.practiceComplete), findsOneWidget);
+      expect(find.text('Open Session'), findsNothing);
       expect(sessionRepo.sessions, hasLength(1));
     });
+
+    // #1729: a retry-variant lookup started for the finished session
+    // must not insert its variant into the mistake-redo list, even
+    // though the redo list contains the same answered question.
+    testWidgets(
+      'variant lookup resolving after mistake redo does not modify the redo list',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final variantService = _ControllableQuestionVariantService();
+        final q1 = question(
+          id: 'q1',
+          text: 'Only question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        ).copyWith(variantIds: ['v1']);
+        final variant = question(
+          id: 'v1',
+          text: 'Retry variant',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        );
+        final mistakeService = _MistakeReviewServiceWithMistakes(
+          MistakeEntry(question: q1, correctAnswer: 'a'),
+        );
+
+        await tester.pumpWidget(
+          sessionApp(
+            result: Result.success([q1]),
+            orderedQuestionIds: const ['q1'],
+            variantService: variantService,
+            mistakeReviewService: mistakeService,
+            planOrchestrator: _FakePlanOrchestrator(),
+          ),
+        );
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        // Answer wrong: the retry-variant lookup starts and stays pending.
+        await tester.enterText(find.byType(TextField).first, 'wrong');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+
+        // Finish the session and start the mistake redo from the sheet.
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        expect(find.byType(MistakeReviewWidget), findsOneWidget);
+
+        await tester.ensureVisible(find.text(_l10n.redoIncorrectQuestions));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.redoIncorrectQuestions));
+        await tester.pumpAndSettle();
+        expect(find.text('Only question'), findsOneWidget);
+
+        // The stale lookup resolves now: it must be dropped, not inserted
+        // into the redo list after q1.
+        variantService.completeWith(Result.success(variant));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text('Only question'), findsOneWidget);
+
+        // Answering the redo question correctly and tapping Next must
+        // complete (results), proving no variant was queued after it —
+        // a stale insert would have navigated to 'Retry variant' instead.
+        await tester.enterText(find.byType(TextField).first, 'a');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+      },
+    );
   });
 
   group('create question answer key (#746)', () {
@@ -453,6 +574,115 @@ void main() {
         expect(submit.onPressed, isNull);
       },
     );
+
+    testWidgets(
+      'asking the tutor cancels in-flight voice capture and applies no stale transcript (#2514)',
+      (tester) async {
+        final voiceService = _ControllableVoiceService();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+        ];
+
+        await tester.pumpWidget(
+          sessionApp(
+            result: Result.success(questions),
+            orderedQuestionIds: const ['q1'],
+            voiceService: voiceService,
+            onGenerateRoute: (settings) {
+              if (settings.name == AppRoutes.tutor) {
+                // Non-opaque so the practice session underneath stays
+                // findable while the tutor route is on top.
+                return PageRouteBuilder<void>(
+                  opaque: false,
+                  pageBuilder: (_, __, ___) => const Scaffold(
+                    body: Center(child: Text('Tutor route')),
+                  ),
+                );
+              }
+              return null;
+            },
+          ),
+        );
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+        expect(find.text('First question'), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.mic_none));
+        await tester.pump();
+        expect(voiceService.isListening, isTrue);
+
+        voiceService.emit('stale voice answer');
+        await tester.pump();
+
+        await tester.tap(find.byTooltip(_l10n.askTutorHelp));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Tutor route'), findsOneWidget);
+        // Leaving for the tutor must stop the mic; the practice route stays
+        // mounted underneath and would otherwise keep recording.
+        expect(voiceService.isListening, isFalse);
+        expect(voiceService.stopCalls, greaterThanOrEqualTo(1));
+
+        // The old capture's 15 s timeout must not write its pending
+        // transcript into the current answer.
+        voiceService.emit('late stale answer');
+        await tester.pump(const Duration(seconds: 16));
+        await tester.pump();
+
+        final submit = tester.widget<FilledButton>(
+          find.widgetWithText(FilledButton, _l10n.submitAnswer),
+        );
+        expect(submit.onPressed, isNull);
+      },
+    );
+  });
+
+  group('voice cleanup on dispose (#2107)', () {
+    testWidgets('leaving the screen during capture stops listening', (
+      tester,
+    ) async {
+      final voiceService = _ControllableVoiceService();
+      final questions = [
+        question(
+          id: 'q1',
+          text: 'Only question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        ),
+      ];
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: const ['q1'],
+          voiceService: voiceService,
+        ),
+      );
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.mic_none));
+      await tester.pump();
+      expect(voiceService.isListening, isTrue);
+      expect(voiceService.stopCalls, 0);
+
+      // Leave the route while the mic is still open: dispose must stop
+      // the capture, not just the subscription and timeout.
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text(_l10n.exit));
+      await tester.pumpAndSettle();
+
+      expect(voiceService.isListening, isFalse);
+      expect(voiceService.stopCalls, 1);
+      expect(find.text('Open Session'), findsOneWidget);
+    });
   });
 
   group('failed mistake lookup (#1001)', () {

@@ -1,17 +1,24 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:studyking/core/services/secure_api_key_service.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdValueProvider;
+    show studentIdProvider, studentIdValueProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
-import 'package:http/http.dart' as http;
 
 /// Hand-written fake: counts [close] calls so provider-lifecycle tests can
 /// prove the previous service's client is closed on rebuild (#769).
@@ -31,7 +38,68 @@ class _CountingHttpClient extends http.BaseClient {
   }
 }
 
+/// [HttpClient] that only records [close], so a test can observe that a
+/// provider's `ref.onDispose` released the client it created. Every other
+/// member is unused and forwarded to [noSuchMethod].
+class _RecordingIoHttpClient implements HttpClient {
+  bool closed = false;
+
+  @override
+  void close({bool force = false}) {
+    closed = true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  test('Live only uses direct OpenAI credentials', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(apiKeyProvider.notifier).state = const ApiCredential('fake');
+    expect(container.read(liveVoiceFactoryProvider), isNull);
+    container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
+    container.read(apiBaseUrlProvider.notifier).state = 'https://proxy.invalid/v1';
+    expect(container.read(liveVoiceFactoryProvider), isNull);
+    container.read(apiBaseUrlProvider.notifier).state = 'https://api.openai.com/v1/';
+    expect(container.read(liveVoiceFactoryProvider), kIsWeb ? isNull : isNotNull);
+    container.read(apiKeyProvider.notifier).state = const ApiCredential('');
+    expect(container.read(liveVoiceFactoryProvider), isNull);
+  });
+
+  // Pre-open the LLM boxes plainly (as the service tests do) so the
+  // provider-started init() calls find them open and bypass the
+  // encrypted-open path, which needs platform secure storage (#2282).
+  late String hivePath;
+
+  setUpAll(() async {
+    hivePath = Directory.systemTemp.createTempSync('llm_providers_test_').path;
+    Hive.init(hivePath);
+    await Hive.openBox<dynamic>(HiveBoxNames.llmTasks);
+    await Hive.openBox<dynamic>(HiveBoxNames.llmUsageRecords);
+    await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+  });
+
+  tearDownAll(() async {
+    try {
+      await Hive.close();
+    } on PathNotFoundException catch (error, stackTrace) {
+      // Hive 2.2's VM backend deletes each box's lock file during close
+      // without tolerating one that is already gone. A failed open's
+      // unawaited cleanup close (the same race documented in
+      // HiveInitializer._open) can delete it first, failing this teardown
+      // even though every box actually closed. The temp dir is removed
+      // below, so nothing leaks.
+      debugPrint(
+        'Ignoring Hive lock-file race during teardown: $error\n$stackTrace',
+      );
+    } finally {
+      final dir = Directory(hivePath);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    }
+  });
+
   group('llm providers - default values', () {
     test('llmTaskManagerProvider creates provider', () {
       final container = ProviderContainer();
@@ -272,6 +340,45 @@ void main() {
         isNotNull,
       );
     });
+
+    test('late student id load does not rebuild or dispose the service (#2117)',
+        () async {
+      final created = <_CountingHttpClient>[];
+      final studentId = Completer<String>();
+      final container = ProviderContainer(
+        overrides: [
+          llmHttpClientFactoryProvider.overrideWith(
+            (ref) => () {
+              final client = _CountingHttpClient();
+              created.add(client);
+              return client;
+            },
+          ),
+          studentIdProvider.overrideWith((ref) => studentId.future),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen<LlmService>(
+        llmServiceProvider,
+        (_, __) {},
+      );
+      addTearDown(subscription.close);
+
+      final first = container.read(llmServiceProvider);
+      expect(created, hasLength(1));
+
+      studentId.complete('late-student-id');
+      await container.read(studentIdProvider.future);
+      // Let the resolved value propagate to llmServiceProvider's listener.
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // The service is not rebuilt, so an in-flight request keeps its
+      // client: the previous behaviour disposed it when the id resolved.
+      expect(container.read(llmServiceProvider), same(first));
+      expect(created.single.closed, isFalse);
+      // The late id still reaches the per-user rate limiter.
+      expect(LlmService.debugBucketFor('late-student-id'), isNotNull);
+    });
   });
 
   group('defaultModelForProvider', () {
@@ -444,6 +551,240 @@ void main() {
       expect(container.read(systemMonitorServiceProvider), same(fake));
       expect(container.read(systemMonitorServiceProvider).canRunHeavyPrepNow,
           isTrue);
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // #2282: the providers hand out services whose init() is still in
+  // flight. A consumer that persists immediately — before init could
+  // possibly have completed (no await between read and mutation) —
+  // must not lose the write: persistence waits for init.
+  // ------------------------------------------------------------------
+  group('provider init window (#2282)', () {
+    test('llmTaskManagerProvider persists a task created immediately',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final manager = container.read(llmTaskManagerProvider);
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      expect(reloaded.tasks.map((t) => t.id), contains(taskId));
+    });
+
+    test('llmUsageMeterProvider persists a record created immediately',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      await box.clear();
+
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final meter = container.read(llmUsageMeterProvider);
+      meter.recordUsage(
+        id: 'provider-window-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+      );
+      await meter.persistenceComplete;
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords().map((r) => r.id),
+          contains('provider-window-1'));
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // #829: the Whisper endpoint is OpenAI-compatible, so the ASR engine
+  // reuses the credential/base URL configured for the active provider
+  // instead of the never-populated build-time secrets.
+  // ------------------------------------------------------------------
+  group('whisperAsrEngineProvider (#829)', () {
+    test('defaults to the no-op engine without a configured key', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+    });
+
+    test('openAI provider with a key enables the whisper engine', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.openAI),
+          apiKeyProvider.overrideWith(
+            (ref) => const ApiCredential('sk-openai'),
+          ),
+          apiBaseUrlProvider.overrideWith((ref) => 'https://api.openai.com/v1'),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final engine = container.read(whisperAsrEngineProvider);
+      expect(engine, isA<WhisperApiAsrEngine>());
+      expect(engine.isAvailable, isTrue);
+    });
+
+    test('openAI provider without a key stays no-op', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.openAI),
+          apiKeyProvider.overrideWith((ref) => const ApiCredential('')),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+    });
+
+    test('openRouter provider does not enable ASR', () {
+      // OpenRouter serves chat completions, not /audio/transcriptions.
+      final container = ProviderContainer(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.openRouter),
+          apiKeyProvider.overrideWith(
+            (ref) => const ApiCredential('sk-or-key'),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+    });
+
+    test('custom provider needs an explicit base URL', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.custom),
+          apiKeyProvider.overrideWith((ref) => const ApiCredential('sk-local')),
+          apiBaseUrlProvider.overrideWith((ref) => ''),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+    });
+
+    test('custom provider with a base URL enables the whisper engine', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.custom),
+          apiKeyProvider.overrideWith((ref) => const ApiCredential('sk-local')),
+          apiBaseUrlProvider.overrideWith((ref) => 'http://localhost:8080/v1'),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(
+        container.read(whisperAsrEngineProvider),
+        isA<WhisperApiAsrEngine>(),
+      );
+    });
+
+    test('rebuilds when the key is entered at runtime', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmProviderProvider.overrideWith((ref) => LlmProvider.openAI),
+          apiKeyProvider.overrideWith((ref) => const ApiCredential('')),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+      container.read(apiKeyProvider.notifier).state = const ApiCredential(
+        'sk-entered-later',
+      );
+      expect(
+        container.read(whisperAsrEngineProvider),
+        isA<WhisperApiAsrEngine>(),
+      );
+    });
+
+    test(
+      'requests go to the configured endpoint with the configured key',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final requests = <({String path, String? authorization})>[];
+        server.listen((request) async {
+          await request.drain<void>();
+          requests.add((
+            path: request.uri.path,
+            authorization: request.headers.value(
+              HttpHeaders.authorizationHeader,
+            ),
+          ));
+          request.response
+            ..statusCode = 200
+            ..headers.contentType = ContentType.json
+            ..write('{"text":"hello from whisper"}');
+          await request.response.close();
+        });
+
+        final container = ProviderContainer(
+          overrides: [
+            llmProviderProvider.overrideWith((ref) => LlmProvider.custom),
+            apiKeyProvider.overrideWith(
+              (ref) => const ApiCredential('sk-local'),
+            ),
+            apiBaseUrlProvider.overrideWith(
+              (ref) => 'http://127.0.0.1:${server.port}/v1',
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final dir = Directory.systemTemp.createTempSync('whisper_route_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/clip.mp3')..writeAsBytesSync([1, 2, 3]);
+
+        final result = await container
+            .read(whisperAsrEngineProvider)
+            .transcribeFile(filePath: file.path);
+
+        expect(result.text, 'hello from whisper');
+        expect(result.extractionMethod, 'whisper_api');
+        expect(requests, hasLength(1));
+        expect(requests.single.path, '/v1/audio/transcriptions');
+        expect(requests.single.authorization, 'Bearer sk-local');
+      },
+    );
+
+    test('container dispose closes the http client owned by the engine', () {
+      final created = <_RecordingIoHttpClient>[];
+      HttpOverrides.runZoned(
+        () {
+          final container = ProviderContainer(
+            overrides: [
+              llmProviderProvider.overrideWith((ref) => LlmProvider.openAI),
+              apiKeyProvider.overrideWith(
+                (ref) => const ApiCredential('sk-openai'),
+              ),
+              apiBaseUrlProvider.overrideWith(
+                (ref) => 'https://api.openai.com/v1',
+              ),
+            ],
+          );
+          final engine = container.read(whisperAsrEngineProvider);
+          expect(engine, isA<WhisperApiAsrEngine>());
+          expect(created, hasLength(1));
+          expect(created.single.closed, isFalse);
+          container.dispose();
+        },
+        createHttpClient: (_) {
+          final client = _RecordingIoHttpClient();
+          created.add(client);
+          return client;
+        },
+      );
+
+      expect(created.single.closed, isTrue);
     });
   });
 }
