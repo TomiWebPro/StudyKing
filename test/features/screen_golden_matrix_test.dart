@@ -61,7 +61,6 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -139,7 +138,7 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import '../helpers/screen_golden_registry.dart';
-import '../helpers/visual_goldens.dart' show loadScreenshotFonts;
+import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
 import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_helpers;
 
@@ -150,7 +149,7 @@ import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_h
 /// Wraps a screen in the app theme for the current matrix cell. Locale,
 /// text scale and direction are supplied by the shared runner's MaterialApp.
 Widget _themed(ThemeMode theme, Widget screen) => Theme(
-  data: theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme(),
+  data: goldenTheme(theme),
   child: screen,
 );
 

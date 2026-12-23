@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  characters: ^1.4.1
   archive: ^3.6.1
   xml: ^6.5.0
   flutter_localizations:
@@ -102,3 +103,18 @@ flutter:
 
   assets:
     - assets/fonts/
+    - assets/r99/
+    - assets/r99/morph/
+
+  fonts:
+    # Display and text face of the experimental 1999 interface.
+    - family: BodoniModa
+      fonts:
+        - asset: assets/fonts/BodoniModa-400.ttf
+          weight: 400
+        - asset: assets/fonts/BodoniModa-600.ttf
+          weight: 600
+    # Its running text: a Latin cut of Noto Serif SC with a weight axis.
+    - family: NotoSerifText
+      fonts:
+        - asset: assets/fonts/NotoSerifText.ttf
