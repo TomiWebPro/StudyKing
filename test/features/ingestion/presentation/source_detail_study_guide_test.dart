@@ -24,7 +24,7 @@ class _FakeSourceRepo extends SourceRepository {
   _FakeSourceRepo(this.sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Source?>> get(String key) async => Result.success(sources[key]);
@@ -48,7 +48,7 @@ class _FakeSourceRepo extends SourceRepository {
 
 class _FakeSubjectRepo extends SubjectRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
@@ -71,7 +71,7 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeQuestionRepo extends QuestionRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async => Result.success([]);
@@ -120,6 +120,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     if (forcedResult != null) return forcedResult!;

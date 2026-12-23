@@ -12,6 +12,7 @@
 /// and the error is logged via a warning (expected error path, per AGENTS.md).
 library;
 
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/study_chart.dart';

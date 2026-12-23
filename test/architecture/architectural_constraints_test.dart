@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -53,10 +54,11 @@ String? importedFeatureOf(String importingFile, String importUri) {
 List<String> tautologicalHashCodeAsserts(String content) {
   // A doc comment that quotes the anti-pattern is not a test assertion, so
   // comments are blanked before matching (strings are kept: a real assertion
-  // can never live inside a string literal).
-  final code = content
-      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-      .split('\n')
+  // can never live inside a string literal). LineSplitter also drops the `\r`
+  // of CRLF checkouts, which `.*$` cannot match past.
+  final code = LineSplitter.split(
+    content.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), ''),
+  )
       .map((line) => line.replaceFirst(RegExp(r'//.*$'), ''))
       .join('\n');
   final pattern = RegExp(
@@ -256,7 +258,6 @@ void main() {
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
         'lib/core/routes/app_router.dart',
-        'lib/core/utils/sr_data_codec.dart',
         'lib/core/widgets/practice_performance_card.dart',
         'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
@@ -532,14 +533,14 @@ void main() {
 
       test('seeded bare saves are detected (positive control)', () {
         const seeded = '''
-Future<void> f() async {
-  await _planRepository.savePlan(plan);
-  final saveResult = await _planRepository.savePlan(plan);
-  final multi =
-      await roadmapRepo.saveRoadmap(roadmap);
-  await roadmapRepo.saveRoadmap(roadmap);
-}
-''';
+        Future<void> f() async {
+          await _planRepository.savePlan(plan);
+          final saveResult = await _planRepository.savePlan(plan);
+          final multi =
+              await roadmapRepo.saveRoadmap(roadmap);
+          await roadmapRepo.saveRoadmap(roadmap);
+        }
+        ''';
         final hits = uncheckedSaveCalls(seeded);
         expect(hits, hasLength(2));
         expect(hits[0], contains('savePlan'));
@@ -720,6 +721,11 @@ Future<void> f() async {
           tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);'),
           isEmpty,
         );
+        expect(
+          tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);\r\n'),
+          isEmpty,
+          reason: 'comments must also be ignored in CRLF checkouts',
+        );
       });
     });
 
@@ -849,11 +855,12 @@ Future<void> f() async {
         const baseline = <String, int>{
           'lib/core/services/progress_export_service.dart': 3,
           'lib/core/services/study_progress_tracker.dart': 3,
-          'lib/core/services/system_monitor_service.dart': 1,
+          // 2: #3344 added a second prep-deferral log line; logs stay
+          // invariant per AGENTS.md, so this is a baseline extension.
+          'lib/core/services/system_monitor_service.dart': 2,
           'lib/features/ingestion/services/content_pipeline.dart': 2,
           'lib/features/mentor/services/tools/get_adherence_trends_tool.dart':
               4,
-          'lib/features/planner/services/llm_planner_advisor_strategy.dart': 3,
           'lib/features/sessions/services/session_export_service.dart': 2,
           'lib/features/teaching/services/prompts/prompts.dart': 1,
         };
@@ -883,15 +890,16 @@ Future<void> f() async {
       });
 
       test('seeded violations are detected (positive control)', () {
-        const seeded = '''
-String f(int n, String s) {
-  final a = n.toStringAsFixed(1);
-  final b = s.trim().toLowerCase();
-  final c = s.toLowerCase().trim();
-  final ok = s.normalized;
-  return '\$a \$b \$c \$ok';
-}
-''';
+        // Adjacent literals, not a multi-line string: the vacuous-test gate's
+        // block scanner ends a test at the first line starting with `}` at
+        // the test's indentation, which a raw snippet at column 0 would trip.
+        const seeded = 'String f(int n, String s) {\n'
+            '  final a = n.toStringAsFixed(1);\n'
+            '  final b = s.trim().toLowerCase();\n'
+            '  final c = s.toLowerCase().trim();\n'
+            '  final ok = s.normalized;\n'
+            "  return '\$a \$b \$c \$ok';\n"
+            '}';
         expect(toStringAsFixed.allMatches(seeded), hasLength(1));
         expect(trimLower.allMatches(seeded), hasLength(2));
       });
