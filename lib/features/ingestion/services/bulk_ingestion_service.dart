@@ -287,6 +287,21 @@ class BulkIngestionService extends ChangeNotifier {
   Future<void> _saveChain = Future<void>.value();
   bool _disposed = false;
 
+  /// Outcome of the most recent attempt to open the durable jobs box
+  /// (#4120); `null` until [init] completes.
+  ///
+  /// A failure means queued jobs still run from memory but will not survive
+  /// a restart. [BulkIngestionService] is a [ChangeNotifier], so the upload
+  /// screen can render a persistent warning with a retry action whenever
+  /// this is a failure.
+  Result<void>? _persistenceInitResult;
+  Result<void>? get persistenceInitResult => _persistenceInitResult;
+
+  /// Whether the idle-executor reconstructor/cancellation handlers have been
+  /// registered. Retries after a failed box open must not register them a
+  /// second time (#4120): registration is additive on the executor (#573).
+  bool _taskHandlersRegistered = false;
+
   /// Test seam for the box-open await in [init]: lets tests simulate a
   /// delayed box open while jobs are enqueued (issue #1899). Production
   /// callers omit it and get [HiveInitializer.box].
@@ -313,18 +328,54 @@ class BulkIngestionService extends ChangeNotifier {
   /// Opens the jobs box, restores persisted jobs and registers a
   /// [TaskReconstructor] with the [IdleExecutor] so that idle tasks for these
   /// jobs can be re-attached (and thus resumed) after a restart.
-  Future<void> init() async {
+  ///
+  /// Returns the box-open outcome (#4120). A failed open keeps the in-memory
+  /// queue usable but disables persistence; [persistenceInitResult] exposes
+  /// the failure to the UI and [retryPersistenceInit] retries the open.
+  Future<Result<void>> init() => _openJobsBox();
+
+  /// Retries the durable jobs box open after a failed [init] (#4120).
+  ///
+  /// On success the same restore-merge/flush/handler-registration path runs,
+  /// so jobs enqueued while persistence was unavailable reach disk and
+  /// handlers are still registered only once. On another failure the failure
+  /// state is kept and the retry remains available.
+  Future<Result<void>> retryPersistenceInit() => _openJobsBox();
+
+  Future<Result<void>> _openJobsBox() async {
     try {
       _box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
     } catch (e) {
       _logger.w('Failed to open bulk ingestion jobs box', e);
-      return;
+      _persistenceInitResult =
+          Result.failure('Failed to open bulk ingestion jobs box: $e');
+      if (!_disposed) notifyListeners();
+      return _persistenceInitResult!;
+    }
+    if (_disposed) {
+      // The box open resumed after the service was disposed (container
+      // teardown, locale-driven rebuild, app shutdown). Restoring jobs and
+      // registering executor handlers would touch a disposed owner, and
+      // notifying a disposed ChangeNotifier throws
+      // "Bad state: ... used after being disposed" (#4148).
+      _persistenceInitResult =
+          Result.failure('BulkIngestionService disposed during init');
+      return _persistenceInitResult!;
     }
     _loadJobsFromBox();
     // Persist the merged list so jobs enqueued while the box was still
     // opening (whose `_persistJobs` was a no-op while `_box` was null)
     // reach disk instead of living only in memory (issue #1899).
     _persistJobs();
+    _registerTaskHandlersOnce();
+    _persistenceInitResult = Result.success(null);
+    notifyListeners();
+    return _persistenceInitResult!;
+  }
+
+  void _registerTaskHandlersOnce() {
+    if (_taskHandlersRegistered) return;
+    _taskHandlersRegistered = true;
     _registerTaskReconstructor();
     _registerTaskCancellationHandler();
   }
@@ -497,7 +548,7 @@ class BulkIngestionService extends ChangeNotifier {
 
       // Stamp the job id onto the idle task so the [TaskReconstructor] can
       // rebuild the `_processJob(job)` closure after a restart.
-      await _idleExecutor.enqueuePrepTool(
+      final enqueued = await _idleExecutor.enqueuePrepTool(
         'Ingest "${file.fileName}"',
         () => _processJob(job),
         requiresHeavy: true,
@@ -508,6 +559,12 @@ class BulkIngestionService extends ChangeNotifier {
         estimatedOutputTokens: estimatedIngestionOutputTokens,
         jobId: job.id,
       );
+      if (enqueued.isFailure) {
+        _logger.w(
+          'Ingestion job "${file.fileName}" was queued in memory but could '
+          'not be persisted; it is lost on restart: ${enqueued.error}',
+        );
+      }
     }
 
     _persistJobs();
@@ -652,7 +709,7 @@ class BulkIngestionService extends ChangeNotifier {
           // The retry closure must not resurrect a job cancelled during
           // the backoff window (issue #1900).
           if (job.isCancelled) return;
-          await _idleExecutor.enqueuePrepTool(
+          final enqueued = await _idleExecutor.enqueuePrepTool(
             'Retry "${job.fileName}"',
             () => _processJob(job),
             requiresHeavy: true,
@@ -663,6 +720,12 @@ class BulkIngestionService extends ChangeNotifier {
             estimatedOutputTokens: estimatedIngestionOutputTokens,
             jobId: job.id,
           );
+          if (enqueued.isFailure) {
+            _logger.w(
+              'Retry task for "${job.fileName}" could not be persisted; '
+              'it is lost on restart: ${enqueued.error}',
+            );
+          }
         },
       );
     } else {
@@ -686,7 +749,7 @@ class BulkIngestionService extends ChangeNotifier {
     job.description = '';
     notifyListeners();
 
-    await _idleExecutor.enqueuePrepTool(
+    final enqueued = await _idleExecutor.enqueuePrepTool(
       'Retry "${job.fileName}"',
       () => _processJob(job),
       requiresHeavy: true,
@@ -697,6 +760,12 @@ class BulkIngestionService extends ChangeNotifier {
       estimatedOutputTokens: estimatedIngestionOutputTokens,
       jobId: job.id,
     );
+    if (enqueued.isFailure) {
+      _logger.w(
+        'Retry task for "${job.fileName}" could not be persisted; '
+        'it is lost on restart: ${enqueued.error}',
+      );
+    }
     _persistJobs();
   }
 

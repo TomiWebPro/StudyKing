@@ -573,6 +573,7 @@ void main() {
                 l10n.examMode,
                 l10n.sourcePractice,
                 l10n.atRiskQuestions,
+                l10n.reviewPendingMistakes,
                 l10n.questionBankLink,
                 l10n.examHistory,
               ]
