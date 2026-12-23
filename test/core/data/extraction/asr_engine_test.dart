@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -167,6 +168,44 @@ void main() {
       }
     });
 
+    test('rejects a response body past the byte ceiling', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_oversize_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var cancelled = false;
+        final source = StreamController<List<int>>(
+          onCancel: () => cancelled = true,
+        );
+        addTearDown(source.close);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            // Six 2 MB chunks: 12 MB, past the 10 MB ceiling.
+            for (var i = 0; i < 6; i++) {
+              source.add(List<int>.filled(2 * 1024 * 1024, 0x20));
+            }
+            return http.StreamedResponse(source.stream, 200);
+          },
+        );
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.isError, isTrue);
+        expect(result.failure!.technicalDetail, contains('exceeds'));
+        expect(cancelled, isTrue);
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
     test(
         'decodes a UTF-8 response served without a declared charset (#2149)',
         () async {
@@ -185,7 +224,6 @@ void main() {
             headers: {'content-type': 'text/plain'},
           ),
         );
-
         final engine = WhisperApiAsrEngine(
           apiKey: 'sk-test-key',
           httpClient: mockClient,
