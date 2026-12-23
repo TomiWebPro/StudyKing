@@ -1,9 +1,12 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart'
+    show AdherenceDeviation;
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -78,7 +81,9 @@ void main() {
     await Hive.close();
     try {
       await Directory(hivePath).delete(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   late PlannerService service;
@@ -536,8 +541,22 @@ void main() {
     });
 
     test('checkAdherence returns deviation', () async {
-      final deviation = await service.planOrchestrator.checkAdherence(service.studentId);
-      expect(deviation.data, isNotNull);
+      planOrchestrator.deviationValue = const AdherenceDeviation(
+        consecutiveLowDays: 3,
+        averageAdherence: 0.42,
+        missedMinutes: 45,
+        requiresRegeneration: true,
+        message: 'Behind on the plan',
+      );
+
+      final deviation =
+          await service.planOrchestrator.checkAdherence(service.studentId);
+
+      expect(deviation.data!.consecutiveLowDays, 3);
+      expect(deviation.data!.averageAdherence, 0.42);
+      expect(deviation.data!.missedMinutes, 45);
+      expect(deviation.data!.requiresRegeneration, isTrue);
+      expect(deviation.data!.message, 'Behind on the plan');
     });
 
     test('getAdherenceMetrics returns metrics', () async {
@@ -1395,7 +1414,11 @@ void main() {
 
   group('redistributeWorkload', () {
     test('completes without error', () async {
-      await service.planService.redistributeMissedWorkloadForStudent(service.studentId, 30);
+      final result = await service.planService
+          .redistributeMissedWorkloadForStudent(service.studentId, 30);
+      expect(result.isSuccess, isTrue);
+      // No plan exists, so the call must not have created one.
+      expect((await planRepo.loadPlan(service.studentId)).data, isNull);
     });
   });
 

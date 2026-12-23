@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
@@ -359,14 +360,9 @@ class LlmTaskManager with InitGate {
       // awaits threw ConcurrentModificationError (issue #1037), aborting the
       // save with a partially written box (issue #2170). The chained
       // follow-up save still persists the newer state afterwards.
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // tasks or leaves stale ones behind for the next init().
-      await box.clear();
-      for (final task in snapshot) {
-        await box.put(task.id, task.toJson());
-      }
+      await rewriteBox(box, {
+        for (final task in snapshot) task.id: task.toJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist LLM tasks to box', e);
     }
@@ -742,8 +738,16 @@ class LlmTaskManager with InitGate {
   /// Retry affordance via [canRetry]) instead of queueing a dead task.
   void Function(LlmTask task)? onRetry;
 
+  /// Which failed tasks the [onRetry] handler can actually re-run. Null means
+  /// all of them.
+  bool Function(LlmTask task)? retryableTask;
+
   /// Whether a [retryTask] handler is registered.
   bool get canRetry => onRetry != null;
+
+  /// Whether Retry would do anything for [task].
+  bool canRetryTask(LlmTask task) =>
+      canRetry && (retryableTask?.call(task) ?? true);
 
   void Function(String feature, String error)? onTaskFailed;
 
