@@ -13,12 +13,39 @@ import 'package:studyking/features/subjects/providers/subjects_list_provider.dar
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
-class SubjectListScreen extends ConsumerWidget {
-  static final Logger _logger = const Logger('SubjectListScreen');
+class SubjectListScreen extends ConsumerStatefulWidget {
   const SubjectListScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SubjectListScreen> createState() => _SubjectListScreenState();
+}
+
+class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
+  static final Logger _logger = const Logger('SubjectListScreen');
+
+  SubjectRepository? _repository;
+  Future<List<Subject>>? _subjectsFuture;
+
+  /// The subject read is cached per repository instance: a plain rebuild
+  /// (locale/theme change, session counts resolving, ...) must not start
+  /// another Hive read and flash the FutureBuilder back to loading. A new
+  /// repository (pull-to-refresh invalidates the provider) starts a fresh
+  /// read (#2250).
+  Future<List<Subject>> _subjectsFutureFor(SubjectRepository repository) {
+    if (!identical(_repository, repository) || _subjectsFuture == null) {
+      _repository = repository;
+      _subjectsFuture = repository.getAll().then((result) {
+        if (result.isFailure || result.data == null) {
+          throw StateError(result.error ?? 'Failed to load subjects');
+        }
+        return result.data!;
+      });
+    }
+    return _subjectsFuture!;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final subjectsAsync = ref.watch(subjectsRepositoryProvider);
     final sessionCountsAsync = ref.watch(subjectSessionCountsProvider);
@@ -57,7 +84,6 @@ class SubjectListScreen extends ConsumerWidget {
         child: subjectsAsync.when(
           data: (repository) => _buildSubjectList(
             context,
-            ref,
             repository,
             sessionCountsAsync,
           ),
@@ -82,18 +108,12 @@ class SubjectListScreen extends ConsumerWidget {
 
   Widget _buildSubjectList(
     BuildContext context,
-    WidgetRef ref,
     SubjectRepository repository,
     AsyncValue<Map<String, int>> sessionCountsAsync,
   ) {
     final l10n = AppLocalizations.of(context)!;
     return FutureBuilder<List<Subject>>(
-      future: repository.getAll().then((r) {
-        if (r.isFailure || r.data == null) {
-          throw StateError(r.error ?? 'Failed to load subjects');
-        }
-        return r.data!;
-      }),
+      future: _subjectsFutureFor(repository),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const LoadingIndicator();
@@ -199,55 +219,57 @@ class SubjectListScreen extends ConsumerWidget {
                         children: [
                           const Icon(Icons.timer, size: 14),
                           const SizedBox(width: 4),
-                          sessionCountsAsync.when(
-                            skipLoadingOnRefresh: true,
-                            data: (counts) {
-                              final count = counts[subject.id];
-                              // A missing count means the read failed;
-                              // never present it as "0 sessions".
-                              final label = count == null
-                                  ? l10n.somethingWentWrong
-                                  : count > 0
-                                      ? l10n.sessionsCount(count)
-                                      : l10n.practiceSessions;
-                              return Text(
-                                label,
+                          Flexible(
+                            child: sessionCountsAsync.when(
+                              skipLoadingOnRefresh: true,
+                              data: (counts) {
+                                final count = counts[subject.id];
+                                // A missing count means the read failed;
+                                // never present it as "0 sessions".
+                                final label = count == null
+                                    ? l10n.somethingWentWrong
+                                    : count > 0
+                                        ? l10n.sessionsCount(count)
+                                        : l10n.practiceSessions;
+                                return Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                                );
+                              },
+                              loading: () => Text(
+                                '…',
+                                key: ValueKey(
+                                  'session-count-loading-${subject.id}',
+                                ),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: Theme.of(
                                     context,
                                   ).colorScheme.onSurfaceVariant,
                                 ),
-                              );
-                            },
-                            loading: () => Text(
-                              '…',
-                              key: ValueKey(
-                                'session-count-loading-${subject.id}',
                               ),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
-                              ),
+                              error: (error, stack) {
+                                _logger.w(
+                                  'Error loading session count for subject ${subject.id}',
+                                  error,
+                                  stack,
+                                );
+                                return Text(
+                                  l10n.somethingWentWrong,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                                );
+                              },
                             ),
-                            error: (error, stack) {
-                              _logger.w(
-                                'Error loading session count for subject ${subject.id}',
-                                error,
-                                stack,
-                              );
-                              return Text(
-                                l10n.somethingWentWrong,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                              );
-                            },
                           ),
                         ],
                       ),

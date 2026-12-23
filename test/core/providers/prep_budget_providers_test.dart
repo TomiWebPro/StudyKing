@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -13,9 +15,15 @@ class FakePrepBudgetRepositoryImpl extends PrepBudgetRepository {
   int saveCallCount = 0;
   bool shouldFail = false;
 
+  /// When set, [init] waits on it so a test can hold the initial load in
+  /// flight and poke the controller meanwhile.
+  Completer<void>? initGate;
+
   @override
   Future<Result<void>> init() async {
     initCallCount++;
+    final gate = initGate;
+    if (gate != null) await gate.future;
     if (shouldFail) return Result.failure('Simulated init failure');
     return Result.success(null);
   }
@@ -49,7 +57,7 @@ class _FakeMeter extends LlmUsageMeter {
   _FakeMeter(this._perTaskTypeTokens);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
@@ -93,7 +101,7 @@ void main() {
 
       final budget = container.read(prepBudgetSettingsProvider);
       expect(budget.enabled, isTrue);
-      expect(budget.caps[PrepCategory.pdfIngestion], 200000);
+      expect(budget.caps[PrepCategory.pdfIngestion], 180000);
     });
 
     test('loads persisted budget from repository', () async {
@@ -227,11 +235,63 @@ void main() {
       final controller = container.read(prepBudgetSettingsProvider.notifier);
       await _waitForLoad();
 
-      await controller.setCategoryPercent(PrepCategory.embeddings, 20);
+      // 10% of 500000 = 50000 requested, but the defaults already sum to
+      // the 500k reference, so embeddings' partition room is its current
+      // 45000 — the raise clamps there (issue #1041).
+      await controller.setCategoryPercent(PrepCategory.embeddings, 10);
 
-      // 20% of 500000 = 100000
-      expect(fakeRepo.current.caps[PrepCategory.embeddings], 100000);
+      expect(fakeRepo.current.caps[PrepCategory.embeddings], 45000);
       expect(fakeRepo.saveCallCount, 1);
+    });
+
+    // Issue #1041: sliders are shares of ONE budget. Raising every slider
+    // to 100% through the controller must leave the persisted caps summing
+    // to at most the 500k reference — never 2.5M.
+    test('raising every category to 100% cannot exceed the reference total',
+        () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl();
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+
+      for (final category in PrepCategory.values) {
+        await controller.setCategoryPercent(category, 100);
+        final state = container.read(prepBudgetSettingsProvider);
+        expect(state.totalCappedTokens,
+            lessThanOrEqualTo(PrepBudget.referenceTotalTokens),
+            reason: 'after raising ${category.name} to 100%');
+        expect(state.totalPercentAllocated, lessThanOrEqualTo(100));
+      }
+      expect(fakeRepo.current.totalCappedTokens,
+          lessThanOrEqualTo(PrepBudget.referenceTotalTokens));
+    });
+
+    test('setCategoryCap clamps to the partition room left by others',
+        () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl();
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+
+      await controller.setCategoryCap(PrepCategory.pdfIngestion, 500000);
+
+      final state = container.read(prepBudgetSettingsProvider);
+      expect(state.caps[PrepCategory.pdfIngestion], 180000);
+      expect(state.totalCappedTokens,
+          lessThanOrEqualTo(PrepBudget.referenceTotalTokens));
+      expect(fakeRepo.current.caps[PrepCategory.pdfIngestion], 180000);
     });
 
     test('setCategoryCap persists absolute tokens', () async {
@@ -344,6 +404,68 @@ void main() {
       expect(fakeRepo.current.disabledSubjects, isNot(contains('math')));
       expect(fakeRepo.current.disabledSubjects, isEmpty);
     });
+
+    // Issue #1557: the toggle must never show a value that was not persisted.
+    test('a failed save reverts the toggle and exposes the error', () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl();
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+      expect(container.read(prepBudgetSettingsProvider).enabled, isTrue);
+
+      fakeRepo.shouldFail = true;
+      await controller.setEnabled(false);
+
+      expect(container.read(prepBudgetSettingsProvider).enabled, isTrue,
+          reason: 'a failed save must revert the optimistic toggle');
+      expect(controller.saveError, isNotNull);
+      expect(container.read(prepBudgetSaveErrorProvider), isNotNull);
+
+      // A later successful save clears the error again.
+      fakeRepo.shouldFail = false;
+      await controller.setEnabled(false);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse);
+      expect(controller.saveError, isNull);
+      expect(container.read(prepBudgetSaveErrorProvider), isNull);
+    });
+
+    // Issue #1557: editing during the initial load was silently reverted by
+    // the late load result (and could clobber the persisted budget).
+    test('an edit while the initial load is in flight is ignored', () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl()
+        ..initGate = Completer<void>()
+        ..current = PrepBudget.defaults.copyWith(enabled: false);
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      expect(controller.isLoading, isTrue);
+
+      await controller.setEnabled(true);
+
+      expect(fakeRepo.saveCallCount, 0,
+          reason: 'no save may run before the persisted budget is known');
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse,
+          reason: 'fail-closed placeholder must not be flipped mid-load');
+
+      fakeRepo.initGate!.complete();
+      await _waitForLoad();
+
+      expect(controller.isLoading, isFalse);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse,
+          reason: 'the persisted budget wins; the ignored edit never reapplied');
+      expect(fakeRepo.saveCallCount, 0);
+    });
   });
 
   group('prepBudgetServiceProvider', () {
@@ -362,7 +484,7 @@ void main() {
       addTearDown(() => container.dispose());
 
       final result = container.read(prepBudgetServiceProvider);
-      expect(result.remainingFor(PrepCategory.pdfIngestion), 200000 - 60000);
+      expect(result.remainingFor(PrepCategory.pdfIngestion), 180000 - 60000);
       expect(result.spendingByCategory()[PrepCategory.pdfIngestion], 60000);
     });
 

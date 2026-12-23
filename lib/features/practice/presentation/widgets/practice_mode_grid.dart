@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/section_header.dart';
@@ -5,6 +6,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
+import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 
 class PracticeModeGrid extends StatelessWidget {
   final bool isLoadingDueCounts;
@@ -75,7 +77,7 @@ class PracticeModeGrid extends StatelessWidget {
               context,
             ).colorScheme.primaryContainer.withValues(alpha: 0.3),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: ResponsiveUtils.cardPadding(context),
               child: Row(
                 children: [
                   Icon(
@@ -167,10 +169,11 @@ class PracticeModeGrid extends StatelessWidget {
                   minTitleHeight: heights[1],
                   subtitle: _getSpacedRepetitionSubtitle(l10n),
                   color: Theme.of(context).colorScheme.tertiary,
-                  onTap: dueCounts.values.any((c) => c > 0)
+                  onTap: !isLoadingDueCounts && dueCounts.values.any((c) => c > 0)
                       ? onSpacedRepetition
                       : null,
-                  onTapDisabled: dueCounts.values.every((c) => c <= 0)
+                  onTapDisabled: !isLoadingDueCounts &&
+                          dueCounts.values.every((c) => c <= 0)
                       ? () => _showDisabledCardDialog(
                           context,
                           l10n.spacedRepetition,
@@ -245,12 +248,18 @@ class PracticeModeGrid extends StatelessWidget {
   String _getQuickPracticeSubtitle(AppLocalizations l10n) {
     if (totalQuestionCount == 0) return l10n.uploadMaterialsToCreateQuestions;
     if (totalQuestionCount < 10) return l10n.questionsCount(totalQuestionCount);
-    return l10n.randomQuestions(10);
+    // Quick Practice loads the selected subject's questions through
+    // PracticeSessionSizer (capped) and orders them by readiness score,
+    // never randomly. The global count is only an upper bound for the
+    // selected subject, so never promise a fixed 10 random ones (#2462).
+    final cap = PracticeSessionSizer.defaultSessionQuestionCap;
+    final sessionMax = totalQuestionCount < cap ? totalQuestionCount : cap;
+    return l10n.quickPracticeUpToQuestions(sessionMax);
   }
 
   String _getSpacedRepetitionSubtitle(AppLocalizations l10n) {
+    if (isLoadingDueCounts) return l10n.loading;
     final totalDue = dueCounts.values.fold(0, (a, b) => a + b);
-    if (isLoadingDueCounts) return l10n.comingSoon;
     if (totalDue == 0) return l10n.noReviewsScheduled;
     return l10n.dueQuestionsCount(totalDue);
   }

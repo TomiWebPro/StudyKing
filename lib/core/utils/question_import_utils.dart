@@ -1,3 +1,4 @@
+import 'package:studyking/core/utils/csv_utils.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -71,7 +72,7 @@ class QuestionImportUtils {
       if (!await file.exists()) {
         return Result.failure('File_not_found: $filePath');
       }
-      final lines = await file.readAsLines();
+      final lines = splitCsvRecords(await file.readAsString());
       if (lines.length < 2) {
         return Result.success(const CsvImportResult(questions: []));
       }
