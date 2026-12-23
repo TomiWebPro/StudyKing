@@ -197,12 +197,36 @@ class ConversationManager {
   /// `StudentAttempt` per entry so in-class mistakes feed mastery, spaced
   /// repetition, and adaptive practice instead of vanishing
   /// (agent_must_read.md §14, §86-96).
+  ///
+  /// Entries pushed past the cap are handed to [onExerciseBufferOverflow]
+  /// (when wired) so they are persisted instead of silently discarded; an
+  /// entry is trimmed only once the sink reports it resolved (#2572).
   final List<EvaluatedExercise> _evaluatedExercises = [];
 
-  /// Hard cap so a very long lesson cannot grow this list without bound; the
-  /// oldest entries are dropped first. Well above a realistic lesson's
-  /// exercise count (one every few minutes for a 90-minute class).
+  /// Hard cap so a very long lesson cannot grow this list without bound. The
+  /// oldest entries leave the buffer first, but only after they were flushed
+  /// through [onExerciseBufferOverflow] (or dropped with a logged warning when
+  /// no sink is wired). Well above a realistic lesson's exercise count (one
+  /// every few minutes for a 90-minute class).
   static const int _maxRecordedExercises = 60;
+
+  /// Optional sink invoked with the oldest evaluated answers right before the
+  /// [_maxRecordedExercises] cap would trim them, so the caller can persist
+  /// them through the same write-through path used at lesson end instead of
+  /// losing them (#2572: a trim must never drop an unpersisted answer; a log
+  /// alone is only a secondary signal).
+  ///
+  /// The sink reports every entry it resolved by adding that entry's index in
+  /// [evicted] to [resolved] - resolved means persisted, or deliberately
+  /// skipped because it can never be persisted (e.g. unevaluable). The manager
+  /// trims exactly those entries and keeps the rest buffered for a later
+  /// retry, so a partially failed batch is never flushed twice: entries
+  /// already persisted are trimmed even when the sink throws mid-batch, and
+  /// entries whose write failed stay buffered instead of being dropped.
+  final Future<void> Function(
+    List<EvaluatedExercise> evicted,
+    Set<int> resolved,
+  )? onExerciseBufferOverflow;
 
   /// Snapshot of the exercises answered this lesson (oldest first).
   List<EvaluatedExercise> get evaluatedExercises =>
@@ -282,6 +306,7 @@ class ConversationManager {
     VisionInterpretationService? visionInterpretationService,
     this.learningPreferences,
     AgentLoop? agentLoop,
+    this.onExerciseBufferOverflow,
     ConversationIntentResolver? intentResolver,
   })  : _llmService = llmService,
         _modelId = modelId,
@@ -945,7 +970,7 @@ class ConversationManager {
         explanation: l10n.couldNotEvaluateAnswer,
       );
       lastEvaluationResult = placeholder;
-      _recordEvaluatedExercise(
+      await _recordEvaluatedExercise(
         '[Image answer submitted]',
         placeholder,
         evaluable: false,
@@ -1173,7 +1198,7 @@ class ConversationManager {
     }
 
     lastEvaluationResult = result;
-    _recordEvaluatedExercise(content, result, evaluable: evaluable);
+    await _recordEvaluatedExercise(content, result, evaluable: evaluable);
 
     if (result.score >= _masteryThreshold) {
       correctCount++;
@@ -1217,12 +1242,12 @@ class ConversationManager {
     }
   }
 
-  void _recordEvaluatedExercise(
+  Future<void> _recordEvaluatedExercise(
     String studentAnswer,
     EvaluationResult result, {
     bool evaluable = true,
     String? questionText,
-  }) {
+  }) async {
     _evaluatedExercises.add(EvaluatedExercise(
       questionText: questionText ?? _lastExerciseQuestion,
       studentAnswer: studentAnswer,
@@ -1235,12 +1260,71 @@ class ConversationManager {
       subjectId: effectiveSubjectId,
       topicId: effectiveTopicId,
     ));
-    if (_evaluatedExercises.length > _maxRecordedExercises) {
-      _evaluatedExercises.removeRange(
-        0,
-        _evaluatedExercises.length - _maxRecordedExercises,
+    await _flushExerciseOverflow();
+  }
+
+  /// Tail of the serialized overflow-flush chain.
+  Future<void> _pendingExerciseFlush = Future<void>.value();
+
+  /// Completes when every queued overflow flush has finished.
+  ///
+  /// Lesson end awaits this before reading [evaluatedExercises]: a flush that
+  /// is still awaiting its sink has not trimmed yet, so a concurrent read
+  /// would persist the same entries again or miss entries it trims afterwards
+  /// (#2572).
+  Future<void> get pendingExerciseFlush => _pendingExerciseFlush;
+
+  /// Queues one overflow flush behind the previous one.
+  ///
+  /// An answer can arrive while a sink write is awaiting; without
+  /// serialization the second flush computes its eviction range from a buffer
+  /// the first flush is still persisting and trims by stale indices, so an
+  /// entry is handed to [onExerciseBufferOverflow] twice and another is lost
+  /// (#2572).
+  Future<void> _flushExerciseOverflow() {
+    final flush =
+        _pendingExerciseFlush.then((_) => _flushExerciseOverflowOnce());
+    // Keep the chain alive after a failed flush so later answers still retry;
+    // the failure itself is still reported to the caller through [flush].
+    _pendingExerciseFlush =
+        flush.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return flush;
+  }
+
+  Future<void> _flushExerciseOverflowOnce() async {
+    final overflow = _evaluatedExercises.length - _maxRecordedExercises;
+    if (overflow <= 0) return;
+    final evicted = _evaluatedExercises.sublist(0, overflow);
+    final sink = onExerciseBufferOverflow;
+    if (sink == null) {
+      _evaluatedExercises.removeRange(0, overflow);
+      _logger.w(
+        'Exercise history cap reached: dropped $overflow evaluated '
+        'answer(s) in session $sessionId (no overflow sink wired)',
+      );
+      return;
+    }
+    final resolved = <int>{};
+    try {
+      // Flush before trimming: a failed flush must not discard answers that
+      // were never persisted, so the sink reports what it resolved and only
+      // those entries leave the buffer.
+      await sink(evicted, resolved);
+    } catch (e, st) {
+      _logger.w(
+        'Failed to flush $overflow evaluated answer(s) past the exercise '
+        'history cap in session $sessionId; keeping unresolved ones buffered',
+        e,
+        st,
       );
     }
+    if (resolved.isEmpty) return;
+    final kept = <EvaluatedExercise>[
+      for (var i = 0; i < overflow; i++)
+        if (!resolved.contains(i)) evicted[i],
+    ];
+    _evaluatedExercises.removeRange(0, overflow);
+    _evaluatedExercises.insertAll(0, kept);
   }
 
   /// Classifies the student's message through the structured LLM decision
@@ -1450,11 +1534,11 @@ class ConversationManager {
   /// means the answer could not be graded; it is recorded as a non-evaluable
   /// exercise, exactly like a failed LLM evaluation, so it counts as an
   /// answer for pacing but never reaches the mastery pipeline.
-  void recordSlideAnswer({
+  Future<void> recordSlideAnswer({
     required String questionText,
     required String studentAnswer,
     required bool? isCorrect,
-  }) {
+  }) async {
     final l10n = lookupAppLocalizations(Locale(localeName));
     final result = isCorrect == null
         ? EvaluationResult(score: 0.5, explanation: l10n.slideAnswerUngraded)
@@ -1464,7 +1548,7 @@ class ConversationManager {
                 ? l10n.slideAnswerCorrect
                 : l10n.slideAnswerIncorrect,
           );
-    _recordEvaluatedExercise(
+    await _recordEvaluatedExercise(
       studentAnswer,
       result,
       evaluable: isCorrect != null,
