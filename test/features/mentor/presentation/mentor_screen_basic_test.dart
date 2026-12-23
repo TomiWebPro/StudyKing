@@ -556,33 +556,31 @@ void main() {
             tester.platformDispatcher.clearTextScaleFactorTestValue,
           );
           final l10n = await AppLocalizations.delegate.load(locale);
+          // Real font metrics: the app-bar action fitting measures the title,
+          // and the default test font's em-square widths would make this test
+          // depend on whether an earlier test happened to load the fonts.
+          await tester.runAsync(loadScreenshotFonts);
 
           await tester.pumpWidget(buildMentorTestApp(locale: locale));
           await tester.pumpAndSettle();
 
-          // At 2.0x the app bar keeps whichever actions still fit beside the
-          // title as icons; the rest are reached through the popup menu.
-          Future<void> openCommand(String label) async {
-            final direct = find.byTooltip(label);
-            if (direct.evaluate().isNotEmpty) {
-              await tester.tap(direct.first);
-            } else {
-              await tester.tap(find.byIcon(Icons.more_vert).first);
-              await tester.pumpAndSettle();
-              await tester.tap(find.text(label).last);
-            }
-            await tester.pumpAndSettle();
-          }
-
-          // Help dialog.
-          await openCommand(l10n.mentorHelpTitle);
+          // Help is not a primary action, so on mobile it always lives in the
+          // overflow menu.
+          await tester.tap(find.byIcon(Icons.more_vert).first);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(l10n.mentorHelpTitle).last);
+          await tester.pumpAndSettle();
           expect(find.byType(AlertDialog), findsOneWidget);
           expect(tester.takeException(), isNull);
           Navigator.of(tester.element(find.byType(AlertDialog))).pop();
           await tester.pumpAndSettle();
 
-          // Progress report dialog.
-          await openCommand(l10n.progressReport);
+          // Progress report is a primary action, so the width-aware fitting
+          // keeps it as a direct icon.
+          final progressReport = find.byTooltip(l10n.progressReport);
+          expect(progressReport, findsOneWidget);
+          await tester.tap(progressReport);
+          await tester.pumpAndSettle();
           expect(find.byType(AlertDialog), findsOneWidget);
           expect(tester.takeException(), isNull);
         },
