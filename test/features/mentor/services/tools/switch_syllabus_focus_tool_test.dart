@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
