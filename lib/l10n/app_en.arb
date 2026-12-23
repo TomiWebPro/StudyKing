@@ -4545,6 +4545,10 @@
   "@planChangedSinceProposal": {
     "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
   },
+  "rescheduleChangedSinceProposal": "The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.",
+  "@rescheduleChangedSinceProposal": {
+    "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
+  },
   "actionNeeded": "Action needed",
   "@actionNeeded": {
     "description": "Fallback action title"
@@ -9476,6 +9480,22 @@
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetBarDetail": "{cost} · {remaining} tokens remaining",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Over budget",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
   },
   "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
   "@prepBudgetTotalShare": {

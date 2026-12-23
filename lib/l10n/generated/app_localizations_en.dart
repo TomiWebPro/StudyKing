@@ -3583,6 +3583,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.';
 
   @override
+  String get rescheduleChangedSinceProposal =>
+      'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.';
+
+  @override
   String get actionNeeded => 'Action needed';
 
   @override
@@ -7425,6 +7429,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'Preparation budget is off — prep tasks are paused';
+
+  @override
+  String prepBudgetBarDetail(String cost, String remaining) {
+    return '$cost · $remaining tokens remaining';
+  }
+
+  @override
+  String get prepBudgetOverBudget => 'Over budget';
 
   @override
   String prepBudgetTotalShare(int percent) {
