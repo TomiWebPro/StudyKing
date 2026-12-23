@@ -136,10 +136,11 @@ void main() {
     late AgentMemoryStore store;
 
     setUpAll(() {
-      // Keep Hive's scratch files inside the package instead of /tmp.
-      final scratch = Directory('${Directory.current.path}/.dart_tool/agent_memory_test_$pid')
-        ..createSync(recursive: true);
-      hivePath = scratch.path;
+      // Bootstrap-consistent: an isolated temp directory, never a shared or
+      // application path (AGENTS.md / docs/development/testing.md).
+      hivePath = Directory.systemTemp
+          .createTempSync('agent_memory_test_$pid')
+          .path;
       Hive.init(hivePath);
     });
 
@@ -288,6 +289,50 @@ void main() {
           .where((key) => key.toString().startsWith('agent_fact_'))
           .toList();
       expect(factKeys, hasLength(2));
+    });
+
+    group('profile-box migration (#1422)', () {
+      test('skipped migration is retried on the next init', () async {
+        final profileBox = await Hive.openBox(HiveBoxNames.profile);
+        await profileBox.clear();
+        await profileBox.put('agent_fact_retry-student_theme', 'dark');
+        // The migration cannot run while the profile box is closed.
+        await profileBox.close();
+
+        final retryStore = AgentMemoryStore();
+        await retryStore.init();
+
+        final agentBox = await Hive.openBox(HiveBoxNames.agentMemory);
+        expect(agentBox.get('agent_fact_retry-student_theme'), isNull,
+            reason: 'nothing may migrate while the profile box is closed');
+
+        // Next init with the profile box open must migrate the leftovers.
+        final reopenedProfile = await Hive.openBox(HiveBoxNames.profile);
+        await retryStore.init();
+
+        expect(agentBox.get('agent_fact_retry-student_theme'), 'dark');
+        expect(reopenedProfile.get('agent_fact_retry-student_theme'), isNull,
+            reason: 'migrated keys are removed from the profile box');
+      });
+
+      test('migration never overwrites newer agent-box values', () async {
+        final profileBox = await Hive.openBox(HiveBoxNames.profile);
+        await profileBox.clear();
+        final agentBox = await Hive.openBox(HiveBoxNames.agentMemory);
+        await agentBox.put('agent_fact_s1_theme', 'newer');
+        await profileBox.put('agent_fact_s1_theme', 'stale');
+        await profileBox.put('agent_fact_s1_grade', 'A');
+
+        final migrationStore = AgentMemoryStore();
+        await migrationStore.init();
+
+        expect(agentBox.get('agent_fact_s1_theme'), 'newer',
+            reason: 'a stale profile-box value must not clobber the agent box');
+        expect(agentBox.get('agent_fact_s1_grade'), 'A',
+            reason: 'missing keys are still migrated');
+        expect(profileBox.get('agent_fact_s1_theme'), isNull);
+        expect(profileBox.get('agent_fact_s1_grade'), isNull);
+      });
     });
   });
 }

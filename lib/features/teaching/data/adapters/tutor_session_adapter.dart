@@ -1,4 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 
@@ -21,13 +23,18 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
       subjectId: fields[2] as String,
       topicId: fields[3] as String,
       topicTitle: fields[4] as String,
-      status: SessionStatus.values[fields[5] as int],
-      startTime: DateTime.fromMillisecondsSinceEpoch(
+      status: AdapterDecodeUtils.enumByIndex(
+        SessionStatus.values,
+        fields[5],
+        fallback: SessionStatus.planned,
+        context: 'TutorSession.status',
+      ),
+      startTime: DateTimeCodec.decode(
         fields[6] as int,
         isUtc: fields[18] as bool? ?? false,
       ),
       endTime: fields[7] != null
-          ? DateTime.fromMillisecondsSinceEpoch(
+          ? DateTimeCodec.decode(
               fields[7] as int,
               isUtc: fields[19] as bool? ?? false,
             )
@@ -61,9 +68,11 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
     writer.writeByte(5);
     writer.write(obj.status.index);
     writer.writeByte(6);
-    writer.write(obj.startTime.toUtc().millisecondsSinceEpoch);
+    writer.write(DateTimeCodec.encode(obj.startTime));
     writer.writeByte(7);
-    writer.write(obj.endTime?.toUtc().millisecondsSinceEpoch);
+    writer.write(
+      obj.endTime == null ? null : DateTimeCodec.encode(obj.endTime!),
+    );
     writer.writeByte(8);
     writer.write(obj.plannedDurationMinutes);
     writer.writeByte(9);
@@ -85,8 +94,8 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
     writer.writeByte(17);
     writer.write(obj.lessonId);
     writer.writeByte(18);
-    writer.write(obj.startTime.isUtc);
+    writer.write(DateTimeCodec.encodeIsUtc(obj.startTime));
     writer.writeByte(19);
-    writer.write(obj.endTime?.isUtc ?? false);
+    writer.write(obj.endTime != null && DateTimeCodec.encodeIsUtc(obj.endTime!));
   }
 }
