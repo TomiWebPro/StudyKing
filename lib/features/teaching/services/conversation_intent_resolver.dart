@@ -90,6 +90,7 @@ abstract class ConversationIntentResolver {
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
     String? previousTutorReply,
+    String? currentSyllabusTitle,
     String localeName = 'en',
   });
 
@@ -150,8 +151,8 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
   static const String toolDescription =
       'resolve_conversation_intent: Decide which intents the latest message '
       'in a live tutoring conversation expresses BY MEANING, and return ONLY '
-      'a JSON object with keys "intents" (array of strings) and "ambiguous" '
-      '(boolean).\n'
+      'a JSON object with keys "intents" (array of strings), "ambiguous" '
+      '(boolean) and, only when applicable, "syllabusIndex" (integer).\n'
       '\n'
       'Allowed intent values for a STUDENT message:\n'
       '- "continue": the student signals they understood or wants to move on '
@@ -167,8 +168,20 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
       '- "pace_faster": the student asks the tutor to speed up ("too slow", '
       '"más rápido").\n'
       '\n'
-      'Allowed intent value for the PREVIOUS TUTOR REPLY (only when one is '
-      'included in the prompt):\n'
+      'Changing the active syllabus (only when available syllabi are listed '
+      'in the request):\n'
+      '- If the student explicitly asks to switch to, change to or use one '
+      'of the listed syllabi ("switch to Math", "cambiar a Matemáticas"), '
+      'set "syllabusIndex" to its zero-based index.\n'
+      '- Set "syllabusIndex": -1 only when the student explicitly asks to '
+      'clear the active syllabus or use all syllabi.\n'
+      '- Never set it for a mere mention, a negation, a hypothetical, a '
+      'question about a syllabus, or a target that is not listed ("I have a '
+      'question about Math", "don\'t switch to Math", "what if I switched?" '
+      '→ no "syllabusIndex").\n'
+      '\n'
+      'Allowed intent value for the PREVIOUS TUTOR REPLY or TUTOR reply '
+      '(only when one is included in the prompt):\n'
       '- "poses_exercise": the tutor actually asks the student to solve or '
       'answer something (a concrete task or question addressed to the '
       'student).\n'
@@ -196,6 +209,9 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
       '- "This is too fast" → {"intents":["pace_slower"]}\n'
       '- "I don\'t want a quiz right now" → {"intents":[]}\n'
       '- "Hablemos de práctica" → {"intents":[]}\n'
+      '- "cambiar a Matemáticas" (Matemáticas listed at index 1) → '
+      '{"intents":[],"syllabusIndex":1}\n'
+      '- "I have a question about Math" (Math listed) → {"intents":[]}\n'
       'Examples (tutor reply):\n'
       '- "Try this: solve 2x + 3 = 7" → {"intents":["poses_exercise"]}\n'
       '- "Practice makes perfect, does that make sense?" → {"intents":[]}';
@@ -211,6 +227,7 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
     String? previousTutorReply,
+    String? currentSyllabusTitle,
     String localeName = 'en',
   }) async {
     final guard = _unavailableResult();
@@ -228,8 +245,12 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
             '"""\n$previousTutorReply\n"""\n'
             '\n'
         : '';
+    final currentSyllabus = currentSyllabusTitle == null
+        ? 'none'
+        : jsonEncode(currentSyllabusTitle);
     final syllabus = syllabusTitles.isEmpty ? '' :
         'Available syllabi (zero-based): ${jsonEncode(syllabusTitles)}. '
+        'Current active syllabus: $currentSyllabus. '
         'Only for an explicit request to change active syllabus, include '
         'an integer "syllabusIndex" in the JSON (-1 to clear focus). Omit '
         'for mentions, negation, uncertainty or unknown targets.\n';

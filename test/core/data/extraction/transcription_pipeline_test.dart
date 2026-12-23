@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -14,6 +15,7 @@ Future<List<InternetAddress>> _publicAudioHostResolver(String host) async =>
     [InternetAddress('93.184.216.34')];
 
 class _FakeLlmService extends LlmService {
+  int chatCalls = 0;
   final Future<Result<String>> Function()? _onChat;
 
   _FakeLlmService({Future<Result<String>> Function()? onChat})
@@ -49,9 +51,11 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
+    chatCalls++;
     if (_onChat != null) return _onChat();
-    return Result.success('transcribed text');
+    return Result.success('{"transcript":"transcribed text"}');
   }
 
   @override
@@ -66,6 +70,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'stream response';
   }
@@ -105,11 +110,19 @@ class _MockHttpClient extends http.BaseClient {
   }
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request is http.MultipartRequest && _onSend != null) {
       return _onSend(request);
     }
-    throw UnimplementedError('send not used in tests');
+    // The extractor reads every HTTP body through send() so it can bound it
+    // (#3764); keep the existing get()-style fakes working.
+    final response = await _onGet(request.url);
+    return http.StreamedResponse(
+      Stream.fromIterable([response.bodyBytes]),
+      response.statusCode,
+      contentLength: response.contentLength,
+      headers: response.headers,
+    );
   }
 }
 
@@ -295,7 +308,7 @@ void main() {
       }
     });
 
-    test('falls back to extractor when ASR fails for file', () async {
+    test('surfaces failure instead of LLM fallback when ASR is empty for file (#1102)', () async {
       final dir = Directory.systemTemp.createTempSync('pipeline_fallback_test_');
       try {
         final file = File('${dir.path}/test.mp3');
@@ -332,7 +345,13 @@ void main() {
       expect(outcome.isSuccess, isTrue);
       final result = outcome.data!;
 
+        // File audio goes to the multimodal media API, never the text
+        // chat: a text model cannot hear it and its reply would be
+        // fabrication.
         expect(result.text, 'llm transcript');
+        expect(result.extractionMethod, 'transcribed_llm');
+        expect(llm.mediaFormat, 'mp3');
+        expect(llm.chatCalls, 0);
         pipeline.dispose();
       } finally {
         dir.deleteSync(recursive: true);
@@ -496,7 +515,8 @@ void main() {
 
     test('handles raw content through extractor', () async {
       final llm = _FakeLlmService(
-        onChat: () async => Result.success('raw transcript'),
+        onChat: () async =>
+            Result.success(jsonEncode({'transcript': 'raw transcript'})),
       );
 
       final extractor = TranscriptionExtractor(
