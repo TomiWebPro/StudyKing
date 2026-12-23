@@ -781,6 +781,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
 
   final taskManager = ref.watch(llmTaskManagerProvider);
   final usageMeter = ref.watch(llmUsageMeterProvider);
+  final idleExecutor = ref.watch(idleExecutorProvider);
   
   // Vision §4.2: quiet-hours + per-subject opt-in — the shared off-period
   // prep queue (idleExecutorProvider) defers prep tasks when (a) the student
@@ -817,7 +818,17 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
         prepBudget.isPrepEnabledForSubject(subjectId),
     usageMeter: usageMeter,
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
-    idleExecutor: ref.watch(idleExecutorProvider),
+    idleExecutor: idleExecutor,
+  );
+
+  // Issue #1827: prep tools the agent deferred are persisted with a payload
+  // naming the tool and its args. Keep a reconstructor registered on the
+  // shared queue so a restarted process can re-run them; unregister it when
+  // this provider rebuilds so repeated rebuilds never stack stale closures.
+  final prepToolReconstructor = agent.loop.prepToolReconstructor;
+  idleExecutor.addTaskReconstructor(prepToolReconstructor);
+  ref.onDispose(
+    () => idleExecutor.removeTaskReconstructor(prepToolReconstructor),
   );
 
   return agent;
