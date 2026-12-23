@@ -1476,8 +1476,14 @@ void main() {
           expect(result.error, isNull);
           expect(availability.get('current-student'), isNotNull);
           expect(availability.get('old-student'), isNull);
-          expect(mastery.get(buildStorageKey(['current-student', 'topic-1'])), isNotNull);
-          expect(mastery.get(buildStorageKey(['old-student', 'topic-1'])), isNull);
+          expect(
+            mastery.get(buildStorageKey(['current-student', 'topic-1'])),
+            isNotNull,
+          );
+          expect(
+            mastery.get(buildStorageKey(['old-student', 'topic-1'])),
+            isNull,
+          );
         },
       );
 
@@ -1523,16 +1529,26 @@ void main() {
 
           expect(result.error, isNull);
           expect(result.data!.appliedRecords, 2);
-          expect(mastery.get('current-student_topic-1'), isNotNull);
-          expect(mastery.get('student-b_topic-1'), isNotNull);
-          expect(mastery.get('student-a_topic-1'), isNull);
+          expect(
+            mastery.get(buildStorageKey(['current-student', 'topic-1'])),
+            isNotNull,
+          );
+          expect(
+            mastery.get(buildStorageKey(['student-b', 'topic-1'])),
+            isNotNull,
+          );
+          expect(
+            mastery.get(buildStorageKey(['student-a', 'topic-1'])),
+            isNull,
+          );
         },
       );
 
-      test('names the box and key when one record cannot be deserialized (#1845)',
-          () async {
-        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
-        await sessions.put('existing', 'keep');
+      test(
+        'names the box and key when one record cannot be deserialized (#1845)',
+        () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          await sessions.put('existing', 'keep');
 
           final result = await service.applyRestore(
             {

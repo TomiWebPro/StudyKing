@@ -85,6 +85,16 @@ String _failureText(
   return error ?? l10n.somethingWentWrong;
 }
 
+/// Whether a restore result means "this backup is encrypted, ask for the
+/// password". The magic format reports a structured
+/// [DataFailureCode.backupPasswordRequired], while the legacy CBC format
+/// (still supported by `_decryptLegacyData`) reports the
+/// [DataBackupService.passwordRequired] sentinel - both must re-prompt or
+/// the oldest encrypted backups become a dead end (#2954).
+bool _backupPasswordRequired(Result<Object?> result) =>
+    result.failure?.code == DataFailureCode.backupPasswordRequired ||
+    result.error == DataBackupService.passwordRequired;
+
 class SettingsScreen extends ConsumerStatefulWidget {
   /// Opens the Backup & Restore import picker once after the first frame.
   /// Used by the post-reset restore entry (#3403) so it reuses this
@@ -2370,7 +2380,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
       final backupService = ref.read(dataBackupServiceProvider);
       var result = await backupService.restoreData(filePath);
-      if (result.failure?.code == DataFailureCode.backupPasswordRequired) {
+      if (_backupPasswordRequired(result)) {
         if (!mounted) return;
         var password = '';
         final enteredPassword = await showDialog<String>(
