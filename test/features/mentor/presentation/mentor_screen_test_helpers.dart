@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -13,7 +14,8 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
-import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider;
+import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider, mentorServiceProvider;
+import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, plannerProvider, PlannerNotifier;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -77,6 +79,10 @@ class FakePlannerService extends PlannerService {
   final List<Session> lessons;
   FakePlannerService({this.lessons = const []}) : super(planOrchestrator: _FakeAdherenceOrchestrator());
 
+  /// Last duration booked through [scheduleLesson], so schedule tests can
+  /// assert what the confirmation dialog actually passed on (#3565).
+  int? lastScheduledDurationMinutes;
+
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async => Result.success(null);
   @override
@@ -90,7 +96,10 @@ class FakePlannerService extends PlannerService {
   @override
   Future<Result<bool>> hasSchedulingConflict({required DateTime startTime, required int durationMinutes, String? excludeSessionId}) async => Result.success(false);
   @override
-  Future<Result<bool>> scheduleLesson({required String topicId, required String topicTitle, required String subjectId, required DateTime scheduledTime, int durationMinutes = 30}) async => Result.success(true);
+  Future<Result<bool>> scheduleLesson({required String topicId, required String topicTitle, required String subjectId, required DateTime scheduledTime, int durationMinutes = 30}) async {
+    lastScheduledDurationMinutes = durationMinutes;
+    return Result.success(true);
+  }
   @override
   Future<Result<RoadmapModel?>> createRoadmap({required String goal, required int days, required AppLocalizations l10n, String? subjectId}) async => Result.success(null);
 }
@@ -108,6 +117,10 @@ class FakeNudgeRepo extends EngagementNudgeRepository {
   @override
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async => Result.success([]);
   @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async => Result.success([]);
+  @override
+  Future<Result<void>> markActedUpon(String id) async => Result.success(null);
+  @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
 
@@ -124,6 +137,12 @@ class ControllableNudgeRepo extends EngagementNudgeRepository {
 
   @override
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async => Result.success([]);
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async => Result.success([]);
+
+  @override
+  Future<Result<void>> markActedUpon(String id) async => Result.success(null);
 
   @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
@@ -171,11 +190,16 @@ const scheduleAlgebra240IntentResponse = '{"intent":"schedule","topicTitle":"alg
 const scheduleAlgebra37IntentResponse = '{"intent":"schedule","topicTitle":"algebra","durationMinutes":37}';
 const scheduleAlgebraResolvedIntentResponse = '{"intent":"schedule","topicId":"topic-algebra","durationMinutes":30}';
 const scheduleAlgebra240ResolvedIntentResponse = '{"intent":"schedule","topicId":"topic-algebra","durationMinutes":240}';
+const scheduleAlgebra1ResolvedIntentResponse = '{"intent":"schedule","topicId":"topic-algebra","durationMinutes":1}';
 const planCalculus30IntentResponse = '{"intent":"plan","days":30,"goal":"learning calculus"}';
 
 class FakeLlmService extends LlmService {
   final bool shouldThrow;
   final Duration? responseDelay;
+
+  /// Last `systemPrompt` received by [chatStream], so tests can assert which
+  /// locale/config the MentorScreen service was built with (#1469).
+  String? lastSystemPrompt;
 
   /// Structured response returned from [chat] — consumed by
   /// MentorPlanningIntentResolver as the LLM tool-call decision. Defaults to
@@ -202,7 +226,10 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
+    lastSystemPrompt = systemPrompt;
     if (shouldThrow) throw Exception('Simulated LLM error');
     if (responseDelay != null) await Future.delayed(responseDelay!);
     yield reply;
@@ -219,6 +246,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(planningIntentResponse);
   }
@@ -276,6 +304,10 @@ class ThrowingNudgeRepo extends EngagementNudgeRepository {
   @override
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async => Result.success([]);
   @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async => Result.failure('Nudge fetch failure');
+  @override
+  Future<Result<void>> markActedUpon(String id) async => Result.success(null);
+  @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
 
@@ -294,23 +326,53 @@ class FakeVoiceService extends VoiceService {
 }
 
 class NudgeReturningRepo extends EngagementNudgeRepository {
+  NudgeReturningRepo()
+      : nudges = [
+          EngagementNudgeModel(
+            id: 'nudge-1',
+            studentId: 'student-1',
+            nudgeType: 'reminder',
+            message: 'Time to study!',
+            sentAt: DateTime.now(),
+            severity: 'low',
+          ),
+        ];
+
+  final List<EngagementNudgeModel> nudges;
+
+  /// IDs passed to [markActedUpon], so tests can assert a shown nudge is
+  /// marked as acted upon (#1254).
+  final List<String> markedIds = [];
+
   @override
   Future<void> init() async {}
+
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
+
   @override
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async {
-    return Result.success([
-      EngagementNudgeModel(
-        id: 'nudge-1',
-        studentId: studentId,
-        nudgeType: 'reminder',
-        message: 'Time to study!',
-        sentAt: DateTime.now(),
-        severity: 'low',
-      ),
-    ]);
+    return Result.success(nudges.take(limit).toList());
   }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async {
+    return Result.success(nudges.where((n) => !n.wasActedUpon).toList());
+  }
+
+  @override
+  Future<Result<void>> markActedUpon(String id) async {
+    markedIds.add(id);
+    final idx = nudges.indexWhere((n) => n.id == id);
+    if (idx >= 0) {
+      nudges[idx] = nudges[idx].copyWith(
+        wasActedUpon: true,
+        actedUponAt: DateTime.now(),
+      );
+    }
+    return Result.success(null);
+  }
+
   @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
@@ -353,13 +415,13 @@ class FakeMentorSourceRepository extends SourceRepository {
 
 class FakeLongTermMemory extends LongTermMemory {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<String> buildMemoryContext(String studentId) async => '';
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -369,7 +431,7 @@ class FakeLongTermMemory extends LongTermMemory {
     int exerciseCount = 0,
     int correctCount = 0,
     double confidenceRating = 0.0,
-  }) async => '';
+  }) async => Result.success('');
 }
 
 class FakeProgressTracker extends StudyProgressTracker {
@@ -418,6 +480,9 @@ Widget buildMentorTestApp({
   TestNavigatorObserver? navigatorObserver,
   VoiceService? voiceService,
   TopicRepository? topicRepository,
+  PlannerService? plannerService,
+  MentorService? mentorService,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -430,7 +495,11 @@ Widget buildMentorTestApp({
       settingsProvider.overrideWith(
         (ref) => settingsController ?? SettingsController(FakeSettingsRepo()),
       ),
-      plannerServiceProvider.overrideWithValue(FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(
+        plannerService ?? FakePlannerService(),
+      ),
+      if (mentorService != null)
+        mentorServiceProvider.overrideWith((ref, studentId) => mentorService),
       if (plannerNotifier != null)
         plannerProvider.overrideWith((ref) => plannerNotifier),
       mentorEngagementNudgeRepoProvider.overrideWithValue(
@@ -456,7 +525,7 @@ Widget buildMentorTestApp({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: const MentorScreen(),
     ),
@@ -516,6 +585,12 @@ class FakeControllableVoiceService extends VoiceService {
 
   @override
   Stream<String> get transcribedText => _transcriptionStream.stream;
+
+  @override
+  void dispose() {
+    unawaited(_transcriptionStream.close());
+    super.dispose();
+  }
 }
 
 class NudgeThrowingRepo extends EngagementNudgeRepository {
@@ -527,6 +602,12 @@ class NudgeThrowingRepo extends EngagementNudgeRepository {
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async {
     throw Exception('Nudge fetch failure');
   }
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async {
+    throw Exception('Nudge fetch failure');
+  }
+  @override
+  Future<Result<void>> markActedUpon(String id) async => Result.success(null);
   @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
@@ -569,4 +650,24 @@ class FakeMentorAnalytics extends LearningMethodAnalyticsService {
 
   @override
   Future<Result<Map<String,dynamic>>> getLearningInsights(String studentId) async => Result.success({});
+}
+
+/// Pumps in bounded steps until [finder] matches, then asserts it did.
+///
+/// Bounded instead of `pumpAndSettle`: the mentor screens can keep an
+/// animation running, which makes settling time out or advance fake time
+/// too far. The final [expect] is unconditional, so a timeout fails the
+/// test instead of silently continuing.
+Future<void> pumpUntilFound(
+  WidgetTester tester,
+  Finder finder, {
+  int maxPumps = 80,
+  Duration step = const Duration(milliseconds: 100),
+}) async {
+  var remaining = maxPumps;
+  while (remaining > 0 && finder.evaluate().isEmpty) {
+    remaining--;
+    await tester.pump(step);
+  }
+  expect(finder, findsWidgets, reason: 'never appeared after $maxPumps pumps');
 }

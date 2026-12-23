@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/routes/app_page_route.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/routes/tab_navigator.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/not_found_screen.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../helpers/navigator_observer_helper.dart';
 
@@ -44,7 +50,75 @@ Widget _buildTestAppNoCustomRoute({
   );
 }
 
+/// Opens the page of a volume that stands lower on the shelf, and says where
+/// the volume is on the way.
+Future<Offset> _spineOnTheWay(
+  WidgetTester tester, {
+  required ThemeData theme,
+  bool still = false,
+}) async {
+  final key = GlobalKey<NavigatorState>();
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: theme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: still),
+        child: child!,
+      ),
+      home: TabNavigator(
+        navigatorKey: key,
+        rootScreen: const Align(
+          alignment: Alignment.bottomLeft,
+          child: R99Spine(color: Colors.blue, tag: 'physics'),
+        ),
+        customOnGenerateRoute: (settings) => AppPageRoute(
+          page: const Align(
+            alignment: Alignment.topLeft,
+            child: R99Spine(
+              color: Colors.blue,
+              width: 18,
+              height: 66,
+              tag: 'physics',
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  unawaited(key.currentState!.pushNamed('/volume'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 16));
+  await tester.pump(const Duration(milliseconds: 120));
+  final cloth = find.byWidgetPredicate(
+    (widget) => widget is CustomPaint && '${widget.painter}'.contains('Spine'),
+  );
+  final place = tester.getTopLeft(cloth.last);
+  await tester.pumpAndSettle();
+  expect(tester.getTopLeft(cloth), Offset.zero);
+  expect(tester.takeException(), isNull);
+  return place;
+}
+
 void main() {
+  group('a volume taken off the shelf', () {
+    final archive = AppTheme.archive1999Theme(brightness: Brightness.dark);
+
+    testWidgets('flies to its page', (tester) async {
+      final place = await _spineOnTheWay(tester, theme: archive);
+      expect(place.dy, inExclusiveRange(20, 560));
+    });
+
+    testWidgets('is just there without motion', (tester) async {
+      final place = await _spineOnTheWay(tester, theme: archive, still: true);
+      expect(place.dy, 0);
+    });
+
+    testWidgets('stays put in the standard interface', (tester) async {
+      final place = await _spineOnTheWay(tester, theme: ThemeData());
+      expect(place.dy, 0);
+    });
+  });
+
   group('TabNavigator', () {
     testWidgets('shows root screen at initial route', (tester) async {
       final key = GlobalKey<NavigatorState>();
@@ -171,6 +245,37 @@ void main() {
 
       expect(find.text('Default Root'), findsOneWidget);
       expect(key.currentState, isNotNull);
+    });
+
+    testWidgets(
+        'custom generator returning null renders NotFoundScreen instead of crashing',
+        (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TabNavigator(
+            navigatorKey: key,
+            rootScreen: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => Navigator.pushNamed(context, '/missing'),
+                  child: const Text('Push Missing'),
+                ),
+              ),
+            ),
+            // A generator that declines the route (nullable API) must not
+            // hand Navigator a null route (#1286).
+            customOnGenerateRoute: (_) => null,
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Push Missing'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(NotFoundScreen), findsOneWidget);
+      expect(key.currentState?.canPop(), isTrue);
     });
 
     testWidgets('works without observers (defaults to empty list)',

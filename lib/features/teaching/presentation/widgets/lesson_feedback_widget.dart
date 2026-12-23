@@ -39,15 +39,36 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
   bool _submitted = false;
   bool _submitting = false;
 
+  /// Whether the student entered anything worth persisting. A valueless
+  /// row (no sentiment, rating, comment or report) is never stored (#2468).
+  bool get _hasInput =>
+      _sentiment != FeedbackSentiment.none ||
+      _starRating > 0 ||
+      _commentController.text.trim().isNotEmpty ||
+      _reported;
+
+  @override
+  void initState() {
+    super.initState();
+    // The submit button's enabled state depends on the comment text, which
+    // does not rebuild the widget on its own.
+    _commentController.addListener(_onCommentChanged);
+  }
+
+  void _onCommentChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _commentController.removeListener(_onCommentChanged);
     _commentController.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     final l10n = AppLocalizations.of(context)!;
-    if (_submitting) return;
+    if (_submitting || !_hasInput) return;
     setState(() => _submitting = true);
     try {
       final repo = ref.read(lessonFeedbackRepositoryProvider);
@@ -142,23 +163,29 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
             Wrap(
               children: List.generate(5, (index) {
                 final starValue = index + 1;
-                return IconButton(
-                  tooltip: l10n.feedbackStars(starValue),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
+                return MergeSemantics(
+                  child: Semantics(
+                    selected: starValue <= _starRating,
+                    value: '$_starRating/5',
+                    child: IconButton(
+                      tooltip: l10n.feedbackStars(starValue),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      icon: Icon(
+                        starValue <= _starRating
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
+                        color: starValue <= _starRating
+                            ? Colors.amber
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                      onPressed: () => setState(() =>
+                          _starRating = _starRating == starValue ? 0 : starValue),
+                    ),
                   ),
-                  icon: Icon(
-                    starValue <= _starRating
-                        ? Icons.star_rounded
-                        : Icons.star_outline_rounded,
-                    color: starValue <= _starRating
-                        ? Colors.amber
-                        : theme.colorScheme.onSurfaceVariant,
-                  ),
-                  onPressed: () => setState(() =>
-                      _starRating = _starRating == starValue ? 0 : starValue),
                 );
               }),
             ),
@@ -183,7 +210,7 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: _submitting ? null : _submit,
+                onPressed: (_submitting || !_hasInput) ? null : _submit,
                 icon: _submitting
                     ? const SizedBox(
                         width: 16,
@@ -221,18 +248,24 @@ class _ThumbButton extends StatelessWidget {
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurfaceVariant;
     return Expanded(
-      child: OutlinedButton.icon(
-        onPressed: onTap,
-        icon: Icon(icon, color: color),
-        label: Text(label, style: TextStyle(color: color)),
-        style: OutlinedButton.styleFrom(
-          backgroundColor: selected
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
-              : null,
-          side: BorderSide(
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.colorScheme.outline,
+      child: MergeSemantics(
+        child: Semantics(
+          // Colour and fill are not the only cue (#4012).
+          toggled: selected,
+          child: OutlinedButton.icon(
+            onPressed: onTap,
+            icon: Icon(icon, color: color),
+            label: Text(label, style: TextStyle(color: color)),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: selected
+                  ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
+                  : null,
+              side: BorderSide(
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outline,
+              ),
+            ),
           ),
         ),
       ),
