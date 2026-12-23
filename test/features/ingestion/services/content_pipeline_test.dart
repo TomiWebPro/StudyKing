@@ -1072,6 +1072,16 @@ void main() {
         studentId: 's1',
       );
       expect(first.isSuccess, isTrue);
+      // A pending source is not a duplicate yet: only a completed source
+      // blocks re-upload (#343). Mark the first upload completed, then the
+      // same content must be rejected.
+      final stored = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        stored.id,
+        stored.copyWith(
+          processingStatus: ProcessingStatus.completed.name,
+        ),
+      );
 
       final second = await pipeline.processUpload(
         title: 'T2',
@@ -1171,13 +1181,56 @@ void main() {
       expect(second.error, contains('DUPLICATE'));
     });
 
+    test('allows re-upload after a failed attempt', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'T',
+        content: 'retry content',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(first.isSuccess, isTrue);
+      // The first attempt failed downstream: re-uploading the same file
+      // must not be rejected as DUPLICATE (#343).
+      final stored = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        stored.id,
+        stored.copyWith(processingStatus: ProcessingStatus.failed.name),
+      );
+
+      final second = await pipeline.processUpload(
+        title: 'T2',
+        content: 'retry content',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(second.isSuccess, isTrue);
+    });
+
     test('dedupes identical file bytes under a different path (#1313)',
         () async {
       final dir = Directory.systemTemp.createTempSync('cp_dedupe');
       addTearDown(() => dir.deleteSync(recursive: true));
       final first = File('${dir.path}/first.pdf')..writeAsBytesSync([1, 2, 3]);
       final second = File('${dir.path}/second.pdf')..writeAsBytesSync([1, 2, 3]);
-      final pipeline = uploadPipeline(FakeSourceRepository());
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = uploadPipeline(sourceRepo);
 
       final firstResult = await pipeline.processUpload(
         title: 'First',
@@ -1186,6 +1239,12 @@ void main() {
         studentId: 's1',
       );
       expect(firstResult.isSuccess, isTrue);
+      // Only a completed source blocks re-upload (#343).
+      final stored = sourceRepo.getStored(firstResult.data!.id)!;
+      await sourceRepo.save(
+        stored.id,
+        stored.copyWith(processingStatus: ProcessingStatus.completed.name),
+      );
 
       final secondResult = await pipeline.processUpload(
         title: 'Second',
@@ -1228,7 +1287,8 @@ void main() {
     });
 
     test('duplicate detection is scoped to the student (#1313)', () async {
-      final pipeline = uploadPipeline(FakeSourceRepository());
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = uploadPipeline(sourceRepo);
 
       final studentA = await pipeline.processUpload(
         title: 'A source',
@@ -1237,6 +1297,12 @@ void main() {
         studentId: 'student-a',
       );
       expect(studentA.isSuccess, isTrue);
+      // Only a completed source blocks re-upload (#343).
+      final storedA = sourceRepo.getStored(studentA.data!.id)!;
+      await sourceRepo.save(
+        storedA.id,
+        storedA.copyWith(processingStatus: ProcessingStatus.completed.name),
+      );
 
       final studentB = await pipeline.processUpload(
         title: 'B source',
@@ -1263,7 +1329,8 @@ void main() {
 
     test('a source read failure is surfaced, not treated as no duplicate '
         '(#1313)', () async {
-      final pipeline = uploadPipeline(FailingGetAllSourceRepository());
+      final sourceRepo = FailingGetAllSourceRepository();
+      final pipeline = uploadPipeline(sourceRepo);
 
       final result = await pipeline.processUpload(
         title: 'T',
@@ -1274,6 +1341,9 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('simulated read failure'));
+      // Fail closed (#579 architect): an unreadable dedupe index must abort
+      // the ingest, never persist a source as if "no duplicates".
+      expect(sourceRepo.lastCreatedId, isNull);
     });
   });
 
@@ -2284,6 +2354,7 @@ void main() {
         content: content,
         studentId: 's1',
         contentHash: sha256.convert(utf8.encode(content)).toString(),
+        processingStatus: ProcessingStatus.completed.name,
       );
       final sourceRepo = FakeSourceRepository();
       await sourceRepo.create(existing);
@@ -2316,6 +2387,96 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('DUPLICATE'));
+    });
+
+    test('retries a failed source with the same content instead of DUPLICATE',
+        () async {
+      // A bulk job whose first attempt failed carries no existingSourceId
+      // on retry: the pipeline must reuse the failed record and succeed
+      // instead of rejecting the same content as DUPLICATE (#343).
+      final content = 'retryable content';
+      final existing = Source(
+        id: 'failed-src',
+        title: 'Old',
+        type: SourceType.pdf,
+        content: content,
+        studentId: 's1',
+        contentHash: sha256.convert(utf8.encode(content)).toString(),
+        processingStatus: ProcessingStatus.failed.name,
+      );
+      final sourceRepo = FakeSourceRepository();
+      await sourceRepo.create(existing);
+
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: content,
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The retry updates the same record instead of stacking a duplicate.
+      expect(result.data!.id, 'failed-src');
+      expect(result.data!.processingStatus, ProcessingStatus.completed.name);
+      final stored = sourceRepo.getStored('failed-src')!;
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+    });
+
+    test('a source read failure is surfaced in the full pipeline too '
+        '(#1313, #579)', () async {
+      // Same fail-closed contract as processUpload: an unreadable dedupe
+      // index must abort before any source is created or overwritten.
+      final sourceRepo = FailingGetAllSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: 't', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated read failure'));
+      expect(sourceRepo.lastCreatedId, isNull);
     });
 
     test('clamps dense-page questions to per-chunk cap in single-chunk path',
