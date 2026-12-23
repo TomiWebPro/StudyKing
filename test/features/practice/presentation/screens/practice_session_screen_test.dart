@@ -99,6 +99,7 @@ class _DraftProbeRecorder extends FakeMasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     answersInDraft
         .add(drafts.drafts.isEmpty ? 0 : drafts.drafts.single.answeredCount);
