@@ -9547,6 +9547,10 @@
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
   },
+  "bulkQueuePersistenceWarning": "Background jobs can't be saved right now. Queued jobs will not survive a restart.",
+  "@bulkQueuePersistenceWarning": {
+    "description": "Warning shown when the durable background job list could not be opened; retry action follows"
+  },
   "noBackgroundJobs": "No background jobs in progress",
   "@noBackgroundJobs": {
     "description": "Empty state for the background queue section"
