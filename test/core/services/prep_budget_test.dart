@@ -555,6 +555,37 @@ void main() {
           rolledOver.spendingByCategory()[PrepCategory.pdfIngestion], 0);
     });
 
+    // #1673: once more than 1000 calls fell inside the window the old
+    // record-count cap silently dropped them and the category cap was
+    // bypassed. Every in-window record is now retained.
+    test('caps stay enforced past 1000 in-window records', () {
+      final meter = LlmUsageMeter();
+      for (var i = 0; i < 1005; i++) {
+        recordAt(meter, 'r$i', 'embeddings', 10,
+            t0.add(Duration(seconds: i)));
+      }
+      final service = PrepBudgetService(
+        meter: meter,
+        now: () => t0.add(const Duration(hours: 1)),
+      );
+
+      const spent = 1005 * 10;
+      final cap = PrepBudget.defaults.caps[PrepCategory.embeddings]!;
+      expect(
+        service.spendingByCategory()[PrepCategory.embeddings],
+        spent,
+      );
+      expect(
+        service.remainingFor(PrepCategory.embeddings),
+        cap - spent,
+      );
+      expect(service.canSpend(PrepCategory.embeddings, cap - spent), isTrue);
+      expect(
+        service.canSpend(PrepCategory.embeddings, cap - spent + 1),
+        isFalse,
+      );
+    });
+
     test('a day window ages out spend that a week window still counts', () {
       final meter = LlmUsageMeter();
       recordAt(meter, 'two-days-ago', 'background', 50000,

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -63,6 +64,7 @@ void main() {
         modelId: 'gpt-4',
         inputTokens: 150,
         outputTokens: 75,
+        cachedInputTokens: 40,
         cost: 0.002,
         timestamp: now,
         success: true,
@@ -74,9 +76,23 @@ void main() {
       expect(restored.modelId, original.modelId);
       expect(restored.inputTokens, original.inputTokens);
       expect(restored.outputTokens, original.outputTokens);
+      expect(restored.cachedInputTokens, original.cachedInputTokens);
       expect(restored.cost, original.cost);
       expect(restored.timestamp, original.timestamp);
       expect(restored.success, original.success);
+    });
+
+    test('fromJson defaults cachedInputTokens to 0 for legacy records', () {
+      final json = LlmUsageRecord(
+        id: 'legacy',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      ).toJson()..remove('cachedInputTokens');
+      expect(LlmUsageRecord.fromJson(json).cachedInputTokens, 0);
     });
 
     test('toJson/fromJson round-trip with success=false', () {
@@ -194,6 +210,9 @@ void main() {
       await Hive.box(HiveBoxNames.llmUsageRecords).clear();
       meter = LlmUsageMeter();
       await meter.init();
+      // Saves are fire-and-forget; drain them before the next test clears
+      // the shared box so a late write can never repopulate it.
+      addTearDown(() => meter.persistenceComplete);
     });
 
     test('starts empty', () {
@@ -361,6 +380,84 @@ void main() {
       );
       // 1M input ($6.00) + 0.5M output ($1.20) at default per-token prices.
       expect(record.cost, closeTo(7.20, 1e-9));
+    });
+
+    // #1674: cost must follow the model that produced the tokens instead of
+    // one global price table. Prices are registered on the single owner,
+    // TokenPricingConfig.
+    test('prices each model from its registered price', () {
+      addTearDown(TokenPricingConfig.resetPricing);
+      TokenPricingConfig.registerPricing(
+        'cheap-model',
+        (_) => TokenPricingConfig.fromPerMillionTokens(
+          inputPrice: 1,
+          outputPrice: 3,
+          cachedInputPrice: 0.1,
+        ),
+      );
+      TokenPricingConfig.registerPricing(
+        'pricey-model',
+        (_) => TokenPricingConfig.fromPerMillionTokens(
+          inputPrice: 10,
+          outputPrice: 30,
+          cachedInputPrice: 1,
+        ),
+      );
+
+      final cheap = meter.recordUsage(
+        id: 'cheap',
+        feature: 'chat',
+        modelId: 'cheap-model',
+        inputTokens: 1000000,
+        outputTokens: 1000000,
+      );
+      final pricey = meter.recordUsage(
+        id: 'pricey',
+        feature: 'chat',
+        modelId: 'pricey-model',
+        inputTokens: 1000000,
+        outputTokens: 1000000,
+      );
+
+      expect(cheap.cost, closeTo(4, 1e-9)); // $1 input + $3 output
+      expect(pricey.cost, closeTo(40, 1e-9)); // $10 input + $30 output
+      expect(pricey.cost, greaterThan(cheap.cost));
+    });
+
+    test('unknown models fall back to the default pricing table', () {
+      final record = meter.recordUsage(
+        id: 'unknown',
+        feature: 'chat',
+        modelId: 'never-registered',
+        inputTokens: 1000000,
+        outputTokens: 0,
+      );
+      expect(record.cost, closeTo(6.0, 1e-9));
+    });
+
+    test('prices cached input tokens at the cached rate', () {
+      addTearDown(TokenPricingConfig.resetPricing);
+      TokenPricingConfig.registerPricing(
+        'cached-model',
+        (_) => TokenPricingConfig.fromPerMillionTokens(
+          inputPrice: 6,
+          outputPrice: 2.4,
+          cachedInputPrice: 0.6,
+        ),
+      );
+
+      final record = meter.recordUsage(
+        id: 'cached',
+        feature: 'chat',
+        modelId: 'cached-model',
+        inputTokens: 1000000,
+        cachedInputTokens: 500000,
+        outputTokens: 0,
+      );
+
+      // 0.5M uncached tokens at $6/M + 0.5M cached tokens at $0.6/M.
+      expect(record.cost, closeTo(3.3, 1e-9));
+      expect(record.cachedInputTokens, 500000);
     });
 
     test('getRecords returns most recent first', () {
@@ -703,11 +800,125 @@ void main() {
       expect(meter.getRecords(limit: 0), isEmpty);
     });
 
-    test('enforces 1000 record cap', () {
-      for (int i = 0; i < 1005; i++) {
-        meter.recordUsage(id: 'r$i', feature: 'chat', modelId: 'gpt-4', inputTokens: 1, outputTokens: 1);
+    // #1673/#2422: the old 1000-record count cap dropped in-window records
+    // and let prep caps be exceeded. In-window records are now all retained;
+    // only records older than the retention horizon are collapsed into the
+    // persisted aggregates.
+    test('keeps in-window records past 1000 so prep caps stay enforceable',
+        () {
+      // Unpersisted meter: the point is retention in memory, and 1005
+      // full-box rewrites would only slow the test down.
+      final localMeter = LlmUsageMeter();
+      final t0 = DateTime(2026, 1, 8, 12);
+      for (var i = 0; i < 1005; i++) {
+        localMeter.recordUsage(
+          id: 'r$i',
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 1,
+          outputTokens: 1,
+          taskType: 'embeddings',
+          timestamp: t0.add(Duration(seconds: i)),
+        );
       }
-      expect(meter.getRecords().length, lessThanOrEqualTo(1000));
+      expect(localMeter.getRecords(), hasLength(1005));
+      expect(
+        localMeter.getTotalTokensPerTaskTypeSince(t0)['embeddings'],
+        2010, // 1005 * (1 + 1)
+      );
+    });
+
+    test('evicts raw records outside retention but keeps lifetime totals',
+        () {
+      final t0 = DateTime(2026, 1, 8, 12);
+      meter.recordUsage(
+        id: 'old',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        taskType: 'embeddings',
+        timestamp: t0.subtract(const Duration(days: 30)),
+      );
+      meter.recordUsage(
+        id: 'fresh',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        taskType: 'embeddings',
+        timestamp: t0,
+      );
+
+      final ids = meter.getRecords().map((r) => r.id);
+      expect(ids, isNot(contains('old')));
+      expect(ids, contains('fresh'));
+
+      // Lifetime aggregates still know the evicted spend...
+      expect(meter.getTotalTokensPerTaskType()['embeddings'], 165);
+      expect(meter.getTotalTokens(), 165);
+      expect(meter.getTotalCost(), greaterThan(0));
+      // ...while the rolling window only counts the fresh spend.
+      expect(
+        meter.getTotalTokensPerTaskTypeSince(
+          t0.subtract(const Duration(days: 7)),
+        )['embeddings'],
+        15,
+      );
+    });
+
+    test('aggregates are persisted and survive a reload after eviction',
+        () async {
+      final t0 = DateTime(2026, 1, 8, 12);
+      meter.recordUsage(
+        id: 'old',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        taskType: 'embeddings',
+        timestamp: t0.subtract(const Duration(days: 30)),
+      );
+      meter.recordUsage(
+        id: 'fresh',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        taskType: 'embeddings',
+        timestamp: t0,
+      );
+      await meter.persistenceComplete;
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords().map((r) => r.id), isNot(contains('old')));
+      expect(reloaded.getTotalTokensPerTaskType()['embeddings'], 165);
+      expect(reloaded.getTotalTokens(), 165);
+    });
+
+    test('rebuilds aggregates when a legacy box has no aggregate entry',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      await box.clear();
+      await box.put(
+        'legacy',
+        LlmUsageRecord(
+          id: 'legacy',
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 10,
+          outputTokens: 5,
+          cost: 0.001,
+          timestamp: DateTime(2026, 1, 1),
+          taskType: 'embeddings',
+        ).toJson(),
+      );
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getTotalTokensPerTaskType()['embeddings'], 15);
+      expect(reloaded.getTotalTokens(), 15);
     });
 
     test('recordUsage stores sessionId on the record', () {

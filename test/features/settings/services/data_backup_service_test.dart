@@ -19,6 +19,7 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -929,6 +930,52 @@ void main() {
         );
         expect(applied.error, isNull);
         expect(sessions.get(42), '{"id":"session-1","duration":120}');
+      });
+
+      test('round trips the usage meter aggregates sentinel (#1673)', () async {
+        final box = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+        final aggregates = <String, dynamic>{
+          'buckets': {
+            '19800': {
+              'tokensByTaskType': {'embeddings': 165},
+              'costByTaskType': {'embeddings': 0.5},
+              'tokensByFeature': {'chat': 165},
+              'costByFeature': {'chat': 0.5},
+            },
+          },
+        };
+        await box.put(LlmUsageMeter.aggregatesBoxKey, aggregates);
+        await box.put(
+          'record-1',
+          LlmUsageRecord(
+            id: 'record-1',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 10,
+            outputTokens: 5,
+            cost: 0.001,
+            timestamp: DateTime.utc(2026, 1, 1),
+          ).toJson(),
+        );
+
+        final data = service.collectAllBoxData().data!.boxData;
+        expect(data[HiveBoxNames.llmUsageRecords], hasLength(2));
+
+        final exported = await service.exportAllData(boxData: data);
+        expect(exported.isSuccess, isTrue);
+        await box.clear();
+        final restored = await service.restoreData(exported.data!);
+        expect(restored.isSuccess, isTrue);
+        final applied = await service.applyRestore(
+          restored.data!,
+          merge: false,
+          deserialize: DataBackupService.decodeBackupRecord,
+        );
+        expect(applied.error, isNull, reason: '${applied.error}');
+        // The sentinel is meter state, not a usage record: it must survive
+        // the restore instead of failing LlmUsageRecord.fromJson.
+        expect(box.get(LlmUsageMeter.aggregatesBoxKey), aggregates);
+        expect(box.get('record-1'), isNotNull);
       });
 
       test(

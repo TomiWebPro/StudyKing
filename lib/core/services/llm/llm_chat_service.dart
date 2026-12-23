@@ -17,7 +17,6 @@ import '../conversation_memory.dart';
 export '../conversation_memory.dart' show ConversationMemory;
 import '../llm_task_manager.dart';
 import '../llm_usage_meter.dart' show LlmUsageMeter;
-import '../../../features/settings/data/models/settings_model.dart' show UsageRecord;
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
 
@@ -2228,16 +2227,24 @@ class LlmService {
 
   void _completeTask(
     String taskId, {
+    required String modelId,
     int tokensUsed = 0,
     int inputTokens = 0,
     int outputTokens = 0,
+    int cachedInputTokens = 0,
     double estimatedCost = 0.0,
   }) {
     if (taskId.isEmpty) return;
     final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
+        : TokenPricingConfig.costForModel(
+            modelId,
+            DateTime.now(),
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            cachedInputTokens: cachedInputTokens,
+          );
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
@@ -2255,6 +2262,7 @@ class LlmService {
     required String modelId,
     required int inputTokens,
     required int outputTokens,
+    int cachedInputTokens = 0,
     int? tokensUsed,
     String? taskType,
     String? sessionId,
@@ -2262,9 +2270,11 @@ class LlmService {
   }) {
     _completeTask(
       taskId,
+      modelId: modelId,
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: cachedInputTokens,
     );
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
@@ -2274,6 +2284,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: cachedInputTokens,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
       success: success,
@@ -2339,6 +2350,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: usage?['cached_tokens'] as int? ?? 0,
       taskType: taskType,
       sessionId: sessionId,
       success: false,
@@ -2373,6 +2385,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: usage?['cached_tokens'] as int? ?? 0,
       success: false,
       taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
       sessionId: sessionId,
@@ -2714,6 +2727,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
+        cachedInputTokens: lastUsage?['cached_tokens'] as int? ?? 0,
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3089,6 +3103,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
+        cachedInputTokens: lastUsage?['cached_tokens'] as int? ?? 0,
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3450,6 +3465,7 @@ class LlmService {
         modelId: modelId,
         inputTokens: inputTokens,
         outputTokens: outputTokens,
+        cachedInputTokens: lastUsage?['cached_tokens'] as int? ?? 0,
         taskType: taskType,
         sessionId: sessionId,
       );
@@ -3637,6 +3653,7 @@ class LlmService {
       modelId: modelId,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      cachedInputTokens: usage?['cached_tokens'] as int? ?? 0,
       taskType: taskType,
       sessionId: sessionId,
     );
