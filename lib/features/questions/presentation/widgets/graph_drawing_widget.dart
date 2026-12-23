@@ -198,8 +198,8 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             ),
           ),
         ),
+        // Not a live region: it changes with every stroke (#3863).
         Semantics(
-          liveRegion: true,
           child: Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(

@@ -3742,6 +3742,12 @@ abstract class AppLocalizations {
   /// **'An error occurred. Please try again.'**
   String get errorOccurred;
 
+  /// Label for syllabus topics that are neither mastered nor weak
+  ///
+  /// In en, this message translates to:
+  /// **'Remaining'**
+  String get remainingTopics;
+
   /// Status label for in-progress items
   ///
   /// In en, this message translates to:
@@ -4977,6 +4983,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{title} - Due {deadline}'**
   String milestoneOfWithDeadline(String title, String deadline);
+
+  /// No description provided for @toggleSlideControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Show or hide slide controls'**
+  String get toggleSlideControls;
+
+  /// No description provided for @noQuestionsMatchFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'No questions match your filters'**
+  String get noQuestionsMatchFilters;
+
+  /// No description provided for @voiceListeningFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to start listening'**
+  String get voiceListeningFailed;
+
+  /// No description provided for @weakTopicAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Weak topic reminders'**
+  String get weakTopicAlerts;
+
+  /// No description provided for @weakTopicAlertsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges about topics where your mastery is low.'**
+  String get weakTopicAlertsDescription;
+
+  /// No description provided for @milestoneStatusOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get milestoneStatusOverdue;
+
+  /// No description provided for @milestoneStatusUpcoming.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming'**
+  String get milestoneStatusUpcoming;
 
   /// Toggle to enable notifications
   ///
@@ -8738,6 +8786,18 @@ abstract class AppLocalizations {
   /// **'All sessions'**
   String get allSessions;
 
+  /// Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager
+  ///
+  /// In en, this message translates to:
+  /// **'Session Usage'**
+  String get sessionUsageTitle;
+
+  /// Shown when the selected teaching session has no metered LLM usage records
+  ///
+  /// In en, this message translates to:
+  /// **'No metered usage recorded for this session yet.'**
+  String get sessionUsageEmpty;
+
   /// Filter label showing all sources
   ///
   /// In en, this message translates to:
@@ -11681,6 +11741,18 @@ abstract class AppLocalizations {
   /// **'Topic extraction from the syllabus failed; no topics were created.'**
   String get pipelineErrorSyllabusTopicExtractionFailed;
 
+  /// Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run
+  ///
+  /// In en, this message translates to:
+  /// **'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.'**
+  String get pipelineErrorSyllabusTopicExtractionSkipped;
+
+  /// Content pipeline warning: the topic suggestion call failed or returned no usable topic names
+  ///
+  /// In en, this message translates to:
+  /// **'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'**
+  String get pipelineErrorTopicSuggestionFailed;
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:
@@ -11956,6 +12028,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Background Queue'**
   String get backgroundQueue;
+
+  /// Warning shown when the durable background job list could not be opened; retry action follows
+  ///
+  /// In en, this message translates to:
+  /// **'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'**
+  String get bulkQueuePersistenceWarning;
 
   /// Empty state for the background queue section
   ///
