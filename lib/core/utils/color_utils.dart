@@ -23,8 +23,10 @@ class ColorUtils {
     return blackContrast >= whiteContrast ? Colors.black : Colors.white;
   }
 
-  /// WCAG 2.x contrast ratio between two colours:
-  /// `(L1 + 0.05) / (L2 + 0.05)` with L1 the lighter relative luminance.
+  /// WCAG contrast ratio between two opaque colours (1.0 to 21.0).
+  ///
+  /// 3:1 is the minimum for non-text UI (icons, strokes, controls) and
+  /// 4.5:1 for body text.
   static double contrastRatio(Color a, Color b) {
     final la = _relativeLuminance(a);
     final lb = _relativeLuminance(b);
@@ -69,6 +71,18 @@ class ColorUtils {
       Color.alphaBlend(subjectColor.withValues(alpha: 0.8), base),
       Color.alphaBlend(subjectColor.withValues(alpha: 0.6), base),
     ];
+  }
+
+  /// [candidates] that stay visible (>= [minContrast]) on [background],
+  /// in their original order.
+  static List<Color> contrastingPalette(
+    Iterable<Color> candidates,
+    Color background, {
+    double minContrast = 3.0,
+  }) {
+    return candidates
+        .where((color) => contrastRatio(color, background) >= minContrast)
+        .toList();
   }
 
   static const List<String> availableColors = [

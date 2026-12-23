@@ -12,6 +12,9 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -107,7 +110,7 @@ class _FakeSourceRepository extends SourceRepository {
   void setSources(List<Source> sources) => _sources = sources;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
@@ -115,6 +118,12 @@ class _FakeSourceRepository extends SourceRepository {
     if (_fail) return Result.failure('Failed to load sources');
     return Result.success(_sources);
   }
+}
+
+class _FakeLessonRepository extends LessonRepository {
+  @override
+  Future<Result<List<Lesson>>> getBySubject(String subjectId) async =>
+      Result.success(const []);
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -196,6 +205,9 @@ final _testSubjectMinimal = Subject(
 
 Widget _buildTestApp() {
   return ProviderScope(
+    overrides: [
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
+    ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -254,6 +266,9 @@ Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
 
 Widget _buildTestAppWithSourceRepo(SourceRepository sourceRepo) {
   return ProviderScope(
+    overrides: [
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
+    ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -271,6 +286,7 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -519,7 +535,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      await tester.tap(find.text('Practice Mode').last);
+      await tester.tap(find.text('Spaced Repetition'));
       await tester.pumpAndSettle();
 
       expect(observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.practiceSession), isTrue);
@@ -752,6 +768,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -935,6 +952,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1107,6 +1125,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1160,6 +1179,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1318,6 +1338,7 @@ void main() {
             studentIdServiceProvider.overrideWithValue(
               _FakeStudentIdService(Result.failure('Hive read failed')),
             ),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1361,6 +1382,7 @@ void main() {
           overrides: [
             subjectsRepositoryProvider
                 .overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,

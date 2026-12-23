@@ -12,6 +12,19 @@ import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvalu
 import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 
+/// Reports one submitted quiz or exercise answer.
+///
+/// [isCorrect] is `null` when the answer could not be graded (free-text
+/// exercise without an answer key): the answer still happened, but it must
+/// not be counted as correct or incorrect downstream. [answer] is the
+/// student's submitted text, so a recorder can persist the attempt itself
+/// instead of losing what was typed.
+typedef LessonAnswerCallback = void Function(
+  LessonBlock block,
+  bool? isCorrect,
+  String answer,
+);
+
 class LessonBlockCard extends StatefulWidget {
   final LessonBlock block;
   final VoidCallback? onStartTutor;
@@ -19,11 +32,7 @@ class LessonBlockCard extends StatefulWidget {
   final int? blockIndex;
 
   /// Called once when a quiz or exercise answer is submitted.
-  ///
-  /// [isCorrect] is `null` when the answer could not be graded (free-text
-  /// exercise without an answer key): the answer still happened, but it must
-  /// not be counted as correct or incorrect downstream.
-  final void Function(LessonBlock block, bool? isCorrect)? onAnswered;
+  final LessonAnswerCallback? onAnswered;
 
   const LessonBlockCard({
     super.key,
@@ -181,17 +190,17 @@ class _LessonBlockCardState extends State<LessonBlockCard>
   }
 
   String _slideTypeLabel(SlideType? slideType) {
+    final l10n = AppLocalizations.of(context);
+    // The card only renders under MaterialApp with the app's localization
+    // delegates, so this never falls through in practice; the guard keeps
+    // the label free of hardcoded English without adding a forced unwrap
+    // (#514).
+    if (l10n == null) return '';
     return switch (slideType) {
-      SlideType.title => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.concept => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.definition => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.formula => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.example => AppLocalizations.of(context)?.blockTypeExample ?? 'Example',
-      SlideType.summary => AppLocalizations.of(context)?.blockTypeSummary ?? 'Summary',
-      SlideType.quiz => AppLocalizations.of(context)?.blockTypeQuiz ?? 'Quiz',
-      SlideType.reference => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.tableOfContents => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      null => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
+      SlideType.example => l10n.blockTypeExample,
+      SlideType.summary => l10n.blockTypeSummary,
+      SlideType.quiz => l10n.blockTypeQuiz,
+      _ => l10n.blockTypeSlide,
     };
   }
 
@@ -321,7 +330,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
               if (isShortAnswer)
                 TextField(
                   decoration: InputDecoration(
-                    hintText: l10n.yourAnswer,
+                    labelText: l10n.yourAnswer,
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -493,7 +502,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
         _exerciseVerdict = verdict;
       }
     });
-    widget.onAnswered?.call(block, correct);
+    widget.onAnswered?.call(block, correct, answer);
     // The focused Submit button is gone; move focus to the verdict once it
     // is mounted so assistive-technology users land on the outcome (#3673).
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -541,7 +550,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
               TextField(
                 maxLines: 4,
                 decoration: InputDecoration(
-                  hintText: l10n.yourAnswer,
+                  labelText: l10n.yourAnswer,
                   border: const OutlineInputBorder(),
                   alignLabelWithHint: true,
                 ),

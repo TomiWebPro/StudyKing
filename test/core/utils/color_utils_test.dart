@@ -287,5 +287,42 @@ void main() {
         expect(ColorUtils.getColorLabel('#2196F3', l10n: null), 'Blue');
       });
     });
+
+    group('contrastRatio', () {
+      test('black on white is the maximum 21:1', () {
+        expect(ColorUtils.contrastRatio(Colors.black, Colors.white), closeTo(21, 0.01));
+      });
+
+      test('identical colours are 1:1', () {
+        expect(ColorUtils.contrastRatio(Colors.blue, Colors.blue), closeTo(1, 0.001));
+      });
+
+      test('is symmetric', () {
+        expect(
+          ColorUtils.contrastRatio(Colors.orange, Colors.black),
+          closeTo(ColorUtils.contrastRatio(Colors.black, Colors.orange), 1e-9),
+        );
+      });
+    });
+
+    group('contrastingPalette', () {
+      test('drops candidates below the minimum contrast', () {
+        expect(
+          ColorUtils.contrastingPalette([Colors.black, Colors.white], Colors.white),
+          [Colors.black],
+        );
+      });
+
+      test('keeps original order and honours a custom threshold', () {
+        expect(
+          ColorUtils.contrastingPalette(
+            [Colors.red, Colors.green, Colors.blue],
+            Colors.white,
+            minContrast: 1.0,
+          ),
+          [Colors.red, Colors.green, Colors.blue],
+        );
+      });
+    });
   });
 }

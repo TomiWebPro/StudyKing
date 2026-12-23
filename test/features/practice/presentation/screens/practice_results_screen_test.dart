@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -556,6 +559,52 @@ void main() {
 
         expect(find.text('Pregunta 1'), findsOneWidget);
         expect(find.text('Respuestas correctas 1'), findsNothing);
+      });
+
+      testWidgets('review dialog never renders a drawing payload (#3798)', (tester) async {
+        final drawingQuestion = Question(
+          id: 'qd',
+          text: 'Draw the line y = x',
+          type: QuestionType.graphDrawing,
+          subjectId: 'subject-1',
+          topicId: 'topic-1',
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        );
+        final png = base64Encode([137, 80, 78, 71, 13, 10, 26, 10, 5, 6, 7]);
+        await tester.pumpWidget(_buildTestApp(
+          PracticeResultsScreen(
+            totalQuestions: 2,
+            correctAnswers: 0,
+            onPracticeAgain: () {},
+            topicBreakdown: const {'Geometry': 0.0},
+            reviewQuestions: [
+              QuestionReviewData(
+                question: drawingQuestion,
+                userAnswer: answerForHistory(drawingQuestion, png),
+                correctAnswer: 'a straight line',
+                isCorrect: false,
+              ),
+              QuestionReviewData(
+                // Legacy row persisted before the serializer existed.
+                question: drawingQuestion,
+                userAnswer: png,
+                correctAnswer: 'a straight line',
+                isCorrect: false,
+              ),
+            ],
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Review Mistakes'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('iVBOR'), findsNothing);
+        expect(
+          find.textContaining('Drawing or image answer'),
+          findsNWidgets(2),
+        );
       });
     });
   });
