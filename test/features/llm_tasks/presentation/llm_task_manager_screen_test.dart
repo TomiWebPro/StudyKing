@@ -42,12 +42,12 @@ class FakeLlmTaskManager extends LlmTaskManager {
   String createTask({
     required String feature,
     required String modelId,
+    String? parentTaskId,
     String? description,
     String? taskType,
     String? sessionId,
     String? sourceId,
-    String? parentTaskId,
-  }) {
+      }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _tasks.add(LlmTask(
       id: id,
@@ -1626,6 +1626,41 @@ void main() {
       // Only the sess_001 task should remain
       expect(find.byType(Card), findsOneWidget);
       expect(find.text('sess_001'), findsWidgets);
+    });
+
+    testWidgets(
+        'session filter keeps tasks without a sessionId and hides other sessions',
+        (tester) async {
+      // Regression (issue #900): the documented contract says tasks without
+      // a sessionId are always shown regardless of the selected session
+      // filter; only tasks carrying a different sessionId are hidden.
+      await tester.binding.setSurfaceSize(const Size(1200, 2000));
+      addTearDown(() async => tester.binding.setSurfaceSize(null));
+
+      manager.createTask(feature: 'feature-sess-one', modelId: 'gpt-4', sessionId: 'sess_001');
+      manager.createTask(feature: 'feature-sess-two', modelId: 'gpt-4', sessionId: 'sess_002');
+      manager.createTask(feature: 'feature-no-session', modelId: 'gpt-4');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pumpAndSettle();
+
+      expect(find.text('feature-sess-one'), findsOneWidget);
+      expect(find.text('feature-sess-two'), findsOneWidget);
+      expect(find.text('feature-no-session'), findsOneWidget);
+
+      // Open the session filter dropdown (it is the second DropdownMenu)
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('sess_001').last);
+      await tester.pumpAndSettle();
+
+      // The matching-session task and the session-less task remain; the
+      // task from the other session is hidden.
+      expect(find.text('feature-sess-one'), findsOneWidget);
+      expect(find.text('feature-no-session'), findsOneWidget);
+      expect(find.text('feature-sess-two'), findsNothing);
+      expect(find.byType(Card), findsNWidgets(2));
     });
 
     testWidgets('clearing session filter shows all tasks again', (tester) async {

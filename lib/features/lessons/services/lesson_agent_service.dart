@@ -208,6 +208,21 @@ class LessonAgentService {
       context: 'LessonAgentService',
     );
     if (itemsResult.isFailure) {
+      // Only prose that is not JSON at all may use the text fallback: a valid
+      // JSON payload of the wrong shape (scalar, object without the items
+      // key) must never be persisted as one raw-text block (#947). The
+      // shared decoder is the single judge of "is this JSON".
+      final decoded = LlmJson.decode(
+        llmResponse,
+        context: 'LessonAgentService',
+      );
+      if (decoded.isSuccess) {
+        _logger.w(
+          'LLM lesson JSON has an unexpected shape, not using it as text: '
+          '${itemsResult.error}',
+        );
+        return const <LessonBlock>[];
+      }
       _logger.w(
         'Failed to parse LLM lesson blocks, trying text fallback: '
         '${itemsResult.error}',
@@ -268,21 +283,29 @@ class LessonAgentService {
     LessonBlockType? currentType;
 
     void flush() {
-      if (currentType != null && buffer.isNotEmpty) {
-        blocks.add(LessonBlock(
-          id: const Uuid().v4(),
-          subjectId: subjectId,
-          lessonId: '',
-          type: currentType,
-          content: buffer.toString().trim(),
-          order: order++,
-        ));
-        buffer.clear();
-      }
+      // An empty buffer must not become an empty block (#948), and the
+      // content is trimmed before the emptiness check so whitespace-only
+      // segments are dropped too.
+      final content = buffer.toString().trim();
+      buffer.clear();
+      if (currentType == null || content.isEmpty) return;
+      blocks.add(LessonBlock(
+        id: const Uuid().v4(),
+        subjectId: subjectId,
+        lessonId: '',
+        type: currentType,
+        content: content,
+        order: order++,
+      ));
     }
+
+    // Fence-only lines are markdown delimiters, not content: gluing them to
+    // the first/last block contaminates it (#948).
+    final fencePattern = RegExp(r'^```[\w-]*\s*$');
 
     for (final line in lines) {
       final leftTrimmed = line.trimLeft();
+      if (fencePattern.hasMatch(leftTrimmed)) continue;
       final marker = _blockMarkerPattern.firstMatch(leftTrimmed);
       final markerType = marker == null
           ? null
@@ -299,17 +322,7 @@ class LessonAgentService {
       }
     }
 
-    if (buffer.isNotEmpty && currentType != null) {
-      blocks.add(LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: currentType,
-        content: buffer.toString().trim(),
-        order: order,
-      ));
-    }
-
+    flush();
     return blocks;
   }
 

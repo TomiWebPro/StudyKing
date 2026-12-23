@@ -49,6 +49,11 @@ class LlmTask {
   /// tokens/cost roll up into the parent, which keeps them even after the
   /// child is evicted by the task cap (#2780), so the reported total never
   /// depends on which children happen to survive.
+  ///
+  /// Explicit lineage (#2003/#2004) replaces the old time-window/
+  /// identical-sum heuristic: children are linked when the parent aggregates
+  /// them, and legacy records are migrated from the prep attribution stamp
+  /// (`sessionId == parent.id`).
   final String? parentTaskId;
 
   /// Whether this task is an aggregated parent (agent turn / idle prep run)
@@ -199,6 +204,10 @@ class LlmTaskManager with InitGate {
   static final Logger _logger = const Logger('LlmTaskManager');
   final List<LlmTask> _tasks = [];
   int _counter = 0;
+  // Bumped on every mutation. Consumers (e.g. LlmTaskService totals) cache
+  // derived views keyed by this revision so a rebuild does not rescan the
+  // whole task list repeatedly (issue #2003).
+  int _revision = 0;
   Box? _box;
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
@@ -212,6 +221,11 @@ class LlmTaskManager with InitGate {
   LlmTaskManager({@visibleForTesting Box<dynamic>? box}) : _box = box;
 
   List<LlmTask> get tasks => List.unmodifiable(_tasks);
+
+  /// Monotonic version of the task list, bumped on every mutation. Lets
+  /// consumers cache derived aggregates (e.g. portal totals) and recompute
+  /// them once per list version instead of once per accessor (#2003).
+  int get revision => _revision;
 
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
@@ -311,7 +325,32 @@ class LlmTaskManager with InitGate {
       }).fold(0, (a, b) => a > b ? a : b);
       _counter = maxId;
     }
+    _migrateLegacyParentLinks();
     return reconciled;
+  }
+
+  /// One-time migration of records persisted before explicit lineage existed
+  /// (#2003/#2004): a child created inside a prep run carries the run's task
+  /// id as its `sessionId` (the prep attribution stamp), so that stamp is real
+  /// lineage and can be promoted to [LlmTask.parentTaskId]. No sum matching
+  /// and no time-window guessing: anything without that explicit stamp is
+  /// counted as its own task.
+  void _migrateLegacyParentLinks() {
+    final byId = {for (final task in _tasks) task.id: task};
+    var migrated = 0;
+    for (var i = 0; i < _tasks.length; i++) {
+      final task = _tasks[i];
+      final sessionId = task.sessionId;
+      if (task.parentTaskId != null || sessionId == null) continue;
+      final parent = byId[sessionId];
+      if (parent == null || parent.id == task.id) continue;
+      _tasks[i] = task.copyWith(parentTaskId: sessionId);
+      migrated++;
+    }
+    if (migrated > 0) {
+      _logger.d('Migrated $migrated task(s) to explicit parent lineage');
+      _persist();
+    }
   }
 
   /// Test seam: injects the backing box directly (a hand-written fake with
@@ -382,8 +421,8 @@ class LlmTaskManager with InitGate {
     String? description,
     String? taskType,
     String? sessionId,
-    String? sourceId,
     String? parentTaskId,
+    String? sourceId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _tasks.add(LlmTask(
@@ -596,12 +635,53 @@ class LlmTaskManager with InitGate {
   }
 
   /// Completes [taskId] and flags it via [markAggregatedParent] (#889).
-  /// Takes no caller-supplied total (#2780): the parent's spend is the sum
-  /// rolled up from its children as they completed, so a re-summed figure
-  /// can never overwrite - and silently shrink - the owned total.
-  void completeAggregatedTask(String taskId) {
-    completeTask(taskId);
+  ///
+  /// Spend ownership (#2780): the parent's total is the sum rolled up from
+  /// its children as they completed, so a caller-supplied [tokensUsed]/
+  /// [estimatedCost] must never overwrite - and silently shrink - the owned
+  /// total (the cap may already have evicted some children). Those totals are
+  /// only a fallback for a parent that has no rolled-up spend yet (e.g. a
+  /// legacy child that predates explicit lineage).
+  ///
+  /// [childTaskIds] records explicit lineage (#2003/#2004): each listed child
+  /// is stamped with [LlmTask.parentTaskId] = [taskId] so totals can tell an
+  /// aggregate from a genuine leaf without re-deriving it from overlapping
+  /// time windows or identical sums.
+  void completeAggregatedTask(
+    String taskId, {
+    int tokensUsed = 0,
+    double estimatedCost = 0.0,
+    Iterable<String> childTaskIds = const <String>[],
+  }) {
+    final owned = taskById(taskId);
+    final hasOwnedSpend =
+        owned != null && (owned.tokensUsed > 0 || owned.estimatedCost > 0);
+    completeTask(
+      taskId,
+      tokensUsed: hasOwnedSpend ? 0 : tokensUsed,
+      estimatedCost: hasOwnedSpend ? 0.0 : estimatedCost,
+    );
     markAggregatedParent(taskId);
+    _linkChildren(taskId, childTaskIds);
+  }
+
+  /// Stamps [parentTaskId] onto every listed child that is still unlinked.
+  /// Children that already belong to another aggregate (or no longer exist)
+  /// are left untouched: lineage is recorded once and never guessed twice.
+  void _linkChildren(String parentTaskId, Iterable<String> childTaskIds) {
+    var linked = 0;
+    for (final childId in childTaskIds) {
+      final idx = _tasks.indexWhere((t) => t.id == childId);
+      if (idx == -1) continue;
+      final child = _tasks[idx];
+      if (child.parentTaskId != null || child.id == parentTaskId) continue;
+      _tasks[idx] = child.copyWith(parentTaskId: parentTaskId);
+      linked++;
+    }
+    if (linked > 0) {
+      _persist();
+      _notify();
+    }
   }
 
   void failTask(String taskId, String error) {
@@ -729,6 +809,7 @@ class LlmTaskManager with InitGate {
   void addListener(VoidCallback listener) => _listeners.add(listener);
   void removeListener(VoidCallback listener) => _listeners.remove(listener);
   void _notify() {
+    _revision++;
     for (final listener in _listeners) {
       listener();
     }

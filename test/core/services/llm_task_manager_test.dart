@@ -143,6 +143,7 @@ void main() {
         estimatedCost: 0.01,
         error: null,
         taskType: 'tutor',
+        parentTaskId: 'rt-parent',
       );
       final json = original.toJson();
       final restored = LlmTask.fromJson(json);
@@ -156,6 +157,7 @@ void main() {
       expect(restored.estimatedCost, original.estimatedCost);
       expect(restored.error, original.error);
       expect(restored.taskType, 'tutor');
+      expect(restored.parentTaskId, 'rt-parent');
     });
 
     test('toJson/fromJson round-trip with null endTime and error', () {
@@ -979,6 +981,101 @@ void main() {
 
       expect(notifications, 1);
       expect(reloaded.tasks, isEmpty);
+    });
+
+    // #2003/#2004: lineage is explicit, never re-derived from overlapping
+    // time windows or identical sums.
+    test('completeAggregatedTask links child tasks to their parent', () async {
+      final parent = manager.createTask(feature: 'mentor', modelId: 'm');
+      final c1 = manager.createTask(feature: 'mentor', modelId: 'm');
+      final c2 = manager.createTask(feature: 'mentor', modelId: 'm');
+      manager.completeTask(c1, tokensUsed: 100);
+      manager.completeTask(c2, tokensUsed: 200);
+
+      manager.completeAggregatedTask(
+        parent,
+        tokensUsed: 300,
+        childTaskIds: [c1, c2],
+      );
+
+      final tasks = {for (final t in manager.tasks) t.id: t};
+      expect(tasks[parent]!.isAggregatedParent, isTrue);
+      expect(tasks[c1]!.parentTaskId, parent);
+      expect(tasks[c2]!.parentTaskId, parent);
+      // Drain the box writes before the next test clears the shared box,
+      // otherwise a late save repopulates it mid-test.
+      await manager.persistenceComplete;
+    });
+
+    test('restored prep-attribution children are migrated to explicit lineage',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final parent = LlmTask(
+        id: 'task_1_100',
+        feature: 'lesson_prep',
+        modelId: 'background',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1, 10),
+        endTime: DateTime(2026, 1, 1, 10, 1),
+        tokensUsed: 400,
+      );
+      final child = LlmTask(
+        id: 'task_2_200',
+        feature: 'lesson_prep',
+        modelId: 'm1',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1, 10, 0, 10),
+        endTime: DateTime(2026, 1, 1, 10, 0, 20),
+        tokensUsed: 400,
+        // Legacy prep attribution stamp recorded before parentTaskId existed.
+        sessionId: parent.id,
+      );
+      await box.put(parent.id, parent.toJson());
+      await box.put(child.id, child.toJson());
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      final restoredChild = reloaded.tasks.firstWhere((t) => t.id == child.id);
+      expect(restoredChild.parentTaskId, parent.id,
+          reason: 'the prep attribution stamp is real lineage and migrates');
+      await reloaded.persistenceComplete;
+      final persisted = Map<String, dynamic>.from(
+        Hive.box<dynamic>(HiveBoxNames.llmTasks).get(child.id) as Map,
+      );
+      expect(persisted['parentTaskId'], parent.id,
+          reason: 'migration must be persisted once, not re-guessed each start');
+    });
+
+    test('migration never links a task to itself or to unknown sessions',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final self = LlmTask(
+        id: 'task_3_300',
+        feature: 'teaching',
+        modelId: 'm',
+        startTime: DateTime(2026, 1, 1),
+        sessionId: 'task_3_300',
+      );
+      final lesson = LlmTask(
+        id: 'task_4_400',
+        feature: 'teaching',
+        modelId: 'm',
+        startTime: DateTime(2026, 1, 1),
+        // A teaching session id, not a task id: must not be treated as lineage.
+        sessionId: 'sess_newton_001',
+      );
+      await box.put(self.id, self.toJson());
+      await box.put(lesson.id, lesson.toJson());
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      for (final id in [self.id, lesson.id]) {
+        expect(reloaded.tasks.firstWhere((t) => t.id == id).parentTaskId, isNull);
+      }
     });
 
     // #2282: a task created while init is in flight (the provider

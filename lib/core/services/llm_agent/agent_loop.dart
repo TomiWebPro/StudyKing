@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -806,6 +807,10 @@ class AgentLoop {
       subjectId: subjectId,
       estimatedInputTokens: estimate.input,
       estimatedOutputTokens: estimate.output,
+      // Closures cannot be persisted. Record what the tool call was so a
+      // restarted process can rebuild it from the tool registry (issue
+      // #1827) instead of stranding the task at the head of the queue.
+      payload: AgentPrepToolPayload(toolName: toolName, args: args).encode(),
     );
     if (enqueued.isFailure) {
       _logger.w(
@@ -815,6 +820,36 @@ class AgentLoop {
     } else {
       _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
     }
+  }
+
+  /// Reconstructor for deferred prep-tool tasks restored from persistence
+  /// (issue #1827). The owning agent registers this on its [IdleExecutor]
+  /// (see `AgentFactory`/`llmAgentProvider`); the executor consults it for any
+  /// restored task without a closure.
+  ///
+  /// Returns null for payloads owned by another reconstructor. When the
+  /// payload is ours but the tool is no longer registered (renamed, feature
+  /// removed), returns a closure that fails terminally with a logged reason so
+  /// the shared queue is not blocked forever.
+  IdleTaskAction? prepToolReconstructor(IdleTask task) {
+    final payload = AgentPrepToolPayload.tryParse(task.payload);
+    if (payload == null) return null;
+    final tool = _toolRegistry.get(payload.toolName);
+    if (tool is! PrepTool) {
+      _logger.w(
+        'Deferred prep tool "${payload.toolName}" is no longer registered; '
+        'failing restored task "${task.description}"',
+      );
+      return () async => Result.failure(
+            'Deferred prep tool "${payload.toolName}" is no longer registered',
+          );
+    }
+    return () => IdleTask.runPrep(() async {
+          final result = await tool.execute(payload.args);
+          return result is Map<String, dynamic>
+              ? result
+              : {'result': result.toString()};
+        });
   }
 
   String _buildAgentSystemPrompt(String basePrompt) {

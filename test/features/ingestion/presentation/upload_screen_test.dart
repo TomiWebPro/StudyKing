@@ -27,6 +27,9 @@ import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/providers/ocr_provider.dart' show ocrModeProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
+import 'package:studyking/core/services/student_id_service.dart';
 import '../../../helpers/locale_switch_harness.dart';
 
 class _Subjects extends SubjectRepository {
@@ -103,6 +106,7 @@ class _FakeContentPipeline extends ContentPipeline {
   String? lastTitle;
   String? lastContent;
   String? lastSourceUrl;
+  String? lastStudentId;
   SourceType? lastSourceType;
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
@@ -133,6 +137,7 @@ class _FakeContentPipeline extends ContentPipeline {
     lastContent = content;
     lastSourceType = type;
     lastSourceUrl = sourceUrl;
+    lastStudentId = studentId;
     return Result.success(Source(
       id: 'src_test',
       title: title,
@@ -181,6 +186,7 @@ class _FakeContentPipeline extends ContentPipeline {
     lastContent = content;
     lastSourceType = type;
     lastSourceUrl = sourceUrl;
+    lastStudentId = studentId;
     return Result.success(Source(
       id: existingSourceId ?? 'src_test',
       title: title,
@@ -366,6 +372,10 @@ class _CancellablePipeline extends _FakeContentPipeline {
   }
 }
 
+/// Pipeline fake that emits the post-validation status sequence the real
+/// pipeline produces (#938) — validating, then lesson/flashcard stages
+/// reusing earlier statuses, then completed — pausing on a [Completer] gate
+/// after each emission so tests can read the progress bar between stages.
 class _DelayedPipeline extends _FakeContentPipeline {
   final Completer<void> completer = Completer<void>();
 
@@ -432,10 +442,22 @@ class _DelayedPipeline extends _FakeContentPipeline {
   }
 }
 
-/// Pipeline fake that emits the post-validation status sequence the real
-/// pipeline produces (#938) — validating, then lesson/flashcard stages
-/// reusing earlier statuses, then completed — pausing on a [Completer] gate
-/// after each emission so tests can read the progress bar between stages.
+/// Student-id service fake whose read fails, so the upload screen must show a
+/// real error instead of ingesting under `studentId: ''` (#2238).
+class _FailingStudentIdService extends StudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('Hive box closed');
+}
+
+class _FixedStudentIdService extends StudentIdService {
+  _FixedStudentIdService(this.id);
+
+  final String id;
+
+  @override
+  Result<String> getStudentId() => Result.success(id);
+}
+
 class _StagedProgressPipeline extends _FakeContentPipeline {
   final List<Completer<void>> gates =
       List.generate(4, (_) => Completer<void>());
@@ -706,6 +728,30 @@ Widget _buildWidget({
   );
 }
 
+/// Builds an [UploadScreen] without the fixed student-id test hook so the
+/// [studentIdServiceProvider] read is exercised (see #2238).
+Widget _buildWidgetWithStudentId({
+  required StudentIdService studentIdService,
+  ContentPipeline? pipeline,
+}) {
+  return ProviderScope(
+    overrides: [
+      studentIdServiceProvider.overrideWithValue(studentIdService),
+      whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
+      ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: UploadScreen(
+        pipeline: pipeline,
+        fixedModelId: 'test-model',
+      ),
+    ),
+  );
+}
+
 /// Every live-region label currently in the semantics tree, in traversal
 /// order. Used by the #3861 announcement tests.
 List<String> _liveRegionLabels(WidgetTester tester) {
@@ -927,8 +973,12 @@ void main() {
 
         await enterTextAndSubmit(tester);
 
-        expect(
-            find.text('Please fill in all required fields.'), findsOneWidget);
+        // Title and content are both empty, and both say so.
+        expect(find.text('Required field'), findsNWidgets(2));
+
+        await tester.enterText(find.byType(TextField).first, 'Notes');
+        await tester.pump();
+        expect(find.text('Required field'), findsOneWidget);
       });
 
       testWidgets('shows error when content is empty on submit',
@@ -938,8 +988,7 @@ void main() {
 
         await enterTextAndSubmit(tester, title: 'Test Title');
 
-        expect(
-            find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
       });
     });
 
@@ -1420,6 +1469,72 @@ void main() {
             reason: 'the final error band is announced exactly once');
         handle.dispose();
       });
+
+      // #1991: an error with no known mapping must not leak exception text
+      // or internal ids into the banner.
+      testWidgets(
+          'unmapped pipeline error shows generic message, not raw text',
+          (tester) async {
+        await tester.pumpWidget(_buildWidget(
+            pipeline: _ErrorPipeline(
+                'Exception: SocketException: Failed host lookup src_1700000000000_42')));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('SocketException'), findsNothing);
+        expect(find.textContaining('src_1700000000000_42'), findsNothing);
+        expect(
+          find.textContaining(
+              'Something went wrong while processing this upload'),
+          findsOneWidget,
+        );
+      });
+    });
+
+    group('student id read (#2238)', () {
+      testWidgets(
+          'failed student-id read shows a real error and starts no upload',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        await tester.pumpWidget(_buildWidgetWithStudentId(
+          pipeline: pipeline,
+          studentIdService: _FailingStudentIdService(),
+        ));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pumpAndSettle();
+
+        expect(
+            find.text('Could not load your student profile. Please try again.'),
+            findsOneWidget);
+        expect(find.text('Please fill in all required fields.'), findsNothing);
+        expect(pipeline.processUploadCalled, isFalse);
+        // The in-flight flag is cleared only when the run returns (finally,
+        // #1990 leftover): the submit is usable again, not stuck uploading.
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        expect(uploadButton, findsOneWidget);
+        expect(tester.widget<FilledButton>(uploadButton).onPressed, isNotNull);
+      });
+
+      testWidgets('successful student-id read is forwarded to the pipeline',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        await tester.pumpWidget(_buildWidgetWithStudentId(
+          pipeline: pipeline,
+          studentIdService: _FixedStudentIdService('student-42'),
+        ));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastStudentId, 'student-42');
+      });
     });
 
     group('URL fetch', () {
@@ -1868,7 +1983,7 @@ void main() {
         await tester.tap(uploadButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
         expect(service.started, isFalse);
         expect(service.enqueueCallCount, 0);
         expect(service.jobs, isEmpty);
@@ -1900,7 +2015,7 @@ void main() {
         await tester.tap(uploadButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
         expect(service.enqueueCallCount, 0);
       });
 
@@ -2584,16 +2699,13 @@ void main() {
       await tester.tap(uploadButton);
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all required fields.'), findsOneWidget);
+      expect(find.text('Required field'), findsNWidgets(2));
 
       harnessKey.currentState!.switchLocale(const Locale('es'));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Por favor complete todos los campos requeridos.'),
-        findsOneWidget,
-      );
-      expect(find.text('Please fill in all required fields.'), findsNothing);
+      expect(find.text('Campo obligatorio'), findsNWidgets(2));
+      expect(find.text('Required field'), findsNothing);
     });
   });
 }
