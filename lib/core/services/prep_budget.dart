@@ -85,10 +85,21 @@ enum PrepBudgetWindow {
 ///
 /// Holds per-category token caps plus an enabled switch ("Prepare while I'm
 /// away" master toggle). Caps are absolute token amounts within the rolling
-/// [window]; the Settings surface is expected to present them as percentages
-/// of a rolling budget and persist student edits. [PrepBudget.defaults]
-/// encodes the §4.2 split (PDF→KB 40%, Q-bank 30%, lesson prep 20%,
-/// embeddings 10%) normalised to a 500 000-token budget.
+/// [window]; the Settings surface presents them as percentages of a rolling
+/// budget and persists student edits.
+///
+/// The caps are a *partition* of one budget, not independent allowances
+/// (issue #1041): every category — including the [PrepCategory.background]
+/// catch-all — counts toward [referenceTotalTokens], so the caps always sum
+/// to at most that reference and their percentages can never exceed 100% in
+/// total. [withPercent], the settings controller's cap setters,
+/// [clampedToReferenceBudget] (applied by the repository on load/save) and
+/// the aggregate check in [canSpend] all enforce the partition, and the
+/// Settings surface shows the total allocated share. [PrepBudget.defaults]
+/// keeps the §4.2 vision ratio for the four named categories
+/// (PDF→KB : Q-bank : lesson prep : embeddings = 40:30:20:10) scaled to a
+/// 90% share, with background taking the remaining 10%, so the defaults sum
+/// to exactly the 500 000-token reference (36/27/18/9/10%).
 ///
 /// Also holds quiet-hours configuration: when [quietHoursStart] and
 /// [quietHoursEnd] are both set, the [IdleExecutor] defers heavy prep tasks
@@ -133,16 +144,19 @@ class PrepBudget {
   /// Start of the rolling budget window containing [now] (inclusive).
   DateTime windowStart(DateTime now) => now.subtract(window.duration);
 
-  /// Vision-default caps: 40% / 30% / 20% / 10% of a 500k-token budget, plus
-  /// a 50k background bucket. Quiet hours and per-subject opt-in are null/empty
-  /// by default (student must configure them).
+  /// Default caps: the four vision categories keep their §4.2 relative
+  /// split (40:30:20:10) scaled to 90% of the 500k reference, and the
+  /// background catch-all takes the remaining 10% *inside* the same
+  /// reference (issue #1041) — 36/27/18/9/10%, summing to exactly 500k.
+  /// Quiet hours and per-subject opt-in are null/empty by default (student
+  /// must configure them).
   static const PrepBudget defaults = PrepBudget(
     enabled: true,
     caps: {
-      PrepCategory.pdfIngestion: 200000,
-      PrepCategory.questionVariants: 150000,
-      PrepCategory.lessonPrep: 100000,
-      PrepCategory.embeddings: 50000,
+      PrepCategory.pdfIngestion: 180000,
+      PrepCategory.questionVariants: 135000,
+      PrepCategory.lessonPrep: 90000,
+      PrepCategory.embeddings: 45000,
       PrepCategory.background: 50000,
     },
     quietHoursStart: null,
@@ -177,10 +191,14 @@ class PrepBudget {
   }) {
     return PrepBudget(
       enabled: enabled ?? this.enabled,
-      caps: caps ?? Map<PrepCategory, int>.of(this.caps),
+      // Always copy the collections (even caller-provided ones): PrepBudget is
+      // treated as an immutable value, so a caller mutating the map/set it
+      // passed must never change live budget state without a copyWith, save or
+      // notification (issue #2121).
+      caps: Map<PrepCategory, int>.of(caps ?? this.caps),
       quietHoursStart: quietHoursStart ?? this.quietHoursStart,
       quietHoursEnd: quietHoursEnd ?? this.quietHoursEnd,
-      disabledSubjects: disabledSubjects ?? Set<String>.of(this.disabledSubjects),
+      disabledSubjects: Set<String>.of(disabledSubjects ?? this.disabledSubjects),
       window: window ?? this.window,
     );
   }
@@ -221,6 +239,69 @@ class PrepBudget {
   /// percentage of a known whole.
   static const int referenceTotalTokens = 500000;
 
+  /// Sum of all per-category caps (negative caps count as zero). Under the
+  /// partition invariant (issue #1041) this never exceeds
+  /// [referenceTotalTokens] for budgets written through the enforcing
+  /// paths; legacy/raw-constructed budgets may exceed it until clamped via
+  /// [clampedToReferenceBudget].
+  int get totalCappedTokens {
+    var total = 0;
+    for (final category in PrepCategory.values) {
+      final cap = caps[category] ?? 0;
+      if (cap > 0) total += cap;
+    }
+    return total;
+  }
+
+  /// Total allocated share, as a percentage of [referenceTotalTokens]
+  /// (0–100 for partition-valid budgets). Shown in Settings so the student
+  /// sees the whole budget is one 500k pot, not five independent ones.
+  int get totalPercentAllocated =>
+      ((totalCappedTokens / referenceTotalTokens) * 100).round();
+
+  /// Tokens [category] may still be raised by before the caps would exceed
+  /// [referenceTotalTokens] (issue #1041 partition room). Zero when the
+  /// other categories already consume the whole reference.
+  int roomForCategory(PrepCategory category) {
+    var others = 0;
+    for (final c in PrepCategory.values) {
+      if (c == category) continue;
+      final cap = caps[c] ?? 0;
+      if (cap > 0) others += cap;
+    }
+    final room = referenceTotalTokens - others;
+    return room > 0 ? room : 0;
+  }
+
+  /// A copy whose caps satisfy the partition invariant: every cap is
+  /// clamped to at least zero and proportionally scaled down (preserving
+  /// their relative sizes) when they sum to more than
+  /// [referenceTotalTokens]. Returns `this` unchanged when the budget is
+  /// already valid, so callers can detect normalization with [identical].
+  /// Applied by the repository on load/save so legacy persisted budgets
+  /// (whose caps could sum to 550k) are brought inside the reference.
+  PrepBudget clampedToReferenceBudget() {
+    var hasNegative = false;
+    var total = 0;
+    for (final category in PrepCategory.values) {
+      final cap = caps[category] ?? 0;
+      if (cap < 0) hasNegative = true;
+      if (cap > 0) total += cap;
+    }
+    if (!hasNegative && total <= referenceTotalTokens) return this;
+    if (total <= 0) {
+      return copyWith(caps: {
+        for (final c in PrepCategory.values) c: 0,
+      });
+    }
+    return copyWith(caps: {
+      for (final c in PrepCategory.values)
+        c: (caps[c] ?? 0) > 0
+            ? ((caps[c]! * referenceTotalTokens) ~/ total)
+            : 0,
+    });
+  }
+
   /// Percentage of [referenceTotalTokens] allocated to [category] (0–100).
   int percentFor(PrepCategory category) {
     final cap = caps[category] ?? 0;
@@ -228,10 +309,14 @@ class PrepBudget {
   }
 
   /// A copy with the cap for [category] set to the token amount implied by
-  /// [percent] of [referenceTotalTokens] (clamped to 0–100).
+  /// [percent] of [referenceTotalTokens] (clamped to 0–100), further
+  /// clamped to the partition room left by the other categories so the
+  /// summed percentages can never exceed 100% (issue #1041).
   PrepBudget withPercent(PrepCategory category, int percent) {
     final clamped = percent.clamp(0, 100);
-    final cap = (clamped / 100 * referenceTotalTokens).round();
+    final requested = (clamped / 100 * referenceTotalTokens).round();
+    final room = roomForCategory(category);
+    final cap = requested > room ? room : requested;
     return copyWith(caps: {
       for (final c in PrepCategory.values) c: c == category ? cap : (caps[c] ?? 0),
     });
@@ -251,6 +336,11 @@ class PrepBudget {
 
   /// Whether [tokens] more may be spent in [category] without exceeding its
   /// cap. Denied entirely when the budget is disabled (master switch off).
+  ///
+  /// Also enforces the aggregate partition (issue #1041): the spend must
+  /// fit inside [referenceTotalTokens] across *all* categories, so a legacy
+  /// over-allocated budget (caps summing past the reference) still cannot
+  /// authorize more than the intended total.
   bool canSpend(
     PrepCategory category,
     int tokens,
@@ -258,7 +348,85 @@ class PrepBudget {
   ) {
     if (!enabled) return false;
     if (tokens < 0) return false;
+    if (tokens > 0) {
+      var totalSpent = 0;
+      for (final c in PrepCategory.values) {
+        final spent = spentByCategory[c.taskTypeKey] ?? 0;
+        if (spent > 0) totalSpent += spent;
+      }
+      if (tokens > referenceTotalTokens - totalSpent) return false;
+    }
     return remainingFor(category, spentByCategory) >= tokens;
+  }
+}
+
+/// Shared ledger of in-flight preparation token reservations (issue #1933).
+///
+/// [PrepBudgetService.canSpend] checks recorded meter spend only, so two
+/// concurrent prep tasks (the idle queue and a mentor prep tool, or two PDF
+/// ingestions) can both pass the cap check before either has recorded usage
+/// and together exceed the category cap. A reservation is taken atomically
+/// with the check ([PrepBudgetService.tryReserve]) and released when the task
+/// finishes, so the second task sees the first one's estimate as already
+/// spent.
+///
+/// Every service metering the same [LlmUsageMeter] shares one ledger
+/// ([forMeter]) - the meter is the app-wide spend source of truth, so
+/// reservations must be shared alongside it, across separately constructed
+/// [PrepBudgetService] instances.
+class PrepReservationLedger {
+  static final Expando<PrepReservationLedger> _byMeter =
+      Expando<PrepReservationLedger>('PrepReservationLedger');
+
+  /// The ledger shared by every [PrepBudgetService] metering [meter].
+  static PrepReservationLedger forMeter(LlmUsageMeter meter) =>
+      _byMeter[meter] ??= PrepReservationLedger();
+
+  final Map<String, int> _reserved = {};
+
+  PrepReservationLedger();
+
+  /// Tokens currently reserved in [taskTypeKey] by in-flight prep tasks.
+  int reservedFor(String taskTypeKey) => _reserved[taskTypeKey] ?? 0;
+
+  /// Snapshot of the outstanding reservations, keyed by task type.
+  Map<String, int> get reservedByTaskType => Map<String, int>.unmodifiable(_reserved);
+
+  PrepReservation _reserve(String taskTypeKey, int tokens) {
+    if (tokens > 0) {
+      _reserved[taskTypeKey] = reservedFor(taskTypeKey) + tokens;
+    }
+    return PrepReservation._(this, taskTypeKey, tokens);
+  }
+
+  void _release(String taskTypeKey, int tokens) {
+    if (tokens <= 0) return;
+    final remaining = reservedFor(taskTypeKey) - tokens;
+    if (remaining > 0) {
+      _reserved[taskTypeKey] = remaining;
+    } else {
+      _reserved.remove(taskTypeKey);
+    }
+  }
+}
+
+/// Lease on tokens reserved in a [PrepReservationLedger] for one in-flight
+/// prep task. Callers must [release] it on completion, failure and deferral.
+class PrepReservation {
+  final PrepReservationLedger _ledger;
+  final String _taskTypeKey;
+  final int tokens;
+  bool _released = false;
+
+  PrepReservation._(this._ledger, this._taskTypeKey, this.tokens);
+
+  bool get isReleased => _released;
+
+  /// Returns the reserved tokens to the ledger. Idempotent.
+  void release() {
+    if (_released) return;
+    _released = true;
+    _ledger._release(_taskTypeKey, tokens);
   }
 }
 
@@ -283,12 +451,19 @@ class PrepBudgetService {
   final PrepBudget budget;
   final DateTime Function() _now;
 
+  /// In-flight reservations counted against the caps by [canSpend],
+  /// [remainingFor] and [tryReserve] (issue #1933). Defaults to the ledger
+  /// shared by every service metering the same [LlmUsageMeter].
+  final PrepReservationLedger reservations;
+
   PrepBudgetService({
     required LlmUsageMeter meter,
     this.budget = PrepBudget.defaults,
     DateTime Function()? now,
+    PrepReservationLedger? reservations,
   })  : _meter = meter,
-        _now = now ?? DateTime.now;
+        _now = now ?? DateTime.now,
+        reservations = reservations ?? PrepReservationLedger.forMeter(meter);
 
   /// Inclusive start of the current rolling budget window.
   DateTime get windowStart => budget.windowStart(_now());
@@ -296,6 +471,16 @@ class PrepBudgetService {
   /// Tokens per task type within the rolling window only.
   Map<String, int> _windowedTokensPerTaskType() =>
       _meter.getTotalTokensPerTaskTypeSince(windowStart);
+
+  /// Meter spend within the window plus outstanding in-flight reservations,
+  /// i.e. the effective spend a cap check must compare against.
+  Map<String, int> _effectiveTokensPerTaskType() {
+    final spent = Map<String, int>.of(_windowedTokensPerTaskType());
+    for (final entry in reservations.reservedByTaskType.entries) {
+      spent[entry.key] = (spent[entry.key] ?? 0) + entry.value;
+    }
+    return spent;
+  }
 
   /// Estimated cost per task type within the rolling window only.
   Map<String, double> _windowedCostPerTaskType() =>
@@ -364,11 +549,10 @@ class PrepBudgetService {
     return total;
   }
 
-  /// Tokens remaining in [category] against the live meter, counting only
-  /// spend inside the rolling window — a category capped by old spend
-  /// becomes spendable again once that spend ages out of the window.
+  /// Tokens remaining in [category] against the live meter and any in-flight
+  /// reservations, counting only spend inside the rolling window.
   int remainingFor(PrepCategory category) =>
-      budget.remainingFor(category, _windowedTokensPerTaskType());
+      budget.remainingFor(category, _effectiveTokensPerTaskType());
 
   /// Whether the "Prepare while I'm away" master switch is on. The
   /// [IdleExecutor] consults this independently of any per-task token
@@ -377,9 +561,25 @@ class PrepBudgetService {
   bool get isEnabled => budget.enabled;
 
   /// Whether [tokens] more can be spent in [category] without exceeding its
-  /// rolling-window cap (and only when the budget is enabled).
+  /// rolling-window cap, counting in-flight reservations (and only when the
+  /// budget is enabled). Read-only: it does not reserve - use [tryReserve]
+  /// for an atomic check-and-reserve.
   bool canSpend(PrepCategory category, int tokens) =>
-      budget.canSpend(category, tokens, _windowedTokensPerTaskType());
+      budget.canSpend(category, tokens, _effectiveTokensPerTaskType());
+
+  /// Atomically checks the [category] cap and reserves [tokens] for an
+  /// in-flight task, returning the lease to [PrepReservation.release] on
+  /// completion/failure, or null when the cap (meter spend plus outstanding
+  /// reservations) does not allow it (issue #1933).
+  PrepReservation? tryReserve(PrepCategory category, int tokens) {
+    if (!budget.enabled || tokens < 0) return null;
+    if (tokens > 0) {
+      final cap = budget.caps[category] ?? 0;
+      final used = _effectiveTokensPerTaskType()[category.taskTypeKey] ?? 0;
+      if (cap - used < tokens) return null;
+    }
+    return reservations._reserve(category.taskTypeKey, tokens);
+  }
 
   /// Whether the student has configured quiet hours and [now] falls within
   /// the quiet window. Delegates to [PrepBudget.shouldDeferForQuietHours]
