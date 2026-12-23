@@ -459,6 +459,18 @@
   "@topicSelectionComingSoon": {
     "description": "Snackbar message for unavailable topic selection"
   },
+  "createQuestionsFirst": "No questions yet. Create some first.",
+  "@createQuestionsFirst": {
+    "description": "What is missing before practice can start: there is material, but no question"
+  },
+  "topicsStudied": "Topics studied",
+  "@topicsStudied": {
+    "description": "Label of the number of topics that were studied"
+  },
+  "noAnswersForWeakAreas": "Answer a few questions first, then your weak areas can be found.",
+  "@noAnswersForWeakAreas": {
+    "description": "Shown instead of weak areas while no question has been answered yet"
+  },
   "noWeakAreasFound": "No weak areas found. Keep up the great work!",
   "@noWeakAreasFound": {
     "description": "Message shown when the user has no weak topics"
@@ -2434,6 +2446,10 @@
       }
     }
   },
+  "studentIdUnavailable": "Could not load your student profile. Please try again.",
+  "@studentIdUnavailable": {
+    "description": "Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id"
+  },
   "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
   "@selectedFilesCount": {
     "description": "Number of files picked for upload",
@@ -2908,6 +2924,14 @@
   "@reviewMistakes": {
     "description": "Title for mistake review section"
   },
+  "reviewPendingMistakes": "Review Pending Mistakes",
+  "@reviewPendingMistakes": {
+    "description": "Title for the practice screen entry listing uncorrected mistakes from earlier sessions"
+  },
+  "reviewPendingMistakesDescription": "Re-practice mistakes from earlier sessions",
+  "@reviewPendingMistakesDescription": {
+    "description": "Description for the pending mistake review entry"
+  },
   "reviewMistakesDescription": "Review {count} mistakes from this session",
   "@reviewMistakesDescription": {
     "description": "Description for mistake review",
@@ -3171,6 +3195,17 @@
   "@accessibility": {
     "description": "Section title for accessibility settings"
   },
+  "experimentalMode": "Experimental Mode",
+  "experimentalModeDescription": "Try interface ideas that are still in progress. Your study data is not affected.",
+  "interfaceStyle": "Interface Style",
+  "interfaceStyleStandard": "Standard",
+  "interfaceStyleStandardDescription": "The regular StudyKing look",
+  "interfaceStyle1999": "1999",
+  "interfaceStyle1999Description": "Rain, film grain and a clock tower",
+  "interfaceStyleHighContrastNote": "High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.",
+  "interfaceStyleReplay": "Replay the opening",
+  "archiveRewindCaption": "The rain is going back up",
+  "archiveCoverTitle": "Before the rain stops",
   "highContrastMode": "High Contrast Mode",
   "@highContrastMode": {
     "description": "Title for high contrast toggle"
@@ -4015,6 +4050,10 @@
       }
     }
   },
+  "markschemeSteps": "Marking steps",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
+  },
   "allStepsFormat": "All {count} steps identified correctly!",
   "@allStepsFormat": {
     "description": "Feedback when all required steps are identified",
@@ -4063,6 +4102,14 @@
   "refreshStats": "Refresh stats",
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
+  },
+  "focusStorageUnavailable": "Focus session storage is unavailable",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Your practice results can't be saved right now. Check the device storage and try again.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
   },
   "errorStartingSession": "Error starting session: {error}",
   "@errorStartingSession": {
@@ -4505,6 +4552,10 @@
   "planChangedSinceProposal": "The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.",
   "@planChangedSinceProposal": {
     "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
+  "rescheduleChangedSinceProposal": "The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.",
+  "@rescheduleChangedSinceProposal": {
+    "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
   },
   "actionNeeded": "Action needed",
   "@actionNeeded": {
@@ -5203,6 +5254,10 @@
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
   },
+  "nothingToRedistribute": "Nothing to redistribute",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
+  },
   "studyPace": "Study pace",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
   "planAdjusted": "Study pace adjusted successfully",
@@ -5687,7 +5742,7 @@
       "days": { "type": "int" }
     }
   },
-  "welcomeBackDays": "Welcome back! You've been away for {days} days.",
+  "welcomeBackDays": "Welcome back! You've been away for {days, plural, =1{1 day} other{{days} days}}.",
   "@welcomeBackDays": {
     "description": "Welcome back message after absence",
     "placeholders": {
@@ -5698,14 +5753,14 @@
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"
   },
-  "absenceDetectedBody": "You haven't used StudyKing in {days} days. How would you like to proceed?",
+  "absenceDetectedBody": "You haven't used StudyKing in {days, plural, =1{1 day} other{{days} days}}. How would you like to proceed?",
   "@absenceDetectedBody": {
     "description": "Body for absence detection banner",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "extendPlan": "Extend study plan by {days} days",
+  "extendPlan": "Extend study plan by {days, plural, =1{1 day} other{{days} days}}",
   "@extendPlan": {
     "description": "Button to extend study plan",
     "placeholders": {
@@ -5728,7 +5783,7 @@
   "@catchUpTitle": {
     "description": "Title for catch-up bottom sheet"
   },
-  "catchUpDescription": "You were away for {days} days. Choose a catch-up strategy:",
+  "catchUpDescription": "You were away for {days, plural, =1{1 day} other{{days} days}}. Choose a catch-up strategy:",
   "@catchUpDescription": {
     "description": "Description for catch-up bottom sheet",
     "placeholders": {
@@ -5739,14 +5794,14 @@
   "@catchUpRedistribute": {
     "description": "Redistribute workload option in catch-up sheet"
   },
-  "catchUpExtend": "Extend plan by {days} days",
+  "catchUpExtend": "Extend plan by {days, plural, =1{1 day} other{{days} days}}",
   "@catchUpExtend": {
     "description": "Extend plan option in catch-up sheet",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "planExtended": "Study plan extended by {days} days",
+  "planExtended": "Study plan extended by {days, plural, =1{1 day} other{{days} days}}",
   "@planExtended": {
     "description": "Success message after extending plan",
     "placeholders": {
@@ -6819,7 +6874,7 @@
   "@dailyReminderNotificationBody": {
     "description": "Body for daily reminder study notification"
   },
-  "addSubjectsForFocusHint": "Add subjects in Settings to track focus by subject.",
+  "addSubjectsForFocusHint": "Add a subject to track focus by subject.",
   "@addSubjectsForFocusHint": {
     "description": "Hint shown in focus timer when no subjects exist yet"
   },
@@ -6924,6 +6979,14 @@
   "allSessions": "All sessions",
   "@allSessions": {
     "description": "Filter label showing all sessions"
+  },
+  "sessionUsageTitle": "Session Usage",
+  "@sessionUsageTitle": {
+    "description": "Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager"
+  },
+  "sessionUsageEmpty": "No metered usage recorded for this session yet.",
+  "@sessionUsageEmpty": {
+    "description": "Shown when the selected teaching session has no metered LLM usage records"
   },
   "allSources": "All sources",
   "@allSources": {
@@ -8061,7 +8124,7 @@
   "@addTopicTitle": {
     "description": "Dialog title for adding a topic"
   },
-  "topicCountTemplate": "{count} topics",
+  "topicCountTemplate": "{count, plural, =1{1 topic} other{{count} topics}}",
   "@topicCountTemplate": {
     "description": "Label showing number of topics",
     "placeholders": {
@@ -9308,6 +9371,10 @@
       }
     }
   },
+  "pipelineErrorUnexpected": "Something went wrong while processing this upload. Please try again.",
+  "@pipelineErrorUnexpected": {
+    "description": "Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text"
+  },
   "pipelineErrorCancelled": "Processing was cancelled.",
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
@@ -9429,6 +9496,22 @@
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetBarDetail": "{cost} · {remaining} tokens remaining",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Over budget",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
   },
   "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
   "@prepBudgetTotalShare": {
@@ -9603,6 +9686,20 @@
   "flashcardEasy": "Easy",
   "@flashcardEasy": {
     "description": "Recall grade meaning the student recalled it effortlessly"
+  },
+  "studyTimeSaved": "{time} saved",
+  "@studyTimeSaved": {
+    "description": "Message after a focus session was ended early; the time counts",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "4m 25s"
+      }
+    }
+  },
+  "checkAgain": "Check again",
+  "@checkAgain": {
+    "description": "Button that looks again whether something is due"
   },
   "flashcardNoDue": "No flashcards due right now. Upload material with flashcard generation enabled to build your deck.",
   "@flashcardNoDue": {
@@ -9864,5 +9961,9 @@
   "mathSymbolRightArrow": "right arrow",
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
-  "mathSymbolNotEqual": "not equal"
+  "mathSymbolNotEqual": "not equal",
+  "failedToLoadQuestions": "Could not load questions.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }

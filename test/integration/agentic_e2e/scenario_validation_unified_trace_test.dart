@@ -30,6 +30,7 @@ import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_weak_topics_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_syllabus_focus_tool.dart';
@@ -394,7 +395,12 @@ void main() {
           required String subjectId,
           String? subjectTitle,
           int? days,
-        }) async => Result.success(null),
+        }) async =>
+            Result.success(null),
+        onClearFocus: () async => Result.success(null),
+        loadSyllabusGoals: () async => Result.success(const [
+          SyllabusGoal(subjectId: 'math-hl', subjectTitle: 'Math AA HL'),
+        ]),
       );
 
       final scheduleTool = ScheduleLessonTool(
