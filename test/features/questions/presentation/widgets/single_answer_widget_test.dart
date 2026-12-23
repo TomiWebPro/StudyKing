@@ -13,11 +13,18 @@ Widget buildWidget({
   bool isFeedbackVisible = true,
   ValueChanged<String?>? onAnswerSelected,
   bool reduceMotion = false,
+  Locale locale = const Locale('en'),
+  double textScale = 1.0,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
-    locale: const Locale('en'),
+    locale: locale,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context)
+          .copyWith(textScaler: TextScaler.linear(textScale)),
+      child: child!,
+    ),
     home: Scaffold(
       body: SingleAnswerWidget(
         options: options,
@@ -734,6 +741,57 @@ void main() {
         expect(find.text('Incorrect'), findsOneWidget);
         expect(find.text('Try again'), findsOneWidget);
       });
+    });
+    group('feedback row at 2.0x text scale', () {
+      Future<void> pumpAt2x(
+        WidgetTester tester, {
+        required Locale locale,
+        required String? correctAnswer,
+        required String? selectedAnswer,
+      }) async {
+        tester.view.physicalSize = const Size(375, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildWidget(
+          correctAnswer: correctAnswer,
+          selectedAnswer: selectedAnswer,
+          isSubmitted: true,
+          isCorrect: correctAnswer == selectedAnswer,
+          isFeedbackVisible: true,
+          reduceMotion: true,
+          locale: locale,
+          textScale: 2.0,
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      for (final locale in const [Locale('en'), Locale('es')]) {
+        final lang = locale.languageCode;
+
+        testWidgets('correct feedback does not overflow and is hit-testable at 375dp/2.0x ($lang)', (tester) async {
+          final l10n = await AppLocalizations.delegate.load(locale);
+          await pumpAt2x(tester,
+              locale: locale,
+              correctAnswer: 'Option A',
+              selectedAnswer: 'Option A');
+
+          expect(tester.takeException(), isNull);
+          expect(find.text(l10n.correctFeedback).hitTestable(), findsOneWidget);
+          expect(find.text(l10n.selectedRightOption).hitTestable(), findsOneWidget);
+        });
+
+        testWidgets('incorrect feedback does not overflow and is hit-testable at 375dp/2.0x ($lang)', (tester) async {
+          final l10n = await AppLocalizations.delegate.load(locale);
+          await pumpAt2x(tester,
+              locale: locale,
+              correctAnswer: 'Option A',
+              selectedAnswer: 'Option B');
+
+          expect(tester.takeException(), isNull);
+          expect(find.text(l10n.incorrectFeedback).hitTestable(), findsOneWidget);
+          expect(find.text(l10n.tryAgain).hitTestable(), findsOneWidget);
+        });
+      }
     });
   });
 }

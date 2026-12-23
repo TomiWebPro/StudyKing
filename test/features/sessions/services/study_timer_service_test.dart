@@ -99,7 +99,7 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository, super.studentIdService, super.fixedStudentId});
+  TestableStudyTimerService({required super.repository, super.studentIdService, super.fixedStudentId, super.clock});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
@@ -163,6 +163,41 @@ void main() {
 
       test('elapsedSeconds is 0 initially', () {
         expect(service.elapsedSeconds, 0);
+      });
+    });
+
+    group('addOnChange', () {
+      test('tells at once when the clock starts, rests, goes on and ends', () async {
+        final seen = <String>[];
+        void look() => seen.add(
+          !service.hasActiveSession
+              ? 'none'
+              : service.isPaused
+              ? 'rests'
+              : 'runs',
+        );
+        service.addOnChange(look);
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          type: SessionType.focus,
+          studentId: 'student-1',
+        );
+        expect(seen.last, 'runs');
+        service.pauseSession();
+        expect(seen.last, 'rests');
+        service.resumeSession();
+        expect(seen.last, 'runs');
+        await service.cancelSession();
+        expect(seen.last, 'none');
+
+        service.removeOnChange(look);
+        final told = seen.length;
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          type: SessionType.focus,
+          studentId: 'student-1',
+        );
+        expect(seen, hasLength(told));
       });
     });
 
@@ -564,6 +599,13 @@ void main() {
       });
 
       test('cancels with zero elapsedMs', () async {
+        // A stopped clock: with the real one a loaded machine can spend a
+        // millisecond between start and cancel.
+        service = TestableStudyTimerService(
+          repository: repository,
+          fixedStudentId: 'student-1',
+          clock: _FakeClock(DateTime(2026, 1, 1, 10)),
+        );
         await service.startSession(plannedDurationMinutes: 25);
         final result = await service.cancelSession();
         expect(result.isSuccess, true);
@@ -589,8 +631,10 @@ void main() {
       test('does nothing when session is paused', () async {
         await service.startSession(plannedDurationMinutes: 25);
         service.pauseSession();
+        // Whatever ran before the pause is already credited, maybe 1 ms.
+        final atPause = service.elapsedMs;
         service.reconcileElapsedMs(5000);
-        expect(service.elapsedMs, 0);
+        expect(service.elapsedMs, atPause);
       });
 
       test('increments elapsedMs when active and not paused', () async {
@@ -737,6 +781,36 @@ void main() {
         service.reconcileElapsedMs(1500000); // 25 minutes into the session
         // 100 min persisted + 25 min in progress = 125 min > 120 min cap
         expect((await service.isDailyCapExceededMidSession()).data, isTrue);
+      });
+
+      test('counts an explicit elapsed from another study surface (#3945)',
+          () async {
+        service.setDailyCapMinutes(30);
+        final existing = Session(
+          id: 'existing',
+          studentId: 'student-1',
+          startTime: _todayAgo(const Duration(minutes: 20)),
+          actualDurationMs: 1200000, // 20 minutes already studied today
+          completed: true,
+          type: SessionType.focus,
+        );
+        await repository.save(existing.id, existing);
+        // A practice/exam/tutor surface is not the focus session: its
+        // elapsed time is passed explicitly.
+        expect(
+          (await service.isDailyCapExceeded(
+            currentSessionElapsed: const Duration(minutes: 5),
+          ))
+              .data,
+          isFalse,
+        );
+        expect(
+          (await service.isDailyCapExceeded(
+            currentSessionElapsed: const Duration(minutes: 10),
+          ))
+              .data,
+          isTrue,
+        );
       });
     });
 

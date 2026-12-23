@@ -29,6 +29,8 @@ import 'package:studyking/features/teaching/providers/teaching_providers.dart'
     show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
 import '../services/conversation_manager.dart';
 import '../services/conversation_phase.dart';
 import '../services/tutor_service.dart';
@@ -52,6 +54,10 @@ class TutorScreen extends ConsumerStatefulWidget {
   final int durationMinutes;
   final TutorService? tutorService;
   final String? scheduledSessionId;
+
+  /// Optional prerequisite checker (tests / callers with a preconfigured
+  /// service). Defaults to a plain [PrerequisiteCheckService].
+  final PrerequisiteCheckService? prerequisiteCheckService;
 
   /// Optional pre-roll prompt injected into the conversation after the initial
   /// greeting so the tutor can pick up from a specific student context (e.g.
@@ -81,6 +87,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.durationMinutes = Timeouts.defaultLessonDurationMinutes,
     this.tutorService,
     this.scheduledSessionId,
+    this.prerequisiteCheckService,
     this.initialPrompt,
     this.contextQuestionId,
     this.lessonId,
@@ -196,7 +203,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _tutorService.llmAgent = agent;
 
     if (widget.topicId.isNotEmpty) {
-      final prereqCheck = PrerequisiteCheckService();
+      final prereqCheck =
+          widget.prerequisiteCheckService ?? PrerequisiteCheckService();
       final prereqResult = await prereqCheck.checkPrerequisites(
         topicId: widget.topicId,
         studentId: studentId,
@@ -205,12 +213,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           !prereqResult.data!.isReady &&
           prereqResult.data!.unmetPrerequisiteTopics.isNotEmpty &&
           mounted) {
-        final shouldContinue =
+        // The dialog returns `true` when the student chose to practice the
+        // prerequisites first (same polarity as the practice-screen callers),
+        // so `true` must leave the tutor and `false` must start the lesson.
+        final wantsPrerequisitePractice =
             await PrerequisiteCheckService.showPrerequisiteDialog(
               context,
               unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
             );
-        if (!shouldContinue) {
+        if (wantsPrerequisitePractice) {
           if (!mounted) return;
           Navigator.pop(context);
           return;
@@ -218,6 +229,24 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
     }
 
+    if (!mounted) return;
+    // The Daily Study Cap also covers tutor lessons (#3945): a lesson is
+    // real study time, so it must not bypass the overwork guard. Declining
+    // leaves the lesson, mirroring the prerequisite decline above.
+    // A booked lesson already counts its planned minutes in the cap read,
+    // so only an ad-hoc lesson adds its duration on top.
+    final booked = widget.scheduledSessionId != null;
+    final capAllowsStart = await enforceStudyCapBeforeStart(
+      context,
+      guard: ref.read(studyCapGuardProvider),
+      additionalMinutes: booked ? 0 : _plannedDurationMinutes,
+      plannedMinutes: _plannedDurationMinutes,
+    );
+    if (!capAllowsStart) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      return;
+    }
     if (mounted) await _startLesson();
   }
 
@@ -979,6 +1008,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Future<Result<void>> _endLessonInternal() async {
     if (_manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
+    // A reply still streaming must not grade or speak after the save (#3474).
+    if (_isSending) _manager!.requestStop();
     // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
     // duplicate LLM call whose text no caller displays. Its Result is
@@ -1132,21 +1163,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
-        Row(
+        // Wrap, not Row: at 2.0x text scale (and in es) the chips' intrinsic
+        // widths exceed the dialog, and Wrap moves the ones that no longer
+        // fit to a new run instead of painting an overflow (#3342). Each
+        // chip fits on its own run because a Wrap gives a child the full
+        // available width.
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             _statChip(
               context,
               Icons.quiz_outlined,
               l10n.questionsCountLabel(manager.exerciseCount),
             ),
-            const SizedBox(width: 8),
             _statChip(
               context,
               Icons.check_circle,
               l10n.correctCount(manager.correctCount),
               color: Theme.of(context).colorScheme.primary,
             ),
-            const SizedBox(width: 8),
             _statChip(
               context,
               Icons.speed,

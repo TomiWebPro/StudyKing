@@ -453,6 +453,18 @@
   "@topicSelectionComingSoon": {
     "description": "Snackbar message for unavailable topic selection"
   },
+  "createQuestionsFirst": "Aún no hay preguntas. Crea algunas primero.",
+  "@createQuestionsFirst": {
+    "description": "What is missing before practice can start: there is material, but no question"
+  },
+  "topicsStudied": "Temas estudiados",
+  "@topicsStudied": {
+    "description": "Label of the number of topics that were studied"
+  },
+  "noAnswersForWeakAreas": "Responde primero algunas preguntas para poder encontrar tus puntos débiles.",
+  "@noAnswersForWeakAreas": {
+    "description": "Shown instead of weak areas while no question has been answered yet"
+  },
   "noWeakAreasFound": "No se encontraron áreas por mejorar. ¡Siga así!",
   "@noWeakAreasFound": {
     "description": "Message shown when the user has no weak topics"
@@ -653,6 +665,8 @@
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
   },
+  "noDueQuestionsForTopic": "No hay preguntas pendientes para {topic}.",
+  "practiceWholeSubject": "Practicar toda la asignatura",
   "dueQuestionsCount": "{count,plural,=1{1 pendiente} other{{count} pendientes}}",
   "@dueQuestionsCount": {
     "description": "Badge showing number of due questions",
@@ -2781,6 +2795,10 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
+  "remainingTopics": "Pendientes",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
+  },
   "inProgress": "En progreso",
   "@inProgress": {
     "description": "Status label for in-progress items"
@@ -2905,6 +2923,14 @@
   "reviewMistakes": "Revisar errores",
   "@reviewMistakes": {
     "description": "Title for mistake review section"
+  },
+  "reviewPendingMistakes": "Revisar errores pendientes",
+  "@reviewPendingMistakes": {
+    "description": "Title for the practice screen entry listing uncorrected mistakes from earlier sessions"
+  },
+  "reviewPendingMistakesDescription": "Repractica errores de sesiones anteriores",
+  "@reviewPendingMistakesDescription": {
+    "description": "Description for the pending mistake review entry"
   },
   "reviewMistakesDescription": "Revisar {count} errores de esta sesión",
   "@reviewMistakesDescription": {
@@ -3169,6 +3195,17 @@
   "@accessibility": {
     "description": "Section title for accessibility settings"
   },
+  "experimentalMode": "Modo experimental",
+  "experimentalModeDescription": "Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.",
+  "interfaceStyle": "Estilo de interfaz",
+  "interfaceStyleStandard": "Estándar",
+  "interfaceStyleStandardDescription": "El aspecto habitual de StudyKing",
+  "interfaceStyle1999": "1999",
+  "interfaceStyle1999Description": "Lluvia, grano de película y una torre del reloj",
+  "interfaceStyleHighContrastNote": "El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.",
+  "interfaceStyleReplay": "Repetir la apertura",
+  "archiveRewindCaption": "La lluvia vuelve a subir",
+  "archiveCoverTitle": "Antes de que cese la lluvia",
   "highContrastMode": "Modo de alto contraste",
   "@highContrastMode": {
     "description": "Title for high contrast toggle"
@@ -3795,6 +3832,13 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Vence {deadline}",
+  "toggleSlideControls": "Mostrar u ocultar los controles de las diapositivas",
+  "noQuestionsMatchFilters": "Ninguna pregunta coincide con los filtros",
+  "weakTopicAlerts": "Recordatorios de temas débiles",
+  "weakTopicAlertsDescription": "Avisos sobre los temas que menos dominas.",
+  "voiceListeningFailed": "No se pudo empezar a escuchar",
+  "milestoneStatusOverdue": "Atrasado",
+  "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {
@@ -4087,6 +4131,14 @@
   "refreshStats": "Actualizar estadísticas",
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
+  },
+  "focusStorageUnavailable": "El almacenamiento de las sesiones de enfoque no está disponible",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
   },
   "resume": "Reanudar",
   "@resume": {
@@ -4459,6 +4511,10 @@
   "planChangedSinceProposal": "El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.",
   "@planChangedSinceProposal": {
     "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
+  "rescheduleChangedSinceProposal": "La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.",
+  "@rescheduleChangedSinceProposal": {
+    "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
   },
   "actionNeeded": "Acción necesaria",
   "@actionNeeded": {
@@ -5633,7 +5689,7 @@
       "days": { "type": "int" }
     }
   },
-  "welcomeBackDays": "¡Bienvenido de nuevo! Ha estado ausente durante {days} días.",
+  "welcomeBackDays": "¡Bienvenido de nuevo! Ha estado ausente durante {days, plural, =1{1 día} other{{days} días}}.",
   "@welcomeBackDays": {
     "description": "Welcome back message after absence",
     "placeholders": {
@@ -5644,14 +5700,14 @@
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"
   },
-  "absenceDetectedBody": "No ha usado StudyKing en {days} días. ¿Cómo le gustaría proceder?",
+  "absenceDetectedBody": "No ha usado StudyKing en {days, plural, =1{1 día} other{{days} días}}. ¿Cómo le gustaría proceder?",
   "@absenceDetectedBody": {
     "description": "Cuerpo para el banner de detección de ausencia",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "extendPlan": "Extender plan de estudio por {days} días",
+  "extendPlan": "Extender plan de estudio por {days, plural, =1{1 día} other{{days} días}}",
   "@extendPlan": {
     "description": "Botón para extender el plan de estudio",
     "placeholders": {
@@ -5674,7 +5730,7 @@
   "@catchUpTitle": {
     "description": "Title for catch-up sheet"
   },
-  "catchUpDescription": "Estuvo ausente durante {days} días. Elija una estrategia:",
+  "catchUpDescription": "Estuvo ausente durante {days, plural, =1{1 día} other{{days} días}}. Elija una estrategia:",
   "@catchUpDescription": {
     "description": "Description for catch-up sheet",
     "placeholders": {
@@ -5685,14 +5741,14 @@
   "@catchUpRedistribute": {
     "description": "Opción de redistribuir carga de trabajo"
   },
-  "catchUpExtend": "Extender plan por {days} días",
+  "catchUpExtend": "Extender plan por {days, plural, =1{1 día} other{{days} días}}",
   "@catchUpExtend": {
     "description": "Opción de extender el plan",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "planExtended": "Plan de estudio extendido por {days} días",
+  "planExtended": "Plan de estudio extendido por {days, plural, =1{1 día} other{{days} días}}",
   "@planExtended": {
     "description": "Success message after extending plan",
     "placeholders": {
@@ -6747,7 +6803,7 @@
   "@dailyReminderNotificationBody": {
     "description": "Body for daily reminder study notification"
   },
-  "addSubjectsForFocusHint": "Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.",
+  "addSubjectsForFocusHint": "Agregue una materia para realizar un seguimiento del enfoque por materia.",
   "@addSubjectsForFocusHint": {
     "description": "Hint shown in focus timer when no subjects exist yet"
   },
@@ -6852,6 +6908,14 @@
   "allSessions": "Todas las sesiones",
   "@allSessions": {
     "description": "Filter label showing all sessions"
+  },
+  "sessionUsageTitle": "Uso de la sesión",
+  "@sessionUsageTitle": {
+    "description": "Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager"
+  },
+  "sessionUsageEmpty": "Todavía no hay uso medido registrado para esta sesión.",
+  "@sessionUsageEmpty": {
+    "description": "Shown when the selected teaching session has no metered LLM usage records"
   },
   "allSources": "Todas las fuentes",
   "@allSources": {
@@ -7994,7 +8058,7 @@
   "@addTopicTitle": {
     "description": "Dialog title for adding a topic"
   },
-  "topicCountTemplate": "{count} temas",
+  "topicCountTemplate": "{count, plural, =1{1 tema} other{{count} temas}}",
   "@topicCountTemplate": {
     "description": "Label showing number of topics",
     "placeholders": {
@@ -9249,6 +9313,14 @@
   "@pipelineErrorSyllabusTopicExtractionFailed": {
     "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
   },
+  "pipelineErrorSyllabusTopicExtractionSkipped": "No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.",
+  "@pipelineErrorSyllabusTopicExtractionSkipped": {
+    "description": "Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run"
+  },
+  "pipelineErrorTopicSuggestionFailed": "No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.",
+  "@pipelineErrorTopicSuggestionFailed": {
+    "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
+  },
   "cancelling": "Cancelando...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"
@@ -9354,6 +9426,22 @@
   "prepBudgetDisabled": "El presupuesto de preparación está desactivado; las tareas de preparación están pausadas",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetBarDetail": "{cost} · quedan {remaining} tokens",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Presupuesto excedido",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
   },
   "prepBudgetTotalShare": "Total asignado: {percent}% del presupuesto de preparación",
   "@prepBudgetTotalShare": {
@@ -9472,6 +9560,10 @@
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
   },
+  "bulkQueuePersistenceWarning": "Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.",
+  "@bulkQueuePersistenceWarning": {
+    "description": "Warning shown when the durable background job list could not be opened; retry action follows"
+  },
   "noBackgroundJobs": "No hay trabajos en segundo plano en progreso",
   "@noBackgroundJobs": {
     "description": "Empty state for the background queue section"
@@ -9524,6 +9616,20 @@
   "flashcardEasy": "Fácil",
   "@flashcardEasy": {
     "description": "Recall grade meaning the student recalled it effortlessly"
+  },
+  "studyTimeSaved": "Se guardaron {time}",
+  "@studyTimeSaved": {
+    "description": "Message after a focus session was ended early; the time counts",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "4m 25s"
+      }
+    }
+  },
+  "checkAgain": "Buscar de nuevo",
+  "@checkAgain": {
+    "description": "Button that looks again whether something is due"
   },
   "flashcardNoDue": "No hay tarjetas pendientes en este momento. Suba material con la generación de tarjetas activada para crear su mazo.",
   "@flashcardNoDue": {
@@ -9697,5 +9803,9 @@
   "mathSymbolRightArrow": "flecha a la derecha",
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
-  "mathSymbolNotEqual": "distinto de"
+  "mathSymbolNotEqual": "distinto de",
+  "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }
