@@ -118,7 +118,7 @@ class SessionMigrationService {
             : Session.fromJson(row);
       } catch (e) {
         _logger.w('Skipping invalid legacy session', e);
-        retryable.add(key);
+        retryable.add(keyLabel);
         continue;
       }
       // Never discard an existing ID collision or swallow a storage error.
@@ -140,7 +140,6 @@ class SessionMigrationService {
     await source.flush();
     if (retryable.isNotEmpty) {
       _logger.w('Kept ${retryable.length} invalid session rows: $retryable');
-    }
     }
     if (alreadyMigrated.isNotEmpty) {
       _logger.w(

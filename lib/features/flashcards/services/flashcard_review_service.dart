@@ -3,62 +3,51 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 
+/// Reviews one student's flashcards.
+///
+/// A review is always attributed to a real student: there is no anonymous
+/// bucket. Card content stays shared; only the per-student
+/// [FlashcardReviewState] records change, so one student's grade can never
+/// move another student's due date (#1666).
 class FlashcardReviewService {
   static final Logger _logger = const Logger('FlashcardReviewService');
   final FlashcardRepository _flashcardRepository;
+  final FlashcardReviewStateRepository _reviewStateRepository;
   final SpacedRepetitionEngine _srEngine;
 
-  /// Student whose review state is read/written. Empty means "no identified
-  /// student": the pre-#1666 card-global fields are used.
+  /// Student whose review state is read/written. Never empty: callers must
+  /// resolve the id first (see `studentIdValueProvider`).
   final String _studentId;
 
   FlashcardReviewService({
     required FlashcardRepository flashcardRepository,
+    required FlashcardReviewStateRepository reviewStateRepository,
     SpacedRepetitionEngine? srEngine,
-    String studentId = '',
+    required String studentId,
   }) : _flashcardRepository = flashcardRepository,
+       _reviewStateRepository = reviewStateRepository,
        _srEngine = srEngine ?? SpacedRepetitionEngine(),
-       _studentId = studentId;
+       _studentId = studentId {
+    assert(
+      studentId.isNotEmpty,
+      'A flashcard review must be attributed to a student',
+    );
+  }
 
   Future<Result<List<Flashcard>>> getDueFlashcards({
     String? subjectId,
     String? topicId,
     DateTime? asOf,
-  }) async {
-    try {
-      final reviewDate = asOf ?? DateTime.now();
-      final studentId = _studentId;
-      final allResult = await _flashcardRepository.getAll();
-      // A failed read must not masquerade as "no cards due": that would show a
-      // cheerful empty state while the student's deck is actually unavailable.
-      if (allResult.isFailure) {
-        _logger.w('Failed to load flashcards for due review', allResult.error);
-        return Result.failure(allResult.error ?? 'Failed to load flashcards');
-      }
-      final all = allResult.data ?? const <Flashcard>[];
-
-      final due = all.where((f) {
-        final nextReview = f.reviewStateFor(studentId).nextReview;
-        final isDue = nextReview == null || nextReview.isBefore(reviewDate);
-        if (subjectId != null && f.subjectId != subjectId) return false;
-        if (topicId != null && f.topicId != topicId) return false;
-        return isDue;
-      }).toList();
-
-      due.sort(
-        (a, b) =>
-            (a.reviewStateFor(studentId).nextReview ?? DateTime(0)).compareTo(
-              b.reviewStateFor(studentId).nextReview ?? DateTime(0),
-            ),
-      );
-
-      return Result.success(due);
-    } catch (e) {
-      _logger.w('Failed to get due flashcards', e);
-      return Result.failure(e.toString());
-    }
+  }) {
+    return _flashcardRepository.getDueForReview(
+      studentId: _studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+      asOf: asOf,
+    );
   }
 
   Future<Result<void>> recordReview({
@@ -74,13 +63,24 @@ class FlashcardReviewService {
         );
         return Result.failure(getResult.error ?? 'Flashcard not found');
       }
-      final flashcard = getResult.data;
-      if (flashcard == null) {
+      if (getResult.data == null) {
         return Result.failure('Flashcard not found');
       }
 
-      final studentId = _studentId;
-      final state = flashcard.reviewStateFor(studentId);
+      final stateResult = await _reviewStateRepository.getState(
+        _studentId,
+        flashcardId,
+      );
+      if (stateResult.isFailure) {
+        _logger.w(
+          'Failed to load review state for $flashcardId',
+          stateResult.error,
+        );
+        return Result.failure(
+          stateResult.error ?? 'Failed to load review state',
+        );
+      }
+      final state = stateResult.data;
       final srData = _deserializeSrData(state, flashcardId);
       final srResult = _srEngine.scheduleReview(
         questionId: flashcardId,
@@ -88,18 +88,16 @@ class FlashcardReviewService {
         currentData: srData,
       );
 
-      final now = DateTime.now();
       final updatedState = FlashcardReviewState(
-        studentId: studentId,
+        studentId: _studentId,
         cardId: flashcardId,
         nextReview: srResult.nextReview,
         srDataJson: _serializeSrData(srResult.updatedData),
         mastery: _gradeToMastery(grade),
-        updatedAt: now,
+        updatedAt: DateTime.now(),
       );
-      final updated = flashcard.withReviewState(updatedState);
 
-      final saveResult = await _flashcardRepository.save(flashcardId, updated);
+      final saveResult = await _reviewStateRepository.saveState(updatedState);
       if (saveResult.isFailure) {
         _logger.w(
           'Failed to persist flashcard review for $flashcardId: ${saveResult.error}',
@@ -132,20 +130,23 @@ class FlashcardReviewService {
     return 0.0;
   }
 
-  QuestionSRData _deserializeSrData(FlashcardReviewState state, String cardId) {
-    final json = state.srDataJson;
+  QuestionSRData _deserializeSrData(
+    FlashcardReviewState? state,
+    String cardId,
+  ) {
+    final json = state?.srDataJson;
     if (json == null || json.isEmpty) {
-      // Cards created before srDataJson was persisted still carry their SM-2
-      // schedule in nextReview/updatedAt/mastery. Seeding from that legacy
-      // state keeps the card's interval instead of restarting it at the
-      // 1-day interval on its first review after the upgrade.
-      final legacyNextReview = state.nextReview;
+      // Cards reviewed before srDataJson was persisted still carry their
+      // SM-2 schedule in nextReview/updatedAt/mastery. Seeding from that state
+      // keeps the card's interval instead of restarting it at the 1-day
+      // interval on its first review after the upgrade.
+      final legacyNextReview = state?.nextReview;
       if (legacyNextReview != null) {
         return _srEngine
             .migrateFromLegacy(
               questionId: cardId,
               legacyNextReview: legacyNextReview,
-              legacyLastReview: state.updatedAt,
+              legacyLastReview: state!.updatedAt,
               totalAttempts: 0,
               accuracy: state.mastery,
             )

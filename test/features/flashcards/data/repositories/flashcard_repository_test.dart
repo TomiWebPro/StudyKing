@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/flashcards/data/adapters/flashcard_adapters.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 
 late String _hivePath;
 int _counter = 0;
@@ -45,6 +46,7 @@ void main() {
     _hivePath = dir.path;
     Hive.init(_hivePath);
     Hive.registerAdapter(FlashcardAdapter());
+    Hive.registerAdapter(FlashcardReviewStateAdapter());
   });
 
   tearDownAll(() async {
@@ -56,17 +58,25 @@ void main() {
   group('happy path', () {
     late FlashcardRepository repo;
     late Box<Flashcard> box;
+    late Box<FlashcardReviewState> stateBox;
+    late FlashcardReviewStateRepository stateRepo;
 
     setUp(() async {
       _counter++;
       box = await Hive.openBox<Flashcard>('fc_box_$_counter');
-      repo = FlashcardRepository();
+      stateBox = await Hive.openBox<FlashcardReviewState>(
+        'fc_state_box_$_counter',
+      );
+      stateRepo = FlashcardReviewStateRepository()..attachBox(stateBox);
+      repo = FlashcardRepository(reviewStateRepository: stateRepo);
       repo.attachBox(box);
     });
 
     tearDown(() async {
       await box.close();
       await Hive.deleteBoxFromDisk('fc_box_$_counter');
+      await stateBox.close();
+      await Hive.deleteBoxFromDisk('fc_state_box_$_counter');
     });
 
     test('create stores a flashcard', () async {
@@ -97,28 +107,62 @@ void main() {
       expect(result.data!.length, 1);
     });
 
-    test('getDueForReview returns cards with null or past nextReview', () async {
+    Future<void> state(
+      String studentId,
+      String cardId, {
+      DateTime? nextReview,
+    }) => stateRepo.saveState(
+      FlashcardReviewState(
+        studentId: studentId,
+        cardId: cardId,
+        nextReview: nextReview,
+        updatedAt: DateTime(2026, 7, 23),
+      ),
+    );
+
+    test('getDueForReview returns cards with no state or past nextReview',
+        () async {
       await repo.create(_card(id: 'fc1'));
-      await repo.create(_card(id: 'fc2').copyWith(nextReview: DateTime(2099, 1, 1)));
-      final result = await repo.getDueForReview(asOf: DateTime(2026, 8, 1));
+      await repo.create(_card(id: 'fc2'));
+      await state('student-a', 'fc2', nextReview: DateTime(2099, 1, 1));
+      final result =
+          await repo.getDueForReview(studentId: 'student-a', asOf: DateTime(2026, 8, 1));
       expect(result.isSuccess, isTrue);
-      expect(result.data!.length, 1);
-      expect(result.data!.first.id, 'fc1');
+      expect(result.data!.map((c) => c.id), ['fc1']);
     });
 
     test('getDueForReview without asOf defaults to now', () async {
       await repo.create(_card(id: 'fc1'));
-      await repo.create(_card(id: 'fc2').copyWith(nextReview: DateTime(2099, 1, 1)));
-      final result = await repo.getDueForReview();
+      await repo.create(_card(id: 'fc2'));
+      await state('student-a', 'fc2', nextReview: DateTime(2099, 1, 1));
+      final result = await repo.getDueForReview(studentId: 'student-a');
       expect(result.isSuccess, isTrue);
-      expect(result.data!.length, 1);
-      expect(result.data!.first.id, 'fc1');
+      expect(result.data!.map((c) => c.id), ['fc1']);
+    });
+
+    test('getDueForReview reads only the requested student state', () async {
+      await repo.create(_card(id: 'fc1'));
+      await state('student-a', 'fc1', nextReview: DateTime(2099, 1, 1));
+      expect(
+        (await repo.getDueForReview(studentId: 'student-a')).data,
+        isEmpty,
+      );
+      expect(
+        (await repo.getDueForReview(studentId: 'student-b')).data!.map((c) => c.id),
+        ['fc1'],
+      );
     });
 
     test('getDueCount counts due cards for a subject', () async {
       await repo.create(_card(id: 'fc1', subjectId: 'sub1'));
-      await repo.create(_card(id: 'fc2', subjectId: 'sub1').copyWith(nextReview: DateTime(2099, 1, 1)));
-      final result = await repo.getDueCount('sub1', asOf: DateTime(2026, 8, 1));
+      await repo.create(_card(id: 'fc2', subjectId: 'sub1'));
+      await repo.create(_card(id: 'fc3', subjectId: 'sub2'));
+      await state('student-a', 'fc2', nextReview: DateTime(2099, 1, 1));
+      final result = await repo.getDueCount(
+        studentId: 'student-a',
+        subjectId: 'sub1',
+        asOf: DateTime(2026, 8, 1),
+      );
       expect(result.isSuccess, isTrue);
       expect(result.data, 1);
     });
@@ -173,7 +217,10 @@ void main() {
     test('getDueForReview returns failure (not empty success) when getAll '
         'fails', () async {
       final repo = _FailingGetAllRepository();
-      final result = await repo.getDueForReview(asOf: DateTime(2026, 8, 1));
+      final result = await repo.getDueForReview(
+        studentId: 'student-a',
+        asOf: DateTime(2026, 8, 1),
+      );
       expect(result.isFailure, isTrue,
           reason: 'a failed read must not masquerade as no cards due');
       expect(result.data, isNull);

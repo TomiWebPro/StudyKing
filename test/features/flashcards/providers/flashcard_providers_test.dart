@@ -1,24 +1,58 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import 'package:studyking/features/flashcards/providers/flashcard_providers.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Hand-written in-memory per-student state store used to prove the service
+/// writes reviews through the injected dependency.
+class _RecordingFakeReviewStateRepository
+    extends FlashcardReviewStateRepository {
+  final Map<String, FlashcardReviewState> storage = {};
+
+  @override
+  Future<Result<FlashcardReviewState?>> getState(
+    String studentId,
+    String cardId,
+  ) async => Result.success(
+    storage[FlashcardReviewState.keyFor(studentId, cardId)],
+  );
+
+  @override
+  Future<Result<void>> saveState(FlashcardReviewState state) async {
+    storage[state.storageKey] = state;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<Map<String, FlashcardReviewState>>> getAllForStudent(
+    String studentId,
+  ) async => Result.success({
+    for (final state in storage.values)
+      if (state.studentId == studentId) state.cardId: state,
+  });
+}
+
 /// A hand-written recording fake for [FlashcardRepository].
 /// Beyond the construction-only behavior of the old fake, it tracks which
 /// repository methods were actually invoked so tests can assert that the
 /// downstream service truly uses the injected dependency.
 class _RecordingFakeFlashcardRepository extends FlashcardRepository {
+  _RecordingFakeFlashcardRepository(this.states)
+    : super(reviewStateRepository: states);
+
+  final _RecordingFakeReviewStateRepository states;
   final Map<String, Flashcard> _storage = {};
 
   int getAllCalls = 0;
   int getCalls = 0;
-  int saveCalls = 0;
   int createCalls = 0;
-  final List<String> savedKeys = [];
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -33,14 +67,6 @@ class _RecordingFakeFlashcardRepository extends FlashcardRepository {
   Future<Result<Flashcard?>> get(String id) async {
     getCalls++;
     return Result.success(_storage[id]);
-  }
-
-  @override
-  Future<Result<void>> save(String key, Flashcard item) async {
-    saveCalls++;
-    savedKeys.add(key);
-    _storage[key] = item;
-    return Result.success(null);
   }
 
   @override
@@ -68,15 +94,36 @@ class _FailingFakeFlashcardRepository extends FlashcardRepository {
       Result.failure('deck unavailable');
 }
 
+Flashcard _card(String id) => Flashcard(
+  id: id,
+  sourceId: 'src1',
+  topicId: 't1',
+  subjectId: 'sub1',
+  front: 'Q-$id',
+  back: 'A-$id',
+  createdAt: DateTime(2020),
+  updatedAt: DateTime(2020),
+);
+
 void main() {
   group('Flashcard Providers', () {
+    late _RecordingFakeReviewStateRepository states;
+    late _RecordingFakeFlashcardRepository fakeRepo;
+
+    setUp(() {
+      states = _RecordingFakeReviewStateRepository();
+      fakeRepo = _RecordingFakeFlashcardRepository(states);
+    });
+
+    List<Override> overridesFor(FlashcardRepository repo) => [
+      flashcardRepoProvider.overrideWithValue(repo),
+      flashcardReviewStateRepoProvider.overrideWithValue(states),
+      studentIdValueProvider.overrideWithValue('student-a'),
+    ];
+
     test('flashcardRepoProvider returns a FlashcardRepository', () {
       final container = ProviderContainer(
-        overrides: [
-          flashcardRepoProvider.overrideWithValue(
-            _RecordingFakeFlashcardRepository(),
-          ),
-        ],
+        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
       );
       final repo = container.read(flashcardRepoProvider);
       expect(repo, isA<FlashcardRepository>());
@@ -84,23 +131,9 @@ void main() {
 
     test('flashcardReviewServiceProvider uses the injected repo when getting '
         'due flashcards', () async {
-      final fakeRepo = _RecordingFakeFlashcardRepository();
-      await fakeRepo.create(
-        Flashcard(
-          id: 'fc1',
-          sourceId: 'src1',
-          topicId: 't1',
-          subjectId: 'sub1',
-          front: 'Q',
-          back: 'A',
-          createdAt: DateTime(2020),
-          updatedAt: DateTime(2020),
-        ),
-      );
+      await fakeRepo.create(_card('fc1'));
 
-      final container = ProviderContainer(
-        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
-      );
+      final container = ProviderContainer(overrides: overridesFor(fakeRepo));
       final service = container.read(flashcardReviewServiceProvider);
 
       expect(fakeRepo.getAllCalls, 0);
@@ -115,34 +148,22 @@ void main() {
       );
     });
 
-    test('flashcardReviewServiceProvider records a review through the injected '
-        'repo save', () async {
-      final fakeRepo = _RecordingFakeFlashcardRepository();
-      await fakeRepo.create(
-        Flashcard(
-          id: 'fc2',
-          sourceId: 'src1',
-          topicId: 't1',
-          subjectId: 'sub1',
-          front: 'Q',
-          back: 'A',
-          createdAt: DateTime(2020),
-          updatedAt: DateTime(2020),
-        ),
-      );
+    test('flashcardReviewServiceProvider records a review through the '
+        'injected state repository', () async {
+      await fakeRepo.create(_card('fc2'));
 
-      final container = ProviderContainer(
-        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
-      );
+      final container = ProviderContainer(overrides: overridesFor(fakeRepo));
       final service = container.read(flashcardReviewServiceProvider);
 
-      expect(fakeRepo.saveCalls, 0);
+      expect(states.storage, isEmpty);
       final result = await service.recordReview(flashcardId: 'fc2', grade: 5);
 
       expect(result.isSuccess, isTrue);
       expect(fakeRepo.getCalls, 1);
-      expect(fakeRepo.saveCalls, 1);
-      expect(fakeRepo.savedKeys, contains('fc2'));
+      expect(
+        states.storage,
+        contains(FlashcardReviewState.keyFor('student-a', 'fc2')),
+      );
     });
 
     test('flashcardRepoProvider returns the same instance across reads '
@@ -169,38 +190,20 @@ void main() {
       expect(repo, isA<ConceptMapRepository>());
     });
 
-    test('flashcardDueCountProvider counts only due cards through the injected '
-        'repository', () async {
-      final fakeRepo = _RecordingFakeFlashcardRepository();
-      await fakeRepo.create(
-        Flashcard(
-          id: 'due',
-          sourceId: 'src1',
-          topicId: 't1',
-          subjectId: 'sub1',
-          front: 'Q',
-          back: 'A',
-          createdAt: DateTime(2020),
-          updatedAt: DateTime(2020),
-        ),
-      );
-      await fakeRepo.create(
-        Flashcard(
-          id: 'scheduled',
-          sourceId: 'src1',
-          topicId: 't1',
-          subjectId: 'sub1',
-          front: 'Q2',
-          back: 'A2',
-          createdAt: DateTime(2020),
-          updatedAt: DateTime(2020),
+    test('flashcardDueCountProvider counts only due cards through the '
+        'injected repository', () async {
+      await fakeRepo.create(_card('due'));
+      await fakeRepo.create(_card('scheduled'));
+      await states.saveState(
+        FlashcardReviewState(
+          studentId: 'student-a',
+          cardId: 'scheduled',
           nextReview: DateTime.now().add(const Duration(days: 7)),
+          updatedAt: DateTime(2020),
         ),
       );
 
-      final container = ProviderContainer(
-        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
-      );
+      final container = ProviderContainer(overrides: overridesFor(fakeRepo));
       addTearDown(container.dispose);
 
       final count = await container.read(flashcardDueCountProvider.future);
@@ -219,23 +222,10 @@ void main() {
 
     test('flashcardDueCountProvider refreshes after a review when invalidated '
         '(as the review screen does)', () async {
-      final fakeRepo = _RecordingFakeFlashcardRepository();
-      Flashcard dueCard(String id) => Flashcard(
-        id: id,
-        sourceId: 'src1',
-        topicId: 't1',
-        subjectId: 'sub1',
-        front: 'Q-$id',
-        back: 'A-$id',
-        createdAt: DateTime(2020),
-        updatedAt: DateTime(2020),
-      );
-      await fakeRepo.create(dueCard('fc1'));
-      await fakeRepo.create(dueCard('fc2'));
+      await fakeRepo.create(_card('fc1'));
+      await fakeRepo.create(_card('fc2'));
 
-      final container = ProviderContainer(
-        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
-      );
+      final container = ProviderContainer(overrides: overridesFor(fakeRepo));
       addTearDown(container.dispose);
 
       expect(await container.read(flashcardDueCountProvider.future), 2);
@@ -257,9 +247,13 @@ void main() {
 
     test('flashcardDueCountProvider degrades to 0 when the repository fails '
         'instead of throwing into the dashboard', () async {
-      final fakeRepo = _FailingFakeFlashcardRepository();
+      final failing = _FailingFakeFlashcardRepository();
       final container = ProviderContainer(
-        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
+        overrides: [
+          flashcardRepoProvider.overrideWithValue(failing),
+          flashcardReviewStateRepoProvider.overrideWithValue(states),
+          studentIdValueProvider.overrideWithValue('student-a'),
+        ],
       );
       addTearDown(container.dispose);
 

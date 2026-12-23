@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
@@ -11,8 +12,16 @@ import 'package:studyking/core/providers/llm_providers.dart'
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
 
+/// Per-student review state, kept outside the shared card box (#1666).
+final flashcardReviewStateRepoProvider =
+    Provider<FlashcardReviewStateRepository>((ref) {
+      return FlashcardReviewStateRepository();
+    });
+
 final flashcardRepoProvider = Provider<FlashcardRepository>((ref) {
-  return FlashcardRepository();
+  return FlashcardRepository(
+    reviewStateRepository: ref.watch(flashcardReviewStateRepoProvider),
+  );
 });
 
 final studyGuideRepoProvider = Provider<StudyGuideRepository>((ref) {
@@ -33,13 +42,13 @@ final flashcardGeneratorProvider = Provider<FlashcardGenerator>((ref) {
 });
 
 final flashcardReviewServiceProvider = Provider<FlashcardReviewService>((ref) {
-  final flashcardRepo = ref.watch(flashcardRepoProvider);
   // Watching (not reading) the id rebuilds dependent providers such as
-  // flashcardDueCountProvider once the id resolves on first launch, so a
-  // per-student due count is never computed against the '' bucket (#1666).
+  // flashcardDueCountProvider once the id resolves on first launch; a review
+  // is never filed under an empty student (#1666).
   final studentId = ref.watch(studentIdValueProvider);
   return FlashcardReviewService(
-    flashcardRepository: flashcardRepo,
+    flashcardRepository: ref.watch(flashcardRepoProvider),
+    reviewStateRepository: ref.watch(flashcardReviewStateRepoProvider),
     studentId: studentId,
   );
 });

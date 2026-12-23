@@ -42,6 +42,7 @@ class HiveBoxNames {
   static const String planAdvisorSuggestions = 'plan_advisor_suggestions';
   static const String dbVersion = 'db_version';
   static const String flashcards = 'flashcards';
+  static const String flashcardReviewStates = 'flashcard_review_states';
   static const String studyGuides = 'study_guides';
   static const String conceptMaps = 'concept_maps';
   static const String learningPreferences = 'learning_preferences';
@@ -67,6 +68,7 @@ class HiveBoxNames {
         examResults,
         focusSessions,
         flashcards,
+        flashcardReviewStates,
         conceptMaps,
         studyGuides,
         idleTasks,
@@ -117,6 +119,7 @@ class HiveBoxNames {
         examResults,
         focusSessions,
         flashcards,
+        flashcardReviewStates,
         conceptMaps,
         studyGuides,
         idleTasks,

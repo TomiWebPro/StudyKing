@@ -79,7 +79,6 @@ class DatabaseMigration {
     if (stranded.isFailure) {
       throw StateError(stranded.error ?? 'Session migration failed');
     }
-    }
   }
 
   /// Re-runs the idempotent session migration after a backup restore.

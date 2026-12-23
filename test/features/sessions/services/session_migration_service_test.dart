@@ -173,11 +173,11 @@ void main() {
           final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
           final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
 
-          focusBox.put(
+          await focusBox.put(
             'good',
             jsonEncode(createFocusSessionJson(id: 'good-1')),
           );
-          focusBox.put('bad', 'not-json');
+          await focusBox.put('bad', 'not-json');
 
           await SessionMigrationService.migrateIfNeeded();
 
@@ -194,7 +194,7 @@ void main() {
           );
 
           // A later, fixed decoder (or a repaired row) can still migrate it.
-          focusBox.put(
+          await focusBox.put(
             'bad',
             jsonEncode(createFocusSessionJson(id: 'bad-1')),
           );
@@ -211,12 +211,12 @@ void main() {
         final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
         final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
 
-        focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'f1')));
+        await focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'f1')));
 
         await SessionMigrationService.migrateIfNeeded();
         expect(versions.get(SessionMigrationService.flag), 1);
 
-        focusBox.put(
+        await focusBox.put(
           'late',
           jsonEncode(createFocusSessionJson(id: 'late-1')),
         );
@@ -237,7 +237,7 @@ void main() {
         final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
         final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
 
-        sessionsBox.put(
+        await sessionsBox.put(
           'dup-1',
           Session(
             id: 'dup-1',
@@ -246,7 +246,7 @@ void main() {
             type: SessionType.focus,
           ),
         );
-        focusBox.put(
+        await focusBox.put(
           'dup',
           jsonEncode(createFocusSessionJson(id: 'dup-1')),
         );

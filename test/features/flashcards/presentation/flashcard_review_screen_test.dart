@@ -4,18 +4,52 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 import 'package:studyking/features/flashcards/presentation/flashcard_review_screen.dart';
 import 'package:studyking/features/flashcards/providers/flashcard_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// Hand-written per-student state fake — no Hive I/O, per AGENTS.md.
+class _FakeReviewStateRepository extends FlashcardReviewStateRepository {
+  final Map<String, FlashcardReviewState> storage = {};
+  bool failSave = false;
+
+  @override
+  Future<Result<FlashcardReviewState?>> getState(
+    String studentId,
+    String cardId,
+  ) async => Result.success(
+    storage[FlashcardReviewState.keyFor(studentId, cardId)],
+  );
+
+  @override
+  Future<Result<void>> saveState(FlashcardReviewState state) async {
+    if (failSave) return Result.failure('save failed');
+    storage[state.storageKey] = state;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<Map<String, FlashcardReviewState>>> getAllForStudent(
+    String studentId,
+  ) async => Result.success({
+    for (final state in storage.values)
+      if (state.studentId == studentId) state.cardId: state,
+  });
+}
+
 /// Hand-written fake for [FlashcardRepository] — no Hive I/O, per AGENTS.md.
 class _FakeFlashcardRepository extends FlashcardRepository {
+  _FakeFlashcardRepository(this.states)
+    : super(reviewStateRepository: states);
+
+  final _FakeReviewStateRepository states;
   final Map<String, Flashcard> storage = {};
   int getAllCalls = 0;
-  int saveCalls = 0;
   bool failGetAll = false;
-  bool failSave = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -36,14 +70,6 @@ class _FakeFlashcardRepository extends FlashcardRepository {
   }
 
   @override
-  Future<Result<void>> save(String key, Flashcard item) async {
-    saveCalls++;
-    if (failSave) return Result.failure('save failed');
-    storage[key] = item;
-    return Result.success(null);
-  }
-
-  @override
   Future<Result<void>> create(Flashcard flashcard) async {
     storage[flashcard.id] = flashcard;
     return Result.success(null);
@@ -54,7 +80,6 @@ Flashcard _card({
   required String id,
   required String front,
   required String back,
-  DateTime? nextReview,
 }) {
   return Flashcard(
     id: id,
@@ -65,13 +90,29 @@ Flashcard _card({
     back: back,
     createdAt: DateTime(2020),
     updatedAt: DateTime(2020),
-    nextReview: nextReview,
   );
 }
 
+Future<void> _seedState(
+  _FakeReviewStateRepository states,
+  String cardId, {
+  DateTime? nextReview,
+}) => states.saveState(
+  FlashcardReviewState(
+    studentId: 'test-student',
+    cardId: cardId,
+    nextReview: nextReview,
+    updatedAt: DateTime(2020),
+  ),
+);
+
 Widget _buildApp(_FakeFlashcardRepository repo) {
   return ProviderScope(
-    overrides: [flashcardRepoProvider.overrideWithValue(repo)],
+    overrides: [
+      flashcardRepoProvider.overrideWithValue(repo),
+      flashcardReviewStateRepoProvider.overrideWithValue(repo.states),
+      studentIdValueProvider.overrideWithValue('test-student'),
+    ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -109,7 +150,11 @@ class _DueCountHost extends ConsumerWidget {
 
 Widget _buildHostApp(_FakeFlashcardRepository repo) {
   return ProviderScope(
-    overrides: [flashcardRepoProvider.overrideWithValue(repo)],
+    overrides: [
+      flashcardRepoProvider.overrideWithValue(repo),
+      flashcardReviewStateRepoProvider.overrideWithValue(repo.states),
+      studentIdValueProvider.overrideWithValue('test-student'),
+    ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -128,7 +173,7 @@ void main() {
     testWidgets('shows the first due card and reveals the answer on tap', (
       tester,
     ) async {
-      final repo = _FakeFlashcardRepository();
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
       await repo.create(
         _card(id: 'fc1', front: 'Capital of France?', back: 'Paris'),
       );
@@ -150,7 +195,7 @@ void main() {
     testWidgets(
       'records the grade through SM-2 and advances to the next card',
       (tester) async {
-        final repo = _FakeFlashcardRepository();
+        final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
         await repo.create(
           _card(id: 'fc1', front: 'First front', back: 'First back'),
         );
@@ -166,8 +211,11 @@ void main() {
         await tester.tap(find.text('Good'));
         await tester.pumpAndSettle();
 
-        expect(repo.saveCalls, 1);
-        final saved = repo.storage['fc1']!;
+        final saved =
+            repo.states.storage[FlashcardReviewState.keyFor(
+              'test-student',
+              'fc1',
+            )]!;
         expect(
           saved.nextReview,
           isNotNull,
@@ -180,14 +228,12 @@ void main() {
     );
 
     testWidgets('shows the empty state when no cards are due', (tester) async {
-      final repo = _FakeFlashcardRepository();
-      await repo.create(
-        _card(
-          id: 'fc1',
-          front: 'Future card',
-          back: 'Later',
-          nextReview: DateTime.now().add(const Duration(days: 10)),
-        ),
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
+      await repo.create(_card(id: 'fc1', front: 'Future card', back: 'Later'));
+      await _seedState(
+        repo.states,
+        'fc1',
+        nextReview: DateTime.now().add(const Duration(days: 10)),
       );
 
       await tester.pumpWidget(_buildApp(repo));
@@ -200,7 +246,7 @@ void main() {
     testWidgets('offers a retry when the deck cannot be loaded', (
       tester,
     ) async {
-      final repo = _FakeFlashcardRepository()..failGetAll = true;
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository())..failGetAll = true;
 
       await tester.pumpWidget(_buildApp(repo));
       await tester.pumpAndSettle();
@@ -220,10 +266,11 @@ void main() {
     testWidgets('does not advance the card when the review cannot be saved', (
       tester,
     ) async {
-      final repo = _FakeFlashcardRepository()..failSave = true;
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
       await repo.create(
         _card(id: 'fc1', front: 'Sticky front', back: 'Sticky back'),
       );
+      repo.states.failSave = true;
 
       await tester.pumpWidget(_buildApp(repo));
       await tester.pumpAndSettle();
@@ -245,7 +292,7 @@ void main() {
     });
 
     testWidgets('refreshes the due count after grading a card', (tester) async {
-      final repo = _FakeFlashcardRepository();
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
       await repo.create(
         _card(id: 'fc1', front: 'First front', back: 'First back'),
       );
@@ -255,7 +302,11 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [flashcardRepoProvider.overrideWithValue(repo)],
+          overrides: [
+            flashcardRepoProvider.overrideWithValue(repo),
+            flashcardReviewStateRepoProvider.overrideWithValue(repo.states),
+            studentIdValueProvider.overrideWithValue('test-student'),
+          ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
@@ -283,7 +334,12 @@ void main() {
       await tester.tap(find.text('Good'));
       await tester.pumpAndSettle();
 
-      expect(repo.saveCalls, 1);
+      expect(
+        repo.states.storage.containsKey(
+          FlashcardReviewState.keyFor('test-student', 'fc1'),
+        ),
+        isTrue,
+      );
       expect(
         find.text('due-count:1'),
         findsOneWidget,
@@ -296,7 +352,7 @@ void main() {
     testWidgets('shows a completion summary after the last card', (
       tester,
     ) async {
-      final repo = _FakeFlashcardRepository();
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
       await repo.create(
         _card(id: 'fc1', front: 'Only front', back: 'Only back'),
       );
@@ -317,7 +373,7 @@ void main() {
       'the card semantics announce front and back exactly once each',
       (tester) async {
         final handle = tester.ensureSemantics();
-        final repo = _FakeFlashcardRepository();
+        final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
         await repo.create(
           _card(id: 'fc1', front: 'Capital of France?', back: 'Paris'),
         );
@@ -375,7 +431,7 @@ void main() {
       tester,
     ) async {
       final handle = tester.ensureSemantics();
-      final repo = _FakeFlashcardRepository();
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
       await repo.create(
         _card(id: 'fc1', front: 'Capital of France?', back: 'Paris'),
       );
@@ -408,7 +464,7 @@ void main() {
     testWidgets('the watched due count refreshes after a review is saved', (
       tester,
     ) async {
-      final repo = _FakeFlashcardRepository();
+      final repo = _FakeFlashcardRepository(_FakeReviewStateRepository());
       await repo.create(_card(id: 'fc1', front: 'Front', back: 'Back'));
 
       await tester.pumpWidget(_buildHostApp(repo));

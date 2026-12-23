@@ -119,16 +119,11 @@ void main() {
       expect(restored.createdAt, card.createdAt);
       expect(restored.reviewStatesByStudent, card.reviewStatesByStudent);
     });
-  });
 
-  group('FlashcardReviewState', () {
-    Flashcard card({
-      DateTime? nextReview,
-      double mastery = 0.0,
-      String? srDataJson,
-    }) {
+    test('legacy review fields are a migration source that can be retired',
+        () {
       final now = DateTime(2026, 7, 23);
-      return Flashcard(
+      final legacy = Flashcard(
         id: 'fc_1',
         sourceId: 'src_1',
         topicId: 'topic_1',
@@ -137,69 +132,60 @@ void main() {
         back: 'A1',
         createdAt: now,
         updatedAt: now,
-        nextReview: nextReview,
-        mastery: mastery,
-        srDataJson: srDataJson,
-      );
-    }
-
-    test('a student with no record inherits the legacy card-global state', () {
-      final legacyNext = DateTime(2026, 8, 1);
-      final state = card(
-        nextReview: legacyNext,
-        mastery: 0.85,
+        nextReview: DateTime(2026, 8, 1),
+        mastery: 0.5,
         srDataJson: '{"r":2}',
-      ).reviewStateFor('student-a');
+        reviewStatesByStudent: {'student-a': '{"mastery":0.5}'},
+      );
+
+      expect(legacy.hasLegacyReviewState, isTrue);
+      final cleared = legacy.withoutLegacyReviewState();
+      expect(cleared.hasLegacyReviewState, isFalse);
+      expect(cleared.nextReview, isNull);
+      expect(cleared.mastery, 0.0);
+      expect(cleared.srDataJson, isNull);
+      expect(cleared.reviewStatesByStudent, isEmpty);
+      expect(cleared.front, legacy.front);
+    });
+  });
+
+  group('FlashcardReviewState', () {
+    test('fromJson uses the storage-key ids, never the embedded ones', () {
+      final state = FlashcardReviewState.fromJson(
+        '{"studentId":"someone-else","cardId":"other-card",'
+        '"nextReview":"2099-01-01T00:00:00.000Z","mastery":0.4,'
+        '"updatedAt":"2026-07-23T00:00:00.000Z"}',
+        studentId: 'student-a',
+        cardId: 'fc_1',
+        fallbackUpdatedAt: DateTime(2026, 7, 23),
+      );
 
       expect(state.studentId, 'student-a');
       expect(state.cardId, 'fc_1');
-      expect(state.nextReview, legacyNext);
-      expect(state.mastery, 0.85);
-      expect(state.srDataJson, '{"r":2}');
+      expect(state.nextReview, DateTime.utc(2099));
+      expect(state.mastery, 0.4);
     });
 
-    test('withReviewState stores state per student and keeps the legacy '
-        'fields as the migration source', () {
-      final original = card(nextReview: DateTime(2026, 8, 1), mastery: 0.5);
-      final updated = original.withReviewState(
-        FlashcardReviewState(
-          studentId: 'student-a',
-          cardId: 'fc_1',
-          nextReview: DateTime(2026, 9, 1),
-          mastery: 1.0,
-          srDataJson: '{"r":4}',
-          updatedAt: DateTime(2026, 7, 24),
+    test('the storage key is unambiguous and re-keyable on restore', () {
+      final key = FlashcardReviewState.keyFor('student:a', 'card');
+      expect(key, '9:student:a:card');
+      expect(FlashcardReviewState.keyFor('student', ':a:card'), isNot(key));
+      expect(
+        FlashcardReviewState.remapStudentId(
+          key,
+          previousId: 'student:a',
+          currentId: 'student-b',
         ),
+        FlashcardReviewState.keyFor('student-b', 'card'),
       );
-
-      expect(original.nextReview, DateTime(2026, 8, 1));
-      expect(updated.nextReview, DateTime(2026, 8, 1));
-      expect(updated.mastery, 0.5);
-      final stateA = updated.reviewStateFor('student-a');
-      expect(stateA.nextReview, DateTime(2026, 9, 1));
-      expect(stateA.mastery, 1.0);
-      expect(stateA.srDataJson, '{"r":4}');
-      // Another student still inherits the untouched legacy state.
-      expect(updated.reviewStateFor('student-b').nextReview, DateTime(2026, 8, 1));
-    });
-
-    test('the anonymous student keeps writing the legacy global fields', () {
-      final original = card();
-      final updated = original.withReviewState(
-        FlashcardReviewState(
-          studentId: '',
-          cardId: 'fc_1',
-          nextReview: DateTime(2026, 9, 1),
-          mastery: 0.65,
-          srDataJson: '{"r":3}',
-          updatedAt: DateTime(2026, 7, 24),
+      expect(
+        FlashcardReviewState.remapStudentId(
+          key,
+          previousId: 'other',
+          currentId: 'student-b',
         ),
+        key,
       );
-
-      expect(updated.nextReview, DateTime(2026, 9, 1));
-      expect(updated.mastery, 0.65);
-      expect(updated.srDataJson, '{"r":3}');
-      expect(updated.reviewStatesByStudent, isEmpty);
     });
 
     test('fromJson falls back for fields added by later versions', () {

@@ -16,6 +16,7 @@ void main() {
     _hivePath = dir.path;
     Hive.init(_hivePath);
     Hive.registerAdapter(FlashcardAdapter());
+    Hive.registerAdapter(FlashcardReviewStateAdapter());
     Hive.registerAdapter(StudyGuideAdapter());
     Hive.registerAdapter(ConceptMapAdapter());
     Hive.registerAdapter(ConceptNodeAdapter());
@@ -83,6 +84,45 @@ void main() {
       );
       await box.put('fc2', card);
       final restored = box.get('fc2')!;
+      expect(restored.srDataJson, isNull);
+      await box.close();
+    });
+  });
+
+  group('FlashcardReviewStateAdapter', () {
+    test('typeId is 46', () => expect(FlashcardReviewStateAdapter().typeId, 46));
+
+    test('write/read round-trip preserves every field', () async {
+      final box = await Hive.openBox<FlashcardReviewState>('fcs_rt');
+      final state = FlashcardReviewState(
+        studentId: 'student-a',
+        cardId: 'fc1',
+        nextReview: DateTime(2026, 8, 1),
+        mastery: 0.65,
+        srDataJson: '{"r":2,"ef":2.6}',
+        updatedAt: DateTime(2026, 7, 23),
+      );
+      await box.put(state.storageKey, state);
+      final restored = box.get(state.storageKey)!;
+      expect(restored.studentId, 'student-a');
+      expect(restored.cardId, 'fc1');
+      expect(restored.nextReview, DateTime(2026, 8, 1));
+      expect(restored.mastery, 0.65);
+      expect(restored.srDataJson, '{"r":2,"ef":2.6}');
+      expect(restored.updatedAt, DateTime(2026, 7, 23));
+      await box.close();
+    });
+
+    test('round-trip preserves a null nextReview and srDataJson', () async {
+      final box = await Hive.openBox<FlashcardReviewState>('fcs_rt_null');
+      final state = FlashcardReviewState(
+        studentId: 'student-a',
+        cardId: 'fc2',
+        updatedAt: DateTime(2026, 7, 23),
+      );
+      await box.put(state.storageKey, state);
+      final restored = box.get(state.storageKey)!;
+      expect(restored.nextReview, isNull);
       expect(restored.srDataJson, isNull);
       await box.close();
     });
