@@ -7,6 +7,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -116,6 +117,23 @@ class _FakeSourceRepository extends SourceRepository {
     getCalls++;
     if (_fail) return Result.failure('Failed to load sources');
     return Result.success(_sources);
+  }
+}
+
+class _TrackingSourceRepository extends SourceRepository {
+  int initCalls = 0;
+  int getBySubjectCalls = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Source>>> getBySubject(String subjectId) async {
+    getBySubjectCalls++;
+    return Result.success([]);
   }
 }
 
@@ -1032,6 +1050,32 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.refresh), findsOneWidget);
+    });
+
+    testWidgets('sources tab uses the shared ingestion source repository', (tester) async {
+      final trackingRepo = _TrackingSourceRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ingestionSourceRepositoryProvider.overrideWithValue(trackingRepo),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(subject: _testSubject),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+
+      // The tab must reuse the provider's instance (one per tab) instead of
+      // constructing a fresh SourceRepository on every access.
+      expect(trackingRepo.initCalls, 1);
+      expect(trackingRepo.getBySubjectCalls, 1);
     });
 
     testWidgets('topics tab renders content', (tester) async {

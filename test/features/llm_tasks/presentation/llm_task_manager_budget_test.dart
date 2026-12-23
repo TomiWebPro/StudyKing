@@ -61,6 +61,7 @@ class _FakeTaskManager extends LlmTaskManager {
   String createTask({
     required String feature,
     required String modelId,
+    String? parentTaskId,
     String? description,
     String? sessionId,
     String? taskType,
