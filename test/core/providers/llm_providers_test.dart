@@ -389,7 +389,7 @@ void main() {
 
   group('defaultModelForProvider', () {
     test('returns correct defaults per provider', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(defaultModelForProvider(LlmProvider.openRouter), equals('google/gemini-3.5-flash'));
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });
@@ -496,7 +496,7 @@ void main() {
       );
       addTearDown(() => container.dispose());
       final router = container.read(modelRouterProvider);
-      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-2-2b-it'));
+      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-3-4b-it'));
     });
   });
 

@@ -1,10 +1,22 @@
 import '../services/llm/llm_chat_service.dart' show LlmProvider;
 import '../../l10n/generated/app_localizations.dart';
 
+/// OpenRouter default model ids, kept in one place so a retired upstream id
+/// is fixed once instead of per call site (#1670). These must exist in the
+/// live OpenRouter catalogue (https://openrouter.ai/api/v1/models).
+const String openRouterDefaultModel = 'google/gemini-3.5-flash';
+
+/// Cheap OpenRouter model for classification/background work.
+const String openRouterCheapModel = 'google/gemma-3-4b-it';
+
+/// Image-capable OpenRouter model used as the multimodal fallback
+/// (transcription/OCR, rich-answer grading).
+const String openRouterMultimodalModel = 'google/gemini-2.5-flash-lite';
+
 String defaultModelForProvider(LlmProvider provider) {
   switch (provider) {
     case LlmProvider.openRouter:
-      return 'gemini-2.0-flash';
+      return openRouterDefaultModel;
     case LlmProvider.ollama:
       return 'llama3';
     case LlmProvider.openAI:

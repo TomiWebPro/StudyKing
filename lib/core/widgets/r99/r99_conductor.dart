@@ -24,6 +24,11 @@ class R99Conductor extends StatefulWidget {
 
   static bool leads(BuildContext context) => _of(context) != null;
 
+  /// Whether a finger lies on something that may start a change, or null if
+  /// nobody conducts.
+  static ValueNotifier<bool>? touchOf(BuildContext context) =>
+      _of(context)?._touch;
+
   /// Calls [go] on the next beat, or after this frame if nobody conducts.
   static void wait(BuildContext context, VoidCallback go) {
     final conductor = _of(context);
@@ -49,6 +54,7 @@ class _R99ConductorState extends State<R99Conductor>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_tick);
   final List<VoidCallback> _waiting = [];
+  final ValueNotifier<bool> _touch = ValueNotifier(false);
   Duration _most = Duration.zero;
   int _holds = 0;
   bool _held = false;
@@ -83,9 +89,29 @@ class _R99ConductorState extends State<R99Conductor>
   @override
   void dispose() {
     _ticker.dispose();
+    _touch.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// Tells the room that a finger lies on [child]. An answer to a tap that waits
+/// for the finger to leave again comes late.
+class R99Touch extends StatelessWidget {
+  const R99Touch({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    void tell(bool touched) => R99Conductor.touchOf(context)?.value = touched;
+    return Listener(
+      onPointerDown: (_) => tell(true),
+      onPointerUp: (_) => tell(false),
+      onPointerCancel: (_) => tell(false),
+      child: child,
+    );
+  }
 }

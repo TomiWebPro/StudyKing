@@ -1354,6 +1354,54 @@ void main() {
         },
       );
 
+      test(
+        'a two-student backup restores both students under distinct keys (#4024)',
+        () async {
+          if (!Hive.isAdapterRegistered(16)) {
+            Hive.registerAdapter(MasteryStateAdapter());
+          }
+          final mastery = await Hive.openBox<MasteryState>(
+            HiveBoxNames.masteryStates,
+          );
+
+          // The screen reconciled only the backup owner's studentId before
+          // restoring; the other student's record kept its own id and key.
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.masteryStates: [
+                {
+                  '_backupKey': 'student-a_topic-1',
+                  'studentId': 'current-student',
+                  'topicId': 'topic-1',
+                },
+                {
+                  '_backupKey': 'student-b_topic-1',
+                  'studentId': 'student-b',
+                  'topicId': 'topic-1',
+                },
+              ],
+            },
+            merge: false,
+            studentIdRemap: (
+              previousId: 'student-a',
+              currentId: 'current-student',
+            ),
+            deserialize: (boxName, record) => MasteryState(
+              studentId: record['studentId'] as String,
+              topicId: record['topicId'] as String,
+              lastAttempt: DateTime.utc(2026),
+              lastUpdated: DateTime.utc(2026),
+            ),
+          );
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 2);
+          expect(mastery.get('current-student_topic-1'), isNotNull);
+          expect(mastery.get('student-b_topic-1'), isNotNull);
+          expect(mastery.get('student-a_topic-1'), isNull);
+        },
+      );
+
       test('names the box and key when one record cannot be deserialized (#1845)',
           () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
