@@ -478,4 +478,137 @@ void main() {
       );
     });
   });
+  group('sessionSpanMs', () {
+    int span({
+      SessionStatus status = SessionStatus.planned,
+      DateTime? startTime,
+      DateTime? endTime,
+      int actualDurationMs = 0,
+      Duration? runningCap,
+    }) {
+      return sessionSpanMs(
+        startTime: startTime ?? now,
+        endTime: endTime,
+        status: status,
+        now: now,
+        actualDurationMs: actualDurationMs,
+        runningCap: runningCap,
+      );
+    }
+
+    test('recorded duration wins over status and wall-clock span', () {
+      expect(
+        span(
+          status: SessionStatus.cancelled,
+          startTime: now.subtract(const Duration(hours: 2)),
+          endTime: now,
+          actualDurationMs: const Duration(minutes: 25).inMilliseconds,
+        ),
+        const Duration(minutes: 25).inMilliseconds,
+      );
+    });
+
+    test('cancelled credits 0 even with an end time', () {
+      expect(
+        span(
+          status: SessionStatus.cancelled,
+          startTime: now.subtract(const Duration(days: 1)),
+          endTime: now,
+        ),
+        0,
+      );
+    });
+
+    test('ended session credits its span', () {
+      expect(
+        span(
+          startTime: now.subtract(const Duration(minutes: 45)),
+          endTime: now,
+        ),
+        const Duration(minutes: 45).inMilliseconds,
+      );
+    });
+
+    test('ended session with end before start credits 0', () {
+      expect(
+        span(startTime: now, endTime: now.subtract(const Duration(minutes: 5))),
+        0,
+      );
+    });
+
+    test('running session credits elapsed time', () {
+      expect(
+        span(
+          status: SessionStatus.inProgress,
+          startTime: now.subtract(const Duration(minutes: 10)),
+        ),
+        const Duration(minutes: 10).inMilliseconds,
+      );
+    });
+
+    test('running session honours a given cap', () {
+      expect(
+        span(
+          status: SessionStatus.inProgress,
+          startTime: now.subtract(const Duration(hours: 3)),
+          runningCap: const Duration(minutes: 45),
+        ),
+        const Duration(minutes: 45).inMilliseconds,
+      );
+    });
+
+    test('running session is uncapped when no cap is given', () {
+      // A lesson may legitimately run over its planned duration.
+      expect(
+        span(
+          status: SessionStatus.inProgress,
+          startTime: now.subtract(const Duration(hours: 4)),
+        ),
+        const Duration(hours: 4).inMilliseconds,
+      );
+    });
+
+    test('running session started in the future credits 0', () {
+      expect(
+        span(
+          status: SessionStatus.inProgress,
+          startTime: now.add(const Duration(minutes: 5)),
+        ),
+        0,
+      );
+    });
+
+    test('planned session credits 0', () {
+      expect(span(startTime: now.subtract(const Duration(hours: 1))), 0);
+    });
+
+    test('terminal session without end time credits 0', () {
+      expect(
+        span(
+          status: SessionStatus.completed,
+          startTime: now.subtract(const Duration(hours: 1)),
+        ),
+        0,
+      );
+    });
+
+    test('creditedStudyDurationMs delegates with the planned timer cap', () {
+      final s = session(
+        status: SessionStatus.inProgress,
+        startTime: now.subtract(const Duration(hours: 5)),
+        plannedDurationMinutes: 30,
+      );
+      expect(
+        creditedStudyDurationMs(s, now),
+        sessionSpanMs(
+          startTime: s.startTime,
+          endTime: s.endTime,
+          status: s.status,
+          now: now,
+          actualDurationMs: s.actualDurationMs,
+          runningCap: const Duration(minutes: 30),
+        ),
+      );
+    });
+  });
 }
