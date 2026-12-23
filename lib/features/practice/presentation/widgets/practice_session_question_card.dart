@@ -385,7 +385,12 @@ class _FreeTextAnswerState extends State<_FreeTextAnswer> {
 
   void _emit() {
     if (_applyingExternalAnswer) return;
-    widget.onAnswerSelected(_controller.text);
+    // Blank (including whitespace-only) text is not an answer: emit null
+    // so the parent disables Submit and re-shows Skip, mirroring
+    // _MathExpressionAnswerState._emit. Emitting ''/spaces enabled Submit
+    // and recorded a mastery attempt for an empty answer.
+    final text = _controller.text;
+    widget.onAnswerSelected(text.trim().isEmpty ? null : text);
     // Refresh the essay character count even before the parent echoes the
     // new answer back through [widget.currentAnswer].
     if (mounted) setState(() {});

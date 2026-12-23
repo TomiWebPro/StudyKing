@@ -393,6 +393,21 @@ class _RetryTracker extends _FakeStudyProgressTracker {
   }
 }
 
+/// Stats change between calls, so a test can prove the activity section
+/// reloads after a session route pops instead of keeping first-load values.
+class _ChangingTracker extends _FakeStudyProgressTracker {
+  int calls = 0;
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    calls++;
+    if (calls == 1) {
+      return Result.success({'accuracy': 10, 'weeklyActivity': 1});
+    }
+    return Result.success({'accuracy': 85, 'weeklyActivity': 42});
+  }
+}
+
 class _FakeSessionRepository extends SessionRepository {
   _FakeSessionRepository([this.sessions = const []]);
   final List<Session> sessions;
@@ -1342,6 +1357,49 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(Scaffold), findsWidgets);
+      });
+    });
+
+    group('activity refresh after session (#1731)', () {
+      testWidgets(
+          'returning from a practice session refreshes the activity section without pull-to-refresh',
+          (tester) async {
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final tracker = _ChangingTracker();
+        final box = _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _FakeQuestionRepository([
+            _makeQuestion(id: 'q1', subjectId: '1'),
+          ]),
+          scorer: FakeReadinessScorer(),
+          tracker: tracker,
+        ));
+        await tester.pumpAndSettle();
+
+        // First load shows the initial (stale-to-be) stats.
+        expect(tracker.calls, 1);
+        expect(find.text('10%'), findsWidgets);
+
+        // Start a practice session via the FAB subject selector and pop
+        // the session route, which runs _onSessionResult.
+        await tester.tap(find.widgetWithText(FloatingActionButton, 'Practice'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Math').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Practice Session'), findsOneWidget);
+
+        Navigator.of(tester.element(find.text('Practice Session'))).pop();
+        await tester.pumpAndSettle();
+
+        // _loadActivity ran again: the new stats replace the old ones.
+        expect(tracker.calls, greaterThanOrEqualTo(2));
+        expect(find.text('85%'), findsOneWidget);
+        expect(find.text('42 questions'), findsOneWidget);
+        expect(find.text('10%'), findsNothing);
       });
     });
 
