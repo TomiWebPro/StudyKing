@@ -20,6 +20,11 @@ class FakeLlmTaskManager extends LlmTaskManager {
     onRetry = (task) {};
   }
 
+  // This fake re-runs any task, unlike the idle executor the screen wires up,
+  // which only owns prep work (#3845).
+  @override
+  bool canRetryTask(LlmTask task) => canRetry;
+
   final List<LlmTask> _tasks = [];
   int _counter = 0;
 
@@ -37,6 +42,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
   String createTask({
     required String feature,
     required String modelId,
+    String? parentTaskId,
     String? description,
     String? taskType,
     String? sessionId,
@@ -253,13 +259,16 @@ class _FakeLlmUsageMeter extends LlmUsageMeter {
   Map<String, int> getTotalTokensPerTaskType() => const <String, int>{};
 }
 
-Widget _buildTestApp(FakeLlmTaskManager manager, {PrepBudgetService? prepBudgetService}) {
+Widget _buildTestApp(FakeLlmTaskManager manager, {PrepBudgetService? prepBudgetService, LlmUsageMeter? usageMeter}) {
   return ProviderScope(
     overrides: [
       llmTaskManagerProvider.overrideWithValue(manager),
       prepBudgetServiceProvider.overrideWithValue(
         prepBudgetService ?? PrepBudgetService(meter: _FakeLlmUsageMeter()),
       ),
+      // The portal reads the usage meter for the per-session drill-down
+      // (#2581); override it so tests never touch Hive.
+      llmUsageMeterProvider.overrideWithValue(usageMeter ?? LlmUsageMeter()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1619,6 +1628,41 @@ void main() {
       expect(find.text('sess_001'), findsWidgets);
     });
 
+    testWidgets(
+        'session filter keeps tasks without a sessionId and hides other sessions',
+        (tester) async {
+      // Regression (issue #900): the documented contract says tasks without
+      // a sessionId are always shown regardless of the selected session
+      // filter; only tasks carrying a different sessionId are hidden.
+      await tester.binding.setSurfaceSize(const Size(1200, 2000));
+      addTearDown(() async => tester.binding.setSurfaceSize(null));
+
+      manager.createTask(feature: 'feature-sess-one', modelId: 'gpt-4', sessionId: 'sess_001');
+      manager.createTask(feature: 'feature-sess-two', modelId: 'gpt-4', sessionId: 'sess_002');
+      manager.createTask(feature: 'feature-no-session', modelId: 'gpt-4');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pumpAndSettle();
+
+      expect(find.text('feature-sess-one'), findsOneWidget);
+      expect(find.text('feature-sess-two'), findsOneWidget);
+      expect(find.text('feature-no-session'), findsOneWidget);
+
+      // Open the session filter dropdown (it is the second DropdownMenu)
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('sess_001').last);
+      await tester.pumpAndSettle();
+
+      // The matching-session task and the session-less task remain; the
+      // task from the other session is hidden.
+      expect(find.text('feature-sess-one'), findsOneWidget);
+      expect(find.text('feature-no-session'), findsOneWidget);
+      expect(find.text('feature-sess-two'), findsNothing);
+      expect(find.byType(Card), findsNWidgets(2));
+    });
+
     testWidgets('clearing session filter shows all tasks again', (tester) async {
       manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_001');
       manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_002');
@@ -1708,6 +1752,72 @@ void main() {
       expect(find.byType(Card), findsOneWidget);
       expect(find.text('Type: tutor'), findsOneWidget);
       expect(find.text('sess_001'), findsWidgets);
+    });
+
+    // =====================
+    // METERED SESSION USAGE DRILL-DOWN (#2581)
+    // =====================
+    testWidgets('shows metered usage for the selected session only',
+        (tester) async {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      meter.recordUsage(
+        id: 'u1',
+        feature: 'teaching',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        sessionId: 'sess_001',
+      );
+      meter.recordUsage(
+        id: 'u2',
+        feature: 'mentor',
+        modelId: 'gpt-4',
+        inputTokens: 70,
+        outputTokens: 30,
+        sessionId: 'sess_002',
+      );
+      manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_001');
+      manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_002');
+
+      await tester.pumpWidget(_buildTestApp(manager, usageMeter: meter));
+      await tester.pumpAndSettle();
+
+      // No session selected: no drill-down.
+      expect(find.text('Session Usage'), findsNothing);
+
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('sess_001').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Session Usage'), findsOneWidget);
+      // 150 metered tokens for sess_001: the total stat plus the single
+      // record row, and none of sess_002's 100.
+      expect(find.text('150'), findsOneWidget);
+      expect(find.text('150 tokens'), findsOneWidget);
+      expect(find.text('100 tokens'), findsNothing);
+    });
+
+    testWidgets('shows empty hint when the selected session has no metered usage',
+        (tester) async {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_001');
+
+      await tester.pumpWidget(_buildTestApp(manager, usageMeter: meter));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('sess_001').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Session Usage'), findsOneWidget);
+      expect(
+        find.text('No metered usage recorded for this session yet.'),
+        findsOneWidget,
+      );
     });
 
     // =====================

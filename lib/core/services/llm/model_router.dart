@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
-import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider, openRouterCheapModel, openRouterMultimodalModel;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/utils/logger.dart';
@@ -234,13 +235,18 @@ class ModelRouter {
     'gemini',
     'gpt-4o',
     'gpt-4-vision',
+    'gpt-5',
     'claude',
     'llava',
-    'qwen-vl',
     'pixtral',
     'molmo',
     'internvl',
   };
+
+  /// Families whose ids carry the generation: qwen-vl, qwen2.5-vl, qwen3-vl,
+  /// llama-4, llama4.
+  static final RegExp _multimodalFamilies =
+      RegExp(r'qwen[\d.]*-?vl|llama-?4');
 
   const ModelRouter({
     required this.config,
@@ -301,9 +307,8 @@ class ModelRouter {
         'Configured transcription model "$candidate" is not known to be '
         'multimodal; falling back to a multimodal-capable model',
       );
-      return Result.success(
-        fallbackModelId.isNotEmpty ? fallbackModelId : _multimodalDefault(),
-      );
+      // The selected model only qualifies when it is multimodal too (#390).
+      return Result.success(resolveMultimodal(preferredModelId: candidate));
     }
 
     return Result.success(candidate);
@@ -378,7 +383,7 @@ class ModelRouter {
   String _cheapDefault() {
     switch (provider) {
       case LlmProvider.openRouter:
-        return 'google/gemma-2-2b-it';
+        return openRouterCheapModel;
       case LlmProvider.ollama:
         return 'llama3.2';
       case LlmProvider.openAI:
@@ -395,7 +400,7 @@ class ModelRouter {
   String _multimodalDefault() {
     switch (provider) {
       case LlmProvider.openRouter:
-        return 'google/gemini-2.0-flash-001';
+        return openRouterMultimodalModel;
       case LlmProvider.ollama:
         return 'llava';
       case LlmProvider.openAI:
@@ -409,6 +414,7 @@ class ModelRouter {
 
   static bool _isMultimodal(String modelId) {
     final m = modelId.toLowerCase();
-    return _multimodalKeywords.any((keyword) => m.contains(keyword));
+    return _multimodalKeywords.any((keyword) => m.contains(keyword)) ||
+        _multimodalFamilies.hasMatch(m);
   }
 }

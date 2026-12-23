@@ -131,7 +131,7 @@ class RoadmapCard extends StatelessWidget {
             if (stackStatus) ...[const SizedBox(height: 8), status],
             const SizedBox(height: 12),
             ClipRRect(
-              borderRadius: BorderRadius.circular(AppRadius.xs),
+              borderRadius: AppRadius.circularXs,
               child: LinearProgressIndicator(
                 value: progress.clamp(0.0, 1.0),
                 minHeight: AppTheme.regularProgressHeight,

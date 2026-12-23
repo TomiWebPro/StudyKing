@@ -706,6 +706,47 @@ void main() {
       service.dispose();
     });
 
+    test('finishExam excludes skipped questions from questionsAnswered', () async {
+      final repo = _FakeSessionRepo();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+
+      final config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 2,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+          ExamQuestionResult(
+            question: _q(id: 'q2', text: 'Q'),
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+        ],
+      );
+      expect(result.isSuccess, isTrue);
+      expect(
+        repo.sessions.single.questionsAnswered,
+        1,
+        reason: 'a skipped question was never answered and must not '
+            'inflate the average-score denominator',
+      );
+      service.dispose();
+    });
+
     test('isTimeUp returns true for fresh exam (initial Duration.zero)', () {
       final failingRepo = _FailingSessionRepository();
       final studentIdService = FakeStudentIdService();

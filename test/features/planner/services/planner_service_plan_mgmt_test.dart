@@ -1,9 +1,12 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart'
+    show AdherenceDeviation;
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -78,7 +81,9 @@ void main() {
     await Hive.close();
     try {
       await Directory(hivePath).delete(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   late PlannerService service;
@@ -536,8 +541,22 @@ void main() {
     });
 
     test('checkAdherence returns deviation', () async {
-      final deviation = await service.planOrchestrator.checkAdherence(service.studentId);
-      expect(deviation.data, isNotNull);
+      planOrchestrator.deviationValue = const AdherenceDeviation(
+        consecutiveLowDays: 3,
+        averageAdherence: 0.42,
+        missedMinutes: 45,
+        requiresRegeneration: true,
+        message: 'Behind on the plan',
+      );
+
+      final deviation =
+          await service.planOrchestrator.checkAdherence(service.studentId);
+
+      expect(deviation.data!.consecutiveLowDays, 3);
+      expect(deviation.data!.averageAdherence, 0.42);
+      expect(deviation.data!.missedMinutes, 45);
+      expect(deviation.data!.requiresRegeneration, isTrue);
+      expect(deviation.data!.message, 'Behind on the plan');
     });
 
     test('getAdherenceMetrics returns metrics', () async {
@@ -1290,6 +1309,65 @@ void main() {
       );
       expect(plan.targetMinutesPerDay, 180.0);
       expect(plan.dailyPlans.first.targetMinutes, 180);
+    });
+
+    test('a failing pace rescale leaves goals and daily plans unchanged',
+        () async {
+      // #2045: the goal metadata used to be persisted before adjustPace ran,
+      // so a rescale failure (here: the plan's current target is invalid)
+      // left the new goals stored while every day kept the old minutes.
+      final now = DateTime(2026, 1, 1);
+      await planRepo.savePlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'plan-broken-target',
+        generatedAt: now,
+        dailyPlans: [
+          DailyPlan(
+            date: now,
+            dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 15,
+            targetMinutes: 180,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 15,
+          totalMinutes: 180,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        targetMinutesPerDay: 0,
+        targetQuestionsPerDay: 15,
+        metadata: {
+          'syllabus_goals': [
+            {
+              'subjectId': 'math',
+              'subjectTitle': 'Math',
+              'targetDays': 30,
+              'targetHoursPerDay': 2,
+            },
+          ],
+        },
+      ));
+
+      final result = await service.updateSyllabusGoalHours('math', 4.0);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('invalid targetMinutesPerDay'));
+
+      // Neither half of the change was persisted.
+      final plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.single.targetHoursPerDay,
+        2,
+        reason: 'goal metadata must not be written when the rescale fails',
+      );
+      expect(plan.targetMinutesPerDay, 0);
+      expect(plan.dailyPlans.single.targetMinutes, 180);
     });
   });
 

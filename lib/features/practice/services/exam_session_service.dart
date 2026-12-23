@@ -432,7 +432,9 @@ class ExamSessionService {
         startTime: _examStartTime,
         endTime: endTime,
         actualDurationMs: endTime.difference(_examStartTime).inMilliseconds,
-        questionsAnswered: questionResults.length,
+        // Skipped questions were never answered: counting them inflates the
+        // denominator of getSubjectStats' average score (#2180).
+        questionsAnswered: questionResults.where((r) => !r.wasSkipped).length,
         correctAnswers: result.totalCorrect,
         completed: true,
         tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
