@@ -9872,5 +9872,9 @@
   "mathSymbolRightArrow": "right arrow",
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
-  "mathSymbolNotEqual": "not equal"
+  "mathSymbolNotEqual": "not equal",
+  "failedToLoadQuestions": "Could not load questions.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }

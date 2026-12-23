@@ -9698,5 +9698,9 @@
   "mathSymbolRightArrow": "flecha a la derecha",
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
-  "mathSymbolNotEqual": "distinto de"
+  "mathSymbolNotEqual": "distinto de",
+  "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }
