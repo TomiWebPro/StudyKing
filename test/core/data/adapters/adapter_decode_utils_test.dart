@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
+enum _Sample { alpha, beta, gamma }
+
 void main() {
   group('AdapterDecodeUtils.filterTypedList (#2820)', () {
     test('keeps correctly typed elements eagerly', () {
@@ -27,6 +29,75 @@ void main() {
     test('non-list degrades to an empty list', () {
       expect(AdapterDecodeUtils.filterTypedList<String>('corrupt'), isEmpty);
       expect(AdapterDecodeUtils.filterTypedList<int>(42), isEmpty);
+    });
+  });
+
+  group('AdapterDecodeUtils.enumByIndex (#785)', () {
+    test('resolves an in-range int index', () {
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          1,
+          fallback: _Sample.alpha,
+        ),
+        _Sample.beta,
+      );
+    });
+
+    test('accepts a legacy raw enum instance', () {
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          _Sample.gamma,
+          fallback: _Sample.alpha,
+        ),
+        _Sample.gamma,
+      );
+    });
+
+    test('accepts a persisted enum name', () {
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          'beta',
+          fallback: _Sample.alpha,
+        ),
+        _Sample.beta,
+      );
+    });
+
+    test('null and unknown names fall back', () {
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          null,
+          fallback: _Sample.alpha,
+        ),
+        _Sample.alpha,
+      );
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          'doesNotExist',
+          fallback: _Sample.gamma,
+        ),
+        _Sample.gamma,
+      );
+    });
+
+    test('out-of-range and wrong-typed values fall back instead of throwing',
+        () {
+      for (final corrupt in <dynamic>[-1, 3, 999, 1.5, <String>['beta']]) {
+        expect(
+          AdapterDecodeUtils.enumByIndex(
+            _Sample.values,
+            corrupt,
+            fallback: _Sample.gamma,
+          ),
+          _Sample.gamma,
+          reason: '$corrupt',
+        );
+      }
     });
   });
 

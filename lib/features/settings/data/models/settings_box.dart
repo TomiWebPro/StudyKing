@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import '../../../../core/constants/app_api_config.dart';
+import '../../../../core/constants/app_runtime_config.dart';
 
 part 'settings_box.g.dart';
 
@@ -111,6 +112,10 @@ class SettingsBox {
   @HiveField(32)
   late String ocrMode;
 
+  /// Whether low-mastery topic nudges are sent (#3905).
+  @HiveField(33)
+  late bool weakTopicsEnabled;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -145,6 +150,7 @@ class SettingsBox {
     this.backupModel = '',
     this.weeklyDigestEnabled = true,
     this.ocrMode = defaultOcrMode,
+    this.weakTopicsEnabled = true,
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -191,6 +197,7 @@ class SettingsBox {
       'backupModel': backupModel,
       'weeklyDigestEnabled': weeklyDigestEnabled,
       'ocrMode': ocrMode,
+      'weakTopicsEnabled': weakTopicsEnabled,
     };
   }
 
@@ -204,9 +211,11 @@ class SettingsBox {
       themeMode: json['themeMode'] is num
           ? (json['themeMode'] as num).toInt()
           : 0,
-      fontSize: json['fontSize'] is num
-          ? (json['fontSize'] as num).toDouble()
-          : defaultFontSize,
+      fontSize: (json['fontSize'] is num
+              ? (json['fontSize'] as num).toDouble()
+              : defaultFontSize)
+          .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
+          .toDouble(),
       totalSessionCount: json['totalSessionCount'] is num
           ? (json['totalSessionCount'] as num).toInt()
           : 0,
@@ -289,6 +298,9 @@ class SettingsBox {
       ocrMode: json['ocrMode'] is String
           ? OcrMode.fromString(json['ocrMode'] as String).name
           : defaultOcrMode,
+      weakTopicsEnabled: json['weakTopicsEnabled'] is bool
+          ? json['weakTopicsEnabled'] as bool
+          : true,
     );
   }
 
@@ -326,6 +338,7 @@ class SettingsBox {
     String? backupModel,
     bool? weeklyDigestEnabled,
     String? ocrMode,
+    bool? weakTopicsEnabled,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -361,6 +374,7 @@ class SettingsBox {
       backupModel: backupModel ?? this.backupModel,
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
       ocrMode: ocrMode ?? this.ocrMode,
+      weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
     );
   }
 
