@@ -439,6 +439,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       plannerService: plannerService,
       localeName: localeName,
       confirmationGate: confirmationGate,
+      // Plan writes made by the mentor must refresh plan-scoped UI
+      // providers (the planner progress card, #2122) just like notifier
+      // actions do.
+      onPlanChanged: () => ref.read(planRevisionProvider.notifier).state++,
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active
