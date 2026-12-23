@@ -36,6 +36,8 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -519,6 +521,7 @@ Widget _buildApp({
   FocusSessionRepository? focusSessionRepo,
   FocusSessionRepository Function()? focusSessionFactory,
   TestNavigatorObserver? navigatorObserver,
+  ThemeData? theme,
 }) {
   return ProviderScope(
     overrides: [
@@ -543,6 +546,7 @@ Widget _buildApp({
         masteryGraphServiceProvider.overrideWithValue(masteryGraphService),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
@@ -944,12 +948,69 @@ void main() {
       expect(button.onPressed, isNull);
     });
 
+    testWidgets('a subject without questions is not called ready', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final subjects = [Subject(id: 's1', name: 'Math'), Subject(id: 's2', name: 'Art')];
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository(subjects),
+        questionRepo: _FakeQuestionRepository([
+          _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'),
+        ]),
+      ));
+
+      expect(find.text(l10n.readyForPractice), findsOneWidget);
+      expect(find.text(l10n.noQuestions), findsOneWidget);
+    });
+
+    testWidgets('1999: a subject without questions offers material, not an empty page', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final questions = _FakeQuestionRepository([]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        questionRepo: questions,
+        theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.practice));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsNothing);
+      expect(find.widgetWithText(SnackBarAction, l10n.uploadMaterials), findsOneWidget);
+
+      // One that was made elsewhere in the meantime counts.
+      questions._questions.add(_makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'));
+      await tester.tap(find.text('Math'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, l10n.fullPracticeSubtitle), findsOneWidget);
+    });
+
+    testWidgets('weak areas button asks for answers before it praises', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([]),
+      ));
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(find.text(l10n.noAnswersForWeakAreas), findsOneWidget);
+      expect(find.text(l10n.noWeakAreasFound), findsNothing);
+    });
+
     testWidgets('weak areas button shows no areas snackbar when empty', (tester) async {
       final subjects = [Subject(id: 's1', name: 'Math')];
       await pumpScreen(tester, _buildApp(
         child: const FocusTimerScreen(),
         subjectRepo: _FakeSubjectRepository(subjects),
-        masteryGraphService: _FakeMasteryGraphService([]),
+        masteryGraphService: _MutableMasteryGraphService([])
+          ..allTopics = [_makeWeakState(topicId: 'known')],
       ));
 
       await tester.tap(find.widgetWithText(OutlinedButton, 'Weak Areas'));
@@ -1247,7 +1308,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('Add subjects in Settings to track focus by subject.'), findsOneWidget);
+      expect(find.text('Add a subject to track focus by subject.'), findsOneWidget);
     });
   });
 
@@ -2176,6 +2237,56 @@ void main() {
 
       expect(find.text('Biology'), findsOneWidget);
       expect(find.text('No subjects yet'), findsNothing);
+    });
+
+    testWidgets('shows a subject that was added on another tab', (tester) async {
+      final repo = _GrowingSubjectRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: repo,
+      ));
+
+      repo.add(Subject(id: 's1', name: 'Biology'));
+      ProviderScope.containerOf(tester.element(find.byType(FocusTimerScreen)))
+          .read(subjectsRevisionProvider.notifier)
+          .state++;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Biology'), findsOneWidget);
+    });
+
+    testWidgets('in 1999 the timer comes first and both modes have a name',
+        (tester) async {
+      final theme = AppTheme.archive1999Theme(brightness: Brightness.dark);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Biology')]),
+        theme: theme,
+      ));
+      expect(find.text('Focus for 25 minutes'), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
+
+      final modes = find.byType(SegmentedButton<bool>);
+      await tester.tap(find.descendant(of: modes, matching: find.text('Practice')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Focus for 25 minutes'), findsNothing);
+      expect(find.text('Biology'), findsOneWidget);
+    });
+
+    testWidgets('a lesson that sends the student to practice opens practice',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(
+          preselectedSubjectId: 's1',
+          preselectedTopicId: 't1',
+        ),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Biology')]),
+        theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+      ));
+      expect(find.text('Focus for 25 minutes'), findsNothing);
     });
 
     testWidgets('due-counts error row keeps Retry visible at 2x text scale on 360dp (#2708)',

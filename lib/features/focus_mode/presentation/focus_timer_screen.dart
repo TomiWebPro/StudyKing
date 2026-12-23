@@ -1,6 +1,8 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +14,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, planOrchestratorProvider, badgeServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart' show ShellTab, shellTabProvider, settingsProvider, planOrchestratorProvider, badgeServiceProvider;
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -25,6 +27,7 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_type.dar
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show FocusSessionRepositoryInitException, focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
@@ -67,7 +70,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   int _breakDuration = 300;
   Timer? _breakTimer;
   String _selectedSubjectId = '';
-  bool _studyMode = true;
+
+  /// What the student picked, or null for what the page opens with.
+  bool? _pickedStudyMode;
+
+  /// Practice instead of the timer. In 1999 the page opens with the timer,
+  /// which is what the hourglass beside it promises, unless a lesson sent the
+  /// student here to practice.
+  bool get _studyMode =>
+      _pickedStudyMode ??
+      (R99Style.maybeOf(context) == null || widget.preselectedTopicId != null);
+
   FocusSessionType _sessionType = FocusSessionType.spacedRepetition;
   Map<String, double> _masteryBeforeValues = {};
 
@@ -86,6 +99,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   DateTime? _inlinePracticeStartedAt;
   FocusSession? _lastFocusSession;
   int _inlinePracticeQuestionCount = 10;
+
+  /// Subjects that have a question, or null as long as that is not known.
+  Set<String>? _withQuestions;
 
   bool _subjectsError = false;
   bool _dueCountsError = false;
@@ -317,6 +333,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         setState(() {
           _dueCounts = dueCounts;
           _dueCountsError = false;
+        });
+      }
+      // Nothing due can also mean that there is nothing at all.
+      final questions = await ref.read(questionRepositoryProvider).getAll();
+      if (mounted && questions.isSuccess) {
+        setState(() {
+          _withQuestions = {
+            for (final question in questions.data ?? const <Question>[])
+              question.subjectId,
+          };
         });
       }
     } catch (e) {
@@ -800,9 +826,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         return;
       }
       if (weakResult.data == null || weakResult.data!.isEmpty) {
+        // Praise needs a reason: without an answer nothing is known yet.
+        final states = await masteryService.getAllTopicMastery(studentId);
+        final unknown = states.data?.isEmpty ?? false;
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.noWeakAreasFound)),
+            SnackBar(
+              content: Text(
+                unknown ? l10n.noAnswersForWeakAreas : l10n.noWeakAreasFound,
+              ),
+            ),
           );
         }
         return;
@@ -970,6 +1003,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context)!;
+    ref.listen(subjectsRevisionProvider, (_, _) => _loadInitialData());
+    ref.listen(shellTabProvider, (_, tab) {
+      if (tab == ShellTab.focus && _withQuestions != null) _loadDueCounts();
+    });
     // Chip label (#857): show the topic title, never the raw topic id;
     // fall back to the plain label when no title was carried along.
     final rawTopicTitle = widget.preselectedTopicTitle;
@@ -985,6 +1022,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       );
     }
 
+    final archive = R99Style.maybeOf(context);
+
     return PopScope(
       // An in-flight start must not be popped: startSession would keep
       // ticking with no UI behind the route (#2377).
@@ -999,7 +1038,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       },
       child: Scaffold(
       appBar: AppBar(
-        title: Text(l10n.focusMode),
+        titleSpacing: archive == null
+            ? null
+            : ResponsiveUtils.screenPadding(context).left,
+        // The page goes by the name its tab has.
+        title: Text(archive == null ? l10n.focusMode : l10n.focusTab),
         actions: [
           IconButton(
             icon: const Icon(Icons.help_outline),
@@ -1037,7 +1080,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               _buildOnboardingCard(l10n),
               const SizedBox(height: 12),
             ],
-            _buildModeToggle(cs, l10n),
+            if (archive == null)
+              _buildModeToggle(cs, l10n)
+            else
+              _buildModeTabs(l10n),
             if (widget.preselectedTopicId != null || widget.preselectedSubjectId != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -1067,16 +1113,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 ),
               ),
             const SizedBox(height: 12),
-            if (_inBreak && _completedSession != null)
-              _buildBreakView(theme, cs, l10n)
-            else if (_service.hasActiveSession)
-              _buildActiveSessionView(theme, l10n)
-            else if (_inlinePracticeActive)
-              _buildInlinePracticeView(theme, cs, l10n)
-            else if (!_studyMode)
-              _buildSetupView(theme, l10n)
-            else
-              _buildStudyHubView(theme, cs, l10n),
+            _changing(
+              archive != null,
+              _inBreak && _completedSession != null
+                  ? ('break', _buildBreakView(theme, cs, l10n))
+                  : _service.hasActiveSession
+                  ? ('session', _buildActiveSessionView(theme, l10n))
+                  : _inlinePracticeActive
+                  ? ('practice', _buildInlinePracticeView(theme, cs, l10n))
+                  : !_studyMode
+                  ? ('setup', _buildSetupView(theme, l10n))
+                  : ('hub', _buildStudyHubView(theme, cs, l10n)),
+            ),
             const SizedBox(height: 24),
             if (_statsError)
               _buildStatsError(theme, cs, l10n)
@@ -1099,6 +1147,48 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         ),
       ),
     ),
+    );
+  }
+
+  /// Lets the old panel go before the new one comes, and what lies below
+  /// moves to its new place. Only the 1999 interface does so.
+  Widget _changing(bool moves, (String, Widget) panel) {
+    final (name, child) = panel;
+    if (!moves || MediaQuery.disableAnimationsOf(context)) return child;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOutCubic,
+      alignment: Alignment.topCenter,
+      clipBehavior: Clip.none,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 320),
+        reverseDuration: const Duration(milliseconds: 120),
+        switchInCurve: const Interval(0.38, 1, curve: Curves.easeOut),
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          fit: StackFit.passthrough,
+          clipBehavior: Clip.none,
+          children: [
+            // The one that goes takes no space any more. It is wrapped like
+            // the one that comes, so that it stays the same widget.
+            for (final (layer, gone) in [
+              for (final old in previous) (old, true),
+              if (current != null) (current, false),
+            ])
+              Positioned(
+                key: layer.key,
+                left: gone ? 0 : null,
+                right: gone ? 0 : null,
+                top: gone ? 0 : null,
+                child: IgnorePointer(
+                  ignoring: gone,
+                  child: ExcludeSemantics(excluding: gone, child: layer),
+                ),
+              ),
+          ],
+        ),
+        child: KeyedSubtree(key: ValueKey(name), child: child),
+      ),
     );
   }
 
@@ -1148,6 +1238,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  bool get _modeLocked =>
+      _service.hasActiveSession || _inBreak || _inlinePracticeActive;
+
+  /// Both modes by name, the timer first.
+  Widget _buildModeTabs(AppLocalizations l10n) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: SegmentedButton<bool>(
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(value: false, label: Text(l10n.focus)),
+        ButtonSegment(value: true, label: Text(l10n.practice)),
+      ],
+      selected: {_studyMode},
+      onSelectionChanged: _modeLocked
+          ? null
+          : (picked) => setState(() => _pickedStudyMode = picked.single),
+    ),
+  );
+
   Widget _buildModeToggle(ColorScheme cs, AppLocalizations l10n) {
     return Card(
       margin: EdgeInsets.zero,
@@ -1180,11 +1289,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     // Inline practice wins over both body branches, so
                     // flipping the toggle while it is active would change
                     // nothing visible (#2160).
-                    onChanged: (_service.hasActiveSession ||
-                            _inBreak ||
-                            _inlinePracticeActive)
+                    onChanged: _modeLocked
                         ? null
-                        : (v) => setState(() => _studyMode = v),
+                        : (v) => setState(() => _pickedStudyMode = v),
                   ),
                 ),
               ],
@@ -1264,11 +1371,33 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
 
     final totalDue = _dueCounts.values.fold(0, (a, b) => a + b);
+    final archive = R99Style.maybeOf(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Card(
+        if (archive != null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 24,
+            children: [
+              for (final (value, label) in [
+                ('$totalDue', l10n.dueForReview),
+                ('${_subjects.length}', l10n.subjects),
+              ])
+                Expanded(
+                  child: MergeSemantics(
+                    child: R99Figure(
+                      style: archive,
+                      value: value,
+                      label: label,
+                    ),
+                  ),
+                ),
+            ],
+          )
+        else
+          Card(
           margin: EdgeInsets.zero,
           child: Padding(
             padding: ResponsiveUtils.cardPadding(context),
@@ -1311,7 +1440,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         const SizedBox(height: 8),
         Text(l10n.yourSubjects, style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis)),
         const SizedBox(height: 8),
-        ..._subjects.map((subject) => _buildSubjectPracticeCard(theme, cs, l10n, subject)),
+        if (archive != null)
+          for (final (index, subject) in _subjects.indexed)
+            _buildSubjectEntry(archive, l10n, index + 1, subject)
+        else
+          ..._subjects.map((subject) => _buildSubjectPracticeCard(theme, cs, l10n, subject)),
         const SizedBox(height: 12),
         Row(
           children: [
@@ -1431,6 +1564,45 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  Widget _buildSubjectEntry(
+    R99Style style,
+    AppLocalizations l10n,
+    int order,
+    Subject subject,
+  ) {
+    final due = _dueCounts[subject.id] ?? 0;
+    return Semantics(
+      button: true,
+      child: R99LedgerRow(
+        style: style,
+        order: order,
+        cloth: ColorUtils.stringToColor(subject.color),
+        title: subject.name,
+        subtitle: Text(
+          _practiceState(l10n, subject),
+        ),
+        trailing: due == 0
+            ? null
+            : Text(
+                '$due',
+                style: R99Figure.valueStyle(
+                  context,
+                  style,
+                ).apply(color: style.accentText, fontSizeFactor: 0.76),
+              ),
+        onTap: () => _showPracticeOptions(subject),
+      ),
+    );
+  }
+
+  String _practiceState(AppLocalizations l10n, Subject subject) {
+    final due = _dueCounts[subject.id] ?? 0;
+    if (due > 0) return l10n.dueQuestionsCount(due);
+    return _withQuestions?.contains(subject.id) ?? true
+        ? l10n.readyForPractice
+        : l10n.noQuestions;
+  }
+
   Widget _buildSubjectPracticeCard(ThemeData theme, ColorScheme cs, AppLocalizations l10n, Subject subject) {
     final due = _dueCounts[subject.id] ?? 0;
     return Card(
@@ -1438,7 +1610,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       child: Semantics(
         button: true,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppRadius.circularMd,
           onTap: () => _showPracticeOptions(subject),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -1459,9 +1631,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                       Text(subject.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title)),
                       const SizedBox(height: 2),
                       Text(
-                        due > 0
-                            ? l10n.dueQuestionsCount(due)
-                            : l10n.readyForPractice,
+                        _practiceState(l10n, subject),
                         style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ],
@@ -1473,7 +1643,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: cs.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: AppRadius.circularMd,
                     ),
                     child: Text(
                       '$due',
@@ -1494,9 +1664,31 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
-  void _showPracticeOptions(Subject subject) {
+  bool _lacksQuestions(Subject subject) =>
+      _withQuestions?.contains(subject.id) == false;
+
+  Future<void> _showPracticeOptions(Subject subject) async {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
+    final archive = R99Style.maybeOf(context);
+    // Some may have been made elsewhere since the last look.
+    if (archive != null && _lacksQuestions(subject)) await _loadDueCounts();
+    if (!mounted) return;
+    if (archive != null && _lacksQuestions(subject)) {
+      // Every way from here would end on an empty page.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.noQuestionsAvailable),
+          action: SnackBarAction(
+            label: l10n.uploadMaterials,
+            onPressed: () {
+              if (mounted) Navigator.pushNamed(context, AppRoutes.upload);
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -1508,7 +1700,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             ),
             ListTile(
               leading: const Icon(Icons.quickreply),
-              title: Text(l10n.quickPractice),
+              // The kind that is chosen above is the one that starts.
+              title: Text(
+                archive == null
+                    ? l10n.quickPractice
+                    : _labelForSessionType(_sessionType, l10n),
+              ),
               subtitle: Text(l10n.inlinePracticeSubtitle),
               onTap: () {
                 Navigator.pop(ctx);
@@ -1807,6 +2004,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                       // flight (#2012).
                       if (_cancelling) return;
                       setState(() => _cancelling = true);
+                      final spent = Duration(
+                        milliseconds: _service.elapsedMs,
+                      );
                       try {
                         final result = await _service.cancelSession();
                         if (!mounted) return;
@@ -1822,6 +2022,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                         _resetMidSessionCapCheck();
                         setState(() {});
                         _loadStats();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                l10n.studyTimeSaved(
+                                  formatDurationFromContext(context, spent),
+                                ),
+                              ),
+                            ),
+                          );
+                        }
                       } finally {
                         _cancelling = false;
                         if (mounted) setState(() {});
@@ -1898,6 +2109,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Widget _buildSetupView(ThemeData theme, AppLocalizations l10n) {
     final presets = [10, 15, 25, 30, 45, 60];
+    final archive = R99Style.maybeOf(context);
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -1930,25 +2142,57 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               ),
             ),
             const SizedBox(height: 12),
+            if (archive != null)
+              // The slider and the button say it to assistive technology.
+              ExcludeSemantics(
+                child: Text(
+                  l10n.durationMinutes(_selectedMinutes),
+                  style: R99Figure.valueStyle(
+                    context,
+                    archive,
+                  ).apply(fontSizeFactor: 1.8),
+                ),
+              ),
             FocusTraversalGroup(
-              child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: presets.map((m) {
-                final selected = _selectedMinutes == m;
-                return Semantics(
-                  button: true,
-                  selected: selected,
-                  label: l10n.minutesSemantics(m),
-                  child: ChoiceChip(
-                    label: Text(l10n.durationMinutes(m)),
-                    selected: selected,
-                    onSelected: (v) => setState(() => _selectedMinutes = m),
-                    visualDensity: VisualDensity.adaptivePlatformDensity,
-                  ),
-                );
-              }).toList(),
-            ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Two even rows on a phone, so that no chip is left over.
+                  final width = archive != null && constraints.maxWidth < 440
+                      ? (constraints.maxWidth - 16) / 3
+                      : null;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final m in presets)
+                        SizedBox(
+                          width: width,
+                          child: Semantics(
+                            button: true,
+                            selected: _selectedMinutes == m,
+                            label: l10n.minutesSemantics(m),
+                            child: ChoiceChip(
+                              label: width == null
+                                  ? Text(l10n.durationMinutes(m))
+                                  : SizedBox(
+                                      width: double.infinity,
+                                      child: Text(
+                                        l10n.durationMinutes(m),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                              selected: _selectedMinutes == m,
+                              onSelected: (v) =>
+                                  setState(() => _selectedMinutes = m),
+                              visualDensity:
+                                  VisualDensity.adaptivePlatformDensity,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
             const SizedBox(height: 8),
             Slider(
@@ -2046,7 +2290,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   label: Text('$n'),
                   selected: selected,
                   onSelected: (_) => setState(() => _inlinePracticeQuestionCount = n),
-                  visualDensity: VisualDensity.compact,
+                  visualDensity: VisualDensity.adaptivePlatformDensity,
                 );
               }).toList(),
             ),
@@ -2111,7 +2355,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     await _loadSubjects();
                     await _loadDueCounts();
                   },
-                  child: Text(l10n.settings),
+                  child: Text(l10n.addSubject),
                 ),
               ],
             ),

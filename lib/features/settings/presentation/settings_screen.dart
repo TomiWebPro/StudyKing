@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -29,6 +31,7 @@ import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
+import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
@@ -41,6 +44,7 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart' show StudyTotals, studyTotalsProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
 import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
@@ -232,6 +236,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Widget _buildSettingsBody(BuildContext context, AppLocalizations l10n, SettingsBox settings, String apiKey, LlmProvider llmProvider, String apiBaseUrl) {
+    // What the student really did. The settings only hold what an old backup
+    // brought along.
+    final totals =
+        ref.watch(studyTotalsProvider).valueOrNull ??
+        (
+          sessions: settings.totalSessionCount,
+          questions: settings.totalQuestions,
+          time: Duration(milliseconds: settings.totalStudyTimeMs),
+        );
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -263,6 +276,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   () => _showThemeDialog(settings.themeModeEnum)),
               _tile(l10n.fontSize, _getFontSizeLabel(settings.fontSize), Icons.text_fields,
                   () => _showFontSizeDialog(settings.fontSize)),
+            ]),
+            _section(l10n.interfaceStyle, [
+              ExperimentalUiSection(
+                enabled: settings.experimentalModeEnabled,
+                selected: settings.uiStyleEnum,
+                highContrast: MediaQuery.highContrastOf(context),
+                onEnabledChanged: (value) => _persistSettings(
+                  SettingsUpdate(experimentalModeEnabled: value),
+                  l10n,
+                ),
+                onStyleSelected: (style) => _persistSettings(
+                  SettingsUpdate(uiStyle: style),
+                  l10n,
+                ),
+              ),
             ]),
             _section(l10n.accessibility, [
               SwitchListTile(
@@ -504,10 +532,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ]),
             _section(l10n.srSectionTitle, [
               _tile(l10n.srMinInterval,
-                  '${_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)} ${l10n.days}',
+                  l10n.daysCount(_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)),
                   Icons.calendar_today, () => _showSrMinIntervalDialog()),
               _tile(l10n.srMaxInterval,
-                  '${_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)} ${l10n.days}',
+                  l10n.daysCount(_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)),
                   Icons.date_range, () => _showSrMaxIntervalDialog()),
               _tile(l10n.srDailyReviewLimit,
                   _getDailyReviewLimitLabel(l10n),
@@ -532,13 +560,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   () => Navigator.pushNamed(context, AppRoutes.sessionHistory)),
             ]),
             _section(l10n.studyAnalytics, [
-              _tile(l10n.totalStudySessions, l10n.sessionsCount(settings.totalSessionCount),
-                  Icons.show_chart, () => _showAnalytics(settings)),
+              _tile(l10n.totalStudySessions, l10n.sessionsCount(totals.sessions),
+                  Icons.show_chart, () => _showAnalytics(totals)),
               ListTile(
                 leading: const Icon(Icons.access_time),
                 title: Text(l10n.totalStudyTime),
                 subtitle: Text(formatDuration(
-                    Duration(milliseconds: settings.totalStudyTimeMs),
+                    totals.time,
                     showDays: true)),
               ),
             ]),
@@ -629,10 +657,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               top: ResponsiveUtils.verticalSpacing(context) * 1.5,
               bottom: ResponsiveUtils.verticalSpacing(context),
             ),
-            child: Text(title,
+            child: switch (R99Style.maybeOf(context)) {
+              final style? => R99Heading(style: style, title: title),
+              null => Text(title,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: AppWeight.emphasis,
                 )),
+            },
           ),
           ...children,
           const Divider(height: 1),
@@ -1244,7 +1275,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => ListView(
         children: options
             .map((d) => ListTile(
-                  title: Text('$d ${l10n.days}'),
+                  title: Text(l10n.daysCount(d)),
                   selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
@@ -1268,7 +1299,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => ListView(
         children: options
             .map((d) => ListTile(
-                  title: Text('$d ${l10n.days}'),
+                  title: Text(l10n.daysCount(d)),
                   selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
@@ -1335,15 +1366,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  void _showAnalytics(SettingsBox settings) {
+  void _showAnalytics(StudyTotals totals) {
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet(
       context: context,
       builder: (_) => Padding(
         padding: ResponsiveUtils.screenPadding(context),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(title: Text(l10n.sessionsLabel), subtitle: Text(formatCompactNumber(settings.totalSessionCount, l10n.localeName))),
-          ListTile(title: Text(l10n.questionsLabel), subtitle: Text(formatCompactNumber(settings.totalQuestions, l10n.localeName))),
+          ListTile(title: Text(l10n.sessionsLabel), subtitle: Text(formatCompactNumber(totals.sessions, l10n.localeName))),
+          ListTile(title: Text(l10n.questionsLabel), subtitle: Text(formatCompactNumber(totals.questions, l10n.localeName))),
         ]),
       ),
     );
@@ -1375,7 +1406,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1596,7 +1627,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
                             color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: AppRadius.circularSm,
                           ),
                           child: Row(
                             children: [
@@ -1870,10 +1901,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       if (result.isFailure) {
         if (mounted) {
+          final error = result.error;
+          final message = error == DataBackupService.invalidBackupFormat
+              ? l10n.invalidBackupFile
+              : l10n.invalidBackupFileWithError(
+                  error ?? l10n.somethingWentWrong);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(l10n.invalidBackupFileWithError(
-                    result.error ?? l10n.somethingWentWrong))),
+            SnackBar(content: Text(message)),
           );
         }
         return;
@@ -2259,7 +2293,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: Theme.of(ctx).colorScheme.tertiaryContainer.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
