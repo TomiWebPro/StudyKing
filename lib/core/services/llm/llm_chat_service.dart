@@ -10,6 +10,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../errors/result.dart';
@@ -2009,8 +2010,7 @@ class LlmService {
             (_headerValue(response.headers, 'content-type') ?? '')
                 .split(';')
                 .first
-                .trim()
-                .toLowerCase();
+                .normalized;
         // Prefer the bytes themselves: a mislabeled content-type must not let
         // a non-image through, nor reject a real image.
         final mimeType = _sniffImageMime(payload) ?? headerMime;
@@ -2064,7 +2064,7 @@ class LlmService {
       );
     }
     final declaredMime =
-        dataUrl.substring(prefix.length, markerIndex).trim().toLowerCase();
+        dataUrl.substring(prefix.length, markerIndex).normalized;
     final encoded = dataUrl.substring(markerIndex + marker.length);
     if (encoded.isEmpty) {
       return const _ImageRejected(

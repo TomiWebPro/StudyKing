@@ -886,5 +886,43 @@ void main() {
       expect(find.text('Dominados 1.500 / 2.000'), findsOneWidget);
       expect(find.text('Mastered 1500 / 2000'), findsNothing);
     });
+
+    testWidgets('formats syllabus counts with the es locale grouping (#210)',
+        (tester) async {
+      final repo = _FakeSessionRepository([]);
+      final topics = List.generate(
+        1200,
+        (i) => _topic('topic-$i', testSubjectId),
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(testSubjectId, repo, topics: topics),
+          locale: const Locale('es'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Raw `$int` would render 1200; es groups with a period.
+      expect(find.text('Dominados 0 / 1.200'), findsOneWidget);
+      expect(find.text('Mastered 0 / 1200'), findsNothing);
+    });
+
+    testWidgets('formats syllabus counts with the en locale grouping (#210)',
+        (tester) async {
+      final repo = _FakeSessionRepository([]);
+      final topics = List.generate(
+        1200,
+        (i) => _topic('topic-$i', testSubjectId),
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(testSubjectId, repo, topics: topics),
+          locale: const Locale('en'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mastered 0 / 1,200'), findsOneWidget);
+    });
   });
 }

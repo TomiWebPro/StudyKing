@@ -330,7 +330,8 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     }
 
     final question = _questions[_currentIndex];
-    final progress = '${_currentIndex + 1} / ${_questions.length}';
+    final progress =
+        '${formatDecimal((_currentIndex + 1).toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} / ${formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}';
 
     return Column(
       children: [
@@ -341,7 +342,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('$_correctCount ${l10n.correct}',
+            Text('${formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} ${l10n.correct}',
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary)),
             Text(progress, style: theme.textTheme.bodySmall),
           ],

@@ -2960,13 +2960,14 @@ class _QuietHoursSection extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final hasQuietHours =
         budget.quietHoursStart != null && budget.quietHoursEnd != null;
+    final hourItems = _hourItems(context);
     final startHour = safeDropdown<int>(
-      items: _hourItems,
+      items: hourItems,
       current: budget.quietHoursStart,
       fallback: (budget.quietHoursStart ?? 0).clamp(0, 23).toInt(),
     );
     final endHour = safeDropdown<int>(
-      items: _hourItems,
+      items: hourItems,
       current: budget.quietHoursEnd,
       fallback: (budget.quietHoursEnd ?? 0).clamp(0, 23).toInt(),
     );
@@ -3055,9 +3056,16 @@ class _QuietHoursSection extends ConsumerWidget {
     );
   }
 
-  List<DropdownMenuItem<int>> get _hourItems => _hours
+  /// Hour-of-day label in the user's locale: "2:00 PM" in en-US, "14:00"
+  /// in es (24h). A raw `padLeft(2, '0')` always rendered 24h regardless of
+  /// locale (#210).
+  String _hourLabel(BuildContext context, int hour) => DateFormat.jm(
+        AppLocalizations.of(context)!.localeName,
+      ).format(DateTime(2000, 1, 1, hour));
+
+  List<DropdownMenuItem<int>> _hourItems(BuildContext context) => _hours
       .map((h) => DropdownMenuItem(
-          value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
+          value: h, child: Text(_hourLabel(context, h))))
       .toList();
 
   Future<void> _pickQuietHours(BuildContext context) async {
@@ -3075,7 +3083,7 @@ class _QuietHoursSection extends ConsumerWidget {
           shrinkWrap: true,
           children: _hours
               .map((h) => ListTile(
-                    title: Text('${h.toString().padLeft(2, '0')}:00'),
+                    title: Text(_hourLabel(sheetContext, h)),
                     onTap: () => Navigator.pop(sheetContext, h),
                   ))
               .toList(),

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Shared decoder for JSON produced by an LLM.
 ///
@@ -239,8 +240,7 @@ class LlmJson {
         .substring(3)
         .split('\n')
         .first
-        .trim()
-        .toLowerCase();
+        .normalized;
     if (opener.startsWith('json')) return 0;
     if (opener.isEmpty) return 1;
     return 2;

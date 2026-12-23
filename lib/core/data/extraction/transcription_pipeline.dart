@@ -11,7 +11,9 @@ import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Outcome of `TranscriptionPipeline._downloadToTempFile`.
 ///
@@ -317,8 +319,14 @@ class TranscriptionPipeline {
     return (bytes * 8) / bitsPerSecond;
   }
 
-  String _mb(int bytes) =>
-      '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
+  /// Human-readable size for developer logs and technical details only;
+  /// invariant `en` format like other non-UI strings (#210).
+  String _mb(int bytes) => '${formatDecimal(
+        bytes / (1024 * 1024),
+        'en',
+        minFractionDigits: 1,
+        maxFractionDigits: 1,
+      )}MB';
 
   Future<TranscriptionResult> _transcribeFileChunked(
     String filePath,
@@ -655,7 +663,7 @@ class TranscriptionPipeline {
   /// types are accepted because plenty of CDNs serve audio as
   /// `application/octet-stream`.
   bool _isMediaContentType(String contentType, Uri uri) {
-    final mediaType = contentType.split(';').first.trim().toLowerCase();
+    final mediaType = contentType.split(';').first.normalized;
     if (mediaType.isEmpty) {
       final ext = p.extension(uri.path).toLowerCase();
       return const [
