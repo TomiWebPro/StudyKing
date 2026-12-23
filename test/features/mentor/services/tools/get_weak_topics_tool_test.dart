@@ -337,7 +337,8 @@ void main() {
       final tool = GetWeakTopicsTool(
         masteryService: mastery,
         studentIdService: studentIdService,
-        questionRepo: FakeQuestionRepository(const [], 'question box corrupt'),
+        questionRepo: FakeQuestionRepository(const [])
+          ..failure = 'question box corrupt',
       );
 
       final result = await tool.execute({'subjectId': 'math'});
