@@ -3067,6 +3067,44 @@ void main() {
       expect(cells[26], 'lastcol');
     });
 
+    test('rejects column references beyond the XLSX limit (#3954)', () async {
+      // XFE is one column past the format maximum (XFD = 16384): the
+      // reference is malformed, so it must fall back to sequential
+      // placement instead of sizing the row to 16385 columns.
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="XFE1"><v>overflow</v></c><c r="B1"><v>second</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      expect(text.split('\t'), ['overflow', 'second'], reason: text);
+    });
+
+    test('accepts the last valid column (XFD) (#3954)', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>first</v></c><c r="XFD1"><v>edge</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final cells = text.split('\t');
+      expect(cells.length, 16384, reason: 'cells=${cells.length}');
+      expect(cells.first, 'first');
+      expect(cells.last, 'edge');
+    });
+
+    test('crafted huge column reference cannot size the row (#3954)', () async {
+      // `ZZZZZZZZZZ1` parses to ~1.4e14 without a cap: generating that
+      // many row cells would OOM the app from a few KB of XML.
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="ZZZZZZZZZZ1"><v>crafted</v></c><c r="B1"><v>kept</v></c>'
+        '</row></sheetData></worksheet>',
+      );
+
+      expect(text.split('\t'), ['crafted', 'kept'], reason: text);
+    });
+
     test('entirely empty rows are skipped', () async {
       final text = await extractXlsx(
         '<worksheet><sheetData>'
@@ -4128,6 +4166,30 @@ void main() {
 
       expect(text.split('\n').first.trim(), '| A |  | B |');
     });
+
+    test('caps an oversized DOCX w:gridSpan (#3954)', () async {
+      // A billion-column span used as a loop bound would OOM the app; the
+      // per-row padding budget caps each cell and does not reset between
+      // cells, and both real cell texts survive.
+      final text = await extractOffice('span-huge.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr>'
+          '<w:tc><w:tcPr><w:gridSpan w:val="1000000000"/></w:tcPr>'
+          '<w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:tcPr><w:gridSpan w:val="1000000000"/></w:tcPr>'
+          '<w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>'
+          '</w:tr></w:tbl>',
+        ),
+      });
+
+      final firstRow = text.split('\n').first.trim();
+      final cells = firstRow.split('|').length - 2;
+      // 1024 budgeted padding columns plus the two real cells; the lower
+      // bound proves padding still happens for the first span.
+      expect(cells, inInclusiveRange(1001, 1026), reason: 'cells=$cells');
+      expect(firstRow, contains('A'));
+      expect(firstRow, contains('B'));
+    });
   });
   // --- Binary-container fallback (issue: failed PDF extraction persists
   // raw binary as text) ---
@@ -4136,6 +4198,35 @@ void main() {
   // halts instead of running LLM stages on binary garbage. Plain `.txt`/`.md`
   // uploads keep working through the UTF-8 fallback.
   group('DocumentExtractor binary containers never decoded as text', () {
+    test('a scanned PDF keeps its page images on the error (#3926)', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_scan_images');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/scan.pdf';
+      // One page that only draws a JPEG: no text layer.
+      const draw = 'q 1 0 0 1 0 0 cm /Im0 Do Q';
+      await File(path).writeAsString(
+        '%PDF-1.4\n'
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n'
+        '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n'
+        '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /XObject << /Im0 5 0 R >> >> >> endobj\n'
+        '4 0 obj << /Length ${draw.length} >>\nstream\n$draw\nendstream endobj\n'
+        '5 0 obj << /Type /XObject /Subtype /Image /Width 1 /Height 1 '
+        '/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode '
+        '/Length 4 >>\nstream\nJPEG\nendstream endobj\n'
+        'trailer << /Root 1 0 R >>\n%%EOF\n',
+      );
+
+      final result = (await buildExtractorWithRealPdf().extractText(
+        rawContent: 'file://$path',
+        sourceType: SourceType.pdf,
+      )).data!;
+
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'pdf_figures_only');
+      expect(result.figures, isNotEmpty);
+    });
+
     test('scanned/image-only PDF returns an error with empty text', () async {
       final dir = await Directory.systemTemp.createTemp('sk_scan_pdf');
       try {

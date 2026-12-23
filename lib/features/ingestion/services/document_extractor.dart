@@ -1073,6 +1073,24 @@ class DocumentExtractor {
                     'The PDF is password-protected and cannot be read.',
               );
             }
+            if (pdfErrorKind == ResultErrorKind.noTextFound) {
+              final figures = figuresFromPdfImages(
+                  _pdfExtractor.extractImages(bytes));
+              if (figures.isNotEmpty) {
+                // As for office files (#3712): not a successful extraction,
+                // but the page images are kept (#3926).
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: 'pdf_figures_only',
+                  errorKind: pdfErrorKind,
+                  figures: figures,
+                  errorMessage: 'No readable text could be extracted from '
+                      'this pdf file. It may be a scanned or image-only '
+                      'document. Its page images were kept. Try a text-based '
+                      'file or paste the text directly.',
+                );
+              }
+            }
           }
 
           // Structured extraction (PDF text layer) yielded nothing. Never
@@ -2222,6 +2240,8 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     for (final blip in paragraph.findAllElements('a:blip')) {
+      // Nothing more can be kept, so do not inflate more (#4026).
+      if (figures.length >= maxFiguresPerSource) return;
       final rId = blip.getAttribute('r:embed') ?? '';
       if (rId.isEmpty) continue;
       final imagePath = _resolveDocxImagePath(archive, rId);
@@ -2232,11 +2252,15 @@ class DocumentExtractor {
         imagePath,
         caption: 'Figure (DOCX)',
       );
-      if (figure != null) {
-        figures.add(figure);
-      }
+      _addFigureWithinBudget(figures, figure);
     }
   }
+
+  /// Per-row ceiling on DOCX table padding columns (#3954). `w:gridSpan`
+  /// is a file-supplied count used directly as a loop bound; a crafted
+  /// document could otherwise demand billions of empty cells from a few
+  /// bytes. Real tables stay far below this.
+  static const int _maxDocxPaddingColumns = 1024;
 
   String _extractDocxTable(
     XmlElement table,
@@ -2249,6 +2273,8 @@ class DocumentExtractor {
           (row) => _nearestAncestorIs(row, 'tbl', table),
         )) {
       final cells = <String>[];
+      var paddingColumns = 0;
+      var warnedSpan = false;
       for (final cell in row.findAllElements('w:tc').where(
             (cell) => _nearestAncestorIs(cell, 'tr', row),
           )) {
@@ -2260,8 +2286,27 @@ class DocumentExtractor {
                   '',
             ) ??
             1;
-        for (var i = 1; i < (gridSpan > 0 ? gridSpan : 1); i++) {
-          cells.add('');
+        // #3954: `w:gridSpan` is a file-supplied loop bound. Real tables
+        // stay far below the budget; a crafted span is capped (logged
+        // once per row) instead of allocating its empty cells.
+        final wanted = gridSpan > 1 ? gridSpan - 1 : 0;
+        if (wanted > 0) {
+          final remaining = _maxDocxPaddingColumns - paddingColumns;
+          final allowed = wanted <= remaining
+              ? wanted
+              : (remaining > 0 ? remaining : 0);
+          if (allowed < wanted && !warnedSpan) {
+            warnedSpan = true;
+            _logger.w(
+              'DOCX w:gridSpan="$gridSpan" exceeds the '
+              '$_maxDocxPaddingColumns-column per-row padding budget; '
+              'extra empty cells dropped',
+            );
+          }
+          for (var i = 0; i < allowed; i++) {
+            cells.add('');
+          }
+          paddingColumns += allowed;
         }
       }
       rows.add(cells);
@@ -2591,27 +2636,6 @@ class DocumentExtractor {
       // `image/*` media type, spine order first where resolvable,
       // then remaining manifest images in manifest order. Deduped by
       // resolved archive path (and, via the budget helper, by content).
-      String resolveArchivePath(String href) {
-        var path = href;
-        final fragment = path.indexOf('#');
-        if (fragment >= 0) path = path.substring(0, fragment);
-        try {
-          path = Uri.decodeComponent(path);
-        } catch (e) {
-          _logger.w('EPUB: undecodable image href "$href"; using raw href', e);
-        }
-        final segments = <String>[];
-        for (final segment in '$opfDir$path'.split('/')) {
-          if (segment.isEmpty || segment == '.') continue;
-          if (segment == '..') {
-            if (segments.isNotEmpty) segments.removeLast();
-          } else {
-            segments.add(segment);
-          }
-        }
-        return segments.join('/');
-      }
-
       final imageIdsByManifestOrder = manifestItems.keys
           .where(
             (id) =>
@@ -2630,7 +2654,7 @@ class DocumentExtractor {
       for (final id in orderedImageIds) {
         final href = manifestItems[id];
         if (href == null) continue;
-        final resolvedPath = resolveArchivePath(href);
+        final resolvedPath = _resolveEpubHref(opfDir, href);
         if (resolvedPath.isEmpty || !seenImagePaths.add(resolvedPath)) {
           continue;
         }
@@ -2712,11 +2736,21 @@ class DocumentExtractor {
     return a.name.compareTo(b.name);
   }
 
+  /// The XLSX format's column ceiling: XFD (16384 columns) is the last
+  /// addressable column (#3954). References past it are malformed and are
+  /// rejected before they can size a row allocation.
+  static const int _xlsxMaxColumns = 16384;
+
   /// Converts the column letters of an XLSX cell reference (`A1`, `Z3`,
-  /// `AA7`) to a 0-based column index (#2329). Returns null when the
-  /// reference carries no leading column letters.
-  static int? _xlsxColumnIndex(String? cellRef) {
-    if (cellRef == null) return null;
+  /// `AA7`) to a 0-based column index (#2329).
+  ///
+  /// Returns `(null, false)` when the reference carries no leading column
+  /// letters, and `(null, true)` when it names a column beyond the XLSX
+  /// format maximum (#3954): the caller places the cell in sequence and
+  /// logs the malformed reference once per row instead of sizing a row
+  /// allocation from it.
+  static (int?, bool) _xlsxColumnIndex(String? cellRef) {
+    if (cellRef == null) return (null, false);
     var column = 0;
     var seenLetter = false;
     for (var i = 0; i < cellRef.length; i++) {
@@ -2727,8 +2761,9 @@ class DocumentExtractor {
       seenLetter = true;
       final letter = (isUpper ? code - 0x41 : code - 0x61) + 1;
       column = column * 26 + letter;
+      if (column > _xlsxMaxColumns) return (null, true);
     }
-    return seenLetter ? column - 1 : null;
+    return (seenLetter ? column - 1 : null, false);
   }
 
   /// The number at the end of an OOXML part name
@@ -2871,8 +2906,19 @@ class DocumentExtractor {
           final cellsByColumn = <int, String>{};
           var maxColumn = -1;
           var nextColumn = 0;
+          var warnedOutOfRangeRef = false;
           for (final cell in row.findAllElements('c')) {
-            final column = _xlsxColumnIndex(cell.getAttribute('r')) ?? nextColumn;
+            final ref = cell.getAttribute('r');
+            final (refColumn, refOutOfRange) = _xlsxColumnIndex(ref);
+            if (refOutOfRange && !warnedOutOfRangeRef) {
+              warnedOutOfRangeRef = true;
+              _logger.w(
+                'XLSX cell reference "$ref" is beyond the '
+                '$_xlsxMaxColumns-column format limit; placing this cell in '
+                'sequence',
+              );
+            }
+            final column = refColumn ?? nextColumn;
             nextColumn = column + 1;
             if (column > maxColumn) maxColumn = column;
 
@@ -3543,7 +3589,11 @@ class DocumentExtractor {
   void dispose() {
     _ocrExtractor.dispose();
     _transcriptionExtractor.dispose();
-    _transcriptionPipeline?.dispose();
+    // The transcription pipeline is injected and owned by
+    // transcriptionPipelineProvider, which registers its own onDispose.
+    // Disposing it here would close the shared http client and leave the
+    // provider handing the same dead instance to the replacement extractor
+    // on the next rebuild (#2537).
   }
 
   String _detectMimeType(String filePath) {

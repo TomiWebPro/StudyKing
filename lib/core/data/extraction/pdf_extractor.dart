@@ -164,6 +164,23 @@ class PdfExtractor {
     }
   }
 
+  /// The embedded images of a document without a text layer (a scan).
+  /// [extractFromBytes] reports that as a failure, which cannot carry them
+  /// (#3926).
+  List<PdfPageImage> extractImages(Uint8List bytes) {
+    final headerOffset = _findPdfHeaderOffset(bytes);
+    if (headerOffset == -1) return const [];
+    try {
+      final parser = _PdfParser(
+          headerOffset == 0 ? bytes : bytes.sublist(headerOffset));
+      if (parser.isEncrypted()) return const [];
+      return parser.parse().images;
+    } catch (e, st) {
+      _logger.w('Failed to read the images of a PDF without text', e, st);
+      return const [];
+    }
+  }
+
   Future<Result<PdfExtractionResult>> extractFromBytes(Uint8List bytes) async {
     // Same ceiling as [extractFromFile] for callers that already hold the
     // bytes in memory (#1514): oversized input is rejected up-front.
