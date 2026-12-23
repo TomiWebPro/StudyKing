@@ -868,6 +868,9 @@ class EngagementScheduler {
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
       }
+      // A failed nudge box open must not be cached as a successful init:
+      // the prune and every later nudge write would silently no-op and the
+      // original error would never surface (#315).
       final nudgeInitResult = await _nudgeRepository.init();
       if (nudgeInitResult.isFailure) {
         _logger.w(
@@ -875,6 +878,7 @@ class EngagementScheduler {
         );
         final failure = Result<void>.failure(
           nudgeInitResult.error ?? 'EngagementNudgeRepository init failed',
+          errorKind: nudgeInitResult.errorKind,
         );
         _initResult = failure;
         return failure;
