@@ -2174,15 +2174,15 @@ void main() {
           ));
           await tester.pump();
 
-          // First submit without a title raises the required-fields error.
+          // First submit without a title marks the empty fields in place
+          // (#943): the inline required error, not the banner.
           final uploadButton =
               find.widgetWithText(FilledButton, 'Upload & Analyze');
           await tester.ensureVisible(uploadButton);
           await tester.pump();
           await tester.tap(uploadButton);
           await tester.pump();
-          expect(
-              find.text('Please fill in all required fields.'), findsOneWidget);
+          expect(find.text('Required field'), findsWidgets);
 
           // Pick files, provide the title, and submit successfully.
           await tester.ensureVisible(find.text('File'));
@@ -2198,6 +2198,12 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(bulkService.totalCount, 2);
+          expect(
+            find.text('Required field'),
+            findsNothing,
+            reason: 'the inline required error must be cleared by a '
+                'successful enqueue',
+          );
           expect(
             find.text('Please fill in all required fields.'),
             findsNothing,

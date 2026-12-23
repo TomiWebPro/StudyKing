@@ -455,7 +455,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     if (!mounted) return;
 
-    // Clear the form — files are now in the background queue.
+    // Clear the form — files are now in the background queue. The inline
+    // required markers and any stale banner go with it: a successful enqueue
+    // must not leave validation state behind (#2342).
+    setState(() {
+      _showMissing = false;
+      _error = null;
+      _errorDetail = '';
+    });
     _selectSource(_InputSource.paste);
     _titleController.clear();
     _contentController.clear();
