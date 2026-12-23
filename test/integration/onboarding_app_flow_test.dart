@@ -84,6 +84,56 @@ Future<void> navigateToLastPage(WidgetTester tester) async {
   }
 }
 
+/// Production nesting: the dialog is shown via [showDialog] over a
+/// shell home route, mirroring main.dart's first-launch flow.
+Future<void> pumpOnboardingDialogOverHome(
+  WidgetTester tester, {
+  required OnboardingService service,
+  NavigatorObserver? observer,
+}) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        settingsProvider.overrideWith(
+          (ref) => _FakeSettingsController(),
+        ),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        navigatorObservers: observer != null ? [observer] : [],
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Column(
+              children: [
+                const Text('Home'),
+                ElevatedButton(
+                  onPressed: () => showDialog<bool>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => OnboardingDialog(service: service),
+                  ),
+                  child: const Text('Show onboarding'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        routes: {
+          AppRoutes.dashboard: (_) => const Scaffold(
+                body: Center(child: Text('Dashboard')),
+              ),
+        },
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.tap(find.text('Show onboarding'));
+  await tester.pump();
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(() async {
     await initializeHiveForIntegrationTests();
@@ -111,32 +161,43 @@ void main() {
       expect(result.data, isFalse);
     });
 
-    testWidgets('completing onboarding via Add Subject navigates to subject selection',
+    testWidgets(
+        'skipping onboarding over the shell pops back, no Dashboard push',
         (tester) async {
       final observer = TestNavigatorObserver();
-      await tester.pumpWidget(_buildTestApp(observer: observer, service: service));
-      await tester.pump();
+      await pumpOnboardingDialogOverHome(
+        tester,
+        service: service,
+        observer: observer,
+      );
 
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
 
-      expect(observer.navigatedRoutes.length, greaterThanOrEqualTo(1));
-      expect(observer.navigatedRoutes.last.settings.name, AppRoutes.dashboard);
-      expect(find.text('Dashboard'), findsOneWidget);
+      // No dashboard route was pushed/replaced over the shell.
+      expect(find.text('Dashboard'), findsNothing);
+      expect(
+        observer.navigatedRoutes
+            .where((route) => route.settings.name == AppRoutes.dashboard),
+        isEmpty,
+      );
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.byType(OnboardingDialog), findsNothing);
       final result = await service.isOnboardingNeeded();
       expect(result.data, isFalse);
     });
 
-    testWidgets('completing onboarding via Quick Guide navigates and persists',
+    testWidgets('completing onboarding over the shell persists and pops',
         (tester) async {
-      await tester.pumpWidget(_buildTestApp(service: service));
-      await tester.pump();
+      await pumpOnboardingDialogOverHome(tester, service: service);
 
       await navigateToLastPage(tester);
       await tester.tap(find.text('Get Started'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Dashboard'), findsOneWidget);
+      expect(find.text('Dashboard'), findsNothing);
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.byType(OnboardingDialog), findsNothing);
       final result = await service.isOnboardingNeeded();
       expect(result.data, isFalse);
     });
