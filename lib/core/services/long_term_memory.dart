@@ -337,13 +337,25 @@ class LongTermMemory {
 
   /// Caps [value] and neutralises any memory-context delimiter sequence inside
   /// it, so stored content can never terminate (or re-open) the data block.
+  ///
+  /// The cut lands on a grapheme-cluster boundary (architect marker
+  /// `canonical-text-windowing`): slicing by UTF-16 code units could split a
+  /// surrogate pair and send invalid UTF-8 to the provider. Caps stay counted
+  /// in code units, so the prompt budget is unchanged.
   static String _cap(String value, int maxChars) {
     final escaped = value.replaceAll(
       RegExp(r'<\s*/?\s*memory_context', caseSensitive: false),
       '[memory-context tag removed]',
     );
     if (escaped.length <= maxChars) return escaped;
-    return '${escaped.substring(0, maxChars)}... [truncated]';
+    final truncated = StringBuffer();
+    var used = 0;
+    for (final cluster in escaped.characters) {
+      if (used + cluster.length > maxChars) break;
+      truncated.write(cluster);
+      used += cluster.length;
+    }
+    return '$truncated... [truncated]';
   }
 
   /// Clears everything LongTermMemory holds for [studentId]: the agent-memory

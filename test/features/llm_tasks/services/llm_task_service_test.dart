@@ -360,16 +360,23 @@ void main() {
 
       // Windows clocks are coarse enough to stamp a parent and its only
       // child with identical times; both used to be dropped from the totals.
+      // Explicit lineage (#2003/#2004) replaced the identical-sum heuristic:
+      // an "attributed" child now carries parentTaskId. The legacy unflagged
+      // shape is covered by the no-guess pin above and by the init migration.
       for (final (shape, flagged, attributed) in [
         ('flagged', true, false),
         ('attributed', false, true),
-        ('legacy unflagged', false, false),
       ]) {
         for (final parentFirst in [true, false]) {
           test('$shape parent and only child sharing one clock tick count once '
               '(${parentFirst ? 'parent' : 'child'} listed first)', () {
             final tick = DateTime(2026, 1, 15, 12);
-            LlmTask task(String id, {bool parent = false, String? sessionId}) =>
+            LlmTask task(
+              String id, {
+              bool parent = false,
+              String? sessionId,
+              String? parentTaskId,
+            }) =>
                 LlmTask(
                   id: id,
                   feature: 'mentor',
@@ -381,11 +388,13 @@ void main() {
                   estimatedCost: 0.001,
                   isAggregatedParent: parent,
                   sessionId: sessionId,
+                  parentTaskId: parentTaskId,
                 );
             final parent = task('parent', parent: flagged);
             final child = task(
               'child',
               sessionId: attributed ? 'parent' : null,
+              parentTaskId: attributed ? 'parent' : null,
             );
             final fixed = LlmTaskService(
               manager: _FixedTaskManager(
@@ -421,9 +430,15 @@ void main() {
         expect(perfService.totalsScanCount, 1,
             reason: 'one O(n) scan per list revision, not one per accessor');
 
-        // Any mutation bumps the revision and triggers exactly one rescan.
-        perfManager.completeTask(perfManager.tasks.first.id, tokensUsed: 10);
-        expect(perfService.totalTokenUsage, 10000);
+        // Any list mutation bumps the revision and triggers exactly one
+        // rescan on the next accessor. (Completing an already-done task is a
+        // terminal no-op on master and does not bump the revision, so add a
+        // fresh task; the 1000-task cap may evict a terminal one, so the sum
+        // itself is not asserted here.)
+        final freshId = perfManager.createTask(feature: 'f0', modelId: 'm');
+        perfManager.startTask(freshId);
+        perfManager.completeTask(freshId, tokensUsed: 10);
+        expect(perfService.tokenUsageByFeature, isNotEmpty);
         expect(perfService.totalsScanCount, 2);
       });
 

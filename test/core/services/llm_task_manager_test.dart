@@ -964,7 +964,7 @@ void main() {
 
     // #2003/#2004: lineage is explicit, never re-derived from overlapping
     // time windows or identical sums.
-    test('completeAggregatedTask links child tasks to their parent', () {
+    test('completeAggregatedTask links child tasks to their parent', () async {
       final parent = manager.createTask(feature: 'mentor', modelId: 'm');
       final c1 = manager.createTask(feature: 'mentor', modelId: 'm');
       final c2 = manager.createTask(feature: 'mentor', modelId: 'm');
@@ -981,6 +981,9 @@ void main() {
       expect(tasks[parent]!.isAggregatedParent, isTrue);
       expect(tasks[c1]!.parentTaskId, parent);
       expect(tasks[c2]!.parentTaskId, parent);
+      // Drain the box writes before the next test clears the shared box,
+      // otherwise a late save repopulates it mid-test.
+      await manager.persistenceComplete;
     });
 
     test('restored prep-attribution children are migrated to explicit lineage',
