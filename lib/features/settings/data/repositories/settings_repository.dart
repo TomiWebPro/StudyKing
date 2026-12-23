@@ -490,6 +490,12 @@ class SettingsRepository {
               if (update.backupApiKey != null) cleaned.remove('backupApiKey');
               await box.put(_settingsKey, cleaned);
             }
+            // Older layouts kept the secrets as separate top-level entries;
+            // _migrateCredentials reads those too, so revoke them here as
+            // well. The transaction snapshot restores them if this update
+            // fails (#1839).
+            if (update.apiKey != null) await box.delete('apiKey');
+            if (update.backupApiKey != null) await box.delete('backupApiKey');
           }
           await _writeSettings(box, updated);
           if (update.apiKey != null) {

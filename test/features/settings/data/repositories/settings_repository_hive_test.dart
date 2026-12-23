@@ -55,6 +55,7 @@ class _FlakySecureApiKeyService extends SecureApiKeyService {
 /// delegates to the real service: models a keystore that recovers later.
 class _SwitchableMigrationSecureApiKeyService extends SecureApiKeyService {
   bool failMigration = true;
+  bool failBackupSave = false;
   int migrateCalls = 0;
 
   @override
@@ -68,6 +69,14 @@ class _SwitchableMigrationSecureApiKeyService extends SecureApiKeyService {
       return Future.value(Result.failure('Keystore unavailable'));
     }
     return super.migrateFromHive(primary, backup, services: services);
+  }
+
+  @override
+  Future<Result<void>> saveBackupApiKey(String key) {
+    if (failBackupSave) {
+      return Future.value(Result.failure('simulated backup save failure'));
+    }
+    return super.saveBackupApiKey(key);
   }
 }
 
@@ -1644,6 +1653,62 @@ void main() {
         final next = await repo.updateSettings(SettingsUpdate(fontSize: 20.0));
         expect(next.isSuccess, isTrue);
         expect((await SecureApiKeyService().getApiKey()).data ?? '', isEmpty);
+      });
+
+      test('clearing an API key drops stuck top-level legacy copies so the '
+          'next migration cannot resurrect them', () async {
+        // Legacy Hive layouts kept the secrets as top-level box entries
+        // beside the settings map. A locked keystore leaves them un-migrated;
+        // clearing the key must revoke those copies too, or the next retry
+        // restores a key the student explicitly cleared (#1839).
+        await settingsBox.put('settings', <String, dynamic>{
+          ...SettingsBox().toJson(),
+          'apiKey': 'sk-revoked-nested',
+          'backupApiKey': 'sk-backup-nested',
+        });
+        await settingsBox.put('apiKey', 'sk-revoked-toplevel');
+        await settingsBox.put('backupApiKey', 'sk-backup-toplevel');
+        final keys = _SwitchableMigrationSecureApiKeyService();
+        final repo = SettingsRepository(keys: keys);
+        expect((await repo.init()).isFailure, isTrue);
+
+        // The clear succeeds while the keystore is still unavailable.
+        final cleared = await repo.updateSettings(
+          SettingsUpdate(apiKey: '', backupApiKey: ''),
+        );
+        expect(cleared.isSuccess, isTrue);
+        expect(settingsBox.containsKey('apiKey'), isFalse);
+        expect(settingsBox.containsKey('backupApiKey'), isFalse);
+
+        // The keystore recovers: the next write retries the migration and
+        // must not write the revoked top-level copies back.
+        keys.failMigration = false;
+        final next =
+            await repo.updateSettings(SettingsUpdate(themeMode: ThemeMode.dark));
+        expect(next.isSuccess, isTrue);
+        expect((await SecureApiKeyService().getApiKey()).data ?? '', isEmpty);
+        expect(
+          (await SecureApiKeyService().getBackupApiKey()).data ?? '',
+          isEmpty,
+        );
+      });
+
+      test('a failed backup save rolls the deleted legacy copies back',
+          () async {
+        await settingsBox.put('apiKey', 'sk-pending-toplevel');
+        await settingsBox.put('backupApiKey', 'sk-pending-backup');
+        final keys = _SwitchableMigrationSecureApiKeyService()
+          ..failBackupSave = true;
+        final repo = SettingsRepository(keys: keys);
+        expect((await repo.init()).isFailure, isTrue);
+
+        final cleared = await repo.updateSettings(
+          SettingsUpdate(apiKey: '', backupApiKey: ''),
+        );
+        expect(cleared.isFailure, isTrue);
+        // The transaction snapshot must restore what the apply block deleted.
+        expect(settingsBox.get('apiKey'), equals('sk-pending-toplevel'));
+        expect(settingsBox.get('backupApiKey'), equals('sk-pending-backup'));
       });
 
       test('a settings write retries the failed migration', () async {
