@@ -17,7 +17,17 @@ class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
     final fields = <int, dynamic>{
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
-    final rawCriteria = fields[7] as Map?;
+    final rawCriteriaField = fields[7];
+    if (rawCriteriaField != null && rawCriteriaField is! Map) {
+      // Match AdapterDecodeUtils.safeStringMap: a legacy or corrupt frame
+      // with a non-Map criteria field degrades to null instead of throwing
+      // a TypeError that discards the whole badge on restore (#2740/#2821).
+      _logger.w(
+        'Expected a Map for Badge.criteria but found '
+        '${rawCriteriaField.runtimeType}; falling back to null.',
+      );
+    }
+    final rawCriteria = rawCriteriaField is Map ? rawCriteriaField : null;
     // #1637: decode criteria entry-wise so one non-string key no longer
     // discards every valid criterion of the badge on restore; a map with no
     // valid entry left still degrades to null (#2740).

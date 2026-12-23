@@ -120,5 +120,30 @@ void main() {
       expect(restored.category, 'general');
       expect(restored.criteria, isNull);
     });
+
+    test('non-Map persisted criteria degrades to null instead of throwing',
+        () {
+      // #2740/#2821: a legacy or corrupt frame may hold any value in field 7.
+      // A raw cast threw TypeError and discarded the whole badge.
+      for (final corrupt in <dynamic>[42, 'corrupt']) {
+        final cache = <int, dynamic>{};
+        final writer = TestBinaryWriter(cache);
+        writer.writeByte(3); // number of fields
+        writer.writeByte(0);
+        writer.write('b1');
+        writer.writeByte(2);
+        writer.write('First Step');
+        writer.writeByte(7);
+        writer.write(corrupt);
+
+        final restored = BadgeModelAdapter().read(TestBinaryReader(cache));
+
+        expect(restored.id, 'b1',
+            reason: 'corrupt criteria must not discard the badge: $corrupt');
+        expect(restored.name, 'First Step');
+        expect(restored.criteria, isNull,
+            reason: 'non-Map criteria must degrade to null: $corrupt');
+      }
+    });
   });
 }
