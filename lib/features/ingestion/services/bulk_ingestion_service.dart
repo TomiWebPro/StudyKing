@@ -255,7 +255,23 @@ class BulkIngestionJob {
 class BulkIngestionService extends ChangeNotifier {
   static final Logger _logger = const Logger('BulkIngestionService');
 
+  /// Pipeline used when no [pipelineResolver] is attached (tests and callers
+  /// that own a single pipeline).
   final ContentPipeline _pipeline;
+
+  /// Resolves the current pipeline for each queued job (#4066).
+  ///
+  /// The pipeline provider rebuilds when volatile inputs change (locale,
+  /// model router, OCR mode) and Riverpod disposes the previous extractors,
+  /// closing their HTTP clients. A long-lived service must therefore resolve
+  /// the live pipeline per job instead of capturing one for the container
+  /// lifetime - while the service itself stays stable (#1983).
+  final ContentPipeline Function()? _pipelineResolver;
+
+  /// The pipeline each in-flight job runs on, keyed by job id (#4066), so a
+  /// cancel signals the instance that owns the run even after a switch.
+  final Map<String, ContentPipeline> _runningPipelines = {};
+
   final IdleExecutor _idleExecutor;
 
   /// Maximum automatic retries per file before marking as permanently failed.
@@ -319,11 +335,19 @@ class BulkIngestionService extends ChangeNotifier {
 
   BulkIngestionService({
     required ContentPipeline pipeline,
+    ContentPipeline Function()? pipelineResolver,
     required IdleExecutor idleExecutor,
     Future<Box<dynamic>> Function(String name)? boxOpener,
   })  : _pipeline = pipeline,
+        _pipelineResolver = pipelineResolver,
         _idleExecutor = idleExecutor,
         _boxOpener = boxOpener ?? HiveInitializer.box<dynamic>;
+
+  /// The pipeline the next job will run on (#4066): the live resolved
+  /// instance when a resolver is attached, otherwise the captured one.
+  @visibleForTesting
+  ContentPipeline resolvePipelineForNextJob() =>
+      _pipelineResolver?.call() ?? _pipeline;
 
   /// Opens the jobs box, restores persisted jobs and registers a
   /// [TaskReconstructor] with the [IdleExecutor] so that idle tasks for these
@@ -590,8 +614,12 @@ class BulkIngestionService extends ChangeNotifier {
     // Each execution gets its own token (#484): a cancel aimed at this run
     // can never leak into a retry or into another job's run, and a run that
     // was cancelled stays cancelled.
+    // Resolve the live pipeline per job (#4066): the captured one may hold
+    // extractors whose HTTP clients were closed by a locale/model rebuild.
+    final pipeline = _pipelineResolver?.call() ?? _pipeline;
     final runToken = PipelineCancelToken();
     _runningRunTokens[job.id] = runToken;
+    _runningPipelines[job.id] = pipeline;
     job.status = BulkJobStatus.running;
     job.startedAt = DateTime.now();
     job.error = '';
@@ -601,7 +629,7 @@ class BulkIngestionService extends ChangeNotifier {
       final Result<Source> result;
 
       if (job.fullPipeline) {
-        result = await _pipeline.processFullPipeline(
+        result = await pipeline.processFullPipeline(
           title: job.title,
           content: 'file://${job.filePath}',
           type: job.sourceType,
@@ -625,7 +653,7 @@ class BulkIngestionService extends ChangeNotifier {
           cancelToken: runToken,
         );
       } else {
-        result = await _pipeline.processUpload(
+        result = await pipeline.processUpload(
           title: job.title,
           content: 'file://${job.filePath}',
           type: job.sourceType,
@@ -670,6 +698,7 @@ class BulkIngestionService extends ChangeNotifier {
       return {'success': true};
     } finally {
       _runningRunTokens.remove(job.id);
+      _runningPipelines.remove(job.id);
       notifyListeners();
       _persistJobs();
     }
@@ -793,7 +822,9 @@ class BulkIngestionService extends ChangeNotifier {
     // run at its next cancellation checkpoint (#484).
     final runToken = _runningRunTokens[job.id];
     if (runToken != null) {
-      _pipeline.cancelRun(runToken);
+      // Signal the instance that owns this run (#4066): after a locale/model
+      // switch it is the resolved pipeline, not the captured one.
+      (_runningPipelines[job.id] ?? _pipeline).cancelRun(runToken);
     }
     notifyListeners();
     _persistJobs();
