@@ -4942,6 +4942,71 @@ void main() {
         expect(linked.lessonIds, contains(result['lessonId']));
       });
 
+      test('reports failure and leaves the booking not-ready when linking the '
+          'prepared lesson fails (#2101)', () async {
+        // #2101 acceptance: "Unit test with a failing repository". The lesson
+        // is generated but the booking link cannot be persisted: the prep task
+        // must fail (never report success), carry the orphan lesson id so the
+        // retry/portal can see it, and leave the booking not lesson-ready.
+        await fakeSessionRepo.save(
+          'sched-fail',
+          Session(
+            id: 'sched-fail',
+            studentId: 'student-1',
+            subjectId: 'chem',
+            topicId: 'sched-topic',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().add(const Duration(days: 1)),
+            plannedDurationMinutes: 45,
+            lessonReady: false,
+            tutorMetadata: const TutorMetadata(topicTitle: 'Electrolysis'),
+          ),
+        );
+        fakeSessionRepo.shouldFailSave = true;
+        addTearDown(() => fakeSessionRepo.shouldFailSave = false);
+
+        final fakeTool = FakePreGenerateLessonTool(
+          lessonRepository: fakeLessonRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          preGenerateLessonTool: fakeTool,
+        );
+
+        final session = TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        );
+
+        final result = await service.generateNextTopicLesson(session);
+
+        expect(result['success'], isFalse);
+        final lessonId = result['lessonId'];
+        expect(lessonId, isA<String>());
+        // The orphan id is the lesson that really was generated.
+        expect(
+          fakeLessonRepo.createdLessons.map((lesson) => lesson.id),
+          contains(lessonId),
+        );
+        // The failed link write persisted nothing: the booking stays planned
+        // and not lesson-ready.
+        final stored = (await fakeSessionRepo.get('sched-fail')).data!;
+        expect(stored.lessonReady, isFalse);
+        expect(stored.lessonIds, isNot(contains(lessonId)));
+      });
+
       test(
           'startLesson consumes the prepared scheduled lesson without live '
           'plan generation', () async {
