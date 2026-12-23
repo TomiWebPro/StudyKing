@@ -661,7 +661,9 @@ class TutorService {
     final missedQuestionIds = <String>{};
     // Only graded exercises move mastery. An ungraded session records none:
     // a verdict is never inferred from its accuracy (AGENTS.md, #3589).
-    await _persistAndRecordExerciseAttempts(
+    // The bool is kept only to gate the checkpoint clear below: a checkpoint
+    // must never be dropped when nothing was recorded (#3495).
+    final recordedPerExercise = await _persistAndRecordExerciseAttempts(
       attribution,
       missedQuestionIds: missedQuestionIds,
     );
