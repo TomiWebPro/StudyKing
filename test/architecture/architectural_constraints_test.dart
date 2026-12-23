@@ -964,12 +964,14 @@ void main() {
       });
 
       test('seeded masked-failure fixture is detected', () {
-        const fixture = '''
-Future<Result<int>> count() async {
-  final result = await repo.count();
-  return Result.success(result.data ?? 0);
-}
-''';
+        // Kept on single source lines: a bare `}` line inside a multi-line
+        // string would end this block early for the vacuous-test gate's
+        // line scanner, hiding the expect below.
+        const fixture =
+            'Future<Result<int>> count() async {\n'
+            '  final result = await repo.count();\n'
+            '  return Result.success(result.data ?? 0);\n'
+            '}\n';
         expect(maskedResultSuccessSites(fixture), hasLength(1));
       });
 
