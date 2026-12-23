@@ -158,6 +158,17 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
   }
 }
 
+/// Grouped due-count read fails with a `Result.failure` (not a throw).
+class _FailingCountsSpacedRepetitionService extends _FakeSpacedRepetitionService {
+  _FailingCountsSpacedRepetitionService() : super(const []);
+
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    return Result.failure('counts unavailable');
+  }
+}
+
 class _FakeAttemptRepo extends AttemptRepository {
   @override
   Future<Result<List<StudentAttempt>>> getAll() async => Result.success([]);
@@ -185,6 +196,31 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
     return Result.success(List.from(_weakTopics));
+  }
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+    return Result.success(List.from(_weakTopics));
+  }
+}
+
+/// Weak topics fail to load (baseline capture failure); all-topic states
+/// are still available so a test can prove the delta is skipped anyway.
+class _FailingWeakTopicsMasteryGraphService extends MasteryGraphService {
+  final List<MasteryState> allTopics;
+  int allTopicReads = 0;
+
+  _FailingWeakTopicsMasteryGraphService(this.allTopics);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+    return Result.failure('mastery unavailable');
+  }
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+    allTopicReads++;
+    return Result.success(List.from(allTopics));
   }
 }
 
@@ -231,11 +267,20 @@ class _FakeFocusPracticeService extends FocusPracticeService {
 
 class _MutableMasteryGraphService extends MasteryGraphService {
   List<MasteryState> weakTopics;
+
+  /// When set, the all-topic read returns this instead of [weakTopics]:
+  /// lets a test model a topic that improved out of the weak list.
+  List<MasteryState>? allTopics;
+
   _MutableMasteryGraphService(this.weakTopics);
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async =>
       Result.success(List.from(weakTopics));
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async =>
+      Result.success(List.from(allTopics ?? weakTopics));
 }
 
 /// Keeps `getWeakTopics` pending until [gate] completes, so a test can
@@ -253,6 +298,10 @@ class _GatedMasteryGraphService extends MasteryGraphService {
     await gate.future;
     return Result.success(List.from(weakTopics));
   }
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async =>
+      Result.success(List.from(weakTopics));
 }
 
 /// Returns immediately on the first call (the pre-practice snapshot)
@@ -267,6 +316,12 @@ class _SecondCallGatedMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+    callCount++;
+    return Result.success(List.from(weakTopics));
+  }
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
     callCount++;
     if (callCount > 1) {
       await gate.future;
@@ -470,6 +525,7 @@ Widget _buildApp({
   StudyTimerService? timerService,
   SettingsBox? settings,
   FocusSessionRepository? focusSessionRepo,
+  FocusSessionRepository Function()? focusSessionFactory,
   TestNavigatorObserver? navigatorObserver,
 }) {
   return ProviderScope(
@@ -485,7 +541,10 @@ Widget _buildApp({
       planOrchestratorProvider.overrideWithValue(planOrchestrator ?? _FakePlanAdherenceOrchestrator()),
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepo(settings ?? SettingsBox(sessionDurationMinutes: 25)))),
       notificationServiceProvider.overrideWithValue(NotificationService()),
-      focusSessionRepositoryProvider.overrideWith((ref) async => focusSessionRepo ?? _FakeFocusSessionRepository()),
+      if (focusSessionFactory != null)
+        focusSessionRepositoryFactoryProvider.overrideWithValue(focusSessionFactory)
+      else
+        focusSessionRepositoryProvider.overrideWith((ref) async => focusSessionRepo ?? _FakeFocusSessionRepository()),
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
       llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       if (masteryGraphService != null)
@@ -597,6 +656,24 @@ class _FailingFocusSessionRepository extends FocusSessionRepository {
   }
 }
 
+/// Fails the first [init] (box unavailable) and succeeds afterwards.
+class _FlakyInitFocusSessionRepository extends FocusSessionRepository {
+  int initCalls = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    return initCalls == 1 ? Result.failure('box unavailable') : Result.success(null);
+  }
+
+  @override
+  Future<Result<PartialResult<FocusSession?>>> getLatest(String studentId) async =>
+      Result.success(const PartialResult(null));
+
+  @override
+  Future<Result<void>> save(FocusSession session) async => Result.success(null);
+}
+
 class _FakeBadgeService extends BadgeService {
   _FakeBadgeService() : super();
 
@@ -633,6 +710,21 @@ class _GrowingSubjectRepository extends SubjectRepository {
   @override
   Future<Result<List<Subject>>> getAll() async =>
       Result.success(List.from(_subjects));
+}
+
+/// Fails the first subject read, then succeeds: exercises error → retry.
+class _FlakySubjectRepository extends SubjectRepository {
+  final List<Subject> subjects;
+  int calls = 0;
+
+  _FlakySubjectRepository(this.subjects);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    calls++;
+    if (calls == 1) return Result.failure('subjects unavailable');
+    return Result.success(List.from(subjects));
+  }
 }
 
 void main() {
@@ -1864,6 +1956,132 @@ void main() {
       expect(latest.data?.data, isNotNull);
       expect(latest.data!.data!.sessionType, FocusSessionType.weakAreaAttack);
     });
+
+    MasteryState stateFor(String topicId, double accuracy) => MasteryState(
+          studentId: 'test-student',
+          topicId: topicId,
+          accuracy: accuracy,
+          lastAttempt: _now,
+          lastUpdated: _now,
+        );
+
+    Future<void> startInlinePractice(WidgetTester tester) async {
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+    }
+
+    Future<void> finishInlinePractice(WidgetTester tester) async {
+      await tester.tap(find.text('Four'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('mastery delta includes a topic that improved out of the weak list (#2645)',
+        (tester) async {
+      final masteryGraph = _MutableMasteryGraphService([halfAccuracyTopic()]);
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: masteryGraph,
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      await startInlinePractice(tester);
+      await finishInlinePractice(tester);
+
+      // The topic improved from 0.5 to 0.8 and is no longer weak, so the
+      // weak list no longer contains it.
+      masteryGraph.weakTopics.clear();
+      masteryGraph.allTopics = [stateFor('t1', 0.8)];
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data, isNotNull);
+      // The real 0.3 improvement is reported even though the topic left
+      // the weak list.
+      expect(latest.data!.data!.masteryChanges['t1'], closeTo(0.3, 1e-9));
+      expect(find.text('t1: +30.0%'), findsOneWidget);
+    });
+
+    testWidgets('no mastery delta is fabricated for a topic without a captured baseline (#2645)',
+        (tester) async {
+      // The topic was not weak before practice, so no baseline exists.
+      final masteryGraph = _MutableMasteryGraphService([]);
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: masteryGraph,
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      await startInlinePractice(tester);
+      await finishInlinePractice(tester);
+
+      // After practice it is weak at 0.8; without a baseline its absolute
+      // accuracy must not be reported as a delta from an invented 0.0.
+      masteryGraph.weakTopics.add(stateFor('t1', 0.8));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data, isNotNull);
+      expect(latest.data!.data!.masteryChanges, isEmpty);
+      expect(find.text('Mastery Change'), findsNothing);
+      expect(find.text('t1: +80.0%'), findsNothing);
+    });
+
+    testWidgets('failed baseline capture leaves masteryChanges empty (#2645)',
+        (tester) async {
+      final masteryGraph =
+          _FailingWeakTopicsMasteryGraphService([stateFor('t1', 0.8)]);
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: masteryGraph,
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      await startInlinePractice(tester);
+      await finishInlinePractice(tester);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data, isNotNull);
+      expect(latest.data!.data!.masteryChanges, isEmpty);
+      // Without a baseline the after-state is never even read.
+      expect(masteryGraph.allTopicReads, 0);
+      expect(find.text('Mastery Change'), findsNothing);
+    });
   });
 
   group('FocusTimerScreen - timer load/cap/teardown/list (#425, #427, #429, #430)', () {
@@ -2037,6 +2255,82 @@ void main() {
       await tester.pump();
       expect(tester.getRect(retry).right, lessThanOrEqualTo(360));
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('FocusTimerScreen - failed loaders render errors, not empty success (#2637)', () {
+    testWidgets('failed subject read renders the error card, not the empty state',
+        (tester) async {
+      final repo = _FlakySubjectRepository([Subject(id: 's1', name: 'Math')]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: repo,
+      ));
+
+      expect(find.text('No subjects yet'), findsNothing);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      final retry = find.widgetWithText(FilledButton, 'Retry');
+      expect(retry, findsOneWidget);
+
+      // Retry after the repository recovers shows the real subjects.
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(repo.calls, 2);
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(find.text('Math'), findsOneWidget);
+    });
+
+    testWidgets('failed due-count read shows the error row, not zero due',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: _FailingCountsSpacedRepetitionService(),
+      ));
+
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Retry'), findsOneWidget);
+    });
+
+    testWidgets('failed stats read renders the stats error card, not zeroed stats',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: _FailingStatsTimerService(),
+      ));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Retry'), findsOneWidget);
+    });
+  });
+
+  group('FocusTimerScreen - focus storage init failure (#2701)', () {
+    testWidgets('failed focus storage init shows a specific retryable error and recovers',
+        (tester) async {
+      final flaky = _FlakyInitFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        focusSessionFactory: () => flaky,
+      ));
+
+      expect(find.text('Focus session storage is unavailable'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
+
+      final retry = find.widgetWithText(TextButton, 'Retry');
+      expect(retry, findsOneWidget);
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(flaky.initCalls, 2);
+      expect(find.text('Focus session storage is unavailable'), findsNothing);
     });
   });
 }

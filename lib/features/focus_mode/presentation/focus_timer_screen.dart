@@ -22,7 +22,7 @@ import 'package:studyking/features/focus_mode/presentation/widgets/inline_practi
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
-import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusCompletionEffectsProvider, focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show FocusSessionRepositoryInitException, focusCompletionEffectsProvider, focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
@@ -93,6 +93,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   bool _subjectsError = false;
   bool _dueCountsError = false;
   bool _statsError = false;
+  bool _focusStorageError = false;
+  bool _focusStorageRetrying = false;
 
   int _lastMidSessionCapCheckMs = 0;
   bool _starting = false;
@@ -150,28 +152,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // unmounted while the timer keeps running (issue #2197).
       ref.read(focusCompletionEffectsProvider);
       await _loadStats();
+      if (!mounted) return;
 
-      try {
-        final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
-        final studentId = await ref.requireStudentId();
-        final lastSessionResult = await focusSessionRepo.getLatest(studentId);
-        if (lastSessionResult.isSuccess) {
-          final latest = lastSessionResult.data!;
-          if (latest.isPartial) {
-            // Some stored sessions could not be decoded, so resuming the
-            // latest readable one may skip the true latest (#2622).
-            _logger.w(
-              'Some focus sessions could not be decoded; the resumed session '
-              'may not be the latest: ${latest.failedKeys.join(', ')}',
-            );
-          }
-          _lastFocusSession = latest.data;
-        }
-      } catch (e) {
-        _logger.w('Failed to load persisted focus session', e);
-      }
+      await _loadLastFocusSession();
+      if (!mounted) return;
 
       await ref.read(settingsProvider.notifier).loadSettings();
+      if (!mounted) return;
       final settings = ref.read(settingsProvider);
       _breakDuration = settings.breakDurationSeconds;
       if (widget.defaultDurationMinutes == null && settings.sessionDurationMinutes > 0) {
@@ -212,6 +199,55 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         setState(() => _initialized = true);
       }
     }
+  }
+
+  /// Loads the last persisted focus session. Every `ref` use after an await
+  /// is guarded by [mounted] (#2652): the route can be popped while a
+  /// dependency future is still resolving, and Riverpod throws on a
+  /// disposed ref. A failed repository init surfaces as a dedicated error
+  /// state with retry instead of a dead repository (#2701).
+  Future<void> _loadLastFocusSession() async {
+    try {
+      final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
+      if (!mounted) return;
+      final studentId = await ref.requireStudentId();
+      if (!mounted) return;
+      final lastSessionResult = await focusSessionRepo.getLatest(studentId);
+      if (lastSessionResult.isFailure) {
+        _logger.w('Failed to load latest focus session', lastSessionResult.error);
+      } else {
+        final latest = lastSessionResult.data!;
+        if (latest.isPartial) {
+          // Some stored sessions could not be decoded, so resuming the
+          // latest readable one may skip the true latest (#2622).
+          _logger.w(
+            'Some focus sessions could not be decoded; the resumed session '
+            'may not be the latest: ${latest.failedKeys.join(', ')}',
+          );
+        }
+        _lastFocusSession = latest.data;
+      }
+      if (mounted) {
+        setState(() => _focusStorageError = false);
+      }
+    } on FocusSessionRepositoryInitException catch (e) {
+      _logger.w('Focus session storage unavailable', e);
+      if (mounted) {
+        setState(() => _focusStorageError = true);
+      }
+    } catch (e) {
+      _logger.w('Failed to load persisted focus session', e);
+    }
+  }
+
+  Future<void> _retryFocusStorage() async {
+    if (_focusStorageRetrying) return;
+    setState(() => _focusStorageRetrying = true);
+    // Rebuild the provider so init() runs again against the now-available box.
+    ref.invalidate(focusSessionRepositoryProvider);
+    await _loadLastFocusSession();
+    if (!mounted) return;
+    setState(() => _focusStorageRetrying = false);
   }
 
   Future<void> _loadInitialData() async {
@@ -315,7 +351,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         // A failed cap read is not "no cap": the daily limit is a safety
         // limit, so the failure is surfaced and the student decides to
         // retry or end the session instead of silently continuing past it
-        // (#1288).
+        // (#1288, #2637).
         _logger.w(
           'Failed to check mid-session daily cap; failing closed',
           exceededResult.error,
@@ -475,6 +511,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // non-focus ones (#3395).
       final recentResult =
           await _service.getRecentSessions(type: SessionType.focus);
+      if (statsResult.isFailure || weeklyResult.isFailure || recentResult.isFailure) {
+        _logger.w(
+          'Failed to load stats',
+          statsResult.error ?? weeklyResult.error ?? recentResult.error,
+        );
+        if (mounted) {
+          setState(() => _statsError = true);
+        }
+        return;
+      }
       final stats = statsResult.data ?? <String, dynamic>{};
       final weekly = weeklyResult.data ?? 0;
       final recent = recentResult.data ?? [];
@@ -657,11 +703,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _captureMasteryBefore() async {
+    // A failed capture must leave no baseline behind: a stale map from an
+    // earlier session would be consumed as if it were this session's
+    // pre-practice values (#2645).
+    _masteryBeforeValues = {};
     try {
       final studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isSuccess && weakResult.data != null) {
+      if (weakResult.isFailure) {
+        _logger.w('Failed to capture mastery before values', weakResult.error);
+        return;
+      }
+      if (weakResult.data != null) {
         final beforeValues = <String, double>{};
         for (final topic in weakResult.data!) {
           beforeValues[topic.topicId] = topic.accuracy;
@@ -998,6 +1052,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 topicTitles:
                     ref.watch(topicTitlesProvider).valueOrNull ?? const {},
               ),
+            if (_focusStorageError) ...[
+              const SizedBox(height: 12),
+              _buildFocusStorageError(theme, cs, l10n),
+            ],
           ],
             ),
           ),
@@ -1254,6 +1312,34 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  /// Specific, retryable error for an unavailable focus-session storage box
+  /// (#2701) — distinct from a generic save failure.
+  Widget _buildFocusStorageError(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            Icon(Icons.save_outlined, size: 32, color: cs.error),
+            const SizedBox(height: 8),
+            Text(l10n.focusStorageUnavailable, style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(l10n.focusStorageUnavailableBody,
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: _focusStorageRetrying ? null : _retryFocusStorage,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: Text(l10n.retry),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStatsError(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
     return Card(
       margin: EdgeInsets.zero,
@@ -1481,14 +1567,27 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         topicBreakdown[topicId] = topicPerformance;
       }
 
-      final currentWeakTopics = await masteryService.getWeakTopics(studentId);
-      if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
-        for (final topic in currentWeakTopics.data!) {
-          final tid = topic.topicId;
-          // Without a captured value the whole accuracy would read as gain.
-          final beforeValue = masteryBefore[tid];
-          if (beforeValue != null) {
-            masteryChanges[tid] = topic.accuracy - beforeValue;
+      if (masteryBefore.isEmpty) {
+        // Baseline capture failed (or there was nothing weak before):
+        // there is no honest delta to report, so report none.
+        _logger.w('Mastery baseline unavailable; skipping mastery delta');
+      } else {
+        // Read every topic state, not just the still-weak list: a topic
+        // that improved out of the weak list would otherwise be dropped,
+        // and a topic without a baseline must not be reported as a
+        // full-accuracy delta from an invented 0.0 (#2645).
+        final allMastery = await masteryService.getAllTopicMastery(studentId);
+        if (allMastery.isFailure || allMastery.data == null) {
+          _logger.w('Failed to read mastery states for delta', allMastery.error);
+        } else {
+          final afterValues = <String, double>{
+            for (final topic in allMastery.data!) topic.topicId: topic.accuracy,
+          };
+          for (final entry in masteryBefore.entries) {
+            final afterValue = afterValues[entry.key];
+            // Only report a delta when both readings are real.
+            if (afterValue == null) continue;
+            masteryChanges[entry.key] = afterValue - entry.value;
           }
         }
       }
@@ -1533,6 +1632,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       } else {
         saved = true;
+      }
+    } on FocusSessionRepositoryInitException catch (e) {
+      // Distinguish an unopened storage box from a real write error,
+      // and offer the retry card instead of a generic save failure.
+      _logger.w('Focus session storage unavailable', e);
+      if (mounted) {
+        setState(() => _focusStorageError = true);
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.focusStorageUnavailable)),
+        );
       }
     } catch (e) {
       _logger.w('Failed to persist focus session', e);

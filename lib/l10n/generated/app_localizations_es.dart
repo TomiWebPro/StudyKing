@@ -3235,6 +3235,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get refreshStats => 'Actualizar estadísticas';
 
   @override
+  String get focusStorageUnavailable =>
+      'El almacenamiento de las sesiones de enfoque no está disponible';
+
+  @override
+  String get focusStorageUnavailableBody =>
+      'Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.';
+
+  @override
   String errorStartingSession(String error) {
     return 'Error al iniciar sesión: $error';
   }
@@ -5401,6 +5409,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get allSessions => 'Todas las sesiones';
+
+  @override
+  String get sessionUsageTitle => 'Uso de la sesión';
+
+  @override
+  String get sessionUsageEmpty =>
+      'Todavía no hay uso medido registrado para esta sesión.';
 
   @override
   String get allSources => 'Todas las fuentes';
@@ -7809,4 +7824,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'distinto de';
+
+  @override
+  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 }

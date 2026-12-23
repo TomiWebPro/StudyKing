@@ -585,7 +585,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
       }
-      final models = List<AiModel>.from(result.data ?? [])
+      final models = List<AiModel>.from(
+        (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
+      )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       setState(() => _availableModels = models);
     } catch (e) {
