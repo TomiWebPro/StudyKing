@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/time_utils.dart' show calendarDaysBetween;
 
 enum MasteryLevel {
   novice,
@@ -10,6 +11,12 @@ enum MasteryLevel {
 
 @HiveType(typeId: 16)
 class MasteryState extends HiveObject {
+  /// [lastAttempt] of a state that has never been attempted (#2450).
+  /// The epoch, not `now`: a read-miss state must never look like fresh
+  /// practice to streak, recency or urgency walks.
+  static final DateTime neverAttempted =
+      DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
   @HiveField(0)
   final String studentId;
 
@@ -105,7 +112,11 @@ class MasteryState extends HiveObject {
       studentId: studentId,
       topicId: topicId,
       subjectId: subjectId,
-      lastAttempt: now,
+      // Epoch sentinel, never `now`: a never-attempted state must not look
+      // like fresh activity to streak, recency or urgency walks (#2450).
+      // A real attempt stamps `lastAttempt` in
+      // MasteryCalculationService.recordAttempt.
+      lastAttempt: neverAttempted,
       lastUpdated: now,
     );
   }
@@ -120,8 +131,8 @@ class MasteryState extends HiveObject {
     'totalAttempts': totalAttempts,
     'correctAttempts': correctAttempts,
     'averageTimeMs': averageTimeMs,
-    'lastAttempt': lastAttempt.toIso8601String(),
-    'lastUpdated': lastUpdated.toIso8601String(),
+    'lastAttempt': lastAttempt.toUtc().toIso8601String(),
+    'lastUpdated': lastUpdated.toUtc().toIso8601String(),
     'currentStreak': currentStreak,
     'bestStreak': bestStreak,
     'recentConfidence': recentConfidence,
@@ -162,6 +173,36 @@ class MasteryState extends HiveObject {
       weakSubtopics: List<String>.from(json['weakSubtopics'] ?? []),
       subjectId: json['subjectId'] ?? '',
     );
+  }
+
+  /// Review urgency as of [now], derived from the time elapsed since
+  /// [lastAttempt] instead of the value persisted when the attempt was
+  /// recorded.
+  ///
+  /// The persisted [reviewUrgency] reflects the gap *before* the last
+  /// attempt, so reading it later ranks a freshly reviewed topic as the most
+  /// urgent while a neglected topic keeps the low urgency it was given right
+  /// after its last review. Scoring must recompute it at read time (#1351).
+  double reviewUrgencyAt(DateTime now) =>
+      reviewUrgencyFor(calendarDaysBetween(now, lastAttempt), forgettingRisk);
+
+  /// Review-urgency bands shared by write-time recording
+  /// ([MasteryCalculationService]) and read-time scoring
+  /// ([ReadinessScorer]) so both always agree.
+  static double reviewUrgencyFor(int daysSinceAttempt, double forgettingRisk) {
+    double urgency;
+    if (daysSinceAttempt <= 0) {
+      urgency = 0.1;
+    } else if (daysSinceAttempt <= 1) {
+      urgency = 0.3;
+    } else if (daysSinceAttempt <= 3) {
+      urgency = 0.5 + (forgettingRisk * 0.2);
+    } else if (daysSinceAttempt <= 7) {
+      urgency = 0.7 + (forgettingRisk * 0.15);
+    } else {
+      urgency = 0.9 + (forgettingRisk * 0.1);
+    }
+    return urgency.clamp(0.0, 1.0);
   }
 
   MasteryState copyWith({

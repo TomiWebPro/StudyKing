@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:studyking/core/data/models/source_figure.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 
 class ExtractionResult {
@@ -12,6 +13,13 @@ class ExtractionResult {
   final int? durationSeconds;
   final String? mimeType;
   final String? errorMessage;
+
+  /// Structured classification of [errorMessage] (#1087).
+  ///
+  /// Callers must branch on this kind, never on the human-readable
+  /// [errorMessage]: messages are localized/rewritten freely, kinds are the
+  /// protocol. `null` for a non-error result or an unclassified failure.
+  final ResultErrorKind? errorKind;
   final List<SourceChunk> chunks;
 
   /// Images (figures, charts, diagrams) discovered during extraction. `null`
@@ -45,6 +53,7 @@ class ExtractionResult {
     this.durationSeconds,
     this.mimeType,
     this.errorMessage,
+    this.errorKind,
     this.chunks = const [],
     this.figures = const [],
     this.truncated = false,
@@ -65,6 +74,7 @@ class ExtractionResult {
     if (mimeType != null) meta['mimeType'] = mimeType;
     if (errorMessage != null) meta['errorMessage'] = errorMessage;
     if (warnings.isNotEmpty) meta['warnings'] = warnings;
+    if (errorKind != null) meta['errorKind'] = errorKind!.name;
     if (truncated) {
       meta['truncated'] = true;
       if (truncationNote != null) meta['truncationNote'] = truncationNote;

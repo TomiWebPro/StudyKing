@@ -462,6 +462,43 @@ void main() {
       expect(result!.parentId, isNull);
     });
 
+    testWidgets('new topic defaults to empty subjectId when none provided',
+        (tester) async {
+      Topic? result;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          return ElevatedButton(
+            onPressed: () async {
+              result = await showDialog<Topic>(
+                context: context,
+                builder: (_) => TopicEditDialog(
+                  title: 'Add Topic',
+                  existingTopics: [existingTopics.first],
+                  existingDependencies: const [],
+                ),
+              );
+            },
+            child: const Text('Open'),
+          );
+        }),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'Calculus');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.subjectId, '');
+      expect(result!.parentId, isNull);
+    });
+
     testWidgets('new topic sort order defaults to existingTopics length',
         (tester) async {
       Topic? result;
@@ -611,6 +648,239 @@ void main() {
 
       expect(result, isNotNull);
       expect(result!.title, 'Calculus 101');
+    });
+
+    group('parent dropdown cycle prevention (#841)', () {
+      List<Topic> hierarchy() => [
+            Topic(
+              id: 'a',
+              subjectId: 'sub-1',
+              title: 'RootA',
+              description: '',
+              syllabusText: '',
+            ),
+            Topic(
+              id: 'b',
+              subjectId: 'sub-1',
+              title: 'ChildB',
+              description: '',
+              syllabusText: '',
+              parentId: 'a',
+            ),
+            Topic(
+              id: 'c',
+              subjectId: 'sub-1',
+              title: 'GrandchildC',
+              description: '',
+              syllabusText: '',
+              parentId: 'b',
+            ),
+            Topic(
+              id: 'd',
+              subjectId: 'sub-1',
+              title: 'OtherRoot',
+              description: '',
+              syllabusText: '',
+            ),
+          ];
+
+      testWidgets('descendants and self are not offered as parent',
+          (tester) async {
+        final topics = hierarchy();
+        await tester.pumpWidget(buildTestApp(
+          TopicEditDialog(
+            title: 'Edit Topic',
+            topic: topics.first,
+            existingTopics: topics,
+            existingDependencies: const [],
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>).first,
+        );
+        final offeredIds =
+            dropdown.items!.map((item) => item.value).toSet();
+        expect(offeredIds, contains('d'),
+            reason: 'an unrelated root must remain selectable');
+        expect(offeredIds, isNot(contains('a')),
+            reason: 'a topic must not be offered as its own parent');
+        expect(offeredIds, isNot(contains('b')),
+            reason: 'a direct child must not be offered: selecting it '
+                'would create an a<->b parent cycle');
+        expect(offeredIds, isNot(contains('c')),
+            reason: 'a grandchild must not be offered either');
+
+        await tester.tap(find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        expect(find.text('ChildB'), findsNothing);
+        expect(find.text('GrandchildC'), findsNothing);
+        expect(find.text('OtherRoot'), findsWidgets);
+      });
+
+      testWidgets('saving with another root as parent stays acyclic',
+          (tester) async {
+        Topic? result;
+        final topics = hierarchy();
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(builder: (context) {
+            return ElevatedButton(
+              onPressed: () async {
+                result = await showDialog<Topic>(
+                  context: context,
+                  builder: (_) => TopicEditDialog(
+                    title: 'Edit Topic',
+                    topic: topics.first,
+                    existingTopics: topics,
+                    existingDependencies: const [],
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            );
+          }),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OtherRoot').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+        await tester.pumpAndSettle();
+
+        expect(result, isNotNull);
+        expect(result!.parentId, 'd');
+        // Walk the resulting parent chain: it must terminate at a root
+        // without revisiting a node (no cycle).
+        final byId = {for (final t in topics) t.id: t};
+        final visited = <String>{};
+        String? cursor = result!.id;
+        while (cursor != null && cursor.isNotEmpty) {
+          expect(visited.add(cursor), isTrue,
+              reason: 'parent chain revisits $cursor: cycle created');
+          cursor = cursor == result!.id
+              ? result!.parentId
+              : byId[cursor]?.parentId;
+        }
+      });
+
+      testWidgets(
+          'a pre-existing cyclic parent value is dropped on open',
+          (tester) async {
+        Topic? result;
+        final topics = hierarchy();
+        // Corrupt stored data: root A already points at its own child B.
+        final corruptA = Topic(
+          id: 'a',
+          subjectId: 'sub-1',
+          title: 'RootA',
+          description: '',
+          syllabusText: '',
+          parentId: 'b',
+        );
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(builder: (context) {
+            return ElevatedButton(
+              onPressed: () async {
+                result = await showDialog<Topic>(
+                  context: context,
+                  builder: (_) => TopicEditDialog(
+                    title: 'Edit Topic',
+                    topic: corruptA,
+                    existingTopics: topics,
+                    existingDependencies: const [],
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            );
+          }),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+        await tester.pumpAndSettle();
+
+        expect(result, isNotNull);
+        expect(result!.parentId, isNull,
+            reason: 'the cyclic parent (its own descendant) must be '
+                'sanitized instead of being saved back');
+      });
+
+      testWidgets(
+          'childTopicIds-only links are walked for the edited topic and existing topics',
+          (tester) async {
+        // The edited topic and an existing topic both carry hierarchy links
+        // ONLY in `childTopicIds` (not mirrored in `parentId`), so the BFS
+        // must follow both link directions to see the descendants.
+        final edited = Topic(
+          id: 'a',
+          subjectId: 'sub-1',
+          title: 'RootA',
+          description: '',
+          syllabusText: '',
+          childTopicIds: const ['e'],
+        );
+        final linkedChild = Topic(
+          id: 'e',
+          subjectId: 'sub-1',
+          title: 'LinkedE',
+          description: '',
+          syllabusText: '',
+          parentId: 'a',
+          childTopicIds: const ['f'],
+        );
+        final grandchild = Topic(
+          id: 'f',
+          subjectId: 'sub-1',
+          title: 'LinkedF',
+          description: '',
+          syllabusText: '',
+        );
+        final otherRoot = Topic(
+          id: 'z',
+          subjectId: 'sub-1',
+          title: 'OtherRoot',
+          description: '',
+          syllabusText: '',
+        );
+        final topics = [edited, linkedChild, grandchild, otherRoot];
+
+        await tester.pumpWidget(buildTestApp(
+          TopicEditDialog(
+            title: 'Edit Topic',
+            topic: edited,
+            existingTopics: topics,
+            existingDependencies: const [],
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>).first,
+        );
+        final offeredIds = dropdown.items!.map((item) => item.value).toSet();
+        expect(offeredIds, contains('z'),
+            reason: 'an unrelated root must remain selectable');
+        expect(offeredIds, isNot(contains('e')),
+            reason: 'a child linked only via the edited topic childTopicIds '
+                'must not be offered');
+        expect(offeredIds, isNot(contains('f')),
+            reason: 'a grandchild linked only via another topic childTopicIds '
+                'must not be offered');
+      });
     });
   });
 }

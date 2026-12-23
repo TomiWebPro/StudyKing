@@ -3,31 +3,90 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
+import 'package:studyking/core/utils/classifier_choice.dart';
 import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class ChunkedContentProcessor {
   final LlmService _llmService;
+  final JevDocumentService? _jev;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ChunkedContentProcessor');
 
   static const int maxCharsPerChunk = 3000;
+
+  /// Classifier names recorded in [ClassificationResult.classifier] and
+  /// persisted as `Source.topicClassifier`.
+  static const String classifierJev = 'jev';
+  static const String classifierLlm = 'llm';
   static const int _parallelBatchSize = 3;
   static const Duration _delayBetweenBatches = Duration(milliseconds: 500);
 
   /// Per-chunk question cap (K). A single dense page can yield hundreds of
   /// questions from one LLM call; we keep at most this many per chunk so token
-  /// spend and the question bank are bounded. Excess is logged as follow-up prep
-  /// (agent_must_read.md §9: generated content must not be blindly trusted).
+  /// spend and the question bank are bounded. The cap is applied AFTER
+  /// validation and dedupe (#1776) so invalid/duplicate items never consume
+  /// it; overflow beyond the cap is dropped (not queued).
   static const int maxQuestionsPerChunk = 8;
 
-  /// Per-source question cap (M). Total questions produced for a single source
-  /// across all chunks; once reached, remaining chunks are skipped (early break
-  /// saves tokens) and the overflow is logged for follow-up prep.
+  /// Per-source question cap (M). Total valid, unique questions kept for a
+  /// single source across all chunks; once reached, remaining chunks are
+  /// skipped (early break saves tokens). Overflow is dropped, not queued.
   static const int maxQuestionsPerSource = 48;
+
+  /// Question types accepted by the default structural validator. Mirrors
+  /// ContentPipeline's default allowed types; callers that need custom
+  /// rules pass their own validator to [generateQuestionsFromChunks].
+  static const List<String> _defaultAllowedTypes = [
+    'singleChoice',
+    'multiChoice',
+    'typedAnswer',
+    'mathExpression',
+    'essay',
+    'canvas',
+    'graphDrawing',
+    'stepByStep',
+    'fileUpload',
+    'audioRecording',
+  ];
+
+  /// Structural validity check mirroring ContentPipeline's default rules
+  /// (non-empty text/explanation, known type, choice options + correct
+  /// answer present, correct answer present for typed/essay types).
+  /// Used only when no caller-supplied validator is given.
+  static bool isStructurallyValidQuestion(Map<String, dynamic> qData) {
+    final text = qData['text'] as String? ?? '';
+    if (text.isEmpty) return false;
+    final typeStr = qData['type'] as String? ?? 'singleChoice';
+    if (!_defaultAllowedTypes.contains(typeStr)) return false;
+    switch (typeStr) {
+      case 'singleChoice':
+      case 'multiChoice':
+        final options =
+            (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
+        if (options.length < 2) return false;
+        final correctAnswer = qData['correctAnswer'] as String? ?? '';
+        if (correctAnswer.isEmpty) return false;
+        if (!options.contains(correctAnswer)) return false;
+        break;
+      case 'typedAnswer':
+      case 'mathExpression':
+      case 'essay':
+        final correctAnswer = qData['correctAnswer'] as String? ?? '';
+        if (correctAnswer.isEmpty) return false;
+        break;
+      default:
+        break;
+    }
+    final explanation = qData['explanation'] as String? ?? '';
+    if (explanation.isEmpty) return false;
+    return true;
+  }
 
   /// Maximum number of retry attempts for transient LLM failures (e.g. 429
   /// rate-limit, timeouts). Per-chunk failures that exhaust retries are
@@ -42,11 +101,13 @@ class ChunkedContentProcessor {
 
   ChunkedContentProcessor({
     required LlmService llmService,
+    JevDocumentService? jev,
     required String localeName,
     int maxRetryAttempts = 3,
     Duration retryInitialDelay = const Duration(milliseconds: 500),
     String feature = 'pdf_ingestion',
   })  : _llmService = llmService,
+        _jev = jev,
         _localeName = localeName,
         _maxRetryAttempts = maxRetryAttempts,
         _retryInitialDelay = retryInitialDelay,
@@ -123,6 +184,10 @@ class ChunkedContentProcessor {
       }
     }
 
+    assert(
+      chunks.every((c) => c.text.length <= maxCharsPerChunk),
+      'splitIntoChunks produced a chunk over $maxCharsPerChunk characters',
+    );
     return chunks;
   }
 
@@ -152,64 +217,113 @@ class ChunkedContentProcessor {
     return pieces;
   }
 
+  /// Markdown structure the document proves itself: ATX headers
+  /// (#..######) and Setext headers (a text line followed by === or ---).
+  /// This is the only *syntactic* section boundary (#2155).
+  static final _markdownHeadingPattern = RegExp(
+    r'(?:^|\n)(?=#{1,6}\s|.{1,80}\n={3,}|.{1,80}\n-{3,})',
+    multiLine: true,
+  );
+
+  static final _atxHeadingRegex = RegExp(r'^#{1,6}\s+(.+)$');
+
+  /// A numbered line: ASCII digits and dots only, so the same rule applies in
+  /// every locale. Group 1 is the number marker, group 2 the remainder.
+  static final _numberedLineRegex =
+      RegExp(r'^(\d{1,8}(?:\.\d{1,8})+)\.?[ \t]+(\S.*)$');
+
+  /// Splits [text] into sections at boundaries the document itself proves.
+  ///
+  /// Only Markdown ATX/Setext structure and lines accepted by
+  /// [_classifyPlainTextHeading] start a section. Ambiguous lines (for
+  /// example decimal-led prose such as `3.14 is the value of pi.`) stay in
+  /// the current section, so prose is never split or labeled as a numbered
+  /// heading (#2155).
   List<String> _splitBySections(String text) {
-    // Lookahead alternatives that mark a section boundary at the position
-    // after a newline (or start of string):
-    //   • Markdown ATX headers (#..######)
-    //   • Markdown Setext headers (text + === / --- on the next line)
-    //   • Textbook chapter/section headings (Chapter 1, Section 2.3, Unit I…)
-    //   • Multi-level numbered headings (1.1 Title, 2.3.4 Deep Dive)
-    final headingPattern = RegExp(
-      r'(?:^|\n)(?=#{1,6}\s|.{1,80}\n={3,}|.{1,80}\n-{3,}|(?:Chapter|Section|Unit|Lesson|Appendix)[ \t]+[0-9IVXLCDMivxlcdm]+(?:[.]\d+)*(?:[.:]?[ \t]+)?|[ \t]*[1-9]\d{0,7}(?:[.]\d+){1}[.:]?[ \t]+[^\n])',
-      multiLine: true,
-      caseSensitive: false,
-    );
-    final sections = text.split(headingPattern);
-    return sections.where((s) => s.trim().isNotEmpty).toList();
+    final markdownSections = text
+        .split(_markdownHeadingPattern)
+        .where((s) => s.trim().isNotEmpty);
+
+    final sections = <String>[];
+    for (final markdownSection in markdownSections) {
+      final buffer = <String>[];
+
+      void flush() {
+        final section = buffer.join('\n').trim();
+        if (section.isNotEmpty) sections.add(section);
+        buffer.clear();
+      }
+
+      for (final line in markdownSection.split('\n')) {
+        if (buffer.isNotEmpty && _classifyPlainTextHeading(line) != null) {
+          flush();
+        }
+        buffer.add(line);
+      }
+      flush();
+    }
+    return sections;
   }
 
   String? _extractLeadingHeading(String text) {
-    final lines = text.split('\n').take(3);
-    for (final line in lines) {
-      final trimmed = line.trim();
-      if (trimmed.isEmpty) continue;
-      if (trimmed.startsWith('#')) {
-        return trimmed.replaceFirst(RegExp(r'^#{1,6}\s+'), '');
+    _HeadingCandidate? best;
+    for (final line in text.split('\n').take(3)) {
+      final candidate = _classifyPlainTextHeading(line);
+      if (candidate != null &&
+          (best == null || candidate.confidence > best.confidence)) {
+        best = candidate;
       }
-      final chapterHeading = _detectChapterHeading(trimmed);
-      if (chapterHeading != null) {
-        return chapterHeading;
-      }
-      if (trimmed.isNotEmpty && trimmed.length < 100 && trimmed == trimmed.toUpperCase()) {
-        return trimmed;
-      }
+    }
+    return best?.heading;
+  }
+
+  /// The single locale-agnostic classifier for plain-text heading candidates
+  /// (#2155).
+  ///
+  /// Accepts only structure the line itself proves:
+  /// - Markdown ATX (`#..######`) - the document's own markup;
+  /// - multi-level section numbering (`2.3.4 Deep Dive`) - digits and dots are
+  ///   script/locale independent, and prose does not start a line with two
+  ///   dotted sub-levels;
+  /// - a short ALL-CAPS line in a cased script, as a typographic style.
+  ///
+  /// A single dotted number (`3.14`, `1.1`) is ambiguous between a decimal and
+  /// a section number, so it returns null: the line stays in the chunk body
+  /// and never becomes a guessed heading. No language keyword table or
+  /// per-format shape regex is consulted.
+  _HeadingCandidate? _classifyPlainTextHeading(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return null;
+
+    final atx = _atxHeadingRegex.firstMatch(trimmed);
+    if (atx != null) {
+      final title = atx.group(1)!.trim();
+      if (title.isEmpty) return null;
+      return _HeadingCandidate(title, 1);
+    }
+
+    final numbered = _numberedLineRegex.firstMatch(trimmed);
+    if (numbered != null) {
+      final marker = numbered.group(1)!;
+      final title = numbered.group(2)!.trim();
+      final depth = '.'.allMatches(marker).length;
+      // depth 1 ("3.14", "1.1") is a decimal as easily as a section number;
+      // only two or more sub-levels are structure prose does not produce.
+      if (depth < 2 || title.isEmpty) return null;
+      return _HeadingCandidate(title, depth >= 3 ? 0.9 : 0.8);
+    }
+
+    if (trimmed.length < 100 && _isAllCapsStyle(trimmed)) {
+      return _HeadingCandidate(trimmed, 0.5);
     }
     return null;
   }
 
-  /// Detects textbook-style chapter/section headings on a single line.
-  /// Recognizes:
-  /// - "Chapter 1", "Section 2.3", "Unit I", "Lesson 3", "Appendix A"
-  /// - "Chapter 1 Introduction", "Section 2.3 The Nervous System"
-  /// - Numbered headings: "1.1 Introduction", "2.3.4 Deep Dive" (multi-level)
-  static final _chapterHeadingRegex = RegExp(
-    r'^(?:Chapter|Section|Unit|Lesson|Appendix)\s+[IVXLCDMivxlcdm\d]+(?:\.\d+)*(?:\.|\s|$)',
-    caseSensitive: false,
-  );
-
-  static final _numberedHeadingRegex = RegExp(
-    r'^[1-9]\d{0,7}(?:\.\d+){1,}\.?\s+\S',
-  );
-
-  static String? _detectChapterHeading(String line) {
-    if (_chapterHeadingRegex.hasMatch(line)) {
-      return line.trim();
-    }
-    if (_numberedHeadingRegex.hasMatch(line)) {
-      return line.trim();
-    }
-    return null;
-  }
+  /// True only when [text] contains cased letters and all of them are
+  /// uppercase. Uncased scripts (CJK, Arabic, ...) compare equal under both
+  /// cases and must not be treated as all-caps headings (#2592).
+  static bool _isAllCapsStyle(String text) =>
+      text == text.toUpperCase() && text != text.toLowerCase();
 
   Future<ClassificationResult> classifyChunks({
     required List<SourceChunk> chunks,
@@ -218,9 +332,12 @@ class ChunkedContentProcessor {
     required String subjectId,
   }) async {
     if (chunks.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
-    if (possibleTopics.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
-
-    final votes = <String, int>{};
+    if (possibleTopics.isEmpty && _jev == null) {
+      return ClassificationResult(topicId: '', confidence: 0);
+    }
+    final boilerplate = <SourceChunk>{};
+    final jevTally = _ClassifierTally();
+    final llmTally = _ClassifierTally();
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
     for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
@@ -229,18 +346,30 @@ class ChunkedContentProcessor {
       final batch = chunks.sublist(i, batchEnd);
 
       final results = await Future.wait(
-        batch.map((chunk) => _classifyChunk(
-          chunk: chunk,
-          possibleTopics: possibleTopics,
-          modelId: modelId,
-          l10n: l10n,
-        )),
+        batch.map(
+          (chunk) => _classifyChunk(
+            chunk: chunk,
+            possibleTopics: possibleTopics,
+            modelId: modelId,
+            boilerplate: boilerplate,
+            l10n: l10n,
+          ),
+        ),
       );
 
+      // Every answer is a validated structured choice over the candidate
+      // keys (never scraped prose), resolved to the canonical title by key
+      // equality and counted under the classifier that produced it. Jev and
+      // the LLM answer through the same contract, so their votes are
+      // comparable and "Biology" and "biology." cannot become two rival
+      // votes for the same topic (#3304).
       for (final result in results) {
-        if (result.isNotEmpty) {
-          votes[result] = (votes[result] ?? 0) + 1;
-        }
+        if (result == null) continue;
+        final tally = result.fromJev ? jevTally : llmTally;
+        tally.attempted++;
+        final answer = result.answer;
+        if (answer == null) continue;
+        tally.votes[answer] = (tally.votes[answer] ?? 0) + 1;
       }
 
       if (batchEnd < chunks.length) {
@@ -248,7 +377,26 @@ class ChunkedContentProcessor {
       }
     }
 
-    if (votes.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
+    // Never filter away an entire document. The original source and its
+    // chunk indices are retained for citations and reprocessing.
+    final studyChunks =
+        boilerplate.isEmpty || boilerplate.length == chunks.length
+        ? chunks
+        : chunks.where((c) => !boilerplate.contains(c)).toList();
+
+    final votes = <String, int>{};
+    for (final tally in [jevTally, llmTally]) {
+      for (final entry in tally.votes.entries) {
+        votes[entry.key] = (votes[entry.key] ?? 0) + entry.value;
+      }
+    }
+    if (votes.isEmpty) {
+      return ClassificationResult(
+        topicId: '',
+        confidence: 0,
+        studyChunks: studyChunks,
+      );
+    }
 
     // Deterministic winner: most votes first, ties break on the topic
     // name (Dart's sort is not stable, so insertion order must not win).
@@ -260,25 +408,75 @@ class ChunkedContentProcessor {
       });
 
     final winningTopic = sortedVotes.first.key;
+    final winningVotes = sortedVotes.first.value;
     // Denominator is every chunk attempted, not only successful votes:
     // failed/empty classifications count against confidence, so a run
     // where most chunks failed cannot be persisted as high-confidence (#2337).
-    final confidence = sortedVotes.first.value / chunks.length;
+    // This is the ONE meaning persisted as topicConfidence: the share of
+    // attempted chunks that agreed on the persisted topic - never a
+    // classifier's self-reported probability (#3304).
+    final confidence = winningVotes / chunks.length;
+    final provenance = [
+      if (jevTally.votesFor(winningTopic) > 0) classifierJev,
+      if (llmTally.votesFor(winningTopic) > 0) classifierLlm,
+    ].join('+');
+    _logger.d(
+      'Chunk classification: "$winningTopic" $winningVotes/${chunks.length} '
+      'chunks (jev ${jevTally.votesFor(winningTopic)}/${jevTally.attempted}, '
+      'llm ${llmTally.votesFor(winningTopic)}/${llmTally.attempted})',
+    );
 
     return ClassificationResult(
       topicId: winningTopic,
+      studyChunks: studyChunks,
       confidence: confidence,
+      classifier: provenance,
+      classifierTallies: {
+        if (jevTally.attempted > 0)
+          classifierJev: (
+            votes: jevTally.votesFor(winningTopic),
+            attempted: jevTally.attempted,
+          ),
+        if (llmTally.attempted > 0)
+          classifierLlm: (
+            votes: llmTally.votesFor(winningTopic),
+            attempted: llmTally.attempted,
+          ),
+      },
     );
   }
 
-  Future<String> _classifyChunk({
+  /// One chunk's classifier answer plus which classifier produced it, or
+  /// null when cancellation stopped the chunk before any classifier ran.
+  Future<({String? answer, bool fromJev})?> _classifyChunk({
     required SourceChunk chunk,
     required List<String> possibleTopics,
     required String modelId,
     required AppLocalizations l10n,
+    required Set<SourceChunk> boilerplate,
   }) async {
     try {
-      final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), chunk.text);
+      final decision = await _jev?.inspect(
+        chunk.text,
+        possibleTopics,
+        feature: _feature,
+      );
+      if (_cancelled) return null;
+      if (decision?.data?.boilerplate == true) boilerplate.add(chunk);
+      if (possibleTopics.isEmpty) return (answer: null, fromJev: _jev != null);
+      final match = decision?.data?.topic;
+      if (match != null) return (answer: match.title, fromJev: true);
+
+      // Same structured-choice contract as Jev: the model picks a candidate
+      // key, never writes prose that would have to be scraped for a title.
+      final criteria = {
+        for (final (index, title) in possibleTopics.indexed) 't$index': title,
+        'unsure': 'No listed topic clearly matches the content.',
+      };
+      final prompt = l10n.classifyUserPrompt(
+        criteria.entries.map((entry) => '${entry.key}: ${entry.value}').join('\n'),
+        chunk.text,
+      );
       final result = await _chatWithRetry(
         message: prompt,
         modelId: modelId,
@@ -291,13 +489,40 @@ class ChunkedContentProcessor {
           result.error,
         );
         failedChunkCount++;
-        return '';
+        return (answer: null, fromJev: false);
       }
-      return result.data!.trim();
+      final choice = parseClassifierChoice(
+        _decodeChoiceAnswer(result.data!),
+        criteria,
+      );
+      if (choice == null) {
+        _logger.d(
+          'Chunk ${chunk.chunkIndex}: answer was not a valid topic choice; '
+          'no vote cast',
+        );
+        return (answer: null, fromJev: false);
+      }
+      return (answer: criteria[choice.key], fromJev: false);
     } catch (e) {
       _logger.w('Chunk classification failed for chunk ${chunk.chunkIndex}', e);
       failedChunkCount++;
-      return '';
+      return (answer: null, fromJev: false);
+    }
+  }
+
+  /// Decodes the LLM's choice answer: optional Markdown fences are stripped,
+  /// then the text must be JSON. Prose returns null - an answer is never
+  /// scraped for a topic mention (#3304).
+  Object? _decodeChoiceAnswer(String response) {
+    final cleaned = response
+        .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
+        .trim();
+    try {
+      return jsonDecode(cleaned);
+    } catch (e) {
+      _logger.w('Classifier answer is not JSON; no vote cast', e);
+      return null;
     }
   }
 
@@ -399,13 +624,25 @@ class ChunkedContentProcessor {
     }
   }
 
+  /// Generates questions for [chunks], applying the per-chunk (K) and
+  /// per-source (M) caps only to questions that pass validation and are
+  /// not duplicates (#1776). [questionValidator], when supplied by the
+  /// pipeline, is the authoritative validity check; otherwise
+  /// [isStructurallyValidQuestion] is used. Dedupe is by normalized text
+  /// across the whole source. Overflow is dropped, not queued.
   Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    bool Function(Map<String, dynamic> questionData)? questionValidator,
   }) async {
+    final isValid = questionValidator ?? isStructurallyValidQuestion;
     final allResults = <ChunkQuestionResult>[];
+    final seenTexts = <String>{};
+    final perChunkCounts = <int, int>{};
+    var droppedOverCap = 0;
 
+    outer:
     for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
       if (_cancelled) break;
       final batchEnd = (i + _parallelBatchSize).clamp(0, chunks.length);
@@ -416,26 +653,35 @@ class ChunkedContentProcessor {
           chunk: chunk,
           modelId: modelId,
           questionParser: questionParser,
+          isValid: isValid,
         )),
       );
 
+      // Caps are applied here, after per-chunk validation (#1776), in
+      // chunk order: skip duplicates, enforce the per-chunk cap K, then
+      // the per-source cap M.
       for (final result in results) {
-        allResults.addAll(result);
-      }
-
-      // Per-source cap (M): once we have enough questions for this source,
-      // stop processing remaining chunks — this saves tokens on dense inputs —
-      // and clamp to the cap. The overflow is logged for follow-up prep.
-      if (allResults.length >= maxQuestionsPerSource) {
-        if (allResults.length > maxQuestionsPerSource) {
-          _logger.i(
-            'Capping question bank for this source to $maxQuestionsPerSource '
-            '(generated ${allResults.length}); remaining questions queued '
-            'for follow-up prep',
-          );
-          allResults.removeRange(maxQuestionsPerSource, allResults.length);
+        for (final item in result) {
+          if (allResults.length >= maxQuestionsPerSource) {
+            droppedOverCap++;
+            continue;
+          }
+          final chunkCount = perChunkCounts[item.chunkIndex] ?? 0;
+          if (chunkCount >= maxQuestionsPerChunk) {
+            // Do not mark dropped items as seen: a later chunk may still
+            // keep the same text (up to its own per-chunk cap).
+            droppedOverCap++;
+            continue;
+          }
+          final text = item.questionData['text'] as String? ?? '';
+          if (!seenTexts.add(text.normalized)) {
+            _logger.d('Skipping duplicate question: $text');
+            continue;
+          }
+          perChunkCounts[item.chunkIndex] = chunkCount + 1;
+          allResults.add(item);
         }
-        break;
+        if (allResults.length >= maxQuestionsPerSource) break outer;
       }
 
       if (batchEnd < chunks.length) {
@@ -443,6 +689,13 @@ class ChunkedContentProcessor {
       }
     }
 
+    if (droppedOverCap > 0) {
+      _logger.i(
+        'Dropped $droppedOverCap valid questions over the per-chunk/'
+        'per-source caps (K=$maxQuestionsPerChunk, '
+        'M=$maxQuestionsPerSource); kept ${allResults.length} for this source',
+      );
+    }
     return allResults;
   }
 
@@ -450,6 +703,7 @@ class ChunkedContentProcessor {
     required SourceChunk chunk,
     required String modelId,
     required QuestionParser questionParser,
+    required bool Function(Map<String, dynamic> questionData) isValid,
   }) async {
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -471,17 +725,17 @@ class ChunkedContentProcessor {
       final response = result.data!;
 
       final parsed = questionParser.parse(response);
-      // Per-chunk cap (K): clamp a dense page's response so the bank is not
-      // flooded in a single call; overflow is logged for follow-up prep.
-      final clamped = parsed.take(maxQuestionsPerChunk).toList();
-      if (parsed.length > maxQuestionsPerChunk) {
-        _logger.i(
-          'Clamping ${parsed.length} questions from chunk ${chunk.chunkIndex} '
-          'to per-chunk cap of $maxQuestionsPerChunk; overflow queued '
-          'for follow-up prep',
+      // Validate BEFORE any cap (#1776): invalid items must not consume
+      // the per-chunk cap and push valid items beyond it out of the bank.
+      // The caps themselves are applied by generateQuestionsFromChunks.
+      final valid = parsed.where(isValid).toList();
+      if (valid.length != parsed.length) {
+        _logger.d(
+          'Skipped ${parsed.length - valid.length} invalid questions '
+          'from chunk ${chunk.chunkIndex} before applying caps',
         );
       }
-      return clamped.map((qData) => ChunkQuestionResult(
+      return valid.map((qData) => ChunkQuestionResult(
         questionData: qData,
         chunkIndex: chunk.chunkIndex,
       )).toList();
@@ -543,14 +797,57 @@ class ChunkedContentProcessor {
   }
 }
 
+/// A plain-text heading accepted by the locale-agnostic classifier in
+/// [ChunkedContentProcessor]: the heading text plus how strongly the line's
+/// own structure supports it (0..1).
+class _HeadingCandidate {
+  const _HeadingCandidate(this.heading, this.confidence);
+
+  final String heading;
+  final double confidence;
+}
+
 class ClassificationResult {
+  /// Canonical title of the winning topic, or '' when nothing was classified.
   final String topicId;
+
+  /// Share (0..1) of all attempted chunks whose canonical answer agreed on
+  /// [topicId]. This is the ONE meaning persisted as `Source.topicConfidence`:
+  /// the winning vote count divided by every chunk attempted (failures
+  /// included, #2337) - never a classifier's self-reported probability and
+  /// never a raw-string vote share (#3304).
   final double confidence;
 
+  /// Classifier(s) that produced [topicId]'s winning votes: [classifierJev],
+  /// [classifierLlm], both joined with '+', or '' when no topic won.
+  /// Persisted as `Source.topicClassifier` so the stored confidence keeps its
+  /// provenance.
+  final String classifier;
+
+  /// Per-classifier vote count for the winner and chunks that classifier
+  /// attempted, e.g. `{'jev': (votes: 2, attempted: 3)}`. Keeps each
+  /// classifier's own denominator visible even though one confidence is
+  /// persisted.
+  final Map<String, ({int votes, int attempted})> classifierTallies;
+
+  final List<SourceChunk>? studyChunks;
+
   ClassificationResult({
+    this.studyChunks,
     required this.topicId,
     required this.confidence,
+    this.classifier = '',
+    this.classifierTallies = const {},
   });
+}
+
+/// One classifier's vote tally: the canonical votes it cast and how many
+/// chunks it attempted (its own denominator).
+class _ClassifierTally {
+  final Map<String, int> votes = {};
+  int attempted = 0;
+
+  int votesFor(String topic) => votes[topic] ?? 0;
 }
 
 class ChunkQuestionResult {

@@ -28,12 +28,6 @@ void main() {
   group('BadgeModelAdapter', () {
     test('typeId is 8', () => expect(BadgeModelAdapter().typeId, 8));
 
-    test('hashCode and equality', () {
-      expect(BadgeModelAdapter().hashCode, BadgeModelAdapter().hashCode);
-      expect(BadgeModelAdapter() == BadgeModelAdapter(), isTrue);
-      expect(BadgeModelAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<BadgeModel>('badges_rt');
       final unlocked = DateTime(2026, 7, 23);

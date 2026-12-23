@@ -2,6 +2,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
   static final Logger _logger = const Logger('BadgeModelAdapter');
@@ -35,10 +36,12 @@ class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
       description: fields[3] as String,
       iconName: fields[4] as String? ?? 'emoji_events',
       category: fields[5] as String? ?? 'general',
-      unlockedAt: fields[6] as DateTime?,
+      unlockedAt: DateTimeCodec.orUnknown(fields[6] as DateTime?,
+          context: 'BadgeModel ${fields[0]} unlockedAt'),
       criteria: criteria,
     );
   }
+
 
   @override
   void write(BinaryWriter writer, BadgeModel obj) {

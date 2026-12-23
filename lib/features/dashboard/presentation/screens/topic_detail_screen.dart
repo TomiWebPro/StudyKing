@@ -114,8 +114,16 @@ class _TopicDetailScreenState extends ConsumerState<TopicDetailScreen> {
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
       if (!mounted) return;
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score topic questions', scoredResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToStartPractice)),
+        );
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       await Navigator.pushNamed(
         context,
@@ -209,9 +217,13 @@ class _TopicDetailBody extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          _buildInfoRow(context, l10n.lastAttempted,
-              formatDate(state.lastAttempt, l10n: l10n)),
-          const SizedBox(height: 4),
+          // A never-attempted topic has no attempt date to show: the state's
+          // lastAttempt is the epoch sentinel (#2450), not a real attempt.
+          if (state.totalAttempts > 0) ...[
+            _buildInfoRow(context, l10n.lastAttempted,
+                formatDate(state.lastAttempt, l10n: l10n)),
+            const SizedBox(height: 4),
+          ],
           _buildInfoRow(context, l10n.lastUpdated,
               formatDate(state.lastUpdated, l10n: l10n)),
           if (state.recentAccuracy.length >= 2) ...[
@@ -317,7 +329,7 @@ class _TopicDetailBody extends StatelessWidget {
 
   Widget _buildInfoRow(BuildContext context, String label, String value) {
     final theme = Theme.of(context);
-    return Row(
+    return Wrap(
       children: [
         Text('$label: ', style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
