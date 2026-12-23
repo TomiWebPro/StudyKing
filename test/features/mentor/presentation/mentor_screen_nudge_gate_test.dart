@@ -160,10 +160,9 @@ void main() {
     await tester.tap(find.byIcon(Icons.send_rounded));
     for (var i = 0; i < 120; i++) {
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.text('Overwork warning: take a break.').evaluate().isNotEmpty) {
-        break;
-      }
+      if (service.wellbeingCalls > 0) break;
     }
+    await tester.pump();
 
     expect(find.text('Mentor response'), findsOneWidget, reason: 'the chat reply rendered before post-chat intents ran');
     expect(find.text('Overwork warning: take a break.'), findsOneWidget);
