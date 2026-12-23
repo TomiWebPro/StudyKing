@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +13,7 @@ import 'package:studyking/features/dashboard/presentation/widgets/weak_areas_car
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show readinessScorerProvider;
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -49,6 +52,37 @@ class _FakeReadinessScorer extends ReadinessScorer {
       Result.success(
         questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
       );
+}
+
+/// Scorer whose first call blocks until [gate] completes, so a test can
+/// observe the in-flight window of the launchers.
+class _GatedScorer extends ReadinessScorer {
+  _GatedScorer() : super(masteryService: null, studentIdService: null);
+
+  int calls = 0;
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
+    calls++;
+    await gate.future;
+    return Result.success(
+      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+    );
+  }
+}
+
+/// Repository whose reads always fail: a failed read must never render as an
+/// empty success.
+class _FailingQuestionRepo extends QuestionRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      Result.failure('question box unavailable');
 }
 
 Question _question({
@@ -438,6 +472,121 @@ void main() {
       expect(args.subjectId, 's1');
       expect(args.orderedQuestionIds, containsAll(['q1', 'q2']));
       expect(args.questionCount, 2);
+    });
+  });
+
+  group('WeakAreasCard - in-flight guard and failed reads (#2555)', () {
+    List<Override> guardOverrides({
+      required QuestionRepository repo,
+      required ReadinessScorer scorer,
+    }) =>
+        [
+          questionRepositoryProvider.overrideWithValue(repo),
+          readinessScorerProvider.overrideWithValue(scorer),
+        ];
+
+    List<Route<dynamic>> practiceRoutes(TestNavigatorObserver observer) =>
+        observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.practiceSession)
+            .toList();
+
+    testWidgets('double tap launches exactly one practice session',
+        (tester) async {
+      final scorer = _GatedScorer();
+      final observer = TestNavigatorObserver();
+
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: guardOverrides(
+          repo: FakeQuestionRepository(
+            seed: [_question(id: 'q1', topicId: 't1', subjectId: 's1')],
+          ),
+          scorer: scorer,
+        ),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      final rowPlayButton = find.widgetWithIcon(IconButton, Icons.play_arrow);
+      expect(rowPlayButton, findsOneWidget);
+
+      await tester.tap(rowPlayButton);
+      await tester.tap(rowPlayButton);
+      await tester.pump();
+
+      // The second tap was dropped by the shared guard.
+      expect(scorer.calls, 1);
+
+      // Both launchers are disabled while the launch is in flight.
+      expect(tester.widget<IconButton>(rowPlayButton).onPressed, isNull);
+      expect(
+        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+        isNull,
+      );
+
+      scorer.gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(practiceRoutes(observer), hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('row launcher shows a retryable failure, not an empty bank',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: guardOverrides(
+          repo: _FailingQuestionRepo(),
+          scorer: _FakeReadinessScorer(),
+        ),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithIcon(IconButton, Icons.play_arrow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Could not load questions.'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+      expect(find.widgetWithText(SnackBarAction, 'Retry'), findsOneWidget);
+      expect(practiceRoutes(observer), isEmpty);
+    });
+
+    testWidgets('practice-all shows a retryable failure, not "no weak areas"',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: guardOverrides(
+          repo: _FailingQuestionRepo(),
+          scorer: _FakeReadinessScorer(),
+        ),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Could not load questions.'), findsOneWidget);
+      expect(
+        find.text('No questions available for your weak areas.'),
+        findsNothing,
+      );
+      expect(find.widgetWithText(SnackBarAction, 'Retry'), findsOneWidget);
+      expect(practiceRoutes(observer), isEmpty);
     });
   });
 }

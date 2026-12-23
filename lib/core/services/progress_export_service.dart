@@ -87,7 +87,7 @@ class ProgressExportService {
       final badges = badgesResult.data ?? [];
 
       return jsonEncode({
-        'exportDate': DateTime.now().toUtc().toIso8601String(),
+        'exportDate': formatExportTimestamp(DateTime.now()),
         'overallStats': overallStats,
         'topicMastery': masteryStates.map((ms) => ms.toJson()).toList(),
         'attempts': attempts.map((a) => {
@@ -95,7 +95,7 @@ class ProgressExportService {
           'subjectId': a.subjectId,
           'isCorrect': a.isCorrect,
           'timeSpentMs': a.timeSpentMs,
-          'timestamp': a.timestamp.toUtc().toIso8601String(),
+          'timestamp': formatExportTimestamp(a.timestamp),
         }).toList(),
         'badges': badges,
       });
@@ -149,7 +149,7 @@ class ProgressExportService {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
-            '${csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toUtc().toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
+            '${csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${formatExportTimestamp(ms.lastAttempt)},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
       }
 
       buffer.writeln();
@@ -158,7 +158,7 @@ class ProgressExportService {
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
       for (final a in attempts) {
         buffer.writeln(
-            '${csvCell(a.questionId)},${csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toUtc().toIso8601String()}');
+            '${csvCell(a.questionId)},${csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${formatExportTimestamp(a.timestamp)}');
       }
 
       buffer.writeln();
@@ -283,7 +283,7 @@ class ProgressExportService {
       _ => null,
     };
     if (parsed == null) return value == null ? '' : '$value';
-    return localizedDateTime(parsed, l10n.localeName);
+    return localizedDateTime(parsed, l10n.localeName, unknownLabel: l10n.unknown);
   }
 
   /// UTC ISO-8601 rendering of a [DateTime] or ISO string value for
@@ -296,8 +296,9 @@ class ProgressExportService {
       String s => DateTime.tryParse(s),
       _ => null,
     };
-    return parsed?.toUtc().toIso8601String() ??
-        (value == null ? '' : '$value');
+    return parsed == null
+        ? (value == null ? '' : '$value')
+        : formatExportTimestamp(parsed);
   }
 
   /// Renders the "Recent Activity" date range for the comprehensive PDF,

@@ -9,11 +9,16 @@ class MathInputToolbar extends StatelessWidget {
   final bool showPreview;
   final String? previewExpression;
 
+  /// When false every symbol button is inert, so a graded answer cannot be
+  /// edited through the toolbar (#2454).
+  final bool enabled;
+
   const MathInputToolbar({
     super.key,
     required this.controller,
     this.showPreview = true,
     this.previewExpression,
+    this.enabled = true,
   });
 
   // Insert the backslash-prefixed forms understood by MathExpressionWidget so
@@ -56,6 +61,13 @@ class MathInputToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final colorScheme = Theme.of(context).colorScheme;
+    final background = enabled
+        ? colorScheme.surfaceContainerHighest
+        : colorScheme.surfaceContainerHighest.withValues(alpha: 0.4);
+    final foreground = enabled
+        ? colorScheme.onSurface
+        : colorScheme.onSurface.withValues(alpha: 0.38);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -71,8 +83,9 @@ class MathInputToolbar extends StatelessWidget {
                 padding: const EdgeInsets.all(2),
                 child: Semantics(
                   button: true,
+                  enabled: enabled,
                   label: label,
-                  onTap: onTap,
+                  onTap: enabled ? onTap : null,
                   excludeSemantics: true,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(
@@ -83,18 +96,18 @@ class MathInputToolbar extends StatelessWidget {
                       color: Colors.transparent,
                       borderRadius: BorderRadius.circular(6),
                       child: InkWell(
-                        onTap: onTap,
+                        onTap: enabled ? onTap : null,
                         borderRadius: BorderRadius.circular(6),
                         child: Center(
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                             decoration: BoxDecoration(
-                              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                              color: background,
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
                               entry.$2,
-                              style: const TextStyle(fontSize: 14, fontFamily: 'monospace'),
+                              style: TextStyle(fontSize: 14, fontFamily: 'monospace', color: foreground),
                             ),
                           ),
                         ),
