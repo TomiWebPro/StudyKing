@@ -251,8 +251,10 @@ class ContentPipeline {
       // pending attempt with the same hash is retryable, not a duplicate.
       var duplicate = duplicates.completed;
       if (duplicate == null) {
-        final canonicalResult =
-            await _findDuplicateByCanonicalUrl(pageMetadata?.canonicalUrl);
+        final canonicalResult = await _findDuplicateByCanonicalUrl(
+          pageMetadata?.canonicalUrl,
+          studentId: studentId,
+        );
         if (canonicalResult.isFailure) {
           _logger.w(
             'Failed to check for duplicate content by canonical URL',
@@ -547,8 +549,10 @@ class ContentPipeline {
         // being rejected as DUPLICATE (#343).
         var duplicate = duplicates.completed;
         if (duplicate == null) {
-          final canonicalResult =
-              await _findDuplicateByCanonicalUrl(pageMetadata?.canonicalUrl);
+          final canonicalResult = await _findDuplicateByCanonicalUrl(
+            pageMetadata?.canonicalUrl,
+            studentId: studentId,
+          );
           if (canonicalResult.isFailure) {
             _logger.w(
               'Failed to check for duplicate content by canonical URL',
@@ -1673,27 +1677,34 @@ class ContentPipeline {
   /// `extractionMeta` JSON (#2483). Owned by [SourceExtractionMeta].
   static const String pageMetadataKey = SourceExtractionMeta.pageMetadataKey;
 
-  /// Finds an existing source that already represents [canonicalUrl], either
-  /// as its submitted URL or as scraped metadata. Canonical URLs collapse
-  /// tracking-parameter/redirect variants, so this catches duplicates the
-  /// content hash cannot (#2483).
+  /// Finds an existing source of [studentId] that already represents
+  /// [canonicalUrl], either as its submitted URL or as scraped metadata.
+  /// Canonical URLs collapse tracking-parameter/redirect variants, so this
+  /// catches duplicates the content hash cannot (#2483).
+  ///
+  /// The student scope matters: every student shares one Hive box, so an
+  /// unscoped match rejected student B's upload as a duplicate of student
+  /// A's source and leaked A's title in the error. Only a completed source
+  /// blocks the upload (#343): a failed or pending attempt is retryable and
+  /// must not permanently lock the page out.
   ///
   /// A failed source listing is surfaced as a failure instead of being read
   /// as "no duplicate": the old `?? const <Source>[]` silently hid it.
   Future<Result<Source?>> _findDuplicateByCanonicalUrl(
-    String? canonicalUrl,
-  ) async {
+    String? canonicalUrl, {
+    required String studentId,
+  }) async {
     final target = _normalizeUrlForDuplicateCheck(canonicalUrl);
     if (target == null) return Result.success(null);
-    final allResult = await _sourceRepository.getAll();
-    if (allResult.isFailure) {
+    final studentResult = await _sourceRepository.getByStudent(studentId);
+    if (studentResult.isFailure) {
       _logger.w(
         'Failed to list sources for canonical URL duplicate check',
-        allResult.error,
+        studentResult.error,
       );
-      return Result.failure(allResult.error);
+      return Result.failure(studentResult.error);
     }
-    final sources = allResult.data;
+    final sources = studentResult.data;
     if (sources == null) {
       _logger.w(
         'Source listing succeeded without data; skipping canonical URL '
@@ -1702,6 +1713,9 @@ class ContentPipeline {
       return Result.success(null);
     }
     for (final source in sources) {
+      if (source.processingStatus != ProcessingStatus.completed.name) {
+        continue;
+      }
       if (_normalizeUrlForDuplicateCheck(source.sourceUrl) == target) {
         return Result.success(source);
       }
