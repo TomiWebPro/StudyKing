@@ -1492,6 +1492,8 @@ class _FigureCard extends StatelessWidget {
                 figure.bytes,
                 width: double.infinity,
                 fit: BoxFit.contain,
+                // The caption below names the figure (#3785).
+                excludeFromSemantics: true,
                 errorBuilder: (context, error, stackTrace) {
                   return Padding(
                     padding: const EdgeInsets.all(16),

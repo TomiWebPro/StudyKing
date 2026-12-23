@@ -380,6 +380,45 @@ void main() {
       expect(client.closeCount, 1);
     });
 
+    // #3692: the endpoint guard validates only the first URL, so a redirect
+    // from the provider must never be followed to an unvalidated host.
+    test('a provider redirect is surfaced, not followed (#3692)', () async {
+      final client = _FakeHttpClient();
+      final attempted = <http.Request>[];
+      client.handler = (request) async {
+        attempted.add(request);
+        if (request.followRedirects) {
+          // Emulate package:http/IOClient following the 302.
+          attempted.add(
+            http.Request('GET', Uri.parse('http://127.0.0.1:8080/admin')),
+          );
+        }
+        return http.Response(
+          '',
+          302,
+          headers: {'location': 'http://127.0.0.1:8080/admin'},
+        );
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'test',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chat(message: 'hello', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        attempted,
+        hasLength(1),
+        reason: 'exactly one request, to the validated provider host',
+      );
+      expect(attempted.single.url.host, isNot('127.0.0.1'));
+    });
+
     test('chat with empty API key returns failure', () async {
       final config = const LlmConfiguration(
         provider: LlmProvider.openRouter,
@@ -4420,6 +4459,48 @@ void main() {
           lessThan(const Duration(seconds: 10)),
           reason: 'Retry-After: 0 must override the 30s exponential backoff',
         );
+      });
+
+      test('caps a very long Retry-After (#3983)', () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls == 1) {
+            return http.Response(
+              'rate limited',
+              429,
+              headers: {'retry-after': '3600'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'ok'}},
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 1,
+            maxRetryAfter: Duration.zero,
+          ),
+        );
+
+        final result = await service
+            .chat(message: 'Hi', modelId: 'm')
+            .timeout(const Duration(seconds: 10));
+
+        expect(result.data, 'ok');
+        expect(calls, 2);
       });
 
       test('fails over to the backup provider when 429 retries are exhausted',

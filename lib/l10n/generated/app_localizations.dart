@@ -3739,6 +3739,12 @@ abstract class AppLocalizations {
   /// **'An error occurred. Please try again.'**
   String get errorOccurred;
 
+  /// Label for syllabus topics that are neither mastered nor weak
+  ///
+  /// In en, this message translates to:
+  /// **'Remaining'**
+  String get remainingTopics;
+
   /// Status label for in-progress items
   ///
   /// In en, this message translates to:
@@ -4974,6 +4980,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{title} - Due {deadline}'**
   String milestoneOfWithDeadline(String title, String deadline);
+
+  /// No description provided for @toggleSlideControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Show or hide slide controls'**
+  String get toggleSlideControls;
+
+  /// No description provided for @noQuestionsMatchFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'No questions match your filters'**
+  String get noQuestionsMatchFilters;
+
+  /// No description provided for @voiceListeningFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to start listening'**
+  String get voiceListeningFailed;
+
+  /// No description provided for @weakTopicAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Weak topic reminders'**
+  String get weakTopicAlerts;
+
+  /// No description provided for @weakTopicAlertsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges about topics where your mastery is low.'**
+  String get weakTopicAlertsDescription;
+
+  /// No description provided for @milestoneStatusOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get milestoneStatusOverdue;
+
+  /// No description provided for @milestoneStatusUpcoming.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming'**
+  String get milestoneStatusUpcoming;
 
   /// Toggle to enable notifications
   ///
@@ -11965,6 +12013,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Background Queue'**
   String get backgroundQueue;
+
+  /// Warning shown when the durable background job list could not be opened; retry action follows
+  ///
+  /// In en, this message translates to:
+  /// **'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'**
+  String get bulkQueuePersistenceWarning;
 
   /// Empty state for the background queue section
   ///
