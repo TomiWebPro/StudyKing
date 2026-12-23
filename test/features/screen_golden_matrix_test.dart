@@ -61,7 +61,6 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -642,9 +641,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ScreenGoldenEntry(
     name: 'subject_list_screen',
     directionSensitive: true,
-    // Pre-existing layout limit: the subject card's title Row
-    // (subject_list_screen.dart:218) overflows by ~1.3px at 2.0x text scale.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -714,10 +710,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'session_tracker_screen',
-    // Pre-existing layout limit: the tracker's header rows overflow at
-    // 1.5x/2.0x text scale on a 375px surface. The golden captures the
-    // overflow stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(

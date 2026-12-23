@@ -1410,6 +1410,211 @@ void main() {
       });
     });
   });
+
+  // #2819: a failed box write/clear must leave secure-storage
+  // credentials untouched; a failed key save must roll the box and
+  // any already-written key back. Uses a fake box + fake key service
+  // injected via attachBoxes so failures can be forced per-call.
+  group('SettingsRepository atomic credential writes (#2819)', () {
+    _FakeSettingsBox boxWithSettings() => _FakeSettingsBox(storage: {
+          'settings': SettingsBox(fontSize: 18.0).toJson(),
+        });
+
+    SettingsRepository repoWith(
+      _FakeSettingsBox box,
+      _FakeSecureKeys keys,
+    ) =>
+        SettingsRepository(keys: keys)..attachBoxes(settings: box);
+
+    test('a failed settings box write leaves previous API keys intact',
+        () async {
+      final box = boxWithSettings()..failPut = true;
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.updateSettings(SettingsUpdate(
+        apiKey: 'new-key',
+        backupApiKey: 'new-backup',
+        fontSize: 20.0,
+      ));
+
+      expect(result.isFailure, isTrue);
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+      expect(
+        (box.storage['settings'] as Map<String, dynamic>)['fontSize'],
+        18.0,
+      );
+    });
+
+    test('a failed backup key save rolls back box and primary key',
+        () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys()..failBackupSave = true;
+      final repo = repoWith(box, keys);
+
+      final result = await repo.updateSettings(SettingsUpdate(
+        apiKey: 'new-key',
+        backupApiKey: 'new-backup',
+        fontSize: 20.0,
+      ));
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated backup save failure'));
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+      expect((await repo.getSettings()).data!.fontSize, 18.0);
+    });
+
+    test('an unreadable previous key aborts the update without overwriting it',
+        () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys()..failPrimaryRead = true;
+      final repo = repoWith(box, keys);
+
+      final result = await repo.updateSettings(SettingsUpdate(
+        apiKey: 'new-key',
+        fontSize: 20.0,
+      ));
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated key read failure'));
+      expect(keys.primary, 'old-key');
+      expect(
+        (box.storage['settings'] as Map<String, dynamic>)['fontSize'],
+        18.0,
+      );
+    });
+
+    test('a failed key clear restores the keys and the settings box',
+        () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys()..failClearAll = true;
+      final repo = repoWith(box, keys);
+
+      final result = await repo.clearSettings();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated clear failure'));
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+      expect(
+        (box.storage['settings'] as Map<String, dynamic>)['fontSize'],
+        18.0,
+      );
+    });
+
+    test('a failed settings clear leaves the API keys intact', () async {
+      final box = boxWithSettings()..failClear = true;
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.clearSettings();
+
+      expect(result.isFailure, isTrue);
+      expect(keys.primary, 'old-key');
+      expect(keys.backup, 'old-backup');
+    });
+
+    test('a successful clear empties both the box and the keys', () async {
+      final box = boxWithSettings();
+      final keys = _FakeSecureKeys();
+      final repo = repoWith(box, keys);
+
+      final result = await repo.clearSettings();
+
+      expect(result.isSuccess, isTrue);
+      expect(keys.primary, '');
+      expect(keys.backup, '');
+      expect(box.storage, isEmpty);
+    });
+  });
+}
+
+/// In-memory fake secure-storage service with forced-failure switches.
+class _FakeSecureKeys extends SecureApiKeyService {
+  String primary = 'old-key';
+  String backup = 'old-backup';
+  bool failBackupSave = false;
+  bool failPrimaryRead = false;
+
+  /// Simulates a clearAll that wiped the keys before failing: the
+  /// transaction must restore them.
+  bool failClearAll = false;
+
+  @override
+  Future<Result<void>> saveApiKey(String key) async {
+    primary = key;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<String>> getApiKey() async => failPrimaryRead
+      ? Result.failure('simulated key read failure')
+      : Result.success(primary);
+
+  @override
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    if (failBackupSave) {
+      return Result.failure('simulated backup save failure');
+    }
+    backup = key;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<String>> getBackupApiKey() async => Result.success(backup);
+
+  @override
+  Future<Result<void>> clearAll() async {
+    primary = '';
+    backup = '';
+    if (failClearAll) {
+      return Result.failure('simulated clear failure');
+    }
+    return Result.success(null);
+  }
+}
+
+/// In-memory fake `Box<dynamic>` with forced put/clear failures.
+class _FakeSettingsBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> storage;
+  bool failPut = false;
+  bool failClear = false;
+
+  _FakeSettingsBox({Map<dynamic, dynamic>? storage})
+      : storage = Map<dynamic, dynamic>.of(storage ?? {});
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      storage[key] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    if (failPut) {
+      throw Exception('simulated put failure');
+    }
+    storage[key] = value;
+  }
+
+  @override
+  Future<int> clear() async {
+    if (failClear) {
+      throw Exception('simulated clear failure');
+    }
+    final count = storage.length;
+    storage.clear();
+    return count;
+  }
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.of(storage);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Secure storage whose key writes always fail, to drive the

@@ -462,6 +462,8 @@ Widget _buildTestApp(
   bool populatedOptionalCards = false,
   List<Override> extraOverrides = const [],
   ThemeData? theme,
+  Locale locale = const Locale('en'),
+  double textScale = 1.0,
 }) {
   return ProviderScope(
     overrides: [
@@ -511,7 +513,15 @@ Widget _buildTestApp(
       theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
+      builder: textScale == 1.0
+          ? null
+          : (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(textScale),
+              ),
+              child: child!,
+            ),
       home: Scaffold(body: screen),
       routes: {
         '/session-history': (_) => const Scaffold(body: Text('Session History Page')),
@@ -2368,6 +2378,38 @@ void main() {
         expect(find.text('Study Dashboard'), findsOneWidget);
         expect(find.bySemanticsLabel('Study Dashboard'), findsOneWidget);
       });
+    });
+  });
+
+  // #3342: the subject-progress card header was a plain Row, so its Text
+  // painted a RenderFlex overflow at 2.0x in es. It is Expanded now.
+  group('text scale (#3342)', () {
+    testWidgets('syllabus progress header fits at 2.0x in es', (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+
+      final ready = Completer<void>();
+      await tester.pumpWidget(_buildTestApp(
+        const TickerMode(
+          enabled: false,
+          child: DashboardScreen(studentId: 'student-1'),
+        ),
+        dashboardReady: ready.future,
+        populatedOptionalCards: true,
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+      ready.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('dashboard-syllabus-progress')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.subjectProgress), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

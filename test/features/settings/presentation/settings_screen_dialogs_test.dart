@@ -428,6 +428,137 @@ void main() {
       expect(find.text('API Key Required'), findsNothing);
     });
 
+    testWidgets('font size dialog clamps a restored size above the slider range', (tester) async {
+      await pumpWithSettings(tester, initialSettings: SettingsBox(fontSize: 32.0));
+
+      await tester.tap(find.text('Font Size'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final slider = tester.widget<Slider>(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      ));
+      expect(slider.value, 30.0);
+      expect(slider.min, 10.0);
+      expect(slider.max, 30.0);
+    });
+
+    testWidgets('failed accessibility switch write surfaces an error and keeps the old value', (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+      await pumpWithSettings(tester, initialSettings: SettingsBox(boldText: false));
+
+      final switchTile = find.widgetWithText(SwitchListTile, 'Bold Text');
+      await tester.tap(switchTile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(fakeRepo.settings.boldText, isFalse);
+      expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
+    });
+
+    testWidgets('failed theme write surfaces an error and keeps the theme sheet open', (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+      await pumpWithSettings(tester, initialSettings: SettingsBox(themeMode: 0));
+
+      await tester.tap(find.text('Theme'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dark').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Light'), findsOneWidget);
+      expect(fakeRepo.settings.themeMode, 0);
+    });
+
+    testWidgets('sign-out does not report success when clearing settings fails', (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+      final secureApiKeyService = FakeSecureApiKeyService();
+      await pumpWithSettings(
+        tester,
+        initialSettings: SettingsBox(apiKey: 'test-key', selectedModel: 'test-model'),
+        secureApiKeyService: secureApiKeyService,
+      );
+
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(secureApiKeyService.clearAllCalled, isTrue);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Sign out – Done'), findsNothing);
+      expect(fakeRepo.settings.selectedModel, 'test-model');
+    });
+
+    testWidgets('sign-out dialog scrolls without overflow at 2x text on a narrow viewport', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(buildSettingsScreen(initialSettings: SettingsBox(fontSize: 16.0)));
+      await tester.pumpAndSettle();
+
+      await tester.dragUntilVisible(
+        find.text('Sign Out'),
+        find.byType(Scrollable).first,
+        const Offset(0, -1000),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final dialogs = find.byType(AlertDialog);
+      expect(dialogs, findsOneWidget);
+      expect(tester.widget<AlertDialog>(dialogs).scrollable, isTrue);
+
+      await tester.ensureVisible(find.text('Clear all study data'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear all study data'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('export backup dialog scrolls and keeps actions in landscape at 2x text', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(640, 360);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(buildSettingsScreen(initialSettings: SettingsBox(fontSize: 16.0)));
+      await tester.pumpAndSettle();
+
+      await tester.dragUntilVisible(
+        find.widgetWithText(ListTile, 'Export Backup'),
+        find.byType(Scrollable).first,
+        // Less than the window shows, or the row is jumped over.
+        const Offset(0, -300),
+        maxIteration: 200,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final dialogs = find.byType(AlertDialog);
+      expect(dialogs, findsOneWidget);
+      expect(tester.widget<AlertDialog>(dialogs).scrollable, isTrue);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect(find.text('Exclude sensitive data'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Export Backup'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     // Real Hive/file IO inside testWidgets must go through
     // tester.runAsync: the fake-async zone never completes real IO
     // futures. Points the documents directory at a temp dir so the
