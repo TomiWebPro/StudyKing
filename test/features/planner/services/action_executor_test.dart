@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -123,6 +124,17 @@ class FakePlannerService extends PlannerService {
     if (conflictShouldFail) return Result.failure('conflict check failed');
     lastConflictExcludeSessionId = excludeSessionId;
     return Result.success(hasConflict);
+  }
+
+  @override
+  Future<Result<Session?>> getSession(String sessionId) async {
+    final startTime = sessionTimes[sessionId];
+    if (startTime == null) return Result.success(null);
+    return Result.success(Session(
+      id: sessionId,
+      studentId: 'student-1',
+      startTime: startTime,
+    ));
   }
 
   @override
@@ -276,7 +288,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.scheduleCalled, isTrue);
           expect(plannerService.lastTopicId, 'topic-1');
           expect(plannerService.lastTopicTitle, 'Algebra');
@@ -295,7 +307,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.lastDurationMinutes, 30);
         });
 
@@ -416,7 +428,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isFalse);
+          expect(result.data, ActionExecutionOutcome.notExecuted);
         });
 
         test('propagates failure when plannerService returns Result.failure', () async {
@@ -462,7 +474,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.cancelCalled, isFalse);
           expect(plannerService.scheduleCalled, isTrue);
           expect(plannerService.lastDurationMinutes, 45);
@@ -487,7 +499,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.rescheduleCalled, isTrue);
           expect(plannerService.lastRescheduleSessionId, 'session-1');
           expect(plannerService.lastRescheduleDurationMinutes, 45);
@@ -653,7 +665,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.rescheduleCalled, isTrue);
           expect(plannerService.lastRescheduleSessionId, 'session-1');
           expect(plannerService.lastRescheduleDurationMinutes, 60);
@@ -740,7 +752,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.rescheduleCalled, isTrue);
           expect(plannerService.lastRescheduleSessionId, 'session-1');
           expect(plannerService.cancelCalled, isFalse);
@@ -871,6 +883,50 @@ void main() {
           expect(plannerService.sessionTimes['session-1'], equals(originalTime));
         });
 
+        test('reports executed-unconfirmed when the move persisted but '
+            'rescheduleLesson still failed (reminder failure)', () async {
+          plannerService.rescheduleShouldFail = true;
+          final target = DateTime.now().add(const Duration(days: 7));
+          // The session move was already saved before the reminder failed.
+          plannerService.sessionTimes['session-1'] = target;
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': target.toIso8601String(),
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          expect(result.data, ActionExecutionOutcome.executedUnconfirmed,
+              reason: 'a persisted move must never be reported as '
+                  'not-executed, or the claim is released and retried');
+          expect(plannerService.sessionTimes['session-1'], equals(target));
+        });
+
+        test('reports not-executed when the failed move did not persist',
+            () async {
+          plannerService.rescheduleShouldFail = true;
+          // The stored session is somewhere else: nothing moved yet.
+          plannerService.sessionTimes['session-1'] =
+              DateTime.now().add(const Duration(days: 1));
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime':
+                  DateTime.now().add(const Duration(days: 7)).toIso8601String(),
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('reschedule failed result'));
+        });
+
         test('returns failure when rescheduleLesson reports no move (data false)', () async {
           plannerService.rescheduleResult = false;
           plannerService.sessionTimes['session-1'] =
@@ -935,7 +991,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
           expect(orch.regenerateCalled, isTrue);
           expect(orch.lastAdjustmentFactor, 0.8);
@@ -984,7 +1040,7 @@ void main() {
           );
           final result = await executor.execute(action);
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
           expect(orch.regenerateCalled, isTrue);
           expect(orch.lastAdjustmentFactor, 0.0);
@@ -1027,7 +1083,7 @@ void main() {
             expectedActivePlanId: 'old-plan',
           ));
 
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.deletedPlanIds, ['old-plan']);
         });
 
@@ -1043,7 +1099,7 @@ void main() {
           final result = await executor.execute(createPlanAction());
 
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.generatePlanCallCount, equals(1));
           expect(plannerService.lastGenerateCourse, equals('Mathematics'));
           expect(plannerService.lastGenerateDaysValue, equals(7));
@@ -1057,7 +1113,7 @@ void main() {
             'hoursValue': '3',
           }));
 
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.lastGenerateDaysValue, equals(7));
           expect(plannerService.lastGenerateHoursValue, equals(3));
         });
@@ -1069,7 +1125,7 @@ void main() {
             'daysValue': 7,
           }));
 
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.lastGenerateHoursValue, equals(2));
         });
 
@@ -1079,7 +1135,7 @@ void main() {
           final result = await executor.execute(createPlanAction());
 
           expect(result.isSuccess, isTrue);
-          expect(result.data, isFalse);
+          expect(result.data, ActionExecutionOutcome.notExecuted);
           expect(plannerService.generatePlanCallCount, equals(1));
         });
 

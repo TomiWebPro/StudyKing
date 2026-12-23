@@ -1450,6 +1450,55 @@ void main() {
       expect(result.isFailure, isTrue);
       expect((await pendingActionRepo.get('a-4')).data?.status, 'pending');
     });
+
+    test('a reschedule refused before the move releases the claim for a retry',
+        () async {
+      final originalTime = DateTime.now().add(const Duration(days: 1));
+      await sessionRepo.save(
+        'sess-capped',
+        Session(
+          id: 'sess-capped',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: originalTime,
+          status: SessionStatus.planned,
+        ),
+      );
+      final target = DateTime.now().add(const Duration(days: 5));
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'reschedule-capped',
+        studentId: 'test-student',
+        actionType: 'reschedule',
+        sessionId: 'sess-capped',
+        payload: {
+          'topicId': 'topic-1',
+          'subjectId': 'sub_physics',
+          'scheduledTime': target.toIso8601String(),
+          'durationMinutes': 45,
+        },
+      ));
+      // The daily cap refuses the move before anything is saved.
+      final cappedService = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        dailyCapMinutesProvider: () => 10,
+      );
+
+      final result = await cappedService.acceptPendingAction('reschedule-capped');
+
+      expect(result.isFailure, isTrue);
+      final stored = (await pendingActionRepo.get('reschedule-capped')).data!;
+      expect(stored.status, 'pending',
+          reason: 'nothing moved, so the claim may be retried');
+      expect((await sessionRepo.get('sess-capped')).data!.startTime,
+          originalTime);
+    });
   });
 
   group('getMissedLessons', () {
@@ -1842,6 +1891,51 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(notifService.scheduled, hasLength(1));
       expect(notifService.scheduled.single.startTime, newTime);
+    });
+
+    test('acceptPendingAction parks a moved lesson as executed-unconfirmed '
+        'when its reminder cannot be re-armed (#3783)', () async {
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      final target = DateTime.now().add(const Duration(days: 5));
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'reschedule-reminder-fail',
+        studentId: 'test-student',
+        actionType: 'reschedule',
+        topicTitle: 'Kinematics',
+        sessionId: sessionId,
+        payload: {
+          'topicId': 'topic-1',
+          'subjectId': 'sub_physics',
+          'scheduledTime': target.toIso8601String(),
+          'durationMinutes': 45,
+        },
+      ));
+      // Both the old alarm cancel and the new alarm arm fail: the lesson
+      // move is still persisted before that reminder work runs.
+      notifService.failCancels = true;
+      notifService.failSchedules = true;
+
+      final result = await svc.acceptPendingAction('reschedule-reminder-fail');
+
+      expect(result.isSuccess, isTrue,
+          reason: 'the lesson move succeeded; only its reminder is uncertain');
+      final stored =
+          (await pendingActionRepo.get('reschedule-reminder-fail')).data!;
+      expect(stored.status, 'executed-unconfirmed',
+          reason: 'a retry would move the lesson a second time');
+      final moved = (await sessionRepo.get(sessionId)).data!;
+      expect(moved.startTime, target);
+
+      // A second accept must not re-execute the action.
+      final retry = await svc.acceptPendingAction('reschedule-reminder-fail');
+      expect(retry.data, isFalse);
+      expect((await sessionRepo.get(sessionId)).data!.startTime, target);
     });
 
     test('cancelLessonReminderFor cancels the OS reminder without touching the session', () async {
