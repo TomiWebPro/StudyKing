@@ -21,8 +21,20 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart' show 
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/routes/app_router.dart';
-import 'mentor_screen_test_helpers.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import 'mentor_screen_test_helpers.dart';
+
+/// Topic repository whose lookup throws, driving `_showProgressReport`'s
+/// outer catch (pre-dialog work) rather than the Result.failure path (#1055).
+class ThrowingTopicRepository extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String key) async {
+    throw Exception('Simulated topic lookup failure');
+  }
+}
 
 /// Progress tracker whose overall-stats read stays pending until the test
 /// releases it, so a second Progress Report tap lands mid-load (#2372).
@@ -41,7 +53,6 @@ class BlockingProgressTracker extends FakeProgressTracker {
     return super.getOverallStats(studentId);
   }
 }
-
 
 void main() {
   group('MentorScreen - Progress Report', () {
@@ -313,6 +324,68 @@ void main() {
       await tester.tap(find.byTooltip('Progress Report'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    testWidgets(
+        'failed progress-report load keeps MentorScreen and does not pop '
+        'the route (#1055)', (tester) async {
+      final observer = TestNavigatorObserver();
+      final masteryGraph = FakeMasteryGraphService();
+      final now = DateTime.now();
+      masteryGraph.setWeakTopics([
+        MasteryState(
+          studentId: 'test',
+          topicId: 'algebra',
+          accuracy: 0.35,
+          lastAttempt: now,
+          lastUpdated: now,
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            llmServiceProvider.overrideWithValue(FakeLlmService()),
+            settingsProvider.overrideWith(
+              (ref) => SettingsController(FakeSettingsRepo()),
+            ),
+            plannerServiceProvider.overrideWithValue(FakePlannerService()),
+            mentorEngagementNudgeRepoProvider
+                .overrideWithValue(FakeNudgeRepo()),
+            mentorSessionRepositoryProvider
+                .overrideWithValue(FakeSessionRepo()),
+            masteryGraphServiceProvider.overrideWithValue(masteryGraph),
+            mentorProgressTrackerProvider
+                .overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
+            topicRepositoryProvider
+                .overrideWithValue(ThrowingTopicRepository()),
+            llmAgentProvider.overrideWith((ref, studentId) => null),
+            longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            navigatorObservers: [observer],
+            home: const MentorScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      observer.reset();
+
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+
+      // The pre-dialog topic lookup throws into the outer catch: the error
+      // handler must only show the snackbar, never pop MentorScreen.
+      expect(find.byType(MentorScreen), findsOneWidget);
+      expect(observer.poppedRoutes, isEmpty);
+      expect(
+        find.text('Unable to generate progress report. Please try again later.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('progress report dialog can be closed', (tester) async {
