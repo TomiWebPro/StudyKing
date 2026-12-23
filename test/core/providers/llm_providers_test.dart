@@ -106,6 +106,9 @@ void main() {
       addTearDown(() => container.dispose());
       final taskManager = container.read(llmTaskManagerProvider);
       expect(taskManager, isNotNull);
+      // A Provider caches: repeated reads hand out the one task manager,
+      // so tasks registered anywhere stay visible to the portal.
+      expect(container.read(llmTaskManagerProvider), same(taskManager));
     });
 
     test('llmUsageMeterProvider creates provider', () {
@@ -113,6 +116,9 @@ void main() {
       addTearDown(() => container.dispose());
       final meter = container.read(llmUsageMeterProvider);
       expect(meter, isNotNull);
+      // One meter per container: usage recorded through any consumer is
+      // summed in the same instance.
+      expect(container.read(llmUsageMeterProvider), same(meter));
     });
 
     test('llmUsageRevisionProvider tracks usage recorded through the meter (#992)',
@@ -409,6 +415,7 @@ void main() {
 
       final taskManager = container.read(llmTaskManagerProvider);
       expect(taskManager, isNotNull);
+      expect(container.read(llmTaskManagerProvider), same(taskManager));
     });
   });
 
@@ -505,6 +512,7 @@ void main() {
 
       final monitor = container.read(systemMonitorServiceProvider);
       expect(monitor, isA<SystemMonitorService>());
+      expect(container.read(systemMonitorServiceProvider), same(monitor));
     });
 
     test('canRunHeavyPrepNow returns a boolean without throwing', () {
@@ -513,6 +521,7 @@ void main() {
 
       final monitor = container.read(systemMonitorServiceProvider);
       // Must not throw regardless of platform sensor availability.
+      expect(() => monitor.canRunHeavyPrepNow, returnsNormally);
       expect(monitor.canRunHeavyPrepNow, isA<bool>());
     });
 
@@ -524,6 +533,7 @@ void main() {
 
       final monitor = container.read(systemMonitorServiceProvider);
       expect(monitor, isA<PlatformSystemMonitorService>());
+      expect(monitor, same(container.read(systemMonitorServiceProvider)));
     });
 
     test('on web returns NoopSystemMonitorService', () {
@@ -611,7 +621,10 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+      final engine = container.read(whisperAsrEngineProvider);
+      expect(engine, isA<NoopAsrEngine>());
+      // Without a configured key nothing can transcribe.
+      expect(engine.isAvailable, isFalse);
     });
 
     test('openAI provider with a key enables the whisper engine', () {
@@ -640,7 +653,9 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+      final engine = container.read(whisperAsrEngineProvider);
+      expect(engine, isA<NoopAsrEngine>());
+      expect(engine.isAvailable, isFalse);
     });
 
     test('openRouter provider does not enable ASR', () {
@@ -655,7 +670,9 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+      final engine = container.read(whisperAsrEngineProvider);
+      expect(engine, isA<NoopAsrEngine>());
+      expect(engine.isAvailable, isFalse);
     });
 
     test('custom provider needs an explicit base URL', () {
@@ -668,7 +685,10 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      expect(container.read(whisperAsrEngineProvider), isA<NoopAsrEngine>());
+      final engine = container.read(whisperAsrEngineProvider);
+      expect(engine, isA<NoopAsrEngine>());
+      // A custom endpoint without a base URL cannot be called.
+      expect(engine.isAvailable, isFalse);
     });
 
     test('custom provider with a base URL enables the whisper engine', () {

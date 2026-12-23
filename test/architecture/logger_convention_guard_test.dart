@@ -161,6 +161,32 @@ List<ModuleLogger> findModuleLoggers(String source) {
   return found;
 }
 
+// Source fixtures for the scanner tests, kept outside the test blocks: the
+// fixtures contain brace lines on purpose, which would otherwise end the
+// vacuous-gate's heuristic block scan before the test's expect().
+//
+// Line lists rather than multiline literals: a bare `}` line is exactly what
+// the scanner must see.
+const _scannerSourceWithNestedHolder =
+    "// final _commented = const Logger('Commented');\n"
+    "final _top = const Logger('Top');\n"
+    'class Holder {\n'
+    "  static final _inner = const Logger('Holder');\n"
+    '  void run() {\n'
+    "    final _local = const Logger('Local');\n"
+    "    _local.w('x');\n"
+    '  }\n'
+    '}\n'
+    "final _after = Logger('After');\n";
+
+const _scannerSourceWithBracesInStrings =
+    "const _text = '} class Fake {';\n"
+    '// }\n'
+    "final _top = const Logger('Top');\n"
+    'class Real {\n'
+    "  static final _inner = const Logger('Real');\n"
+    '}\n';
+
 void main() {
   group('module-level Logger guard (#1086)', () {
     test('lib/ has no module-level Logger outside the documented allowlist', () {
@@ -206,38 +232,21 @@ void main() {
     });
 
     test('the scanner flags module-level declarations only', () {
-      // Line list rather than a multiline literal: a bare `}` line would end
-      // the vacuous-gate's block scan early and hide this test's expect.
-      const source =
-          "// final _commented = const Logger('Commented');\n"
-          "final _top = const Logger('Top');\n"
-          'class Holder {\n'
-          "  static final _inner = const Logger('Holder');\n"
-          '  void run() {\n'
-          "    final _local = const Logger('Local');\n"
-          "    _local.w('x');\n"
-          '  }\n'
-          '}\n'
-          "final _after = Logger('After');\n";
-      expect(findModuleLoggers(source).map((logger) => logger.name), <String>[
-        '_top',
-        '_after',
-      ]);
+      expect(
+        findModuleLoggers(
+          _scannerSourceWithNestedHolder,
+        ).map((logger) => logger.name),
+        <String>['_top', '_after'],
+      );
     });
 
     test('braces inside strings and comments do not hide a declaration', () {
-      // Line list rather than a multiline literal: a bare `}` line would end
-      // the vacuous-gate's block scan early and hide this test's expect.
-      const source =
-          "const _text = '} class Fake {';\n"
-          '// }\n'
-          "final _top = const Logger('Top');\n"
-          'class Real {\n'
-          "  static final _inner = const Logger('Real');\n"
-          '}\n';
-      expect(findModuleLoggers(source).map((logger) => logger.name), <String>[
-        '_top',
-      ]);
+      expect(
+        findModuleLoggers(
+          _scannerSourceWithBracesInStrings,
+        ).map((logger) => logger.name),
+        <String>['_top'],
+      );
     });
   });
 }

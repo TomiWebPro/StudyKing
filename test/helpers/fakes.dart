@@ -43,10 +43,6 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
-import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
-import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
-import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
 
 class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _storage = {};
@@ -387,6 +383,9 @@ class FakeSessionRepository extends SessionRepository {
       sessions.addAll(seed);
     }
   }
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Session>>> getAll() async {
