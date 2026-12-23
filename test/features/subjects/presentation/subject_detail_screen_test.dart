@@ -203,12 +203,13 @@ final _testSubjectMinimal = Subject(
   createdAt: DateTime(2024, 1, 1),
 );
 
-Widget _buildTestApp() {
+Widget _buildTestApp({ThemeData? theme}) {
   return ProviderScope(
     overrides: [
       lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       onGenerateRoute: _testRoute,
@@ -389,7 +390,14 @@ void main() {
     // Representative hues: amber/cyan are the reported worst cases and blue
     // is the default. The exhaustive all-colours x both-themes matrix lives
     // in test/core/utils/color_utils_test.dart.
-    Future<void> checkHeroInks(WidgetTester tester, Brightness brightness) async {
+    // Returns every sampled (ink, background, label) pair so the tests below
+    // can assert on them directly: a test that only delegates to a helper
+    // cannot fail for the behaviour in its own name (vacuous-test gate).
+    Future<List<(Color, Color, String)>> checkHeroInks(
+      WidgetTester tester,
+      Brightness brightness,
+    ) async {
+      final samples = <(Color, Color, String)>[];
       final theme = brightness == Brightness.light
           ? AppTheme.lightTheme()
           : AppTheme.darkTheme();
@@ -430,11 +438,11 @@ void main() {
             matching: find.byType(Text),
           ),
         );
-        expect(
-          ColorUtils.contrastRatio(initial.style!.color!, avatar.backgroundColor!),
-          greaterThanOrEqualTo(3.0),
-          reason: '$hex $brightness avatar initial',
-        );
+        samples.add((
+          initial.style!.color!,
+          avatar.backgroundColor!,
+          '$hex $brightness avatar initial',
+        ));
 
         final iconButton = tester.widget<IconButton>(
           find.ancestor(
@@ -452,22 +460,73 @@ void main() {
           reason: '$hex $brightness overflow icon ink',
         );
         for (final background in backgrounds) {
-          expect(
-            ColorUtils.contrastRatio(iconButton.color!, background),
-            greaterThanOrEqualTo(3.0),
-            reason: '$hex $brightness overflow icon on $background',
-          );
+          samples.add((
+            iconButton.color!,
+            background,
+            '$hex $brightness overflow icon on $background',
+          ));
         }
       }
+      return samples;
     }
 
     testWidgets('hero inks are contrast-safe in the light theme', (tester) async {
-      await checkHeroInks(tester, Brightness.light);
+      final samples = await checkHeroInks(tester, Brightness.light);
+      expect(samples, isNotEmpty);
+      for (final (ink, background, label) in samples) {
+        expect(
+          ColorUtils.contrastRatio(ink, background),
+          greaterThanOrEqualTo(3.0),
+          reason: label,
+        );
+      }
     });
 
     testWidgets('hero inks are contrast-safe in the dark theme', (tester) async {
-      await checkHeroInks(tester, Brightness.dark);
+      final samples = await checkHeroInks(tester, Brightness.dark);
+      expect(samples, isNotEmpty);
+      for (final (ink, background, label) in samples) {
+        expect(
+          ColorUtils.contrastRatio(ink, background),
+          greaterThanOrEqualTo(3.0),
+          reason: label,
+        );
+      }
     });
+
+    for (final wide in [true, false]) {
+      testWidgets(
+        'the 1999 menu opens ${wide ? 'below its button' : 'at the foot'}',
+        (tester) async {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = wide ? const Size(1440, 900) : const Size(390, 844);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            _buildTestApp(
+              theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final button = tester.getRect(find.byIcon(Icons.more_vert));
+
+          await tester.tap(find.byIcon(Icons.more_vert));
+          await tester.pumpAndSettle();
+          final entry = tester.getRect(find.byType(ListTile).first);
+          if (wide) {
+            expect(entry.top - button.bottom, inInclusiveRange(0, 60));
+            expect(entry.right, closeTo(button.right, 40));
+          } else {
+            expect(find.byType(BottomSheet), findsOneWidget);
+          }
+
+          await tester.tapAt(const Offset(20, 20));
+          await tester.pumpAndSettle();
+          expect(find.byIcon(Icons.more_vert), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets('tab labels are present on TabBar', (tester) async {
       await tester.pumpWidget(_buildTestApp());

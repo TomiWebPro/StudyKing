@@ -415,6 +415,18 @@ final dashboardSyllabusProgressProvider =
   }
 });
 
+/// Whether there is a question at all. What cannot be read is not reported as
+/// missing.
+Future<bool> _hasQuestions(Ref ref) async {
+  try {
+    final result = await ref.watch(questionRepositoryProvider).getAll();
+    return result.isFailure || (result.data?.isNotEmpty ?? true);
+  } catch (e) {
+    _dashboardLogger.w('Failed to look for questions', e);
+    return true;
+  }
+}
+
 final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgress, String>((ref, studentId) async {
   try {
     final subjectRepo = ref.watch(subjectRepositoryProvider);
@@ -438,6 +450,7 @@ final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgre
     return ChecklistProgress(
       hasSubjects: hasSubjects,
       hasSources: hasSources,
+      hasQuestions: hasSources && await _hasQuestions(ref),
       hasPracticeSessions: hasPracticeSessions,
       hasScheduledLessons: hasScheduledLessons,
     );
