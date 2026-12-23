@@ -80,6 +80,7 @@ dependencies:
   pointycastle: ^3.6.2
   flutter_webrtc: ^1.8.0
   wakelock_plus: ^1.3.3
+  sensors_plus: ^7.1.1
 
 dev_dependencies:
   flutter_test:
@@ -104,7 +105,12 @@ flutter:
   assets:
     - assets/fonts/
     - assets/r99/
+    - assets/r99/lamp/
     - assets/r99/morph/
+
+  shaders:
+    - shaders/r99_outside.frag
+    - shaders/r99_lamp.frag
 
   fonts:
     # Display and text face of the experimental 1999 interface.

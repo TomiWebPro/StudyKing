@@ -40,6 +40,23 @@ double _s(double a, double b, double x) {
 
 /// Develops [w] by [h] pixels of linear light, one list for each colour.
 /// [day] runs from night (0) to day (1); only the ends are used.
+/// How much of the light at the point [u], [v] of a plate reaches the film.
+double exposed(double u, double v, {required bool day}) {
+  final du = (u - 0.55) * 1.55, dv = (v - 0.48) * 1.35;
+  final vig = 1 - (day ? 0.24 : 0.52) * _s(0.18, 1.05, du * du + dv * dv);
+  // The side that carries the words lies further from the light.
+  final words = day ? 1.0 : 1 - 0.34 * (1 - _s(0.05, 0.43, u));
+  // A heavy curtain at the edge of the frame, out of focus.
+  final edge =
+      0.905 + 0.02 * math.sin(v * 5 + 0.6) + 0.05 * math.pow(v - 0.42, 2) * 4;
+  final folds = 0.5 + 0.5 * math.sin((u - edge) * 105 + math.sin(v * 3) * 0.8);
+  final drape =
+      _s(edge - 0.02, edge + 0.035, u) *
+      (day ? 0.5 : 0.86) *
+      (0.86 + 0.14 * folds);
+  return (day ? 1.24 : 1.65) * vig * words * (1 - drape);
+}
+
 img.Image develop(
   List<Float32List> c,
   int w,
@@ -56,28 +73,12 @@ img.Image develop(
   _blur(glow, w, h, (w / crop.width / 130).round());
 
   final picture = img.Image(width: w, height: h);
-  final exposure = day ? 0.92 : 1.65;
   for (var y = 0; y < h; y++) {
     for (var x = 0; x < w; x++) {
       final i = y * w + x;
       final u = crop.left + x / w * crop.width,
           v = crop.top + y / h * crop.height;
-      final du = (u - 0.55) * 1.55, dv = (v - 0.48) * 1.35;
-      final vig = 1 - (day ? 0.24 : 0.52) * _s(0.18, 1.05, du * du + dv * dv);
-      // The side that carries the words lies further from the light.
-      final words = day ? 1.0 : 1 - 0.34 * (1 - _s(0.05, 0.43, u));
-      // A heavy curtain at the edge of the frame, out of focus.
-      final edge =
-          0.905 +
-          0.02 * math.sin(v * 5 + 0.6) +
-          0.05 * math.pow(v - 0.42, 2) * 4;
-      final folds =
-          0.5 + 0.5 * math.sin((u - edge) * 105 + math.sin(v * 3) * 0.8);
-      final drape =
-          _s(edge - 0.02, edge + 0.035, u) *
-          (day ? 0.5 : 0.86) *
-          (0.86 + 0.14 * folds);
-      final k = exposure * vig * words * (1 - drape);
+      final k = exposed(u, v, day: day);
       var r = (c[0][i] + glow[i] * 0.32) * k;
       var g = (c[1][i] + glow[i] * 0.21) * k;
       var b = (c[2][i] + glow[i] * 0.13) * k;
@@ -106,13 +107,41 @@ img.Image develop(
       picture.setPixelRgb(
         x,
         y, //
-        out(day ? ends(r, 0.10, 0.955) : ends(r, 0.047, 0.90)),
-        out(day ? ends(g, 0.09, 0.93) : ends(g, 0.045, 0.875)),
-        out(day ? ends(b, 0.08, 0.89) : ends(b, 0.040, 0.835)),
+        out(day ? ends(r, 0.052, 0.975) : ends(r, 0.047, 0.90)),
+        out(day ? ends(g, 0.047, 0.95) : ends(g, 0.045, 0.875)),
+        out(day ? ends(b, 0.042, 0.90) : ends(b, 0.040, 0.835)),
       );
     }
   }
   return picture;
+}
+
+/// The grain of the film, as the app lays it over the frames between two
+/// plates (`R99Grain`): dark specks, and a few light ones. A pixel of a plate
+/// of 1920 has one speck. What shines has none, and what is dark hardly any.
+void grain(img.Image picture, {required bool day, int? whole}) {
+  const side = 256;
+  final (dark, light) = day ? (3.4, 4.0) : (5.2, 1.4);
+  final random = math.Random(99);
+  final specks = Float32List(side * side);
+  for (var i = 0; i < specks.length; i++) {
+    final n =
+        math.sqrt(-2 * math.log(1 - random.nextDouble())) *
+        math.cos(2 * math.pi * random.nextDouble());
+    random.nextDouble();
+    specks[i] = n * (n < 0 ? dark : light);
+  }
+  final step = 1920 / (whole ?? picture.width);
+  for (final p in picture) {
+    final x = p.x * step, y = p.y * step;
+    final i = y.floor() % side * side + x.floor() % side;
+    final l = (0.3 * p.r + 0.59 * p.g + 0.11 * p.b) / 255;
+    final s = specks[i];
+    final a =
+        s.abs() / 255 * (1 - _s(0.62, 0.9, l)) * (s < 0 ? 1 : _s(0.0, 0.3, l));
+    num on(num v) => (s < 0 ? v * (1 - a) : v + (255 - v) * a).round();
+    p.setRgb(on(p.r), on(p.g), on(p.b));
+  }
 }
 
 /// All frames in one file: `R99F`, how many there are, how long each one is,

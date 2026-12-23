@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'baked.dart';
+import 'outside.dart';
 import 'tracer.dart';
 
 double _mix(double a, double b, double t) => a + (b - a) * t;
@@ -10,12 +12,55 @@ double _smooth(double a, double b, double x) {
 }
 
 /// Cloth, paper and plaster are never one flat value.
-Tex matte(int hex, {double grain = 0.16, double scale = 60}) {
+Tex matte(
+  int hex, {
+  double grain = 0.16,
+  double scale = 60,
+  double rough = 0.8,
+  double metal = 0,
+}) {
   final c = Lin(hex);
   return (x, y, z, f, o) {
     final n = fbm(x * scale, y * scale, z * scale);
-    final k = 1 - grain + 2 * grain * n;
-    o.rgb(c.r * k, c.g * k, c.b * k);
+    // It has faded here and got dirty there.
+    final age = fbm(x * 6 + 4, y * 6, z * 6 + 9) - 0.5;
+    final k = 1 - grain + 2 * grain * n + 0.34 * age;
+    o
+      ..rgb(c.r * k, c.g * k, c.b * k)
+      ..shine((rough + 0.3 * (0.5 - n)).clamp(0.12, 1), metal: metal);
+  };
+}
+
+/// Old brass: bright where it is touched, brown and dull where it is not.
+Tex tarnish(int hex) {
+  final c = Lin(hex);
+  return (x, y, z, f, o) {
+    final age = fbm(x * 24 + 5, y * 24, z * 24);
+    final brown = 0.62 * _smooth(0.36, 0.82, age);
+    final speck = noise(x * 110, y * 110, z * 110) > 0.86 ? 0.75 : 1.0;
+    o
+      ..rgb(
+        c.r * (1 - 0.55 * brown) * speck,
+        c.g * (1 - 0.64 * brown) * speck,
+        c.b * (1 - 0.70 * brown) * speck,
+      )
+      ..shine(0.21 + 0.26 * brown, metal: 0.95);
+  };
+}
+
+/// A red ribbon that is [half] as wide on each side: ribs across, a firmer
+/// edge, and a sheen where it bends towards the light.
+Tex satin(double half) {
+  final c = Lin(0xA8431F);
+  return (x, y, z, f, o) {
+    final along = y.abs() > z.abs() ? y : z;
+    final rib = 0.5 + 0.5 * math.sin(along * 1700);
+    final edge = _smooth(half - 0.0034, half - 0.0022, x.abs());
+    final wave = noise(along * 26, x * 30, 3.5);
+    final k = (0.74 + 0.2 * rib + 0.38 * (wave - 0.5)) * (1 - 0.42 * edge);
+    o
+      ..rgb(c.r * k, c.g * k, c.b * k)
+      ..shine(0.42 + 0.2 * edge, spec: 0.06);
   };
 }
 
@@ -30,12 +75,65 @@ Tex glowing(int hex, double power) {
 // ---------------------------------------------------------------------------
 // The room
 
+/// Old plaster: spread with a trowel, yellow with smoke, and cracked where the
+/// house has settled.
 void _wallTex(double x, double y, double z, int face, Surf o) {
   final big = fbm(x * 0.9 + 3, y * 0.9, 1.7);
   final fine = fbm(x * 9, y * 9, 4.2);
-  final trowel = noise(x * 3 + y * 1.4, y * 14, 8);
-  final k = 0.72 + 0.34 * big + 0.12 * (fine - 0.5) + 0.05 * (trowel - 0.5);
-  o.rgb(0.52 * k, 0.49 * k, 0.44 * k);
+  // Strokes of an arm's length, each patch in a way of its own.
+  double strokes(double turn, double seed) {
+    final c = math.cos(turn), s = math.sin(turn);
+    final u = x * c + y * s, v = y * c - x * s;
+    return fbm(u * 3.4 + seed, v * 15 + 1.6 * noise(u * 3, v * 3, seed), seed);
+  }
+
+  final way = _smooth(0.42, 0.58, fbm(x * 1.7 + 11, y * 1.7, 6.5));
+  final other = _smooth(0.45, 0.6, fbm(x * 1.9 + 4, y * 1.9, 16.5));
+  // Most places show one of them only, and the others need not be known.
+  var trowel = 0.0;
+  if (other < 1) {
+    if (way < 1) trowel += strokes(0.5, 8) * (1 - way);
+    if (way > 0) trowel += strokes(-0.75, 21) * way;
+    trowel *= 1 - other;
+  }
+  if (other > 0) trowel += strokes(1.45, 33) * other;
+  final speck = noise(x * 88, y * 88, 2.5);
+  var k =
+      0.72 +
+      0.34 * big +
+      0.18 * (fine - 0.5) +
+      0.12 * (trowel - 0.5) +
+      0.07 * (speck - 0.5);
+  // Water has come in over the window once, and run down.
+  final wet = _smooth(0.52, 0.68, fbm(x * 0.7 + 9, y * 0.35, 3.3));
+  final stain = wet <= 0 ? 0.0 : wet * (0.5 + fbm(x * 7, y * 0.9, 5.5));
+  k *= 1 - 0.13 * stain;
+  // Cracks go from where the wall gives way to where it still holds: wide at
+  // one end, a hair at the other.
+  for (final (cx, from, to, lean, seed) in const [
+    (-2.55, 3.2, 1.75, 0.16, 2.5),
+    (-2.36, 2.42, 1.95, -0.55, 6.5),
+    (0.52, 1.02, 0.35, 0.22, 4.5),
+    (2.62, 3.2, 2.35, -0.2, 8.5),
+  ]) {
+    // It strays no further than this from its line.
+    if (y > from || y < to || (x - cx - lean * (from - y)).abs() > 0.24) {
+      continue;
+    }
+    final t = (from - y) / (from - to);
+    final path =
+        cx +
+        lean * (from - y) +
+        0.34 * (fbm(seed, y * 2.1, 3) - 0.5) +
+        0.05 * (noise(seed, y * 23, 5) - 0.5);
+    final wide = 0.0046 * (1 - t) * (0.4 + 0.9 * noise(seed, y * 9, 7));
+    final off = (x - path).abs();
+    k *= 1 - 0.6 * (1 - _smooth(wide * 0.4, wide + 0.0016, off));
+  }
+  final smoke = 0.05 * stain;
+  o
+    ..rgb(0.52 * k * (1 + smoke), 0.49 * k, 0.44 * k * (1 - 2 * smoke))
+    ..shine(0.85, spec: 0.03);
 }
 
 void _floorTex(double x, double y, double z, int face, Surf o) {
@@ -45,17 +143,51 @@ void _floorTex(double x, double y, double z, int face, Surf o) {
   final shift = noise(row * 3.7, 0.5, 0.5) * 2.1;
   final along = (x + shift) / 1.9;
   final cut = along - along.floor();
+  final seed = row * 5.1 + along.floor() * 3.3;
   final tone = noise(row * 5.1, along.floor() * 3.3, 2.5);
-  final grain = fbm(x * 2.2 + row * 7, z * 46, row * 1.3);
-  var k = 0.55 + 0.34 * tone + 0.36 * (grain - 0.5);
-  if (edge < 0.022 || cut < 0.004) k *= 0.25;
-  o.rgb(0.30 * k, 0.225 * k, 0.165 * k);
+  // Rings that were cut lengthwise, bent around a knot here and there.
+  final knot = noise(x * 1.3 + seed, z * 5, 7.5);
+  final rings = fbm(x * 1.1 + seed * 7, z * 21 + 3.2 * knot, seed);
+  final grain = fbm(x * 2.2 + row * 7, z * 62, row * 1.3);
+  final pore = noise(x * 9, z * 190, 3.5);
+  var k =
+      0.50 +
+      0.46 * tone +
+      0.34 * (grain - 0.5) +
+      0.42 * (rings - 0.5) -
+      0.10 * _smooth(0.6, 0.95, pore);
+  // Walked on: the varnish is thin where people come from.
+  final trod = fbm(x * 1.6 + 2, z * 2.4, 4.4);
+  k *= 1 + 0.22 * (trod - 0.5);
+  final ends = math.min(cut, 1 - cut) * 1.9,
+      sides = math.min(edge, 1 - edge) * board;
+  final gap = math.min(ends, sides);
+  // Two nails hold each end.
+  final nx = ends - 0.05, nz = ((edge - 0.5).abs() - 0.3) * board;
+  if (nx * nx + nz * nz < 0.00006) k *= 0.4;
+  k *= 1 + 0.18 * (1 - _smooth(0.004, 0.014, gap));
+  // Boards shrink, and not all by the same.
+  final open = 0.0022 + 0.0044 * noise(row * 2.3 + 0.5, x * 0.8, 9.5);
+  if (gap < open) k *= 0.2;
+  // Some boards are of a redder tree.
+  final red = 0.05 * (noise(row * 9.1, along.floor() * 5.7, 4.5) - 0.5);
+  o
+    ..rgb(0.30 * k * (1 + red), 0.225 * k, 0.165 * k * (1 - red))
+    ..shine(0.21 + 0.36 * trod - 0.10 * (tone - 0.5) + (gap < open ? 0.4 : 0));
 }
 
 List<Shape> room() {
-  final frame = matte(0x2A2621, grain: 0.1);
-  final wood = matte(0x37302A, grain: 0.12, scale: 24);
-  final plaster = matte(0xBDB3A4, grain: 0.1, scale: 16);
+  final frame = matte(0x2A2621, grain: 0.1, rough: 0.42);
+  final wood = matte(0x37302A, grain: 0.12, scale: 24, rough: 0.45);
+  // Paint on wood that has stood in the sun, with the marks of wet cups.
+  final paint = matte(0x9C9384, grain: 0.16, scale: 22, rough: 0.6);
+  void plaster(double x, double y, double z, int f, Surf o) {
+    paint(x, y, z, f, o);
+    final peel = fbm(x * 13 + 5, z * 30, y * 13);
+    if (peel > 0.64) o.scale(0.55);
+    if (peel > 0.62 && peel <= 0.64) o.scale(1.15);
+  }
+
   const w = RoomSpec.wx,
       r = RoomSpec.r,
       s = RoomSpec.sill,
@@ -83,11 +215,13 @@ List<Shape> room() {
         0.045,
         0.018,
         rot: Rot(roll: (i + 0.5) / 28 * math.pi),
+        wear: 0,
+        sharp: true,
       ),
   ];
   return [
-    WindowWall(_wallTex),
-    Floor(_floorTex),
+    WindowWall(Baked.wall(_wallTex))..relief = 0.0035,
+    Floor(_floorTex)..relief = 0.0016,
     Box(wood, 0, 0.075, 0.012, 9, 0.075, 0.014),
     Box(wood, 0, 0.158, 0.008, 9, 0.008, 0.012),
     Group(window, w, (s + top) / 2, -0.05, 1.22),
@@ -96,132 +230,94 @@ List<Shape> room() {
 
 const double plinthX = -0.34, plinthZ = 0.8, plinthTop = 0.86;
 
+/// Works out in advance what does not move, for [Baked.use].
+Future<int> bakeRoom() => Baked.bake(_wallTex, _stone.tex);
+
 List<Shape> plinth() => [
   Box(
-    (x, y, z, f, o) {
-      final n = fbm(x * 7 + 2, y * 7, z * 7 + 5);
-      final pit = noise(x * 70, y * 70, z * 70);
-      final k = 0.82 + 0.22 * n - (pit > 0.83 ? 0.16 : 0);
-      o.rgb(0.62 * k, 0.585 * k, 0.53 * k);
-    },
+    Baked.plinth(_stone.tex),
     plinthX,
     plinthTop / 2,
     plinthZ,
     0.52,
     plinthTop / 2,
     0.40,
+    wear: 0,
   ),
 ];
 
+final Box _stone = Box(
+  (x, y, z, f, o) {
+    // Cast stone: sand, some gravel, bubbles that have opened, and water
+    // that has run down from the top.
+    final n = fbm(x * 7 + 2, y * 7, z * 7 + 5);
+    final sand = noise(x * 130, y * 130, z * 130);
+    final (deep, kind) = stones(x * 17 + 3, y * 17, z * 17);
+    final (deep2, kind2) = stones(x * 52, y * 52 + 9, z * 52);
+    final (hole, which) = stones(x * 30 + 11, y * 30, z * 30 + 5);
+    final run =
+        fbm(x * 15 + 1, y * 1.3, z * 15) *
+        _smooth(-0.45, plinthTop / 2, y) *
+        (f == 2 ? 0 : 1);
+    var k = 0.80 + 0.30 * n + 0.12 * (sand - 0.5) - 0.18 * run;
+    // Few large stones and many small ones, some darker, some paler.
+    if (kind > 0.80) {
+      k += (kind > 0.9 ? 0.13 : -0.15) * _smooth(0.10, 0.17, deep);
+    }
+    if (kind2 > 0.62) {
+      k += (kind2 > 0.82 ? 0.09 : -0.10) * _smooth(0.12, 0.2, deep2);
+    }
+    if (which > 0.93) k -= 0.36 * _smooth(0.34, 0.46, hole);
+    o
+      ..rgb(0.62 * k, 0.585 * k, 0.53 * k)
+      ..shine(0.72, spec: 0.03);
+  },
+  0,
+  0,
+  0,
+  0.52,
+  plinthTop / 2,
+  0.40,
+);
+
 // ---------------------------------------------------------------------------
-// The city outside
+// The hour outside
 
-/// Clock face of the tower, in window coordinates.
-const double clockX = 0.43, clockY = 0.455, clockR = 0.118;
-
-typedef CityTones = ({
-  int skyLow,
-  int skyMid,
-  int skyTop,
-  int far,
-  int near,
-  int lamp,
-  int face,
-  double gain,
-  bool stars,
-});
-
-void Function(double, double, Surf) city(CityTones t) {
-  final low = Lin(t.skyLow), mid = Lin(t.skyMid), top = Lin(t.skyTop);
-  final far = Lin(t.far),
-      near = Lin(t.near),
-      lamp = Lin(t.lamp),
-      face = Lin(t.face);
-  final g = t.gain;
-  double gable(double x, double c, double w, double base, double rise) {
-    final d = (x - c).abs();
-    return d > w ? 0 : base + rise * (1 - d / w);
-  }
-
-  return (x, y, o) {
-    void set(Lin c, [double k = 1]) =>
-        o.rgb(c.r * g * k, c.g * g * k, c.b * g * k);
-    final a = _smooth(0.05, 0.5, y), b = _smooth(0.42, 1, y);
-    final cloud = fbm(x * 1.4 + 5, y * 5.5, 3.1);
-    final k = 0.86 + 0.34 * cloud;
-    o.rgb(
-      _mix(_mix(low.r, mid.r, a), top.r, b) * g * k,
-      _mix(_mix(low.g, mid.g, a), top.g, b) * g * k,
-      _mix(_mix(low.b, mid.b, a), top.b, b) * g * k,
-    );
-    if (t.stars && y > 0.45) {
-      final cx = (x * 26).floor(), cy = (y * 34).floor();
-      final h = noise(cx * 7.13 + 0.5, cy * 3.77 + 0.5, 0.5);
-      if (h > 0.86) {
-        final px = x * 26 - cx - 0.5, py = y * 34 - cy - 0.5;
-        final d = px * px + py * py * 0.9;
-        if (d < 0.03) o.rgb(o.r + g * 0.7, o.g + g * 0.7, o.b + g * 0.64);
-      }
-    }
-
-    // Far roofs, a step darker than the haze.
-    final col = (x * 6.2 + 20).floor();
-    final hFar = 0.15 + 0.10 * noise(col * 3.3, 0.5, 1.5);
-    if (y < math.max(hFar, gable(x, -0.42, 0.13, 0.20, 0.09))) set(far);
-
-    // The tower.
-    final dx = (x - clockX).abs();
-    final yy = y;
-    final inTower =
-        (dx < 0.165 && yy < 0.545) ||
-        (dx < 0.195 && yy > 0.545 && yy < 0.562) ||
-        (dx < 0.13 && yy >= 0.562 && yy < 0.605) ||
-        (dx < 0.15 && yy >= 0.605 && yy < 0.615) ||
-        (yy >= 0.615 && dx < 0.135 * (1 - (yy - 0.615) / 0.15)) ||
-        (yy >= 0.74 && yy < 0.80 && dx < 0.007);
-    if (inTower) {
-      set(near, 1.15);
-      if (yy >= 0.568 && yy < 0.6 && dx < 0.09 && (dx % 0.06) > 0.018)
-        set(far, 1.2);
-      // Window units differ in x and y, so the face is measured in metres.
-      final mx = (x - clockX) * RoomSpec.r;
-      final my = (y - clockY) * (RoomSpec.spring + RoomSpec.r - RoomSpec.sill);
-      final d = math.sqrt(mx * mx + my * my) / RoomSpec.r;
-      if (d < clockR + 0.016) set(near, 0.6);
-      if (d < clockR) {
-        set(face);
-        final turn = (math.atan2(mx, my) / (math.pi / 6));
-        final tick = (turn - turn.roundToDouble()).abs();
-        if (d > clockR * 0.8 && d < clockR * 0.94 && tick < 0.13)
-          set(near, 0.7);
-      }
-    }
-
-    // Near roofs.
-    var h = 0.0;
-    if (x < -0.7) h = 0.155;
-    if (x >= -0.7 && x < -0.18)
-      h = math.max(h, gable(x, -0.44, 0.27, 0.10, 0.10));
-    if (x > -0.62 && x < -0.55) h = 0.225;
-    if (x >= -0.18 && x < 0.14) h = 0.125;
-    if (x > 0.0 && x < 0.05) h = 0.175;
-    if (x >= 0.14 && x < 0.7) h = math.max(h, gable(x, 0.4, 0.3, 0.075, 0.085));
-    if (x >= 0.7) h = 0.17;
-    if (x > 0.8 && x < 0.86) h = 0.215;
-    if (y < h) {
-      set(near);
-      final wx = (x * 15 + 40), wy = y * 40;
-      final ix = wx.floor(), iy = wy.floor();
-      if (wx - ix > 0.32 &&
-          wx - ix < 0.68 &&
-          wy - iy > 0.25 &&
-          wy - iy < 0.8 &&
-          iy > 0) {
-        if (noise(ix * 4.7, iy * 9.1, 6.5) > 0.80) set(lamp);
-      }
-    }
-  };
+/// The sky of a scene, as sRGB colours over the roofs, half way up and at the
+/// top, and how strong that is.
+Hour _hour(int low, int mid, int top, {double gain = 1, bool day = false}) {
+  final l = Lin(low), m = Lin(mid), t = Lin(top);
+  List<double> of(Lin c, double k) => [
+    c.r * k * gain,
+    c.g * k * gain,
+    c.b * k * gain,
+  ];
+  List<double> mix(double a, double b, double c) => [
+    for (final (p, q, r) in [(l.r, m.r, t.r), (l.g, m.g, t.g), (l.b, m.b, t.b)])
+      (p * a + q * b + r * c) * gain,
+  ];
+  return Hour(
+    low: of(l, 1),
+    mid: of(m, 1),
+    top: of(t, 1),
+    shade: day ? mix(0.30, 0.16, 0) : mix(0.20, 0.34, 0.2),
+    beam: day ? const [0.86, 0.74, 0.56] : mix(0.16, 0.42, 0.1),
+    warm: day ? const [0.16, 0.13, 0.09] : const [0.86, 0.50, 0.19],
+    stars: day ? 0 : 0.42,
+    clouds: day ? 0.75 : 0.85,
+  );
 }
+
+/// What the window shows, for each scene by night and for all of them by day.
+Hour hourOf(String name, bool day) => day
+    ? _hour(0xF1E7D3, 0xD9DED8, 0xA9BEC4, gain: 1.45, day: true)
+    : switch (name) {
+        'subjects' => _hour(0x9DB4A2, 0x55796F, 0x22403C),
+        'practice' => _hour(0x6787B4, 0x2F4C80, 0x121F40),
+        'mentor' => _hour(0xB59A83, 0x66687A, 0x2A3348),
+        'focus' => _hour(0xC58E7C, 0x7A566C, 0x2F2744),
+        _ => _hour(0x7F9DB0, 0x48688A, 0x22364F),
+      };
 
 // ---------------------------------------------------------------------------
 // Objects
@@ -270,22 +366,45 @@ List<Shape> book({
   }
 
   void spine(double lx, double ly, double lz, int f, Surf o) {
+    // Threads one way and the other, some thicker than others.
+    final thick = 0.6 + 0.8 * noise(lx * 40, ly * 160, 2.5);
     final weave =
-        noise(lx * 420, ly * 420, 1.5) * 0.2 + fbm(lx * 9, ly * 30, 7) * 0.4;
-    final k = 0.68 + weave;
-    o.rgb(c.r * k, c.g * k, c.b * k);
+        0.5 * 0.2 +
+        0.16 * thick * math.sin(lx * 900) * math.sin(ly * 900) +
+        0.10 * (noise(lx * 30, ly * 420, 1.5) - 0.5) +
+        fbm(lx * 9, ly * 30, 7) * 0.4;
+    // The backs of books fade, and the cloth gets shiny from hands.
+    final faded = fbm(lx * 5 + 2, ly * 4, yaw * 9);
+    final k = (0.68 + weave) * (0.82 + 0.4 * faded);
+    final l = (0.3 * c.r + 0.59 * c.g + 0.11 * c.b) * 0.22 * faded;
+    o
+      ..rgb(c.r * k + l, c.g * k + l, c.b * k + l * 0.8)
+      ..shine(0.44 + 0.3 * faded);
+    // Gold leaf: rubbed off here and there down to the brown size under it.
+    void leaf(double left, Surf o) {
+      final t = _smooth(0.34, 0.56, left);
+      o
+        ..rgb(
+          _mix(0.15, gold.r * 0.92, t),
+          _mix(0.098, gold.g * 0.9, t),
+          _mix(0.05, gold.b * 0.84, t),
+        )
+        ..shine(_mix(0.6, 0.36, t), metal: 0.9 * t);
+    }
+
     if (f != 4) return;
     for (final b in bands) {
       final e = (lx - b).abs();
       if (e < 0.0032 || (e > 0.0085 && e < 0.0105)) {
-        o.rgb(gold.r * 0.7, gold.g * 0.7, gold.b * 0.7);
+        // Gold leaf, gone in places.
+        leaf(fbm(lx * 9 + 3, ly * 13, b * 30), o);
       }
     }
     for (final l in labels) {
       final ex = (lx - l.x).abs() / l.w, ey = ly.abs() / l.h;
       if (ex > 1.16 || ey > 1.14) continue;
       if (ex > 1 || ey > 1) {
-        o.rgb(gold.r * 0.55, gold.g * 0.55, gold.b * 0.55);
+        leaf(fbm(lx * 12, ly * 12, l.x * 30), o);
         continue;
       }
       // A printed label, or a sash window: the same two crossing rules.
@@ -295,11 +414,13 @@ List<Shape> book({
         o.rgb(dark.r, dark.g, dark.b);
       } else if (l.lit) {
         o.rgb(0.05, 0.04, 0.03);
-        final fall = 0.75 + 0.45 * (1 - ey);
+        // The lamp stands behind the lower half, and the corners are amber.
+        final dx = ex * 0.8, dy = ey * 0.8 * (ly > 0 ? 1.15 : 0.7);
+        final fall = math.exp(-(dx * dx + dy * dy) * 1.5);
         o.glow(
-          glow.r * lamp * fall,
-          glow.g * lamp * fall,
-          glow.b * lamp * fall,
+          glow.r * lamp * (0.42 + 0.78 * fall),
+          glow.g * lamp * (0.26 + 1.05 * fall),
+          glow.b * lamp * (0.12 + 2.3 * fall * fall),
         );
       } else {
         o.rgb(card.r * 0.34, card.g * 0.34, card.b * 0.36);
@@ -309,8 +430,11 @@ List<Shape> book({
 
   void pages(double lx, double ly, double lz, int f, Surf o) {
     final n = noise(ly * 900 + lx * 3, lz * 4, lx * 4);
-    final k = 0.72 + 0.34 * n;
-    o.rgb(0.80 * k, 0.72 * k, 0.58 * k);
+    // Gatherings lie one on the other, some a little further in.
+    final bound = noise(ly * 190, lx * 2, lz * 2);
+    final foxed = _smooth(0.55, 0.8, fbm(lx * 12, ly * 12, lz * 12));
+    final k = 0.60 + 0.34 * n + 0.26 * bound - 0.12 * foxed;
+    o.rgb(0.80 * k, 0.72 * k, 0.58 * k * (1 - 0.12 * foxed));
   }
 
   const board = 0.0075;
@@ -405,7 +529,7 @@ Prop booksHouse(bool day) {
   // The last one is laid face down, open: a gable roof.
   const half = 0.47 * k, pitch = 0.60, dz = 0.55 * k, face = turn + 0.02;
   final yaw = Rot(yaw: face);
-  final cloth = matte(0x7E3F25, grain: 0.18, scale: 140);
+  final cloth = matte(0x7E3F25, grain: 0.18, scale: 140, rough: 0.55);
   void leaf(double sx, double off, double hx, double hy, double hz, Tex t) {
     final roll = -sx * pitch;
     final cx = math.cos(roll), sn = math.sin(roll);
@@ -427,7 +551,8 @@ Prop booksHouse(bool day) {
 
   void leaves(double lx, double ly, double lz, int f, Surf o) {
     final n = noise(ly * 1100, lz * 3, lx * 5);
-    final k = 0.7 + 0.36 * n;
+    final bound = noise(ly * 210, lz * 2, lx * 2);
+    final k = 0.58 + 0.34 * n + 0.26 * bound;
     o.rgb(0.82 * k, 0.745 * k, 0.61 * k);
   }
 
@@ -462,7 +587,14 @@ Prop booksHouse(bool day) {
   );
   shapes.add(
     Box(
-      glowing(0xFFAE58, 1.5 * lamp),
+      (lx, ly, lz, f, o) {
+        // Somebody's lamp stands on the floor of the attic.
+        // By day its milky glass is only pale.
+        day ? o.rgb(0.56, 0.52, 0.44) : o.rgb(0.10, 0.075, 0.055);
+        final u = lx / 0.1, v = (ly + 0.045) / 0.075;
+        final near = math.exp(-(u * u + v * v) * 1.7) * 2.1 * lamp;
+        o.glow(near, 0.46 * near, 0.12 * near);
+      },
       x + back[0],
       y + back[1],
       z + back[2],
@@ -474,12 +606,23 @@ Prop booksHouse(bool day) {
   );
 
   // A stub of pencil: the chimney.
-  final stub = yaw.toWorld(0.235 * k, 0, -0.06);
-  final cx = x + stub[0], cz = z + stub[2], top = ridge - 0.02;
+  final stub = matte(0x7E4A33, grain: 0.34, scale: 50);
+  final at = yaw.toWorld(0.235 * k, 0, -0.06);
+  final cx = x + at[0], cz = z + at[2], top = ridge - 0.02;
   shapes
     ..add(
       Frustum(
-        matte(0xB55829, grain: 0.12, scale: 90),
+        (lx, ly, lz, f, o) {
+          stub(lx, ly, lz, f, o);
+          // Soot from the top down, and lacquer that has gone dull.
+          final soot = _smooth(
+            -0.02,
+            0.085,
+            ly + 0.05 * fbm(lx * 60, ly * 20, lz * 60) - 0.02,
+          );
+          o.scale(1 - 0.62 * soot);
+          o.shine(0.72 + 0.2 * soot);
+        },
         cx,
         top - 0.05,
         cz,
@@ -501,7 +644,7 @@ Prop booksHouse(bool day) {
     );
 
   // Ribbon marker over the edge of the plinth, like a front step.
-  final ribbon = matte(0xA8431F, grain: 0.12, scale: 200);
+  final ribbon = satin(0.019);
   final front = z + 0.402;
   shapes
     ..add(
@@ -532,7 +675,7 @@ Prop booksHouse(bool day) {
   // One more leans against the stack, waiting its turn.
   const lean = 0.30;
   final side = Rot(yaw: turn - 0.16, roll: lean);
-  final volume = matte(0x5B6A66, grain: 0.18, scale: 150),
+  final volume = matte(0x5B6A66, grain: 0.18, scale: 150, rough: 0.58),
       sheet = matte(0xC9B994, grain: 0.22, scale: 260);
   for (final (tex, off, hx, hy, hz) in [
     (volume, -0.029, 0.007, 0.335, 0.225),
@@ -736,17 +879,39 @@ Prop drawerStairs(bool day, {bool cut = false}) {
   final wood = Lin(0x6C6D4C), edge = Lin(0x8C7A52), brass = Lin(0xC9A45A);
   final card = Lin(0xEADFC4), ink = Lin(0x2B2723), glow = Lin(0xFFB45C);
   void grain(double x, double y, double z, int f, Surf o) {
+    // Dark pores, short and thin, along the grain.
+    final pore = _smooth(0.66, 0.9, noise(x * 16, y * 330, z * 16));
     final n =
-        fbm(x * 5, y * 46, z * 5 + 2) * 0.5 +
-        noise(x * 2, y * 160, z * 2) * 0.2;
-    final k = 0.66 + n;
-    o.rgb(wood.r * k, wood.g * k, wood.b * k);
+        fbm(x * 5, y * 62, z * 5 + 2) * 0.5 +
+        noise(x * 2, y * 160, z * 2) * 0.14 -
+        0.13 * pore +
+        0.03;
+    // Long rings in the veneer, and wax that has gathered here and there.
+    final rings = fbm(
+      x * 1.7 + 3,
+      y * 15 + 2.4 * fbm(x * 2, y * 2, z * 2),
+      z * 1.7,
+    );
+    final k = (0.66 + n) * (0.87 + 0.27 * rings);
+    o
+      ..rgb(wood.r * k, wood.g * k, wood.b * k)
+      ..shine(0.30 + 0.24 * fbm(x * 7, y * 7, z * 7));
   }
 
   // The case: sides, back, top, and shelves between the drawers.
   const rows = 4, h = row * rows + 0.03;
   for (final sx in const [-1.0, 1.0]) {
-    s.box(grain, sx * (w / 2 - 0.012), h / 2, 0, 0.012, h / 2, d / 2);
+    s.box(
+      // Here the grain stands.
+      (x, y, z, f, o) =>
+          grain(y + sx * 2.7, z + 5 + 0.02 * fbm(y * 2, z * 4, 1), x, f, o),
+      sx * (w / 2 - 0.012),
+      h / 2,
+      0,
+      0.012,
+      h / 2,
+      d / 2,
+    );
   }
   s.box(grain, 0, h / 2, -d / 2 + 0.008, w / 2, h / 2, 0.008);
   Shape lid(double from, double to) {
@@ -783,10 +948,12 @@ Prop drawerStairs(bool day, {bool cut = false}) {
     final cy = 0.02 + row * (i + 0.5);
     final out = pull[i], front = d / 2 + out;
     void face(double x, double y, double z, int f, Surf o) {
-      grain(x + i * 3.3, y + i, z, f, o);
+      grain(x * (i.isOdd ? -1 : 1) + i * 7.3, y + i * 1.37, z + i, f, o);
       if (f != 4) return;
-      if (x.abs() > fw - 0.012 || y.abs() > fh - 0.012) {
-        o.scale(0.62);
+      final rim = math.min(fw - x.abs(), fh - y.abs());
+      if (rim < 0.016) {
+        // A cock bead all around, with dirt in the corner behind it.
+        if (rim > 0.0115) o.scale(0.42);
         return;
       }
       if (i == rows - 1) {
@@ -801,11 +968,21 @@ Prop drawerStairs(bool day, {bool cut = false}) {
           final k = day ? 0.0 : 3.4;
           final bars = (x.abs() < 0.0022) || ((y - 0.018).abs() < 0.002);
           o.rgb(0.16, 0.12, 0.08);
-          if (!bars) o.glow(glow.r * k, glow.g * k, glow.b * k);
+          if (!bars) {
+            final u = dx / 0.034, v = (y + 0.03) / 0.07;
+            final fall = math.exp(-(u * u + v * v) * 0.95);
+            o.glow(
+              glow.r * k * (0.42 + 0.72 * fall),
+              glow.g * k * (0.26 + 0.98 * fall),
+              glow.b * k * (0.12 + 2.1 * fall * fall),
+            );
+          }
           return;
         }
         if (rim) {
-          o.rgb(brass.r * 0.6, brass.g * 0.6, brass.b * 0.6);
+          o
+            ..rgb(brass.r * 0.7, brass.g * 0.7, brass.b * 0.7)
+            ..shine(0.28, metal: 0.8);
           return;
         }
       }
@@ -813,7 +990,13 @@ Prop drawerStairs(bool day, {bool cut = false}) {
         final ex = (x - c).abs(), ey = (y - 0.018).abs();
         if (ex < 0.068 && ey < 0.03) {
           if (ex > 0.058 || ey > 0.021) {
-            o.rgb(brass.r * 0.75, brass.g * 0.75, brass.b * 0.75);
+            // Bright where fingers go, brown towards the paper.
+            final worn = noise(x * 60, y * 60, i * 3.0);
+            final dim =
+                (0.35 + 0.65 * worn) * (ex < 0.0615 && ey < 0.0245 ? 0.6 : 1);
+            o
+              ..rgb(brass.r * dim, brass.g * dim * 0.96, brass.b * dim * 0.85)
+              ..shine(0.40 - 0.18 * worn, metal: 0.95);
           } else {
             final line = (y - 0.018 + 0.03) * 110;
             final written =
@@ -834,7 +1017,13 @@ Prop drawerStairs(bool day, {bool cut = false}) {
     if (i < rows - 1) {
       for (final c in const [-0.24, 0.24]) {
         s.turned(
-          (x, y, z, f, o) => o.rgb(brass.r * 0.8, brass.g * 0.8, brass.b * 0.8),
+          (x, y, z, f, o) {
+            final rim = math.sqrt(x * x + z * z) / 0.015;
+            final k = f == 0 ? 0.5 : 0.95 - 0.35 * rim * rim;
+            o
+              ..rgb(brass.r * k, brass.g * k, brass.b * k * 0.95)
+              ..shine(0.24 + 0.1 * rim, metal: 0.95);
+          },
           c,
           cy - 0.045,
           front + 0.02,
@@ -887,6 +1076,10 @@ Prop drawerStairs(bool day, {bool cut = false}) {
   );
 
   if (cut) lid(0, over);
+  // It has been waxed so often that the grain is felt no more.
+  for (final shape in s.shapes) {
+    shape.relief = 0.0004;
+  }
 
   final door = s.at(0, 0.02 + row * 3.5 - 0.02, d / 2 + 0.02);
   final lit = RectLight(
@@ -918,10 +1111,32 @@ Prop pencilLight(bool day, {bool cut = false}) {
     final v = (y + body / 2) / body;
     final band = (v * 4.999).floor();
     final c = band.isEven ? rust : cream;
-    final k = 0.80 + 0.22 * fbm(x * 8, y * 40, z * 8);
-    o.rgb(c.r * k, c.g * k, c.b * k);
+    final k = 0.74 + 0.34 * fbm(x * 8, y * 22, z * 8);
+    o
+      ..rgb(c.r * k, c.g * k, c.b * k)
+      ..shine(0.26 + 0.16 * fbm(x * 14, y * 14, z * 14));
+    // Lacquer chips off along the edges, and the wood is under it.
+    final turn = math.atan2(x, z) / (math.pi / 3) + 0.5;
+    final corner = 0.5 - (turn - turn.floor() - 0.5).abs();
+    final chip =
+        0.62 * fbm(x * 17 + 3, y * 17, z * 17) +
+        0.38 * fbm(x * 58, y * 58, z * 58);
+    final holds = 0.655 - 0.17 * (1 - _smooth(0.0, 0.10, corner));
+    if (chip > holds) {
+      final deep = _smooth(holds + 0.004, holds + 0.018, chip);
+      // The lip of the paint throws a shadow on the wood.
+      final wood =
+          k * (0.45 + 0.55 * deep) * (0.8 + 0.3 * noise(x * 30, y * 9, z * 30));
+      o
+        ..rgb(0.60 * wood, 0.45 * wood, 0.29 * wood)
+        ..shine(0.7);
+    }
     final near = (v * 4.999 - band);
-    if (near < 0.03) o.rgb(gold.r * 0.5, gold.g * 0.5, gold.b * 0.5);
+    if (near < 0.03) {
+      o
+        ..rgb(gold.r * 0.65, gold.g * 0.65, gold.b * 0.65)
+        ..shine(0.28, metal: 0.8);
+    }
     if (z > 0) {
       void hole(double cx, double cy, double w, double h, bool lit) {
         final ex = (x - cx).abs(), ey = y - cy;
@@ -967,8 +1182,12 @@ Prop pencilLight(bool day, {bool cut = false}) {
   // An eraser for a rock.
   s.box(
     (x, y, z, f, o) {
-      final k = 0.75 + 0.35 * fbm(x * 12, y * 12, z * 12);
       final sleeve = x > 0.02;
+      // Rubbed round and smudged with graphite.
+      final smudge = sleeve
+          ? 0.0
+          : _smooth(0.5, 0.75, fbm(x * 9, y * 14, z * 9));
+      final k = 0.75 + 0.35 * fbm(x * 12, y * 12, z * 12) - 0.24 * smudge;
       o.rgb(
         (sleeve ? 0.20 : 0.70) * k,
         (sleeve ? 0.28 : 0.60) * k,
@@ -984,7 +1203,7 @@ Prop pencilLight(bool day, {bool cut = false}) {
     yaw: -0.34,
   );
   // Gallery, lantern, and the sharpened cone for a roof.
-  final dark = matte(0x231F1B, grain: 0.1);
+  final dark = matte(0x231F1B, grain: 0.1, rough: 0.3);
   s
     ..turned(dark, 0, top + 0.010, 0, 0.011, r + 0.022, r + 0.026)
     ..turned(
@@ -992,7 +1211,15 @@ Prop pencilLight(bool day, {bool cut = false}) {
         final a = math.atan2(x, z) / (math.pi / 6);
         final post = (a - a.roundToDouble()).abs() < 0.07;
         o.rgb(0.10, 0.08, 0.06);
-        if (!post && !day) o.glow(glow.r * 2.7, glow.g * 2.7, glow.b * 2.7);
+        if (!post && !day) {
+          final v = (y / 0.048).abs(), u = (a - a.roundToDouble()).abs() * 2;
+          final fall = math.exp(-(v * v * 1.1 + u * u * 0.8));
+          o.glow(
+            glow.r * 2.9 * (0.42 + 0.7 * fall),
+            glow.g * 2.9 * (0.28 + 0.92 * fall),
+            glow.b * 2.9 * (0.14 + 1.6 * fall * fall),
+          );
+        }
         if (!post && day) o.rgb(0.62, 0.60, 0.52);
       },
       0,
@@ -1009,13 +1236,15 @@ Prop pencilLight(bool day, {bool cut = false}) {
         0.74 +
         0.34 * fbm(math.cos(a) * 3, y * 9, math.sin(a) * 3) +
         0.12 * noise(a * 26, y * 5, 2);
-    o.rgb(0.66 * k, 0.49 * k, 0.31 * k);
+    o
+      ..rgb(0.66 * k, 0.49 * k, 0.31 * k)
+      ..shine(0.6);
   }
 
   s
     ..turned(wood, 0, top + 0.250, 0, 0.122, 0.114, 0.036)
     ..turned(
-      matte(0x24262B, grain: 0.14, scale: 120),
+      matte(0x3A3D44, grain: 0.14, scale: 120, rough: 0.34, metal: 0.5),
       0,
       top + 0.424,
       0,
@@ -1082,8 +1311,22 @@ Prop pencilLight(bool day, {bool cut = false}) {
 /// Mentor: a desk lamp bent over an open book, like somebody explaining it.
 Prop lampTeacher(bool day) {
   final s = _Set(plinthX, plinthTop, plinthZ, -0.12, 1.2);
-  final green = matte(0x56786A, grain: 0.12, scale: 70),
-      brass = matte(0xA98548, grain: 0.14, scale: 90);
+  // Enamel over steel, and brass that somebody polishes on Sundays.
+  final coat = matte(0x55695E, grain: 0.10, scale: 40, rough: 0.16),
+      brass = tarnish(0xC49B55);
+  void green(double x, double y, double z, int f, Surf o) {
+    coat(x, y, z, f, o);
+    // Knocked off here and there: black iron with a little rust.
+    final chip =
+        0.6 * fbm(x * 22 + 3, y * 22, z * 22) +
+        0.4 * fbm(x * 70, y * 70, z * 70);
+    if (chip > 0.685) {
+      o
+        ..rgb(0.055, 0.036, 0.026)
+        ..shine(0.7);
+    }
+  }
+
   // Foot, two arms and a joint between them.
   s
     ..turned(green, 0.30, 0.018, -0.12, 0.018, 0.135, 0.122)
@@ -1135,12 +1378,16 @@ Prop lampTeacher(bool day) {
       if (f == 2) {
         // Looking up into the lamp.
         o.rgb(0.2, 0.16, 0.1);
-        final q = math.sqrt(x * x + z * z) / 0.2;
+        final q = math.sqrt(x * x + z * z) / 0.24;
         if (!day) o.glow(3.4 - 1.5 * q, 2.3 - 1.1 * q, 1.15 - 0.6 * q);
         return;
       }
       green(x, y, z, f, o);
-      if (y < -0.082) o.rgb(0.34, 0.26, 0.13);
+      if (y < -0.082) {
+        o
+          ..rgb(0.52, 0.36, 0.15)
+          ..shine(0.26, metal: 0.95);
+      }
     },
     0.155,
     0.09,
@@ -1149,7 +1396,7 @@ Prop lampTeacher(bool day) {
   );
 
   // The book: covers, two blocks of pages that rise to the gutter.
-  final cover = matte(0x6E3220, grain: 0.18, scale: 150);
+  final cover = matte(0x6E3220, grain: 0.18, scale: 150, rough: 0.5);
   const bw = 0.33, bd = 0.25;
   for (final sx in const [-1.0, 1.0]) {
     s.box(
@@ -1163,7 +1410,12 @@ Prop lampTeacher(bool day) {
     );
     s.box(
       (x, y, z, f, o) {
-        final paper = 0.80 + 0.1 * fbm(x * 9, y * 9, z * 9);
+        // The paper is browner at its edges.
+        final rim = math.max(x.abs() / (bw / 2), z.abs() / bd);
+        final paper =
+            0.74 +
+            0.22 * fbm(x * 9, y * 9, z * 9) -
+            0.14 * _smooth(0.8, 1.02, rim);
         o.rgb(0.83 * paper, 0.76 * paper, 0.63 * paper);
         if (f != 2) {
           o.scale(0.72 + 0.4 * noise(y * 1100, x * 2, z * 2));
@@ -1262,7 +1514,7 @@ double _sandVolume(bool Function(double q, double y) filled) {
   return sum;
 }
 
-const double _glassRadius = 0.265;
+const double glassRadius = 0.265;
 
 /// How wide the hourglass is at the height [y] from its neck.
 double _glassAt(double y) {
@@ -1271,7 +1523,7 @@ double _glassAt(double y) {
   final close = v > 0.82
       ? math.sqrt(math.max(0, 1 - math.pow((v - 0.82) / 0.2, 2)))
       : 1.0;
-  return 0.020 + (_glassRadius - 0.05) * swell * (0.55 + 0.45 * close);
+  return 0.020 + (glassRadius - 0.05) * swell * (0.55 + 0.45 * close);
 }
 
 /// Focus: an hourglass. The sand that has fallen is a hill with a house on it,
@@ -1281,9 +1533,21 @@ Prop hourglass(bool day, {double? left}) {
   // The house stands on the hill, or on the glass while there is none.
   final house = math.max(hill - 0.032, -0.404);
   final s = _Set(plinthX, plinthTop, plinthZ, -0.3, 1.16);
-  final wood = matte(0x5A2A20, grain: 0.22, scale: 26),
-      brass = matte(0xB08C4C, grain: 0.14, scale: 90);
-  const h = 1.02, r = _glassRadius;
+  // Turned mahogany with a polish, and brass.
+  void wood(double x, double y, double z, int f, Surf o) {
+    final a = math.atan2(x, z), q = math.sqrt(x * x + z * z);
+    final n = f == 0
+        ? fbm(math.cos(a) * 5, y * 42, math.sin(a) * 5)
+        : fbm(x * 5 + 2, 3, z * 58 + 2 * fbm(x * 4, 1, z * 4));
+    final ring = f == 0 ? 0.0 : 0.05 * math.sin(q * 210);
+    final k = 0.52 + 0.92 * n + ring;
+    o
+      ..rgb(0.104 * k, 0.0245 * k, 0.0150 * k)
+      ..shine(0.24 + 0.2 * n);
+  }
+
+  final brass = tarnish(0xC79F58);
+  const h = 1.02, r = glassRadius;
   for (final y in const [0.0, h]) {
     s
       ..turned(
@@ -1321,9 +1585,20 @@ Prop hourglass(bool day, {double? left}) {
 
   // Sand above, with a hollow where it runs out, and the hill below.
   void sand(double x, double y, double z, int f, Surf o) {
+    // Grains of several colours; they have slid down in tongues, and dust has
+    // settled where the sand leans on the glass.
     final n = noise(x * 420, y * 420, z * 420), m = fbm(x * 14, y * 40, z * 14);
-    final k = 0.66 + 0.3 * n + 0.2 * m;
-    o.rgb(0.95 * k, 0.74 * k, 0.50 * k);
+    final coarse = noise(x * 170, y * 170, z * 170);
+    final a = math.atan2(x, z), q = math.sqrt(x * x + z * z);
+    final tongue = fbm(math.cos(a) * 5, q * 5, math.sin(a) * 5);
+    final side = _smooth(0.045, 0.0, _glassAt(y) - 0.012 - q);
+    final k =
+        (0.50 + 0.26 * n + 0.20 * coarse + 0.24 * m + 0.22 * tongue) *
+        (1 - 0.30 * side);
+    final warm = 1 + 0.12 * (tongue - 0.5) + 0.1 * (coarse - 0.5);
+    o
+      ..rgb(0.84 * k * warm, 0.625 * k, 0.40 * k / warm)
+      ..shine(0.95, spec: 0.02);
   }
 
   s
@@ -1336,7 +1611,8 @@ Prop hourglass(bool day, {double? left}) {
     ..field(sand, 0, mid, 0, 0.5, (x, y, z) {
       final q = math.sqrt(x * x + z * z);
       final inside = (q - (_glassAt(y) - 0.012)) * 0.62;
-      final ripple = 0.004 * math.sin(q * 70);
+      final ripple =
+          0.0022 * math.sin(q * 70) + 0.010 * (fbm(x * 16, 2, z * 16) - 0.5);
       final slope = y - (hill - 0.62 * q + ripple);
       return math.max(math.max(inside, slope * 0.8), -0.43 - y);
     });
@@ -1387,26 +1663,8 @@ Prop hourglass(bool day, {double? left}) {
     );
   s.glass(0, mid, 0, 0.5, shell);
   // A pocket ribbon marks the page the hour was spent on.
-  s.box(
-    matte(0xA8431F, grain: 0.12),
-    0.29,
-    -0.09,
-    0.415,
-    0.017,
-    0.10,
-    0.0018,
-    yaw: 0.3,
-  );
-  s.box(
-    matte(0xA8431F, grain: 0.12),
-    0.27,
-    0.004,
-    0.34,
-    0.017,
-    0.0016,
-    0.08,
-    yaw: 0.3,
-  );
+  s.box(satin(0.017), 0.29, -0.09, 0.415, 0.017, 0.10, 0.0018, yaw: 0.3);
+  s.box(satin(0.017), 0.27, 0.004, 0.34, 0.017, 0.0016, 0.08, yaw: 0.3);
 
   final w = s.at(0.075, mid + house + 0.002, 0.112);
   final lit = RectLight(
@@ -1424,60 +1682,63 @@ Prop hourglass(bool day, {double? left}) {
 // ---------------------------------------------------------------------------
 // Light
 Look nightLook({
-  CityTones? tones,
-  List<double> sun = const [2.3, 2.75, 3.3],
+  required Hour hour,
+  List<double> sun = const [1.75, 1.95, 2.15],
   List<double> sky = const [0.36, 0.5, 0.68],
   List<double> ambient = const [0.036, 0.031, 0.028],
   List<double> spot = const [6.6, 3.5, 1.95],
-}) => Look(
-  sunDir: const [0.62, 1.0, -0.60],
-  sun: sun,
-  sunSoft: 0.05,
-  sky: sky,
-  ambient: ambient,
-  spotFrom: const [-1.9, 1.35, 4.6],
-  spotAt: const [-0.42, 1.42, 0.2],
-  spot: spot,
-  spotCos: 0.9775,
-  spotEdge: 0.0078,
-  city: city(
-    tones ??
-        (
-          skyLow: 0x7F9DB0,
-          skyMid: 0x48688A,
-          skyTop: 0x22364F,
-          far: 0x2C4258,
-          near: 0x10161D,
-          lamp: 0xFFC36B,
-          face: 0xF3E3BE,
-          gain: 1.0,
-          stars: true,
-        ),
-  ),
-);
+  double yaw = 0,
+  double pitch = 0,
+}) {
+  final lamp = lampAt(yaw, pitch);
+  return Look(
+    sunDir: const [0.62, 1.0, -0.60],
+    sun: sun,
+    sunSoft: 0.05,
+    sky: sky,
+    ambient: ambient,
+    spotFrom: lamp.from,
+    spotAt: lamp.at,
+    spot: spot,
+    spotCos: 0.9775,
+    spotEdge: 0.0078,
+    hour: hour,
+    pane: 16,
+  );
+}
+
+/// Where the lamp of the night stands and where it points, when the room has
+/// been turned under it by [yaw] and [pitch], in radians. The lamp stays where
+/// it is in the world; seen from the room, it goes round the plinth.
+({List<double> from, List<double> at}) lampAt(double yaw, double pitch) {
+  const from = [-1.9, 1.35, 4.6], at = [-0.42, 1.42, 0.2];
+  final dx = from[0] - at[0], dy = from[1] - at[1], dz = from[2] - at[2];
+  final cy = math.cos(yaw), sy = math.sin(yaw);
+  final cp = math.cos(pitch), sp = math.sin(pitch);
+  final x = dx * cy + dz * sy, z = dz * cy - dx * sy;
+  final y = dy * cp + z * sp, w = z * cp - dy * sp;
+  // The pool of light slides over the wall a little, away from the lamp.
+  final ax = at[0] - lampSlide * sy, ay = at[1] - lampSlide * sp;
+  return (from: [at[0] + x, at[1] + y, at[2] + w], at: [ax, ay, at[2]]);
+}
+
+const double lampSlide = 0.35;
 
 Look dayLook() => Look(
   sunDir: const [0.62, 1.0, -0.60],
-  sun: const [5.4, 4.9, 4.0],
+  sun: const [6.6, 5.8, 4.5],
   sunSoft: 0.03,
-  sky: const [3.4, 3.7, 3.8],
-  ambient: const [1.55, 1.46, 1.32],
-  spotFrom: const [-1.9, 1.35, 4.6],
-  spotAt: const [-0.42, 1.42, 0.2],
-  spot: const [0, 0, 0],
-  spotCos: 0.9785,
+  sky: const [5.2, 5.4, 5.2],
+  ambient: const [0.78, 0.72, 0.63],
+  // A tall window on the right, out of the picture.
+  spotFrom: const [2.9, 2.9, 4.6],
+  spotAt: const [-0.42, 1.0, 0],
+  spot: const [9.5, 9.0, 8.0],
+  spotSize: 1.0,
+  spotCos: -2,
   spotEdge: 0.005,
-  city: city((
-    skyLow: 0xF1E7D3,
-    skyMid: 0xD9DED8,
-    skyTop: 0xA9BEC4,
-    far: 0xB9BFB9,
-    near: 0x6F7672,
-    lamp: 0x5A605E,
-    face: 0xF6EEDC,
-    gain: 1.55,
-    stars: false,
-  )),
+  fall: 0.42,
+  hour: hourOf('', true),
 );
 
 /// The object of a tab by itself.
@@ -1491,74 +1752,49 @@ Prop props(String name, bool day, {bool cut = false, double? sand}) =>
       _ => throw ArgumentError(name),
     };
 
-Scene buildScene(String name, bool day, {double? sand}) {
+Scene buildScene(
+  String name,
+  bool day, {
+  double? sand,
+  double yaw = 0,
+  double pitch = 0,
+}) {
   final prop = props(name, day, sand: sand);
+  final hour = hourOf(name, false);
   // Each page has its own hour: the same lamp, a different sky.
   final night = switch (name) {
     'subjects' => nightLook(
+      hour: hour,
+      yaw: yaw,
+      pitch: pitch,
       ambient: const [0.030, 0.034, 0.028],
       sky: const [0.36, 0.54, 0.56],
       spot: const [6.1, 3.7, 1.95],
-      tones: (
-        skyLow: 0x9DB4A2,
-        skyMid: 0x55796F,
-        skyTop: 0x22403C,
-        far: 0x2F4C49,
-        near: 0x101A18,
-        lamp: 0xFFC36B,
-        face: 0xF3E3BE,
-        gain: 1.0,
-        stars: true,
-      ),
     ),
     'practice' => nightLook(
+      hour: hour,
+      yaw: yaw,
+      pitch: pitch,
       ambient: const [0.026, 0.031, 0.044],
       sky: const [0.30, 0.46, 0.80],
       spot: const [5.7, 3.5, 2.3],
-      tones: (
-        skyLow: 0x6787B4,
-        skyMid: 0x2F4C80,
-        skyTop: 0x121F40,
-        far: 0x1F3158,
-        near: 0x0A0F1C,
-        lamp: 0xFFC36B,
-        face: 0xF3E3BE,
-        gain: 1.0,
-        stars: true,
-      ),
     ),
     'mentor' => nightLook(
+      hour: hour,
+      yaw: yaw,
+      pitch: pitch,
       ambient: const [0.040, 0.033, 0.026],
       spot: const [4.6, 2.35, 1.25],
-      tones: (
-        skyLow: 0xB59A83,
-        skyMid: 0x66687A,
-        skyTop: 0x2A3348,
-        far: 0x3A4152,
-        near: 0x13151C,
-        lamp: 0xFFC36B,
-        face: 0xF3E3BE,
-        gain: 1.0,
-        stars: true,
-      ),
     ),
     'focus' => nightLook(
+      hour: hour,
+      yaw: yaw,
+      pitch: pitch,
       ambient: const [0.042, 0.028, 0.030],
       sky: const [0.50, 0.44, 0.60],
       spot: const [6.6, 3.1, 2.0],
-      tones: (
-        skyLow: 0xC58E7C,
-        skyMid: 0x7A566C,
-        skyTop: 0x2F2744,
-        far: 0x4A3852,
-        near: 0x17111B,
-        lamp: 0xFFC36B,
-        face: 0xF3E3BE,
-        gain: 1.0,
-        stars: true,
-      ),
     ),
-    _ => nightLook(),
+    _ => nightLook(hour: hour, yaw: yaw, pitch: pitch),
   };
   return Scene(day ? dayLook() : night, [
     ...room(),

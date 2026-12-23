@@ -81,7 +81,10 @@ reports what is missing):
 
 The generated Android, iOS and macOS projects do not declare the microphone,
 camera or notification permissions that voice, capture and reminder features
-need. Add them before using those features on these platforms.
+need. Add them before using those features on these platforms. On iOS also add
+`NSMotionUsageDescription` to `ios/Runner/Info.plist`: the experimental 1999
+interface follows the way the phone is held. In a phone's browser it can do so
+only when the page comes over HTTPS.
 
 ### Environment Configuration
 

@@ -144,6 +144,7 @@ class R99Mesh {
     this.place, {
     this.across = const [0, 0.09, 0.91, 1],
     this.down = const [0, 0.06, 0.94, 1],
+    this.soft = true,
     Offset Function(Offset point)? warp,
   }) : _points = Float32List(across.length * down.length * 2) {
     var i = 0;
@@ -172,6 +173,9 @@ class R99Mesh {
 
   final Rect place;
   final List<double> across, down;
+
+  /// Whether it runs out into nothing at its edges.
+  final bool soft;
   final Float32List _points;
 
   void paint(
@@ -182,27 +186,50 @@ class R99Mesh {
     FilterQuality quality = FilterQuality.low,
   }) {
     if (opacity <= 0) return;
-    final shown =
-        from ??
-        Rect.fromLTWH(
-          0,
-          0,
-          picture.width.toDouble(),
-          picture.height.toDouble(),
-        );
+    final tiles = from == null ? TileMode.clamp : TileMode.repeated;
+    final shader = ImageShader(
+      picture,
+      tiles,
+      tiles,
+      Matrix4.identity().storage,
+      filterQuality: quality,
+    );
+    shade(
+      canvas,
+      shader,
+      from ??
+          Rect.fromLTWH(
+            0,
+            0,
+            picture.width.toDouble(),
+            picture.height.toDouble(),
+          ),
+      opacity: opacity,
+    );
+    shader.dispose();
+  }
+
+  /// Lays the part [shown] of what [shader] draws on the net.
+  void shade(
+    Canvas canvas,
+    ui.Shader shader,
+    Rect shown, {
+    double opacity = 1,
+  }) {
     final pixels = Float32List(_points.length);
-    final colors = Int32List(_points.length ~/ 2);
+    // Without colours nothing shines through it, and it is drawn faster.
+    final colors = soft || opacity < 1 ? Int32List(_points.length ~/ 2) : null;
     final whole = Color.fromRGBO(255, 255, 255, opacity).toARGB32();
     const clear = 0x00FFFFFF;
     var i = 0;
     for (final (row, y) in down.indexed) {
-      final inside = row > 0 && row < down.length - 1;
+      final inside = !soft || row > 0 && row < down.length - 1;
       for (final (column, x) in across.indexed) {
         pixels[i * 2] = shown.left + x * shown.width;
         pixels[i * 2 + 1] = shown.top + y * shown.height;
-        colors[i++] = inside && column > 0 && column < across.length - 1
-            ? whole
-            : clear;
+        final within = !soft || column > 0 && column < across.length - 1;
+        colors?[i] = inside && within ? whole : clear;
+        i++;
       }
     }
     final mesh = ui.Vertices.raw(
@@ -212,17 +239,8 @@ class R99Mesh {
       colors: colors,
       indices: _cellsOf(across.length, down.length),
     );
-    final tiles = from == null ? TileMode.clamp : TileMode.repeated;
-    final shader = ImageShader(
-      picture,
-      tiles,
-      tiles,
-      Matrix4.identity().storage,
-      filterQuality: quality,
-    );
     canvas.drawVertices(mesh, BlendMode.modulate, Paint()..shader = shader);
     mesh.dispose();
-    shader.dispose();
   }
 
   static final Map<(int, int), Uint16List> _cells = {};
@@ -272,11 +290,11 @@ abstract final class R99Grain {
     _tiles[brightness] = tile;
   }
 
-  /// Dark specks, and light ones that lift as much as the dark ones take.
+  /// Dark specks, and a few light ones.
   static Uint8List _draw(Brightness brightness) {
     final (dark, light) = brightness == Brightness.dark
-        ? (6.0, 1.7)
-        : (5.5, 8.5);
+        ? (5.2, 1.4)
+        : (3.4, 4.0);
     final random = math.Random(99);
     final pixels = Uint8List(_side * _side * 4);
     for (var i = 0; i < pixels.length; i += 4) {

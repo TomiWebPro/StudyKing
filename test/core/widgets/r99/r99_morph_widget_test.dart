@@ -2,13 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/r99/r99_conductor.dart';
+import 'package:studyking/core/widgets/r99/r99_gaze.dart';
+import 'package:studyking/core/widgets/r99/r99_light.dart';
 import 'package:studyking/core/widgets/r99/r99_morph.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 
 late BuildContext _inside;
 
 /// Under a conductor, as in the app.
-Widget _conducted(R99Plate plate, {ValueGetter<bool>? isFirm}) => MaterialApp(
+Widget _conducted(
+  R99Plate plate, {
+  ValueGetter<bool>? isFirm,
+  R99Gaze? gaze,
+  R99Light? light,
+}) => MaterialApp(
   home: R99Conductor(
     child: Builder(
       builder: (context) {
@@ -17,6 +24,8 @@ Widget _conducted(R99Plate plate, {ValueGetter<bool>? isFirm}) => MaterialApp(
           plate: plate,
           brightness: Brightness.dark,
           isFirm: isFirm,
+          gaze: gaze,
+          light: light,
         );
       },
     ),
@@ -58,6 +67,110 @@ String _asset(R99Plate plate) => plate.asset(Brightness.dark);
 
 void main() {
   setUp(() => imageCache.clear());
+
+  group('seen from the side', () {
+    late R99Gaze gaze;
+    late R99Light light;
+    setUp(() {
+      gaze = R99Gaze(const TestVSync());
+      light = R99Light(R99Plate.home);
+    });
+    tearDown(() {
+      gaze.dispose();
+      light.dispose();
+    });
+
+    Future<void> look(WidgetTester tester, Offset at) async {
+      gaze.follow(at);
+      for (var i = 0; i < 90; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    testWidgets('it is drawn anew, and at night the lamp goes along', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _conducted(R99Plate.home, gaze: gaze, light: light),
+      );
+      await _decode(tester);
+      await tester.pumpAndSettle();
+      expect(_film, findsNothing);
+      expect(light.lamp.value, Offset.zero);
+
+      double flat() => tester
+          .widget<Opacity>(
+            find.ancestor(of: find.byType(Image), matching: find.byType(Opacity)),
+          )
+          .opacity;
+      expect(flat(), 1);
+      await look(tester, const Offset(1, -1));
+      expect(_film, findsOneWidget);
+      // Drawing the plate below it as well would only take time.
+      expect(flat(), 0);
+      // To the right and up, as the eye.
+      expect(light.lamp.value.dx, closeTo(gaze.eye.dx, 1e-6));
+      expect(light.lamp.value.dy, closeTo(-gaze.eye.dy, 1e-6));
+      expect(light.lamp.value.dx, greaterThan(0.5));
+
+      await look(tester, Offset.zero);
+      expect(_film, findsNothing);
+      expect(flat(), 1);
+      expect(light.lamp.value, Offset.zero);
+    });
+
+    testWidgets('the lamp is back in its place before the object changes', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _conducted(R99Plate.home, gaze: gaze, light: light),
+      );
+      await _decode(tester);
+      await look(tester, const Offset(1, 0));
+      expect(light.lamp.value.dx, greaterThan(0.5));
+
+      _touch(true);
+      var last = light.lamp.value.dx;
+      for (var i = 0; i < 9; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        // Quickly, but not from one frame to the next.
+        expect(light.lamp.value.dx, inInclusiveRange(last - 0.35, last));
+        last = light.lamp.value.dx;
+      }
+      expect(last, 0);
+      _touch(false);
+      await tester.pumpWidget(
+        _conducted(R99Plate.subjects, gaze: gaze, light: light),
+      );
+      await _decode(tester);
+      await tester.pump(R99Morph.change * 0.5);
+      expect(light.lamp.value, Offset.zero);
+      final passage = light.passage.value;
+      expect((passage.from, passage.to), (R99Plate.home, R99Plate.subjects));
+      expect(passage.share, inExclusiveRange(0, 1));
+
+      await tester.pumpAndSettle();
+      expect(light.passage.value, const R99Passage(R99Plate.subjects));
+      // It has the measures of the other plate now, and follows again.
+      await _decode(tester);
+      await tester.pumpAndSettle();
+      expect(light.lamp.value.dx, closeTo(gaze.eye.dx, 1e-6));
+      await look(tester, Offset.zero);
+    });
+
+    testWidgets('under what is drawn over it the light stays as it is', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _conducted(R99Plate.home, gaze: gaze, light: light, isFirm: () => true),
+      );
+      await _decode(tester);
+      await look(tester, const Offset(1, 0));
+      expect(_film, findsOneWidget);
+      expect(light.lamp.value, Offset.zero);
+      await look(tester, Offset.zero);
+    });
+  });
 
   testWidgets('one object turns into the next and only that one stays', (
     tester,

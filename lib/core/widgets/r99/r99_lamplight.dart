@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ClipOp;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_depth.dart';
+import 'package:studyking/core/widgets/r99/r99_film.dart';
 
 /// The life in the lamp that shines on the object at night.
 ///
@@ -11,10 +14,14 @@ import 'package:flutter/material.dart';
 /// weaker lamp would do it; nothing is laid over the picture that glows. The
 /// dark of the room and the light in the window stay as they are.
 class R99Lamplight extends StatefulWidget {
-  const R99Lamplight({super.key, required this.lit});
+  const R99Lamplight({super.key, required this.lit, this.lamp});
 
   /// By day, and where the object is out of the picture, no lamp is needed.
   final bool lit;
+
+  /// Where it hangs, from -1 to 1 to the right and up, if it does not stay in
+  /// its place.
+  final ValueListenable<Offset>? lamp;
 
   /// The part of its light that the lamp holds back after [seconds], from 0
   /// to 1. Breaths are calm, start from the full lamp and are never equally
@@ -92,15 +99,19 @@ class _R99LamplightState extends State<R99Lamplight> {
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(
-    child: CustomPaint(painter: _LampPainter(_time, () => _strength)),
+    child: CustomPaint(
+      painter: _LampPainter(_time, () => _strength, widget.lamp),
+    ),
   );
 }
 
 class _LampPainter extends CustomPainter {
-  _LampPainter(this.time, this.strength) : super(repaint: time);
+  _LampPainter(this.time, this.strength, this.lamp)
+    : super(repaint: Listenable.merge([time, lamp]));
 
   final ValueNotifier<double> time;
   final double Function() strength;
+  final ValueListenable<Offset>? lamp;
 
   /// The pool of light in the plates: its middle, where its rim is still
   /// lit and where the wall is dark, in widths, and how much taller it is than
@@ -129,7 +140,9 @@ class _LampPainter extends CustomPainter {
     );
     final middle =
         Offset(_middle.dx * size.width, _middle.dy * size.height) +
-        R99Lamplight.sway(time.value) * size.width;
+        R99Lamplight.sway(time.value) * size.width +
+        R99Depth.poolOf(lamp?.value ?? Offset.zero) *
+            (size.width / R99Reel.plate.width);
     final pool = Rect.fromCircle(
       center: Offset.zero,
       radius: _reach * size.width,
@@ -165,5 +178,6 @@ class _LampPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_LampPainter oldDelegate) => oldDelegate.time != time;
+  bool shouldRepaint(_LampPainter oldDelegate) =>
+      oldDelegate.time != time || oldDelegate.lamp != lamp;
 }
