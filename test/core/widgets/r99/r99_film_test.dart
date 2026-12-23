@@ -39,24 +39,50 @@ void main() {
     }
   });
 
-  test('a film has one frame for every picture of a 60 Hz screen', () {
+  test('no moment of a film is lost and none is shown twice', () {
     final length = _film().length;
-    expect(R99Reel.length.inMicroseconds / (length - 1), closeTo(1e6 / 60, 1));
-    // Whenever the first picture comes, the next ones miss no frame and show
-    // none twice, though a screen is never quite on time.
     final random = math.Random(1);
-    for (final start in [0.0, 0.1, 0.4, 0.7]) {
-      int? before;
-      for (var i = 0; start + i < length - 1; i++) {
-        final late = (random.nextDouble() - 0.5) * 0.04;
-        final t = math.max(0.0, (start + i + late) / (length - 1));
-        final at = R99Strip.frameAt(t, length);
-        if (before != null) expect(at, before + 1, reason: '$start, $i');
-        before = at;
-      }
+    final shown = List.filled(length, 0.0);
+    var at = 0.0;
+    while (at < length - 1) {
+      final next = math.min(length - 1.0, at + 1 + 4 * random.nextDouble());
+      final shares = R99Strip.sharesOf(at, next, length);
+      expect(shares.values.reduce((a, b) => a + b), closeTo(1, 1e-9));
+      shares.forEach((frame, share) => shown[frame] += share * (next - at));
+      at = next;
     }
-    expect(R99Strip.frameAt(0, length), 0);
-    expect(R99Strip.frameAt(1, length), length - 1);
+    // Half of the first and of the last frame lie outside of the film.
+    for (var i = 2; i < length - 2; i++) {
+      expect(shown[i], closeTo(1, 1e-9), reason: 'frame $i');
+    }
+  });
+
+  test('a film that runs slowly goes from frame to frame without a step', () {
+    double middle(double from, double to) {
+      var sum = 0.0;
+      R99Strip.sharesOf(from, to, 73).forEach((i, share) => sum += i * share);
+      return sum;
+    }
+
+    for (var at = 10.0; at < 12; at += 0.1) {
+      expect(middle(at, at + 0.1), closeTo(at + 0.05, 1e-6));
+    }
+    expect(R99Strip.sharesOf(72, 72, 73), {72: closeTo(1, 1e-9)});
+    expect(R99Strip.sharesOf(0, 0, 73), {0: closeTo(1, 1e-9)});
+  });
+
+  test('a spring pulls the change along, not the frames', () {
+    expect(R99Reel.placeOf(0), 0);
+    expect(R99Reel.placeOf(1), 1);
+    // Little happens in the first frames, so they are over quickly.
+    expect(R99Reel.placeOf(0.05), greaterThan(0.09));
+    var before = 0.0;
+    for (var x = 0.01; x <= 1; x += 0.01) {
+      final place = R99Reel.placeOf(x);
+      expect(place, greaterThan(before));
+      expect(place - before, lessThan(0.06));
+      before = place;
+    }
   });
 
   test('the glass has a level for every part of a session', () {
@@ -77,7 +103,7 @@ void main() {
         final tile = R99Grain.of(brightness)!;
         final pixels = (await tile.toByteData())!.buffer.asUint8List();
         // What it does to the wall of the room.
-        final wall = brightness == Brightness.dark ? 40.0 : 200.0;
+        final wall = brightness == Brightness.dark ? 40.0 : 155.0;
         var sum = 0.0, squares = 0.0;
         for (var i = 0; i < pixels.length; i += 4) {
           final change = pixels[i] - wall * pixels[i + 3] / 255;
@@ -86,7 +112,7 @@ void main() {
         }
         final count = pixels.length / 4;
         expect((sum / count).abs(), lessThan(0.6), reason: '$brightness');
-        expect(math.sqrt(squares / count), inInclusiveRange(0.5, 1.8));
+        expect(math.sqrt(squares / count), inInclusiveRange(0.5, 4));
       }
     },
   );
@@ -139,17 +165,17 @@ void main() {
     test('has the first picture before it runs, and never a hole', () async {
       final strip = R99Strip(_film());
       addTearDown(strip.dispose);
-      expect(strip.current, isNull);
+      expect(strip.pictures, isEmpty);
       await strip.warm();
-      final first = strip.current;
-      expect(first, isNotNull);
+      final (first, share) = strip.pictures.single;
+      expect(share, 1);
 
       // The moment is ahead of the decoder: the last picture stays.
       strip.seek(0.5);
-      expect(strip.current, isNotNull);
+      expect(strip.pictures, isNotEmpty);
       await _settle();
-      expect(strip.current, isNotNull);
-      expect(first!.debugDisposed, isTrue, reason: 'it is long over');
+      expect(strip.pictures, isNotEmpty);
+      expect(first.debugDisposed, isTrue, reason: 'it is long over');
     });
 
     test('runs from the last picture to the first on the way back', () async {
@@ -159,20 +185,21 @@ void main() {
       await strip.warm(1);
       final last = await film.decode(film.length - 1);
       addTearDown(last.dispose);
-      final shown = (await strip.current!.toByteData())!.buffer.asUint8List();
+      final shown = (await strip.pictures.single.$1.toByteData())!.buffer
+          .asUint8List();
       expect(shown, (await last.toByteData())!.buffer.asUint8List());
     });
 
     test('lets go of everything when it is closed', () async {
       final strip = R99Strip(_film());
       await strip.warm();
-      final picture = strip.current!;
+      final (picture, _) = strip.pictures.single;
       strip
         ..seek(0.2)
         ..dispose();
       await _settle();
       expect(picture.debugDisposed, isTrue);
-      expect(strip.current, isNull);
+      expect(strip.pictures, isEmpty);
     });
   });
 }

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/countdown.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -183,10 +184,21 @@ class R99Room extends StatefulWidget {
 }
 
 class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
-  /// The camera starts with the object out of a standstill, is fastest before
-  /// it and comes to rest while the last things on the plinth settle.
-  static const _pan = Duration(milliseconds: 1000);
-  static const _panCurve = Cubic(0.36, 0, 0.12, 1);
+  /// The camera is pulled by a spring as the object is, but a heavy camera
+  /// does not swing over. It is nearly at rest when the object lands.
+  static final SpringDescription _pan = SpringDescription.withDurationAndBounce(
+    duration: const Duration(milliseconds: 760),
+  );
+
+  /// The ground is there when the page turns in, and gone before the window
+  /// comes back.
+  static final SpringDescription _slide =
+      SpringDescription.withDurationAndBounce(
+        duration: const Duration(milliseconds: 460),
+      );
+
+  /// Nobody sees the last tenth of a pixel.
+  static const Tolerance _near = Tolerance(distance: 5e-4, velocity: 0.01);
 
   /// Both stand at 0 for a cover and at 1 for a sheet. The sheet is drawn over
   /// the room behind the object and never overtakes it; on the way back it is
@@ -263,39 +275,28 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
 
   void _go() {
     if (!mounted) return;
-    final goal = _goal, way = (goal - _camera.value).abs();
-    if (way == 0 && _sheet.value == goal) return;
-    // A change of mind has less far to go.
-    final time = _pan * (0.5 + way / 2);
-    _glide(_camera, goal, time, _panCurve);
-    // The ground is there when the page turns in, and gone before the window
-    // comes back.
-    _glide(
-      _sheet,
-      goal,
-      time * (goal == 1 ? 0.55 : 0.51),
-      Curves.easeInOutCubic,
-    );
+    final goal = _goal;
+    if (_camera.value == goal && _sheet.value == goal) return;
+    _pull(_camera, _pan, goal);
+    _pull(_sheet, _slide, goal);
   }
 
-  /// Takes [controller] to [goal] along [curve] or, if it is on the move
-  /// already, on from the speed it has.
-  static void _glide(
+  /// Lets [spring] pull [controller] to [goal], from where it is and with the
+  /// speed it has.
+  static void _pull(
     AnimationController controller,
+    SpringDescription spring,
     double goal,
-    Duration time,
-    Curve curve,
-  ) {
-    final way = goal - controller.value;
-    final speed = way == 0
-        ? 0.0
-        : controller.velocity * time.inMicroseconds / 1e6 / way;
-    controller.animateTo(
+  ) => controller.animateWith(
+    SpringSimulation(
+      spring,
+      controller.value,
       goal,
-      duration: time,
-      curve: speed == 0 ? curve : R99Glide(speed),
-    );
-  }
+      controller.velocity,
+      tolerance: _near,
+      snapToEnd: true,
+    ),
+  );
 
   @override
   void dispose() {
@@ -364,6 +365,10 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
                               key: ValueKey(style.brightness),
                               plate: plate,
                               brightness: style.brightness,
+                              // The sand in the glass is drawn over it.
+                              isFirm: () =>
+                                  _standing == R99Plate.focus &&
+                                  widget.remaining?.value != null,
                               onHung: () {
                                 if (!_hung) setState(() => _hung = true);
                               },
@@ -479,18 +484,6 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
       ),
     );
   }
-}
-
-/// Leaves with [speed], where 1 is the mean speed of the whole way and less
-/// than 0 leads away from the goal, and comes to rest at the end.
-class R99Glide extends Curve {
-  const R99Glide(this.speed);
-
-  final double speed;
-
-  @override
-  double transformInternal(double t) =>
-      t * (speed * (1 - t) * (1 - t) + t * (3 - 2 * t));
 }
 
 /// Gives [child] a size of its own, whatever room there is, and a layer, so

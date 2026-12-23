@@ -87,7 +87,11 @@ void main() {
       double page(double width) =>
           width - rail - R99Room.asideIn(Size(width, 900), rail);
       for (final width in [1340.0, 1366.0, 1440.0, 1480.0]) {
-        expect(page(width), ResponsiveUtils.formMaxWidth + 48, reason: '$width');
+        expect(
+          page(width),
+          ResponsiveUtils.formMaxWidth + 48,
+          reason: '$width',
+        );
       }
       expect(page(1240), lessThan(ResponsiveUtils.formMaxWidth));
       expect(page(1920), greaterThan(ResponsiveUtils.formMaxWidth));
@@ -143,16 +147,6 @@ void main() {
       expect(R99Room.asideIn(const Size(1239, 900), 132), 0);
       expect(R99Room.bandIn(const Size(1440, 900), 132), 0);
     });
-  });
-
-  test('a glide leaves with its speed and comes to rest', () {
-    for (final speed in [-1.5, 0.0, 0.6, 2.0]) {
-      final glide = R99Glide(speed);
-      expect(glide.transform(0), 0);
-      expect(glide.transform(1), 1);
-      expect(glide.transform(1e-5) / 1e-5, closeTo(speed, 1e-3));
-      expect((1 - glide.transform(1 - 1e-4)) / 1e-4, closeTo(0, 1e-2));
-    }
   });
 
   test('the two palettes are found by brightness', () {

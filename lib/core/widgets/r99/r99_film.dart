@@ -37,11 +37,37 @@ class R99Reel {
     return 'assets/r99/morph/${a.name}_${b.name}_$light.r99';
   }
 
-  /// How long a film runs. It has one frame for every picture of a 60 Hz
-  /// screen, and time runs evenly: all weight and rhythm is in the frames. A
-  /// film that is played faster here and slower there holds some frames for
-  /// one picture and others for two, and that is what a judder is.
-  static const Duration length = Duration(milliseconds: 1200);
+  /// The frame, as a fraction of the film, that shows [change] of the whole
+  /// change between the two plates.
+  ///
+  /// Little changes in the first frames and the last ones, when only a few
+  /// things are on the move. A spring that pulled the film by its frames would
+  /// seem to start late and to end early.
+  static double placeOf(double change) {
+    final x = change.clamp(0.0, 1.0) * (_places.length - 1);
+    final i = math.min(x.floor(), _places.length - 2);
+    return _places[i] + (_places[i + 1] - _places[i]) * (x - i);
+  }
+
+  /// How much has changed after [t] of the film, measured in all of them.
+  static double _changed(double t) {
+    final x = math.min(1.0, t / 0.85);
+    return 0.2 * t + 0.8 * x * x * (3 - 2 * x);
+  }
+
+  static final List<double> _places = () {
+    const steps = 256;
+    final places = <double>[0];
+    for (var i = 1; i < steps; i++) {
+      var low = places.last, high = 1.0;
+      for (var k = 0; k < 30; k++) {
+        final middle = (low + high) / 2;
+        _changed(middle) < i / steps ? low = middle : high = middle;
+      }
+      places.add((low + high) / 2);
+    }
+    return places..add(1);
+  }();
 
   /// How far the light of the second plate has come, on the way from [from].
   /// The frames were lit by the same curve, so the room beside them agrees.
@@ -97,69 +123,126 @@ class R99Film {
 }
 
 /// Paints [picture] into [place], with soft edges and as clear as [opacity]
-/// says.
-///
-/// The edges are soft because the corners of the outer mesh are clear, which
-/// needs no layer of its own. [across] and [down] are the four lines of the
-/// mesh, as fractions of the place. With [from], that part of the picture is
-/// shown, and the picture goes on for ever.
+/// says. With [from], that part of the picture is shown, and the picture goes
+/// on for ever.
 void paintSoftly(
   Canvas canvas,
   ui.Image picture,
   Rect place, {
   Rect? from,
   double opacity = 1,
-  List<double> across = const [0, 0.09, 0.91, 1],
-  List<double> down = const [0, 0.06, 0.94, 1],
-}) {
-  if (opacity <= 0) return;
-  final shown =
-      from ??
-      Rect.fromLTWH(0, 0, picture.width.toDouble(), picture.height.toDouble());
-  final places = Float32List(32), pixels = Float32List(32);
-  final colors = Int32List(16);
-  for (var i = 0; i < 16; i++) {
-    final column = i % 4, row = i ~/ 4;
-    final x = across[column], y = down[row];
-    places[i * 2] = place.left + x * place.width;
-    places[i * 2 + 1] = place.top + y * place.height;
-    pixels[i * 2] = shown.left + x * shown.width;
-    pixels[i * 2 + 1] = shown.top + y * shown.height;
-    final inside = column % 3 != 0 && row % 3 != 0;
-    colors[i] = Color.fromRGBO(255, 255, 255, inside ? opacity : 0).toARGB32();
-  }
-  final mesh = ui.Vertices.raw(
-    ui.VertexMode.triangles,
-    places,
-    textureCoordinates: pixels,
-    colors: colors,
-    indices: _cells,
-  );
-  final tiles = from == null ? TileMode.clamp : TileMode.repeated;
-  final shader = ImageShader(
-    picture,
-    tiles,
-    tiles,
-    Matrix4.identity().storage,
-    filterQuality: FilterQuality.low,
-  );
-  canvas.drawVertices(mesh, BlendMode.modulate, Paint()..shader = shader);
-  mesh.dispose();
-  shader.dispose();
-}
+}) => R99Mesh(place).paint(canvas, picture, from: from, opacity: opacity);
 
-final Uint16List _cells = Uint16List.fromList([
-  for (var row = 0; row < 3; row++)
-    for (var column = 0; column < 3; column++)
-      ...() {
-        final a = row * 4 + column, b = a + 1, c = a + 4, d = a + 5;
-        // The diagonal of a corner runs through its clear point, or the edge
-        // would show a crease.
-        return row == column || row + column != 2
-            ? [a, b, d, a, d, c]
-            : [a, b, c, b, d, c];
-      }(),
-]);
+/// A net over a part of the canvas on which pictures are stretched.
+///
+/// Its edges are soft because the outermost points are clear, which needs no
+/// layer of its own.
+class R99Mesh {
+  /// [across] and [down] are the lines of the net, as fractions of [place].
+  /// [warp] says how far a point of the net is moved, in the canvas.
+  R99Mesh(
+    this.place, {
+    this.across = const [0, 0.09, 0.91, 1],
+    this.down = const [0, 0.06, 0.94, 1],
+    Offset Function(Offset point)? warp,
+  }) : _points = Float32List(across.length * down.length * 2) {
+    var i = 0;
+    for (final y in down) {
+      for (final x in across) {
+        var point = Offset(
+          place.left + x * place.width,
+          place.top + y * place.height,
+        );
+        if (warp != null) point += warp(point);
+        _points[i++] = point.dx;
+        _points[i++] = point.dy;
+      }
+    }
+  }
+
+  /// The lines of a net that is fine enough to be bent.
+  static final List<double> fineAcross = _fine(0.09, 16),
+      fineDown = _fine(0.06, 22);
+
+  static List<double> _fine(double edge, int cells) => [
+    0,
+    for (var i = 0; i <= cells; i++) edge + (1 - 2 * edge) * i / cells,
+    1,
+  ];
+
+  final Rect place;
+  final List<double> across, down;
+  final Float32List _points;
+
+  void paint(
+    Canvas canvas,
+    ui.Image picture, {
+    Rect? from,
+    double opacity = 1,
+    FilterQuality quality = FilterQuality.low,
+  }) {
+    if (opacity <= 0) return;
+    final shown =
+        from ??
+        Rect.fromLTWH(
+          0,
+          0,
+          picture.width.toDouble(),
+          picture.height.toDouble(),
+        );
+    final pixels = Float32List(_points.length);
+    final colors = Int32List(_points.length ~/ 2);
+    final whole = Color.fromRGBO(255, 255, 255, opacity).toARGB32();
+    const clear = 0x00FFFFFF;
+    var i = 0;
+    for (final (row, y) in down.indexed) {
+      final inside = row > 0 && row < down.length - 1;
+      for (final (column, x) in across.indexed) {
+        pixels[i * 2] = shown.left + x * shown.width;
+        pixels[i * 2 + 1] = shown.top + y * shown.height;
+        colors[i++] = inside && column > 0 && column < across.length - 1
+            ? whole
+            : clear;
+      }
+    }
+    final mesh = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      _points,
+      textureCoordinates: pixels,
+      colors: colors,
+      indices: _cellsOf(across.length, down.length),
+    );
+    final tiles = from == null ? TileMode.clamp : TileMode.repeated;
+    final shader = ImageShader(
+      picture,
+      tiles,
+      tiles,
+      Matrix4.identity().storage,
+      filterQuality: quality,
+    );
+    canvas.drawVertices(mesh, BlendMode.modulate, Paint()..shader = shader);
+    mesh.dispose();
+    shader.dispose();
+  }
+
+  static final Map<(int, int), Uint16List> _cells = {};
+
+  static Uint16List _cellsOf(int columns, int rows) =>
+      _cells[(columns, rows)] ??= Uint16List.fromList([
+        for (var row = 0; row < rows - 1; row++)
+          for (var column = 0; column < columns - 1; column++)
+            ...() {
+              final a = row * columns + column, b = a + 1;
+              final c = a + columns, d = c + 1;
+              // The diagonal of a corner runs through its clear point, or the
+              // edge would show a crease.
+              final falls =
+                  (row == 0) == (column == 0) &&
+                  (row == rows - 2) == (column == columns - 2);
+              return falls ? [a, b, d, a, d, c] : [a, b, c, b, d, c];
+            }(),
+      ]);
+}
 
 /// The grain of the plates. The frames of a film are too small to keep it, and
 /// without it a thing would look as if it went out of focus when it moves.
@@ -193,7 +276,7 @@ abstract final class R99Grain {
   static Uint8List _draw(Brightness brightness) {
     final (dark, light) = brightness == Brightness.dark
         ? (6.0, 1.7)
-        : (1.7, 5.0);
+        : (5.5, 8.5);
     final random = math.Random(99);
     final pixels = Uint8List(_side * _side * 4);
     for (var i = 0; i < pixels.length; i += 4) {
@@ -221,64 +304,102 @@ class R99Strip {
 
   static final Logger _logger = const Logger('R99Strip');
 
-  /// Frames kept ready.
-  static const int ahead = 8;
+  /// Frames kept ready. A spring takes up to five of them for one picture of
+  /// the screen.
+  static const int ahead = 14;
 
   final Map<int, ui.Image> _frames = {};
   final Set<int> _busy = {};
-  int _at = 0;
+
+  /// The part of the film that belongs to the moment, in frames.
+  double _from = 0, _to = 0;
   bool _onward = true;
   bool _closed = false;
 
   int get length => film.length;
 
   /// Decodes the first [count] frames.
-  Future<void> warm([int count = 5]) =>
+  Future<void> warm([int count = 7]) =>
       Future.wait([for (var i = 0; i < count && i < length; i++) _decode(i)]);
 
-  /// The frame at [t], from 0 to 1, of a film with [length] frames.
-  ///
-  /// A frame begins a little before its time. On a screen that keeps step with
-  /// the film a moment is then never half way between two frames, where a
-  /// hair would decide which one is shown.
-  static int frameAt(double t, int length) =>
-      (t * (length - 1) + 0.25).floor().clamp(0, length - 1);
+  /// How much each frame has to do with the time between [from] and [to], both
+  /// counted in frames. The film runs at the pace of a spring, not at that of
+  /// the screen, so a picture shows all that went by since the one before, as
+  /// an open shutter would, and never less than the time of one frame. Then no
+  /// frame is held and none is skipped, and nothing judders.
+  static Map<int, double> sharesOf(double from, double to, int length) {
+    var low = math.min(from, to), high = math.max(from, to);
+    if (high - low < 1) {
+      final middle = (low + high) / 2;
+      low = middle - 0.5;
+      high = middle + 0.5;
+    }
+    final shares = <int, double>{};
+    for (var i = (low + 0.5).floor(); i - 0.5 < high; i++) {
+      final time = math.min(high, i + 0.5) - math.max(low, i - 0.5);
+      if (time < 1e-6) continue;
+      final frame = i.clamp(0, length - 1);
+      shares[frame] = (shares[frame] ?? 0) + time / (high - low);
+    }
+    return shares;
+  }
 
-  /// How much of the film is over with the frame of the moment. The light in
-  /// the room follows it, and so agrees with the light in the frame.
-  double get progress => _at / (length - 1);
+  /// How much of the film is over. The light in the room follows it, and so
+  /// agrees with the light in the frames.
+  double get progress => (_from + _to) / 2 / (length - 1);
 
-  /// Goes to the frame at [t], from 0 to 1.
-  void seek(double t) {
-    final at = frameAt(t, length);
-    if (at != _at) _onward = at > _at;
-    _at = at;
+  /// Goes on to [t], from 0 to 1. The picture shows the time from [since] to
+  /// there.
+  void seek(double t, {double? since}) {
+    final to = t * (length - 1), from = (since ?? t) * (length - 1);
+    if (to != from) _onward = to > from;
+    _from = from;
+    _to = to;
     final keep = _latest;
+    final first = math.min(from, to).floor() - 1,
+        last = math.max(from, to).ceil() + 1;
     _frames.removeWhere((i, image) {
-      final behind = _onward ? at - i : i - at;
-      if (i == keep || behind <= 0 && behind >= -ahead) return false;
+      if (i == keep ||
+          i >= first - (_onward ? 0 : ahead) &&
+              i <= last + (_onward ? ahead : 0)) {
+        return false;
+      }
       image.dispose();
       return true;
     });
     _fill();
   }
 
-  /// The frame of the moment, or the last one before it that is ready. If
-  /// pictures come late the film is less smooth, but it never has a hole.
-  ui.Image? get current => _frames[_latest];
+  /// The frames of the moment and the share of each. If pictures come late the
+  /// film is less smooth, but it never has a hole.
+  List<(ui.Image, double)> get pictures {
+    final shares = sharesOf(_from, _to, length);
+    final ready = [
+      for (final MapEntry(key: i, value: share) in shares.entries)
+        if (_frames[i] case final image?) (image, share),
+    ];
+    if (ready.isEmpty) {
+      return [if (_frames[_latest] case final image?) (image, 1)];
+    }
+    final sum = ready.fold(0.0, (sum, it) => sum + it.$2);
+    return [for (final (image, share) in ready) (image, share / sum)];
+  }
 
+  /// The last frame that is ready and not still to come.
   int? get _latest {
+    final at = _to.round();
     int? latest;
     for (final i in _frames.keys) {
-      if (_onward ? i > _at : i < _at) continue;
+      if (_onward ? i > at : i < at) continue;
       if (latest == null || (_onward ? i > latest : i < latest)) latest = i;
     }
     return latest;
   }
 
   void _fill() {
+    final at = _onward ? _from.floor() : _from.ceil();
     for (var i = 0; i <= ahead && _busy.length < decoders; i++) {
-      final k = _onward ? _at + i : _at - i;
+      final k = _onward ? at + i : at - i;
       if (k < 0 || k >= length) return;
       if (_frames.containsKey(k) || _busy.contains(k)) continue;
       unawaited(_decode(k).then((_) => _closed ? null : _fill()));

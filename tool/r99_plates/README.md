@@ -31,7 +31,7 @@ samples are enough to judge a change.
 ## From one object to the next
 
 `bin/morph.dart` traces what happens between two plates, as a film of 73
-frames, one for each picture of a 60 Hz screen in 1.2 seconds. `lib/moves.dart`
+frames that lie evenly in time; the app gives them their pace. `lib/moves.dart`
 says who becomes what and when, thing by thing, for each of the ten pairs: a
 book with its boards and pages becomes a drawer with its front and its handle.
 `lib/morph.dart` turns that into a scene for any moment: size, angle, shape and

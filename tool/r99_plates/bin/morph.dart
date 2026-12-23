@@ -18,9 +18,10 @@ import 'package:r99_plates/tracer.dart';
 
 const double aspect = 16 / 9;
 
-/// The part of the plate in which anything moves, and how many frames there
-/// are: one for each picture of a 60 Hz screen, from the first to the last of
-/// 1.2 seconds. `r99_film.dart` in the app has the same numbers.
+/// The part of the plate in which anything moves, as in `r99_film.dart` in the
+/// app, and how many frames there are. The app plays them at the pace of a
+/// spring and mixes what goes by between two pictures of the screen. That
+/// looks like one movement as long as neighbours are close together.
 const Crop stage = (left: 0.33, top: 0.05, width: 0.33, height: 0.67);
 const int frames = 73;
 
