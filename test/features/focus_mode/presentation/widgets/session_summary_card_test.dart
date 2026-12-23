@@ -57,6 +57,25 @@ void main() {
       expect(find.text('Focus Time'), findsOneWidget);
     });
 
+    testWidgets('each recent row announces its status (#3923)', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp(
+        SessionSummaryCard(recentSessions: [
+          _session(id: 'a', startTime: DateTime(2026, 1, 1, 9)),
+          _session(
+            id: 'b',
+            startTime: DateTime(2026, 1, 1, 10),
+            completed: false,
+            status: SessionStatus.cancelled,
+          ),
+        ]),
+      ));
+
+      expect(find.bySemanticsLabel(RegExp('Completed')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Cancelled')), findsOneWidget);
+      handle.dispose();
+    });
+
     testWidgets('renders today duration', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         const SessionSummaryCard(

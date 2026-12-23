@@ -60,6 +60,16 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
+class _PendingProbeNotificationService extends NotificationService {
+  int reads = 0;
+
+  @override
+  Future<Result<Set<int>>> pendingNotificationIds() async {
+    reads++;
+    return Result.success(<int>{});
+  }
+}
+
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
@@ -70,6 +80,21 @@ void main() {
   });
 
   group('app providers', () {
+    test('the engagement planner can reconcile lesson reminders (#3365)',
+        () async {
+      final notifications = _PendingProbeNotificationService();
+      final container = ProviderContainer(overrides: [
+        notificationServiceProvider.overrideWithValue(notifications),
+      ]);
+      addTearDown(container.dispose);
+
+      await container
+          .read(engagementPlannerServiceProvider)
+          .reconcileLessonReminders();
+
+      expect(notifications.reads, 1);
+    });
+
     test('shellTabProvider defaults to home', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
@@ -80,12 +105,6 @@ void main() {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
       expect(container.read(themeModeProvider), equals(ThemeMode.light));
-    });
-
-    test('fontSizeProvider defaults to 16', () {
-      final container = ProviderContainer();
-      addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(16.0));
     });
 
     test('apiKeyProvider defaults to empty', () {
@@ -125,11 +144,11 @@ void main() {
     test('override wiring does not affect other providers', () {
       final container = ProviderContainer(
         overrides: [
-          fontSizeProvider.overrideWith((ref) => 20.0),
+          localeProvider.overrideWith((ref) => const Locale('es')),
         ],
       );
       addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(20.0));
+      expect(container.read(localeProvider), equals(const Locale('es')));
       expect(container.read(themeModeProvider), equals(ThemeMode.light));
     });
 

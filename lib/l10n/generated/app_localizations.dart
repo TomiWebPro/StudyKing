@@ -78,7 +78,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +87,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -3739,6 +3742,12 @@ abstract class AppLocalizations {
   /// **'An error occurred. Please try again.'**
   String get errorOccurred;
 
+  /// Label for syllabus topics that are neither mastered nor weak
+  ///
+  /// In en, this message translates to:
+  /// **'Remaining'**
+  String get remainingTopics;
+
   /// Status label for in-progress items
   ///
   /// In en, this message translates to:
@@ -4975,6 +4984,48 @@ abstract class AppLocalizations {
   /// **'{title} - Due {deadline}'**
   String milestoneOfWithDeadline(String title, String deadline);
 
+  /// No description provided for @toggleSlideControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Show or hide slide controls'**
+  String get toggleSlideControls;
+
+  /// No description provided for @noQuestionsMatchFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'No questions match your filters'**
+  String get noQuestionsMatchFilters;
+
+  /// No description provided for @voiceListeningFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to start listening'**
+  String get voiceListeningFailed;
+
+  /// No description provided for @weakTopicAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Weak topic reminders'**
+  String get weakTopicAlerts;
+
+  /// No description provided for @weakTopicAlertsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges about topics where your mastery is low.'**
+  String get weakTopicAlertsDescription;
+
+  /// No description provided for @milestoneStatusOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get milestoneStatusOverdue;
+
+  /// No description provided for @milestoneStatusUpcoming.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming'**
+  String get milestoneStatusUpcoming;
+
   /// Toggle to enable notifications
   ///
   /// In en, this message translates to:
@@ -5274,6 +5325,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Refresh stats'**
   String get refreshStats;
+
+  /// Title of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Focus session storage is unavailable'**
+  String get focusStorageUnavailable;
+
+  /// Body of the error card shown when the focus session storage could not be opened
+  ///
+  /// In en, this message translates to:
+  /// **'Your practice results can\'t be saved right now. Check the device storage and try again.'**
+  String get focusStorageUnavailableBody;
 
   /// Error message when starting a session fails
   ///
@@ -8735,6 +8798,18 @@ abstract class AppLocalizations {
   /// **'All sessions'**
   String get allSessions;
 
+  /// Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager
+  ///
+  /// In en, this message translates to:
+  /// **'Session Usage'**
+  String get sessionUsageTitle;
+
+  /// Shown when the selected teaching session has no metered LLM usage records
+  ///
+  /// In en, this message translates to:
+  /// **'No metered usage recorded for this session yet.'**
+  String get sessionUsageEmpty;
+
   /// Filter label showing all sources
   ///
   /// In en, this message translates to:
@@ -11966,6 +12041,12 @@ abstract class AppLocalizations {
   /// **'Background Queue'**
   String get backgroundQueue;
 
+  /// Warning shown when the durable background job list could not be opened; retry action follows
+  ///
+  /// In en, this message translates to:
+  /// **'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'**
+  String get bulkQueuePersistenceWarning;
+
   /// Empty state for the background queue section
   ///
   /// In en, this message translates to:
@@ -12457,6 +12538,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// Error shown when reading the question bank fails, with a retry action
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load questions.'**
+  String get failedToLoadQuestions;
 }
 
 class _AppLocalizationsDelegate

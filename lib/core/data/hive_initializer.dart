@@ -321,8 +321,13 @@ class HiveInitializer {
         // Verified copy: drop the unprotected original so an API-key
         // storage reset can no longer take the data key with it.
         await _legacyDataKeyStorage.delete(key: _keyName);
+      } else {
+        // Keep the key that is known to open the data, and drop the bad copy
+        // so the next launch copies it again (#4009).
+        _logger.w('The copied Hive data key does not match the original');
+        await dataKeyStorage.delete(key: _keyName);
       }
-      return migrated ?? legacy;
+      return legacy;
     } catch (e) {
       _logger.w('Failed to migrate the Hive data key to isolated storage', e);
       throw HiveKeyUnavailableException.unreadable(e);

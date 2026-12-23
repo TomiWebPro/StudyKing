@@ -104,6 +104,16 @@ class HiveBoxNames {
         lessonFeedback,
       ];
 
+  /// Boxes holding personally identifiable information. They are left out of
+  /// a backup entirely when the user chooses "exclude sensitive data":
+  /// [profile] stores the student's name, student id, learning goal, preferred
+  /// study time, language, avatar and accessibility preferences.
+  ///
+  /// The [settings] box is sensitive too, but it is not dropped: credential
+  /// material is removed by `DataBackupService.stripSensitiveSettings` while
+  /// the restorable preferences (theme, font, prep budget, ...) stay (#2077).
+  static List<String> get piiBackupBoxes => [profile];
+
   /// All boxes containing study data (excluding settings, profile, and internal metadata).
   /// `planContext` is study data: clearing it removes the dangling active
   /// plan id that would otherwise point at deleted plans.

@@ -35,8 +35,6 @@ final shellTabProvider = StateProvider<ShellTab>((ref) => ShellTab.home);
 
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
-final fontSizeProvider = StateProvider<double>((ref) => 16.0);
-
 final apiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final apiBaseUrlProvider = StateProvider<String>((ref) => ApiConfig.openRouterBaseUrlString);
@@ -77,6 +75,8 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
+    // Without it reconcileLessonReminders does nothing (#3365).
+    notificationService: ref.watch(notificationServiceProvider),
   );
 });
 

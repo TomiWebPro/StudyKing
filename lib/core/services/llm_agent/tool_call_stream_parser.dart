@@ -52,6 +52,14 @@ class ToolCallStreamParser {
   /// Arguments label that must follow the tool name on its own line.
   static const String argumentsMarker = 'ARGUMENTS:';
 
+  /// Whether [text] begins with [marker], or with as much of it as has
+  /// arrived. Models do not always keep the capitals (#3959).
+  static bool _startsLike(String text, String marker) {
+    final length = text.length < marker.length ? text.length : marker.length;
+    return text.substring(0, length).toUpperCase() ==
+        marker.substring(0, length);
+  }
+
   /// Creates a parser.
   ///
   /// [allowInlineJson] enables the legacy inline-JSON fallback at [finish]
@@ -97,6 +105,7 @@ class ToolCallStreamParser {
   ParsedToolCall? _call;
   final List<ParsedToolCall> _calls = [];
   bool _sawMarker = false;
+  bool _rejectedArguments = false;
 
   /// The first completed call, if the marker grammar produced one.
   ParsedToolCall? get call => _call;
@@ -113,6 +122,10 @@ class ToolCallStreamParser {
   /// completed into a call. Callers use this to tell "the model tried to call
   /// a tool" apart from "the model replied with nothing".
   bool get sawMarker => _sawMarker;
+
+  /// True when an `ARGUMENTS:` payload arrived that can never decode, as
+  /// opposed to a call the stream merely cut short.
+  bool get rejectedArguments => _rejectedArguments;
 
   /// Tool name of a marker that never completed into a call, when it was
   /// already read. Used only to name the tool in a parse-error observation.
@@ -228,16 +241,14 @@ class ToolCallStreamParser {
       }
       if (indent <= 3) {
         final suffix = _buf.substring(_i + indent);
-        if (suffix.startsWith(toolMarker)) {
+        if (_startsLike(suffix, toolMarker)) {
+          // Partial marker at a line start: hold it. At end of stream it is
+          // dropped rather than surfaced half-written.
+          if (suffix.length < toolMarker.length) return false;
           _sawMarker = true;
           _state = _ParserState.marker;
           _i += indent + toolMarker.length;
           return true;
-        }
-        if (toolMarker.startsWith(suffix)) {
-          // Partial marker at a line start: hold it. At end of stream it is
-          // dropped rather than surfaced half-written.
-          return false;
         }
       }
       // Not a marker line start: the indentation is ordinary text. Leave the
@@ -350,12 +361,12 @@ class ToolCallStreamParser {
       }
       if (indent > 3) continue;
       final suffix = _buf.substring(j + indent);
-      if (suffix.startsWith(argumentsMarker)) {
-        _i = j + indent + argumentsMarker.length;
-        _state = _ParserState.argumentsJson;
-        return true;
-      }
-      if (argumentsMarker.startsWith(suffix)) {
+      if (_startsLike(suffix, argumentsMarker)) {
+        if (suffix.length >= argumentsMarker.length) {
+          _i = j + indent + argumentsMarker.length;
+          _state = _ParserState.argumentsJson;
+          return true;
+        }
         // The label could still complete in a later chunk.
         if (atEnd) _failClosed();
         return false;
@@ -373,6 +384,7 @@ class ToolCallStreamParser {
     }
     if (_i >= _buf.length) return false;
     if (_buf[_i] != '{') {
+      _rejectedArguments = true;
       _failClosed();
       return false;
     }
@@ -404,20 +416,23 @@ class ToolCallStreamParser {
     } catch (e) {
       _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
     }
+    _rejectedArguments = true;
     _failClosed();
     return false;
   }
 
   /// Legacy inline-JSON fallback, attempted only at [finish] when the text
-  /// protocol never started. Behaviour matches the old `_parseResponse`
-  /// fallback: a fenced JSON block wins over the whole reply, and only an
+  /// protocol never started. The whole reply must be the object, bare or in
+  /// one fence: JSON quoted inside prose is an illustration (#1826). Only an
   /// object with a non-empty `tool`/`tool_call` name counts.
   ParsedToolCall? _decodeInlineJsonCall() {
+    final reply = _buf.trim();
+    if (!reply.startsWith('{') && !reply.startsWith('```')) return null;
     try {
-      final jsonMatch =
-          RegExp(r'```(?:json)?\s*(\{.*?\})\s*```', dotAll: true).firstMatch(_buf);
-      final jsonStr = jsonMatch != null ? jsonMatch.group(1)!.trim() : _buf.trim();
-      final decoded = jsonDecode(jsonStr);
+      final fenced =
+          RegExp(r'^```(?:json)?\s*(\{.*\})\s*```$', dotAll: true)
+              .firstMatch(reply);
+      final decoded = jsonDecode(fenced?.group(1) ?? reply);
       if (decoded is Map<String, dynamic>) {
         // LLM output is untrusted: coerce instead of downcasting, a numeric
         // or boolean tool name must not throw and abort the turn (#398).

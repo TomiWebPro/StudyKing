@@ -77,6 +77,7 @@ import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
 import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/services/prep_budget.dart' show PrepCategory;
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/services/llm_task_manager.dart' show LlmTask;
 import '../../../core/services/llm_usage_meter.dart' show LlmUsageRecord;
@@ -206,18 +207,31 @@ class DataBackupService {
   /// instead of being dropped silently, so callers can warn before sharing an
   /// incomplete backup (#2210).
   ///
+  /// With [excludeSensitive] the archive carries no personal data (#2262):
+  /// the boxes listed in [HiveBoxNames.piiBackupBoxes] (the profile box:
+  /// name, student id, learning goal, ...) are skipped entirely, up front and
+  /// not reported as skipped, and the settings box keeps the user's
+  /// preferences while every credential entry is removed by
+  /// [stripSensitiveSettings] (#2077). Dropping the whole settings box
+  /// instead reset theme, font, accessibility and prep-budget preferences on
+  /// restore.
+  ///
   /// Individual records that cannot be read or converted no longer abort the
   /// whole collection: they are reported per box in
   /// [BackupSnapshot.unreadableRecords] and every readable record is kept
   /// (#3326). A box whose keys cannot be enumerated joins [skippedBoxes], and
   /// a box that cannot be opened at all still fails the collection with a
   /// [Result] failure naming it.
-  Result<BackupSnapshot> collectAllBoxData() {
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) {
     final data = <String, List<Map<String, dynamic>>>{};
     final skipped = <String>[];
     final unreadable = <String, List<String>>{};
+    final excluded = excludeSensitive
+        ? HiveBoxNames.piiBackupBoxes
+        : const <String>[];
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
+      if (excluded.contains(boxName)) continue;
       if (!Hive.isBoxOpen(boxName)) {
         _logger.w('Backup skipped unavailable box $boxName');
         skipped.add(boxName);
@@ -267,6 +281,11 @@ class DataBackupService {
         }
       }
       if (records.isNotEmpty) data[boxName] = records;
+    }
+    if (excludeSensitive) {
+      // Keep the restorable preferences, drop only credential material
+      // (#2077, #2262).
+      stripSensitiveSettings(data);
     }
     return Result.success(
       BackupSnapshot(
@@ -329,13 +348,16 @@ class DataBackupService {
   /// config, prep budget, ...), and excluding it meant a disaster restore
   /// silently reset all of them (#1568). Credential material
   /// ([stripSensitiveSettings], #2077) and the auto-backup bookkeeping keys
-  /// are stripped.
+  /// are stripped, and the profile box is left out entirely: auto backups are
+  /// plaintext files and the profile box carries the student's name, student
+  /// id and learning goal (#2262).
   Result<BackupSnapshot> collectAutoBackupBoxData() {
     final result = collectAllBoxData();
     if (result.isFailure) return result;
     final snapshot = result.data!;
     final boxData = snapshot.boxData;
     stripSensitiveSettings(boxData);
+    boxData.remove(HiveBoxNames.profile);
     final settingsRecords = boxData[HiveBoxNames.settings];
     settingsRecords?.removeWhere((record) {
       final key = record['_backupKey'];
@@ -418,7 +440,8 @@ class DataBackupService {
             (HiveBoxNames.learningPreferences, String student, _, _) => student,
             (HiveBoxNames.studentAvailability, String student, _, _) =>
               student,
-            (HiveBoxNames.settings, _, _, _) => storedKey ?? 'settings',
+            (HiveBoxNames.settings, _, _, _) =>
+              storedKey ?? _legacySettingsKey(record),
             _ =>
               storedKey ??
                   _legacyRestoreKey(entry.key, record) ??
@@ -463,6 +486,12 @@ class DataBackupService {
             continue;
           }
           if (records.containsKey(key)) {
+            // An old backup's second unidentifiable settings record is
+            // counted as skipped rather than failing everything (#563).
+            if (storedKey == null && entry.key == HiveBoxNames.settings) {
+              skippedRecords++;
+              continue;
+            }
             return Result.failure('Duplicate backup key in ${entry.key}');
           }
           Object? value;
@@ -554,6 +583,20 @@ class DataBackupService {
     };
   }
 
+  /// Which entry of the settings box a record without a stored key came
+  /// from, judged by its fields (#563).
+  static String _legacySettingsKey(Map<String, dynamic> record) {
+    final budgetKeys = {
+      for (final category in PrepCategory.values) category.taskTypeKey,
+    };
+    if (record.isNotEmpty && record.keys.every(budgetKeys.contains)) {
+      return 'prepBudgetCaps';
+    }
+    final id = record['id'];
+    if (id is String && id.isNotEmpty && record.containsKey('name')) return id;
+    return 'settings';
+  }
+
   /// Deterministic key for a pre-`_backupKey` mastery metric row.
   ///
   /// Metrics are appended with Hive's auto-increment int keys, so the
@@ -569,6 +612,42 @@ class DataBackupService {
     if (date is! String || date.isEmpty) return null;
     return 'metric_${studentId}_${topicId}_${date}_'
         '${record['previousAccuracy']}_${record['currentAccuracy']}';
+  }
+
+  /// The student a backup belongs to: the id most of its records carry, `''`
+  /// when records have only empty ids, null when none has an id at all.
+  static String? backupOwnerId(
+    Map<String, List<Map<String, dynamic>>> data,
+  ) {
+    final counts = <String, int>{};
+    var sawEmpty = false;
+    for (final record in data.values.expand((records) => records)) {
+      final id = record['studentId'];
+      if (id is! String) continue;
+      if (id.isEmpty) {
+        sawEmpty = true;
+      } else {
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+    }
+    if (counts.isEmpty) return sawEmpty ? '' : null;
+    return counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  }
+
+  /// Moves the owner's records, and unowned ones, to [currentId]. Records of
+  /// other students keep their id: rewriting them too collapses two profiles
+  /// onto the same storage keys (#4024).
+  static void reassignOwner(
+    Map<String, List<Map<String, dynamic>>> data, {
+    required String ownerId,
+    required String currentId,
+  }) {
+    for (final record in data.values.expand((records) => records)) {
+      final id = record['studentId'];
+      if (id is String && (id == ownerId || id.isEmpty)) {
+        record['studentId'] = currentId;
+      }
+    }
   }
 
   /// Rewrites a validated restore [storedKey] from the previous student id to
@@ -700,6 +779,8 @@ class DataBackupService {
       'daily_evening_check_last_run',
       // PrepBudgetWindow.name, parsed back by PrepBudgetWindow.fromName.
       'prepBudgetWindow',
+      // Student the scheduler's cadence markers belong to (#3934).
+      'engagement_marker_student',
     ])
       key: _isString,
     // Remaining PrepBudgetRepository keys.
@@ -823,12 +904,10 @@ class DataBackupService {
   static String? deriveBackupStudentId(
     Map<String, List<Map<String, dynamic>>> data,
   ) {
-    for (final records in data.values) {
-      for (final record in records) {
-        final studentId = record['studentId'];
-        if (studentId is String && studentId.isNotEmpty) return studentId;
-      }
-    }
+    // The id most records carry, so one stray record of another student
+    // does not decide who owns the backup (#4024).
+    final owner = backupOwnerId(data);
+    if (owner != null && owner.isNotEmpty) return owner;
     for (final entry in data.entries) {
       for (final record in entry.value) {
         final storedKey = record['_backupKey'];

@@ -2779,6 +2779,10 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
+  "remainingTopics": "Remaining",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
+  },
   "inProgress": "In Progress",
   "@inProgress": {
     "description": "Status label for in-progress items"
@@ -3806,6 +3810,13 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Due {deadline}",
+  "toggleSlideControls": "Show or hide slide controls",
+  "noQuestionsMatchFilters": "No questions match your filters",
+  "voiceListeningFailed": "Failed to start listening",
+  "weakTopicAlerts": "Weak topic reminders",
+  "weakTopicAlertsDescription": "Nudges about topics where your mastery is low.",
+  "milestoneStatusOverdue": "Overdue",
+  "milestoneStatusUpcoming": "Upcoming",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {
@@ -4052,6 +4063,14 @@
   "refreshStats": "Refresh stats",
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
+  },
+  "focusStorageUnavailable": "Focus session storage is unavailable",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Your practice results can't be saved right now. Check the device storage and try again.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
   },
   "errorStartingSession": "Error starting session: {error}",
   "@errorStartingSession": {
@@ -6914,6 +6933,14 @@
   "@allSessions": {
     "description": "Filter label showing all sessions"
   },
+  "sessionUsageTitle": "Session Usage",
+  "@sessionUsageTitle": {
+    "description": "Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager"
+  },
+  "sessionUsageEmpty": "No metered usage recorded for this session yet.",
+  "@sessionUsageEmpty": {
+    "description": "Shown when the selected teaching session has no metered LLM usage records"
+  },
   "allSources": "All sources",
   "@allSources": {
     "description": "Filter label showing all sources"
@@ -9536,6 +9563,10 @@
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
   },
+  "bulkQueuePersistenceWarning": "Background jobs can't be saved right now. Queued jobs will not survive a restart.",
+  "@bulkQueuePersistenceWarning": {
+    "description": "Warning shown when the durable background job list could not be opened; retry action follows"
+  },
   "noBackgroundJobs": "No background jobs in progress",
   "@noBackgroundJobs": {
     "description": "Empty state for the background queue section"
@@ -9849,5 +9880,9 @@
   "mathSymbolRightArrow": "right arrow",
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
-  "mathSymbolNotEqual": "not equal"
+  "mathSymbolNotEqual": "not equal",
+  "failedToLoadQuestions": "Could not load questions.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }

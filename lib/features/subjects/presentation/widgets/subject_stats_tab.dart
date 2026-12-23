@@ -265,7 +265,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(l10n.overallScore),
+                          Expanded(child: Text(l10n.overallScore)),
                           Text(
                             formatPercent(avgScore, l10n.localeName),
                             style: TextStyle(
@@ -375,17 +375,19 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          l10n.masteredOfTotal(
-                            formatDecimal(
-                              data.masteredCount.toDouble(),
-                              l10n.localeName,
-                              maxFractionDigits: 0,
-                            ),
-                            formatDecimal(
-                              data.totalTopics.toDouble(),
-                              l10n.localeName,
-                              maxFractionDigits: 0,
+                        Expanded(
+                          child: Text(
+                            l10n.masteredOfTotal(
+                              formatDecimal(
+                                data.masteredCount.toDouble(),
+                                l10n.localeName,
+                                maxFractionDigits: 0,
+                              ),
+                              formatDecimal(
+                                data.totalTopics.toDouble(),
+                                l10n.localeName,
+                                maxFractionDigits: 0,
+                              ),
                             ),
                           ),
                         ),

@@ -10,9 +10,11 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -684,6 +686,36 @@ class _FailOnceTutorService extends _FakeTutorService {
       openedLessonId: openedLessonId,
       localeName: localeName,
     );
+  }
+}
+
+Topic _prerequisiteTopic() => Topic(
+      id: 'prereq-1',
+      subjectId: 'math',
+      title: 'Fractions',
+      description: '',
+      syllabusText: '',
+    );
+
+/// Prerequisite checker that always reports one unmet prerequisite, so the
+/// tutor's prerequisite dialog is shown without real Hive-backed repos.
+class _FakePrerequisiteCheckService extends PrerequisiteCheckService {
+  _FakePrerequisiteCheckService({required this.unmetTopics});
+
+  final List<Topic> unmetTopics;
+  int checkCalls = 0;
+
+  @override
+  Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
+    required String topicId,
+    required String studentId,
+    double masteryThreshold = 0.8,
+  }) async {
+    checkCalls++;
+    return Result.success(PrerequisiteCheckResult(
+      isReady: false,
+      unmetPrerequisiteTopics: unmetTopics,
+    ));
   }
 }
 
@@ -1437,6 +1469,47 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(find.text('partial tutor reply'), findsOneWidget);
       expect(find.textContaining('now complete'), findsOneWidget);
+    });
+
+    testWidgets('ending the lesson stops a reply still streaming (#3474)',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: _SlowStreamLlmService()),
+        ),
+      ));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      await tester.enterText(find.byType(TextField), 'Explain this');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      // Past the point where the stream would have sent its second chunk.
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      expect(find.byIcon(Icons.stop_rounded), findsNothing);
+      // Only the greeting was ever completed.
+      expect(
+        find.textContaining('now complete', skipOffstage: false),
+        findsOneWidget,
+      );
     });
 
     testWidgets('end lesson button shows confirmation then summary dialog', (tester) async {
@@ -2501,5 +2574,151 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    // #2513: the prerequisite dialog outcome was inverted.
+    group('prerequisite dialog', () {
+      Future<void> pumpTutor(
+        WidgetTester tester, {
+        required TutorService tutorService,
+        required PrerequisiteCheckService prerequisiteService,
+        TestNavigatorObserver? navigatorObserver,
+      }) async {
+        await tester.pumpWidget(_wrapApp(
+          Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => TutorScreen(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra',
+                        subjectId: 'math',
+                        tutorService: tutorService,
+                        prerequisiteCheckService: prerequisiteService,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open tutor'),
+                ),
+              ),
+            ),
+          ),
+          navigatorObserver: navigatorObserver,
+        ));
+        await tester.tap(find.text('Open tutor'));
+        await tester.pump();
+        // The loading spinner animates forever, so pump fixed durations
+        // instead of pumpAndSettle while the tutor is initializing.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      testWidgets('Continue Anyway keeps the tutor and starts the lesson',
+          (tester) async {
+        final tutorService = _FakeTutorService();
+        final observer = TestNavigatorObserver();
+        final prereq = _FakePrerequisiteCheckService(
+          unmetTopics: [_prerequisiteTopic()],
+        );
+
+        await pumpTutor(
+          tester,
+          tutorService: tutorService,
+          prerequisiteService: prereq,
+          navigatorObserver: observer,
+        );
+
+        expect(prereq.checkCalls, 1);
+        expect(find.text('Continue Anyway'), findsOneWidget);
+
+        await tester.tap(find.text('Continue Anyway'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(tutorService.managers, hasLength(1));
+        expect(find.byType(TutorScreen), findsOneWidget);
+        // Only the dialog route closed; the tutor route stayed.
+        expect(observer.poppedRoutes.whereType<MaterialPageRoute>(), isEmpty);
+      });
+
+      testWidgets('Practice Prerequisites leaves the tutor without starting the lesson',
+          (tester) async {
+        final tutorService = _FakeTutorService();
+        final observer = TestNavigatorObserver();
+        final prereq = _FakePrerequisiteCheckService(
+          unmetTopics: [_prerequisiteTopic()],
+        );
+
+        await pumpTutor(
+          tester,
+          tutorService: tutorService,
+          prerequisiteService: prereq,
+          navigatorObserver: observer,
+        );
+
+        await tester.tap(find.text('Practice Prerequisites'));
+        await tester.pumpAndSettle();
+
+        expect(tutorService.managers, isEmpty);
+        expect(find.byType(TutorScreen), findsNothing);
+        // The dialog route and then the tutor page route were popped.
+        expect(
+          observer.poppedRoutes.whereType<MaterialPageRoute>(),
+          hasLength(1),
+        );
+      });
+    });
+  });
+
+  // #3342: the lesson summary's stat chips were a plain Row, so at the
+  // supported 2.0x text scale (and in es) their intrinsic widths painted a
+  // RenderFlex overflow. They are a Wrap now.
+  group('text scale (#3342)', () {
+    testWidgets('lesson summary dialog fits at 2.0x in es', (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Confirmation dialog: its only FilledButton ends the lesson.
+      final confirmation = find.byType(AlertDialog);
+      expect(confirmation, findsOneWidget);
+      await tester.tap(
+        find.descendant(of: confirmation, matching: find.byType(FilledButton)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // The summary dialog rendered (its title is localised)...
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text(l10n.lessonComplete), findsOneWidget);
+      // ...without any RenderFlex overflow at 2.0x in es.
+      expect(tester.takeException(), isNull);
+    });
   });
 }

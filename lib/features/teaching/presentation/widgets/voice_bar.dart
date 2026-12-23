@@ -112,7 +112,7 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
       final listenResult = await widget.controller.startListening(localeName: localeName);
       if (listenResult.isFailure && mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(listenResult.error ?? 'Failed to start listening')),
+          SnackBar(content: Text(listenResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed)),
         );
       }
       if (!widget.reduceMotion) {
