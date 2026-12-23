@@ -9,7 +9,7 @@ The Subjects feature manages academic subjects and their topic hierarchies. User
 | Layer | Files |
 |---|---|
 | Repositories | `SubjectRepository` |
-| Models | `TopicDependency`, `TopicProgress` |
+| Models | `TopicDependency` |
 | Adapters | `TopicDependencyAdapter` |
 | Providers | `subjectRepositoryProvider`, `subjectsRepositoryProvider`, `subjectsListProvider`, `topicRepositoryProvider`, `subjectSessionCountsProvider` |
 | Screens | `SubjectListScreen`, `SubjectDetailScreen`, `SubjectSelectionScreen` |
@@ -38,7 +38,6 @@ Static seed data with entries for IB Chemistry, IB Physics, IB Biology, IB Mathe
 |---|---|
 | `Subject` (from core) | Subject with id, name, code, teacher, color, topicIds, syllabus, description |
 | `TopicDependency` | Hive-stored dependency graph: prerequisites, downstream topics, syllabus weight, mastery threshold, estimated time/questions, sort order |
-| `TopicProgress` | Per-topic progress tracking: questions answered, correct answers, average time, accuracy |
 | `CurriculumSeedEntry` | Seed curriculum entry with name and hierarchical topic list |
 | `SeedTopic` | Seed topic with title, description, syllabus text, sort order, and nested subtopics |
 
@@ -60,6 +59,6 @@ Static seed data with entries for IB Chemistry, IB Physics, IB Biology, IB Mathe
 
 1. **Creation:** User adds a subject via `SubjectSelectionScreen`, optionally selecting a seed curriculum that auto-generates topics
 2. **Topic Management:** Topics can be added, edited, reordered, and linked with dependencies in the detail screen
-3. **Progress Tracking:** As the student practices, `TopicProgress` is updated per topic with accuracy and volume metrics
+3. **Progress Tracking:** Practice results update topic mastery through the mastery graph (`MasteryGraphService`)
 4. **Dependency Analysis:** `TopicDependency.isReady()` checks if prerequisites are met; `calculatePriority()` ranks topics by mastery gap, prerequisite status, and downstream impact
 5. **Seed Data:** `CurriculumSeedData` provides ready-made topic hierarchies for common curricula to accelerate setup

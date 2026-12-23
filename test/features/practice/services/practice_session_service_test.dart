@@ -116,6 +116,18 @@ void main() {
         expect(saved.type, SessionType.practice);
       });
 
+      test('persists the ended session as completed, not planned', () async {
+        await service.autoSaveSession(
+          questionsAnswered: 2,
+          correctAnswers: 1,
+        );
+
+        final saved = sessionRepo.sessions.single;
+        expect(saved.completed, isTrue);
+        expect(saved.status, SessionStatus.completed);
+        expect(saved.endTime, isNotNull);
+      });
+
       test('generates unique session IDs', () async {
         await service.autoSaveSession(
           questionsAnswered: 5,
@@ -198,6 +210,46 @@ void main() {
       test('dispose is idempotent on cancelTimer', () {
         service.dispose();
         expect(() => service.cancelTimer(), returnsNormally);
+      });
+    });
+
+    group('pause/resume lifecycle (#2451)', () {
+      test('background time is not saved as practice study time', () async {
+        // Same scenario in focus, practice and tutor (#2451):
+        // 5 active + 30 background + 5 active = 10 study minutes.
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+        final repo = _FakeSessionRepository();
+        final svc = PracticeSessionService(
+          sessionRepo: repo,
+          srService: srService,
+          studentIdService: FakeStudentIdService(),
+          clock: clock,
+          subjectId: 'subj-1',
+        );
+        svc.startTimer();
+
+        clock.advance(const Duration(minutes: 5));
+        expect(svc.elapsed, const Duration(minutes: 5));
+
+        // App leaves the foreground: the screen pauses the timer.
+        svc.pauseTimer();
+        clock.advance(const Duration(minutes: 30));
+        expect(
+          svc.elapsed,
+          const Duration(minutes: 5),
+          reason: 'suspended app time must never count as practice time',
+        );
+
+        // App returns: resume and study five more minutes.
+        svc.resumeTimer();
+        clock.advance(const Duration(minutes: 5));
+
+        await svc.autoSaveSession(questionsAnswered: 1, correctAnswers: 1);
+        expect(
+          repo.sessions.single.actualDurationMs,
+          const Duration(minutes: 10).inMilliseconds,
+        );
+        svc.dispose();
       });
     });
 

@@ -39,9 +39,14 @@ class SuggestedPromptsWidget extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: prompts.map((prompt) {
+              // excludeSemantics replaces the chip's own text/action node so
+              // the prompt is announced once, with the descriptive label;
+              // the wrapper must then carry the tap action itself.
               return Semantics(
                 label: l10n.semanticsSendPrompt(prompt),
                 button: true,
+                excludeSemantics: true,
+                onTap: () => onSelectPrompt(prompt),
                 child: ActionChip(
                   label: Text(
                     prompt,

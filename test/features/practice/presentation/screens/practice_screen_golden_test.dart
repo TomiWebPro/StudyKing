@@ -21,7 +21,6 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -53,10 +52,12 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart'
     show sessionRepositoryProvider;
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/fakes.dart';
 import '../../../../helpers/visual_goldens.dart';
 
 /// ---------------------------------------------------------------------------
@@ -404,30 +405,14 @@ class _FakeAttemptRepository extends AttemptRepository {
 ///
 /// fixedStudentId per AGENTS.md — `_FakeStudentIdService` returns a constant ID
 /// without requiring Hive box initialization.
-Widget _buildPracticeScreen({
+Widget buildPracticeGolden({
   required Locale locale,
   required ThemeMode theme,
   double textScale = 1.0,
 }) {
-  final themeData = theme == ThemeMode.dark
-      ? AppTheme.darkTheme()
-      : AppTheme.lightTheme();
-  return MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: locale,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    theme: themeData,
-    darkTheme: themeData,
-    themeMode: theme,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
+  return screenGoldenApp(
     // PracticeScreen already contains its own Scaffold.
-    home: ProviderScope(
+    ProviderScope(
       overrides: [
         subjectRepositoryProvider.overrideWithValue(
           _FakeSubjectRepository(_subjects(locale)),
@@ -447,6 +432,7 @@ Widget _buildPracticeScreen({
         sessionRepositoryProvider.overrideWithValue(
           _FakeSessionRepository(_kSessions),
         ),
+        planRepositoryProvider.overrideWithValue(FakePlanRepository()),
         studyProgressTrackerProvider.overrideWithValue(
           _FakeStudyProgressTracker(overallStats: _kStats),
         ),
@@ -454,6 +440,9 @@ Widget _buildPracticeScreen({
       ],
       child: const PracticeScreen(),
     ),
+    locale: locale,
+    theme: theme,
+    textScale: textScale,
   );
 }
 
@@ -469,7 +458,7 @@ void main() {
       for (final size in [phone, desktop]) {
         tester.view.physicalSize = size;
         await tester.pumpWidget(
-          _buildPracticeScreen(locale: locale, theme: ThemeMode.light),
+          buildPracticeGolden(locale: locale, theme: ThemeMode.light),
         );
         await tester.pumpAndSettle();
         final rows = <double, double>{};
@@ -505,7 +494,7 @@ void main() {
     ]) {
       tester.view.physicalSize = Size(width, 800);
       await tester.pumpWidget(
-        _buildPracticeScreen(
+        buildPracticeGolden(
           locale: const Locale('en'),
           theme: ThemeMode.light,
         ),
@@ -529,7 +518,7 @@ void main() {
     for (final size in [phone, desktop]) {
       tester.view.physicalSize = size;
       await tester.pumpWidget(
-        _buildPracticeScreen(
+        buildPracticeGolden(
           locale: const Locale('en'),
           theme: ThemeMode.light,
         ),
@@ -561,7 +550,7 @@ void main() {
     ]) {
       tester.view.physicalSize = Size(width, 800);
       await tester.pumpWidget(
-        _buildPracticeScreen(
+        buildPracticeGolden(
           locale: const Locale('es'),
           theme: ThemeMode.dark,
           textScale: 2,
@@ -582,6 +571,7 @@ void main() {
                 l10n.examMode,
                 l10n.sourcePractice,
                 l10n.atRiskQuestions,
+                l10n.reviewPendingMistakes,
                 l10n.questionBankLink,
                 l10n.examHistory,
               ]
@@ -605,7 +595,7 @@ void main() {
       tester.view.physicalSize = size;
       for (final scale in [1.0, 2.0]) {
         await tester.pumpWidget(
-          _buildPracticeScreen(
+          buildPracticeGolden(
             locale: const Locale('es'),
             theme: ThemeMode.dark,
             textScale: scale,
@@ -640,7 +630,7 @@ void main() {
       for (final size in [phone, desktop]) {
         tester.view.physicalSize = size;
         await tester.pumpWidget(
-          _buildPracticeScreen(locale: locale, theme: ThemeMode.light),
+          buildPracticeGolden(locale: locale, theme: ThemeMode.light),
         );
         await tester.pumpAndSettle();
         final tiles = tester.widgetList<MetricCard>(find.byType(MetricCard));
@@ -684,6 +674,6 @@ void main() {
   visualMatrix(
     'practice_screen',
     (locale, mode, scale) =>
-        _buildPracticeScreen(locale: locale, theme: mode, textScale: scale),
+        buildPracticeGolden(locale: locale, theme: mode, textScale: scale),
   );
 }

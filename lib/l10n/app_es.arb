@@ -1,4 +1,19 @@
 {
+  "lessonByCall": "Clase por llamada",
+  "callConsent": "¿Iniciar una llamada de pago por internet? El proveedor recibirá el audio, los objetivos, el tema y hasta seis mensajes de texto recientes. La transcripción se añadirá al historial de la clase. Si sale de StudyKing, la llamada finalizará.",
+  "liveMute": "Silenciar",
+  "liveUnmute": "Activar micrófono",
+  "liveMuted": "Micrófono silenciado · La llamada sigue generando cargos.",
+  "liveVoice": "Voz en directo",
+  "liveUnavailable": "Use la aplicación nativa y configure en Ajustes una clave de API directa de OpenAI con acceso a GPT-Live. Puede continuar en el chat.",
+  "liveConsent": "¿Iniciar una llamada de pago? El proveedor recibirá el audio del micrófono, el tema y hasta seis mensajes de texto recientes. Puede interrumpir en cualquier momento. La llamada no modificará el chat, las calificaciones ni el plan.",
+  "liveConnecting": "Conectando el micrófono…",
+  "liveActive": "Micrófono activo · Hable cuando esté listo.",
+  "liveFailed": "La voz en directo se detuvo. Revise los permisos del micrófono, la conexión y los límites de la API.",
+  "liveDenied": "Revise su clave de API y el acceso al modelo.",
+  "liveEnd": "Finalizar llamada",
+  "liveEnded": "Llamada finalizada",
+  "liveBusy": "Detenga la grabación antes de iniciar la voz en directo.",
   "lessonsLoadFailed": "No se pudieron cargar las lecciones.",
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
@@ -355,6 +370,15 @@
       }
     }
   },
+  "quickPracticeUpToQuestions": "{count, plural, =1{Hasta 1 pregunta, priorizada para usted} other{Hasta {count} preguntas, priorizadas para usted}}",
+  "@quickPracticeUpToQuestions": {
+    "description": "Quick practice subtitle when the session is capped and readiness-ordered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "comingSoon": "Próximamente",
   "@comingSoon": {
     "description": "Label for unavailable features"
@@ -429,6 +453,18 @@
   "@topicSelectionComingSoon": {
     "description": "Snackbar message for unavailable topic selection"
   },
+  "createQuestionsFirst": "Aún no hay preguntas. Crea algunas primero.",
+  "@createQuestionsFirst": {
+    "description": "What is missing before practice can start: there is material, but no question"
+  },
+  "topicsStudied": "Temas estudiados",
+  "@topicsStudied": {
+    "description": "Label of the number of topics that were studied"
+  },
+  "noAnswersForWeakAreas": "Responde primero algunas preguntas para poder encontrar tus puntos débiles.",
+  "@noAnswersForWeakAreas": {
+    "description": "Shown instead of weak areas while no question has been answered yet"
+  },
   "noWeakAreasFound": "No se encontraron áreas por mejorar. ¡Siga así!",
   "@noWeakAreasFound": {
     "description": "Message shown when the user has no weak topics"
@@ -448,6 +484,10 @@
   "noWeakAreasQuestions": "No hay preguntas disponibles para sus áreas por mejorar.",
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
+  },
+  "selectSyllabusToPracticeWeakAreas": "Selecciona un plan de estudios para practicar todas tus áreas por mejorar.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
   },
   "noQuestionsAvailable": "No hay preguntas disponibles",
   "@noQuestionsAvailable": {
@@ -473,6 +513,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Respuesta de dibujo o imagen",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Su Respuesta ({count} caracteres)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",
@@ -485,6 +529,10 @@
   "submitAnswer": "Enviar respuesta",
   "@submitAnswer": {
     "description": "Button label to submit answer"
+  },
+  "gradingAnswer": "Calificando su respuesta…",
+  "@gradingAnswer": {
+    "description": "Announced while a submitted answer is being graded"
   },
   "correctFeedback": "¡Correcto!",
   "@correctFeedback": {
@@ -527,9 +575,18 @@
       }
     }
   },
-  "accuracy": "Exactitud",
+  "accuracy": "Precisión",
   "@accuracy": {
     "description": "Label for accuracy stat"
+  },
+  "topicAccuracySemantics": "{percent} de precisión",
+  "@topicAccuracySemantics": {
+    "description": "Screen-reader label for a topic's accuracy progress bar",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
   },
   "examConfiguration": "Configuración del examen",
   "@examConfiguration": {
@@ -608,6 +665,8 @@
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
   },
+  "noDueQuestionsForTopic": "No hay preguntas pendientes para {topic}.",
+  "practiceWholeSubject": "Practicar toda la asignatura",
   "dueQuestionsCount": "{count,plural,=1{1 pendiente} other{{count} pendientes}}",
   "@dueQuestionsCount": {
     "description": "Badge showing number of due questions",
@@ -706,11 +765,11 @@
   "@cancel": {
     "description": "Cancel button label"
   },
-  "selectAvatar": "Seleccionar avatar {iconKey}",
+  "selectAvatar": "Seleccionar avatar {avatarName}",
   "@selectAvatar": {
     "description": "Semantic label for avatar selection",
     "placeholders": {
-      "iconKey": {
+      "avatarName": {
         "type": "String"
       }
     }
@@ -946,6 +1005,14 @@
   "@pleaseConfigureApiKey": {
     "description": "Dialog content when API key is missing"
   },
+  "llmSetupMissingApiKey": "Clave API no configurada. Configure una clave API en Ajustes para usar las funciones de IA.",
+  "@llmSetupMissingApiKey": {
+    "description": "Streamed setup error when the selected LLM provider needs an API key and none is configured"
+  },
+  "llmSetupMissingCustomBaseUrl": "URL base no configurada. Configure su proveedor de IA en Ajustes para usar las funciones de IA.",
+  "@llmSetupMissingCustomBaseUrl": {
+    "description": "Streamed setup error when a custom LLM provider has no base URL"
+  },
   "ok": "Aceptar",
   "@ok": {
     "description": "OK button label"
@@ -957,6 +1024,10 @@
   "searchModels": "Buscar modelos",
   "@searchModels": {
     "description": "Hint text for model search field"
+  },
+  "noModelsMatch": "Ningún modelo coincide con tu búsqueda",
+  "@noModelsMatch": {
+    "description": "Empty state shown when the model search filters out every model"
   },
   "modelRequestTimedOut": "La solicitud del modelo superó el tiempo de espera. Intente de nuevo.",
   "@modelRequestTimedOut": {
@@ -1130,6 +1201,15 @@
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
   },
+  "importRestoredWithMigrationError": "Datos restaurados, pero no se pudieron migrar las sesiones anteriores: {error}. Puede que necesite reiniciar.",
+  "@importRestoredWithMigrationError": {
+    "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "clearStudyDataFailed": "No se pudieron borrar los datos de estudio: {error}",
   "@clearStudyDataFailed": {
     "description": "Shown when clearing study data failed, with the boxes that could not be recovered",
@@ -1256,6 +1336,19 @@
   "deleteSubjectConfirmation": "¿Está seguro de que desea eliminar esta materia? Esto también eliminará todas las lecciones y preguntas asociadas.",
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
+  },
+  "deleteSubjectDependents": "¿Eliminar esta materia?\n\nContenido que se eliminará: temas: {topics}, lecciones: {lessons}, preguntas: {questions}, fuentes: {sources}, registros de dominio: {masteryStates}\n\nHistorial que se conservará sin el vínculo a la materia: sesiones: {sessions}, intentos: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
   },
   "sessionDetails": "Detalles de la sesión",
   "@sessionDetails": {
@@ -1458,6 +1551,18 @@
   "pieChart": "Gráfico circular",
   "@pieChart": {
     "description": "Pie chart type option"
+  },
+  "tableChart": "Tabla",
+  "@tableChart": {
+    "description": "Table chart title fallback"
+  },
+  "flowchart": "Diagrama de flujo",
+  "@flowchart": {
+    "description": "Flowchart diagram title fallback"
+  },
+  "noData": "Sin datos",
+  "@noData": {
+    "description": "Empty state for a chart with no data points"
   },
   "llmValidation": "Validación con LLM",
   "@llmValidation": {
@@ -1946,6 +2051,14 @@
   "@apiKeyCannotBeEmpty": {
     "description": "Error message when API key is empty"
   },
+  "customProviderBaseUrlRequired": "Se requiere una URL base para un proveedor personalizado.",
+  "@customProviderBaseUrlRequired": {
+    "description": "Error when saving a custom provider without a base URL"
+  },
+  "customBackupProviderBaseUrlRequired": "Se requiere una URL base para un proveedor de respaldo personalizado.",
+  "@customBackupProviderBaseUrlRequired": {
+    "description": "Error when saving a custom backup provider without a base URL"
+  },
   "apiKeysSavedSuccessfully": "Claves API guardadas exitosamente",
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"
@@ -2140,6 +2253,22 @@
   "@thisWeek": {
     "description": "Label for this week stat"
   },
+  "lowAdherenceDays": "Días bajos",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "Tendencia de 7 días",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
+  },
+  "lowAdherenceDays": "Días bajos",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "Tendencia de 7 días",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
+  },
   "totalTopics": "Temas totales",
   "@totalTopics": {
     "description": "Label for total topics stat"
@@ -2148,6 +2277,7 @@
   "@mastered": {
     "description": "Label for mastered count"
   },
+  "masteredOfTotal": "Dominados {mastered} / {total}",
   "topics": "Temas",
   "@topics": {
     "description": "Label for topics count"
@@ -2296,6 +2426,11 @@
       }
     }
   },
+  "studentIdUnavailable": "No se pudo cargar su perfil de estudiante. Intente de nuevo.",
+  "@studentIdUnavailable": {
+    "description": "Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id"
+  },
+  "selectedFilesCount": "{count, plural, =1{1 archivo seleccionado} other{{count} archivos seleccionados}}",
   "planSummary": "Resumen del plan",
   "@planSummary": {
     "description": "Section title for plan summary"
@@ -2632,6 +2767,10 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
+  "remainingTopics": "Pendientes",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
+  },
   "inProgress": "En progreso",
   "@inProgress": {
     "description": "Status label for in-progress items"
@@ -2677,6 +2816,10 @@
   "@blockTypeSummary": {
     "description": "Label for summary block type"
   },
+  "blockTypeText": "Texto",
+  "@blockTypeText": {
+    "description": "Label for text block type"
+  },
   "blockTypeVisual": "Visual",
   "@blockTypeVisual": {
     "description": "Label for visual/diagram block type"
@@ -2717,6 +2860,10 @@
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
   },
+  "noSourcesMatchFilters": "Ninguna fuente coincide con los filtros actuales",
+  "@noSourcesMatchFilters": {
+    "description": "Message when sources exist but none match the active filters"
+  },
   "howConfident": "¿Qué tan seguro está?",
   "@howConfident": {
     "description": "Label for confidence selector"
@@ -2748,6 +2895,14 @@
   "reviewMistakes": "Revisar errores",
   "@reviewMistakes": {
     "description": "Title for mistake review section"
+  },
+  "reviewPendingMistakes": "Revisar errores pendientes",
+  "@reviewPendingMistakes": {
+    "description": "Title for the practice screen entry listing uncorrected mistakes from earlier sessions"
+  },
+  "reviewPendingMistakesDescription": "Repractica errores de sesiones anteriores",
+  "@reviewPendingMistakesDescription": {
+    "description": "Description for the pending mistake review entry"
   },
   "reviewMistakesDescription": "Revisar {count} errores de esta sesión",
   "@reviewMistakesDescription": {
@@ -2930,18 +3085,6 @@
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
   },
-  "fallbackExplainResponse": "¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
-  },
   "fallbackGeneralResponse": "¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.",
   "@fallbackGeneralResponse": {
     "description": "Fallback AI response for general questions"
@@ -3024,6 +3167,17 @@
   "@accessibility": {
     "description": "Section title for accessibility settings"
   },
+  "experimentalMode": "Modo experimental",
+  "experimentalModeDescription": "Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.",
+  "interfaceStyle": "Estilo de interfaz",
+  "interfaceStyleStandard": "Estándar",
+  "interfaceStyleStandardDescription": "El aspecto habitual de StudyKing",
+  "interfaceStyle1999": "1999",
+  "interfaceStyle1999Description": "Lluvia, grano de película y una torre del reloj",
+  "interfaceStyleHighContrastNote": "El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.",
+  "interfaceStyleReplay": "Repetir la apertura",
+  "archiveRewindCaption": "La lluvia vuelve a subir",
+  "archiveCoverTitle": "Antes de que cese la lluvia",
   "highContrastMode": "Modo de alto contraste",
   "@highContrastMode": {
     "description": "Title for high contrast toggle"
@@ -3458,7 +3612,7 @@
   "@mentorChangesDone": {
     "description": "Generic confirmation after schedule changes"
   },
-  "mentorAccuracy": "Exactitud",
+  "mentorAccuracy": "Precisión",
   "@mentorAccuracy": {
     "description": "Section header for accuracy in progress report"
   },
@@ -3650,6 +3804,13 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Vence {deadline}",
+  "toggleSlideControls": "Mostrar u ocultar los controles de las diapositivas",
+  "noQuestionsMatchFilters": "Ninguna pregunta coincide con los filtros",
+  "weakTopicAlerts": "Recordatorios de temas débiles",
+  "weakTopicAlertsDescription": "Avisos sobre los temas que menos dominas.",
+  "voiceListeningFailed": "No se pudo empezar a escuchar",
+  "milestoneStatusOverdue": "Atrasado",
+  "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {
@@ -3737,6 +3898,38 @@
   "@exportInstrumentationDetail": {
     "description": "Detail description for instrumentation export confirmation dialog"
   },
+  "exportAction": "Exportar",
+  "@exportAction": {
+    "description": "Confirm button label in export confirmation dialogs"
+  },
+  "exportCsvPrompt": "Exporte su informe de progreso completo como CSV.",
+  "@exportCsvPrompt": {
+    "description": "Imperative description for CSV export confirmation dialog"
+  },
+  "exportPdfPrompt": "Exporte su informe de progreso completo como PDF.",
+  "@exportPdfPrompt": {
+    "description": "Imperative description for PDF export confirmation dialog"
+  },
+  "exportJsonPrompt": "Exporte su informe de progreso completo como JSON.",
+  "@exportJsonPrompt": {
+    "description": "Imperative description for JSON export confirmation dialog"
+  },
+  "exportProgressCsvPrompt": "Exporte sus estadísticas de progreso como CSV.",
+  "@exportProgressCsvPrompt": {
+    "description": "Imperative description for progress CSV export confirmation dialog"
+  },
+  "exportInstrumentationPrompt": "Exporte sus datos de análisis de progreso.",
+  "@exportInstrumentationPrompt": {
+    "description": "Imperative description for instrumentation export confirmation dialog"
+  },
+  "exportCancelled": "Exportación cancelada",
+  "@exportCancelled": {
+    "description": "Neutral message when the share sheet is dismissed without sharing"
+  },
+  "shareResultUnavailable": "Se compartió, pero este dispositivo no puede confirmar el resultado",
+  "@shareResultUnavailable": {
+    "description": "Message when the platform cannot report the share outcome"
+  },
   "backupRestoreHint": "Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.",
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"
@@ -3815,6 +4008,10 @@
         "type": "String"
       }
     }
+  },
+  "markschemeSteps": "Pasos de calificación",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
   },
   "allStepsFormat": "¡Los {count} pasos se han identificado correctamente!",
   "@allStepsFormat": {
@@ -3911,10 +4108,23 @@
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
   },
+  "focusStorageUnavailable": "El almacenamiento de las sesiones de enfoque no está disponible",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
+  },
   "resume": "Reanudar",
   "@resume": {
     "description": "Button label to resume a paused timer"
   },
+  "resumeSessionTitle": "¿Reanudar la sesión?",
+  "resumeSessionBody": "Tiene una sesión sin terminar con {answered} de {total} preguntas respondidas. ¿Desea continuar donde la dejó?",
+  "examDraftExpiredTitle": "Borrador de examen caducado",
+  "examDraftExpiredBody": "Este examen sin terminar es más antiguo que su límite de {minutes} minutos, así que no se puede reanudar. Se respondieron {answered} de {total} preguntas. ¿Ver el resultado o descartar el borrador?",
+  "viewResults": "Ver resultados",
   "sessionCompleted": "Sesión completada: {minutes}m",
   "@sessionCompleted": {
     "description": "Label showing completed session duration in minutes",
@@ -4262,6 +4472,26 @@
   "@planAdjustmentTitle": {
     "description": "Action title for plan adjustment suggestion"
   },
+  "createPlanActionTitle": "Crear plan de estudio",
+  "@createPlanActionTitle": {
+    "description": "Action title for a mentor-proposed study plan awaiting UI confirmation"
+  },
+  "createPlanActionDetail": "Un plan de {days} días para {course}",
+  "@createPlanActionDetail": {
+    "description": "Details of a mentor-proposed study plan in the pending actions list",
+    "placeholders": {
+      "course": { "type": "String" },
+      "days": { "type": "int" }
+    }
+  },
+  "planChangedSinceProposal": "El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.",
+  "@planChangedSinceProposal": {
+    "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
+  "rescheduleChangedSinceProposal": "La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.",
+  "@rescheduleChangedSinceProposal": {
+    "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
+  },
   "actionNeeded": "Acción necesaria",
   "@actionNeeded": {
     "description": "Fallback action title"
@@ -4584,6 +4814,10 @@
   "weeklyDigestDescription": "Un resumen semanal de tu tiempo de estudio, precisión, áreas por mejorar e insignias.",
   "@weeklyDigestDescription": {
     "description": "Settings toggle description for the weekly accountability digest"
+  },
+  "foregroundDeliveryNotice": "Los avisos y resúmenes se ejecutan mientras StudyKing está abierto y se ponen al día la próxima vez que lo abra. Solo el recordatorio diario y las alarmas de lecciones los programa el sistema, por lo que siguen funcionando con la aplicación cerrada.",
+  "@foregroundDeliveryNotice": {
+    "description": "Caption in notification settings disclosing that proactive nudges are delivered in the foreground only"
   },
   "notificationTimeToReviewBody": "Han pasado {days} días desde que practicó \"{topic}\".",
   "@notificationTimeToReviewBody": {
@@ -4955,6 +5189,10 @@
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
   },
+  "nothingToRedistribute": "Nada que redistribuir",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
+  },
   "studyPace": "Ritmo de estudio",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
   "planAdjusted": "Ritmo de estudio ajustado exitosamente",
@@ -5115,6 +5353,10 @@
         "type": "String"
       }
     }
+  },
+  "hoursUnit": "\u00a0h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
   },
   "tokensLabel": "{count} fichas",
   "@tokensLabel": {
@@ -5297,6 +5539,10 @@
   "@failedToLoadSubjects": {
     "description": "Mensaje de error cuando falla la carga de materias"
   },
+  "loadingSubjects": "Cargando materias...",
+  "@loadingSubjects": {
+    "description": "Texto mostrado en el selector de materias mientras se carga la lista"
+  },
   "insufficientAttemptsForWeakAreas": "Se necesitan al menos {minAttempts} preguntas intentadas para {subjectName} para identificar áreas débiles",
   "@insufficientAttemptsForWeakAreas": {
     "description": "Mensaje cuando el usuario tiene muy pocos intentos para determinar áreas débiles",
@@ -5423,7 +5669,7 @@
       "days": { "type": "int" }
     }
   },
-  "welcomeBackDays": "¡Bienvenido de nuevo! Ha estado ausente durante {days} días.",
+  "welcomeBackDays": "¡Bienvenido de nuevo! Ha estado ausente durante {days, plural, =1{1 día} other{{days} días}}.",
   "@welcomeBackDays": {
     "description": "Welcome back message after absence",
     "placeholders": {
@@ -5434,14 +5680,14 @@
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"
   },
-  "absenceDetectedBody": "No ha usado StudyKing en {days} días. ¿Cómo le gustaría proceder?",
+  "absenceDetectedBody": "No ha usado StudyKing en {days, plural, =1{1 día} other{{days} días}}. ¿Cómo le gustaría proceder?",
   "@absenceDetectedBody": {
     "description": "Cuerpo para el banner de detección de ausencia",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "extendPlan": "Extender plan de estudio por {days} días",
+  "extendPlan": "Extender plan de estudio por {days, plural, =1{1 día} other{{days} días}}",
   "@extendPlan": {
     "description": "Botón para extender el plan de estudio",
     "placeholders": {
@@ -5464,7 +5710,7 @@
   "@catchUpTitle": {
     "description": "Title for catch-up sheet"
   },
-  "catchUpDescription": "Estuvo ausente durante {days} días. Elija una estrategia:",
+  "catchUpDescription": "Estuvo ausente durante {days, plural, =1{1 día} other{{days} días}}. Elija una estrategia:",
   "@catchUpDescription": {
     "description": "Description for catch-up sheet",
     "placeholders": {
@@ -5475,14 +5721,14 @@
   "@catchUpRedistribute": {
     "description": "Opción de redistribuir carga de trabajo"
   },
-  "catchUpExtend": "Extender plan por {days} días",
+  "catchUpExtend": "Extender plan por {days, plural, =1{1 día} other{{days} días}}",
   "@catchUpExtend": {
     "description": "Opción de extender el plan",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "planExtended": "Plan de estudio extendido por {days} días",
+  "planExtended": "Plan de estudio extendido por {days, plural, =1{1 día} other{{days} días}}",
   "@planExtended": {
     "description": "Success message after extending plan",
     "placeholders": {
@@ -5508,6 +5754,22 @@
   "dismissAllMissed": "Descartar todas las perdidas",
   "@dismissAllMissed": {
     "description": "Botón para descartar todas las lecciones perdidas"
+  },
+  "dismissSession": "Descartar sesión",
+  "@dismissSession": {
+    "description": "Acción de fila para descartar una sesión obsoleta"
+  },
+  "dismissStaleSessionConfirmation": "¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.",
+  "@dismissStaleSessionConfirmation": {
+    "description": "Cuerpo de confirmación al descartar una sesión obsoleta"
+  },
+  "dismiss": "Descartar",
+  "@dismiss": {
+    "description": "Botón afirmativo que descarta la sesión obsoleta"
+  },
+  "keepSession": "Conservar sesión",
+  "@keepSession": {
+    "description": "Botón negativo que conserva la sesión obsoleta"
   },
   "missedLessonsCount": "Lecciones Perdidas ({count})",
   "@missedLessonsCount": {
@@ -5573,6 +5835,10 @@
   "toolScheduleLessonInvalidTime": "scheduledTime no válido. Proporciona una fecha y hora en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).",
   "@toolScheduleLessonInvalidTime": {
     "description": "Error message when schedule_lesson receives an unparseable scheduledTime"
+  },
+  "toolScheduleLessonPastTime": "scheduledTime debe estar en el futuro e incluir la hora. Proporciona una fecha y hora futuras en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).",
+  "@toolScheduleLessonPastTime": {
+    "description": "Error message when schedule_lesson receives a past or date-only scheduledTime"
   },
   "toolScheduleRestDayResult": "Día de descanso programado para {date}",
   "@toolScheduleRestDayResult": {
@@ -5821,11 +6087,11 @@
   "@evaluatorSystemPrompt": {
     "description": "System prompt for exercise evaluator"
   },
-  "classifySystemPrompt": "Usted es un clasificador de contenido. Responda solo con el nombre del tema.",
+  "classifySystemPrompt": "Usted es un clasificador de contenido. Responda solo con el objeto JSON de elección que pide el usuario.",
   "@classifySystemPrompt": {
     "description": "System prompt for content classification"
   },
-  "classifyUserPrompt": "Clasifique el siguiente contenido en uno de estos temas: {topics}.\n\nContenido:\n{content}\n\nDevuelva solo el nombre del tema más relevante de la lista. No explique. No añada texto adicional.",
+  "classifyUserPrompt": "Clasifique el siguiente contenido en uno de estos temas:\n{topics}\n\nContenido:\n{content}\n\nResponda con un solo objeto JSON: type debe ser \"choice\", choice debe ser una de las claves anteriores o \"unsure\", confidence un número de 0 a 1, y probabilities un objeto que contenga todas las claves asociadas a un número de 0 a 1 que sume 1. Use las claves, nunca los títulos de los temas. Elija \"unsure\" si ningún tema coincide claramente. No explique.",
   "@classifyUserPrompt": {
     "description": "User prompt for content classification",
     "placeholders": {
@@ -6108,6 +6374,24 @@
     "description": "Error message when backup export fails with details",
     "placeholders": {
       "error": {
+        "type": "String"
+      }
+    }
+  },
+  "backupPartialWarning": "No se pudieron abrir estas secciones de datos y faltarán en esta copia: {boxes}. ¿Exportar de todos modos?",
+  "@backupPartialWarning": {
+    "description": "Warning shown before exporting a backup that skipped unopened data boxes",
+    "placeholders": {
+      "boxes": {
+        "type": "String"
+      }
+    }
+  },
+  "backupUnreadableRecordsWarning": "No se pudieron leer estos registros y faltarán en esta copia: {records}. ¿Exportar de todos modos?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
         "type": "String"
       }
     }
@@ -6499,7 +6783,7 @@
   "@dailyReminderNotificationBody": {
     "description": "Body for daily reminder study notification"
   },
-  "addSubjectsForFocusHint": "Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.",
+  "addSubjectsForFocusHint": "Agregue una materia para realizar un seguimiento del enfoque por materia.",
   "@addSubjectsForFocusHint": {
     "description": "Hint shown in focus timer when no subjects exist yet"
   },
@@ -6589,6 +6873,10 @@
   "@allTypes": {
     "description": "Filter label showing all question types"
   },
+  "allModels": "Todos los modelos",
+  "@allModels": {
+    "description": "Filter label showing all question provenance models (AI or manual)"
+  },
   "taskTypeFilterLabel": "Filtro",
   "@taskTypeFilterLabel": {
     "description": "Label for the task-type filter dropdown in the LLM task manager"
@@ -6600,6 +6888,14 @@
   "allSessions": "Todas las sesiones",
   "@allSessions": {
     "description": "Filter label showing all sessions"
+  },
+  "sessionUsageTitle": "Uso de la sesión",
+  "@sessionUsageTitle": {
+    "description": "Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager"
+  },
+  "sessionUsageEmpty": "Todavía no hay uso medido registrado para esta sesión.",
+  "@sessionUsageEmpty": {
+    "description": "Shown when the selected teaching session has no metered LLM usage records"
   },
   "allSources": "Todas las fuentes",
   "@allSources": {
@@ -6902,6 +7198,15 @@
   "noChunksAvailable": "No hay contenido estructurado disponible para esta fuente",
   "@noChunksAvailable": {
     "description": "Placeholder when source has no structured chunks"
+  },
+  "unreadableChunks": "{count, plural, =1{No se pudo leer 1 fragmento guardado} other{No se pudieron leer {count} fragmentos guardados}}",
+  "@unreadableChunks": {
+    "description": "Advertencia cuando parte del índice de fragmentos guardados de una fuente está dañado",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "chunkLabel": "Fragmento {number}",
   "@chunkLabel": {
@@ -7733,7 +8038,7 @@
   "@addTopicTitle": {
     "description": "Dialog title for adding a topic"
   },
-  "topicCountTemplate": "{count} temas",
+  "topicCountTemplate": "{count, plural, =1{1 tema} other{{count} temas}}",
   "@topicCountTemplate": {
     "description": "Label showing number of topics",
     "placeholders": {
@@ -7788,9 +8093,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador sigue corriendo",
+   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador no corre durante la práctica",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
     "@fullPracticeSubtitle": {
@@ -7854,6 +8159,10 @@
     "@share": {
       "description": "SnackBarAction label for sharing backup"
     },
+    "shareFailed": "No se pudieron compartir los resultados.",
+    "@shareFailed": {
+      "description": "Snackbar shown when sharing the practice results fails"
+    },
     "backupShareText": "Copia de seguridad de StudyKing — {date}",
     "@backupShareText": {
       "description": "Share text for backup file",
@@ -7908,7 +8217,7 @@
         "localeName": { "type": "String" }
       }
     },
-    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".",
+    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\". Para los bloques de quiz incluye también \"answerKey\" (la respuesta correcta; usa \"||\" entre alternativas) y \"options\" (un arreglo JSON de etiquetas de opción; omítelo o usa un arreglo vacío para preguntas abiertas).",
     "@lessonBuildPrompt": {
       "description": "Prompt for generating lesson blocks from LLM",
       "placeholders": {
@@ -7987,6 +8296,10 @@
     "incorrectAnswer": "Respuesta incorrecta",
     "@incorrectAnswer": {
       "description": "Feedback shown when quiz answer is incorrect"
+    },
+    "answerSubmittedForReview": "Respuesta enviada para revisión",
+    "@answerSubmittedForReview": {
+      "description": "Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded"
     },
     "loadingWithEllipsis": "Cargando...",
     "@loadingWithEllipsis": {
@@ -8218,6 +8531,25 @@
     "@syllabusUploadToggleHint": {
       "description": "Hint text for syllabus upload checkbox"
     },
+    "curriculumTopicsAvailable": "Temas del plan de estudios disponibles",
+    "@curriculumTopicsAvailable": {
+      "description": "Marker shown next to a suggested curriculum that has seed topics"
+    },
+    "noCurriculumTopicsFor": "No se encontraron temas del plan de estudios para \"{name}\". Puede agregar temas manualmente.",
+    "@noCurriculumTopicsFor": {
+      "description": "Shown after creating a subject whose name matches no curriculum seed",
+      "placeholders": {
+        "name": { "type": "String" }
+      }
+    },
+    "failedToLoadTopics": "No se pudieron cargar los temas",
+    "@failedToLoadTopics": {
+      "description": "Inline error in the source detail topic card when topics cannot be read"
+    },
+    "undoSkippedSourceExists": "Deshacer omitido: este recurso ya existe de nuevo.",
+    "@undoSkippedSourceExists": {
+      "description": "Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten"
+    },
     "backupProvider": "Proveedor de respaldo",
     "@backupProvider": {
       "description": "Section title for backup AI provider configuration"
@@ -8230,6 +8562,9 @@
     "@backupApiKey": {
       "description": "Label for backup API key field"
     },
+    "jevTopicClassification": "Preparación de documentos con Jev",
+    "jevApiKey": "Clave de API de TypeSafe (opcional)",
+    "jevApiKeyDescription": "Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para clasificar temas, detectar texto de relleno y verificar las secciones de los documentos importados por el mentor. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.",
     "backupApiKeyDescription": "Clave API para el proveedor de respaldo",
     "@backupApiKeyDescription": {
       "description": "Description text for backup API key"
@@ -8271,6 +8606,10 @@
     "responseInterrupted": "Respuesta interrumpida. Intente de nuevo.",
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
+    },
+    "providerFailoverNotice": "El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
     },
     "whatIsApiKey": "¿Qué es una clave API?",
     "@whatIsApiKey": {
@@ -8416,6 +8755,35 @@
     "@backupEncryptionPasswordHint": {
       "description": "Hint text for encryption password field"
     },
+    "backupPasswordConfirm": "Confirmar contraseña",
+    "@backupPasswordConfirm": {
+      "description": "Label for the backup password confirmation field"
+    },
+    "backupPasswordMismatch": "Las contraseñas no coinciden",
+    "@backupPasswordMismatch": {
+      "description": "Inline error when the backup password and its confirmation differ"
+    },
+    "backupPasswordTooShort": "Usa al menos {minLength} caracteres",
+    "@backupPasswordTooShort": {
+      "description": "Inline error when the backup encryption password is too short",
+      "placeholders": {
+        "minLength": {
+          "type": "int"
+        }
+      }
+    },
+    "showPassword": "Mostrar contraseña",
+    "@showPassword": {
+      "description": "Tooltip for the button that reveals a password field"
+    },
+    "hidePassword": "Ocultar contraseña",
+    "@hidePassword": {
+      "description": "Tooltip for the button that hides a password field"
+    },
+    "backupUnavailableOnWeb": "La copia de seguridad y la restauración no están disponibles en la versión web. Usa la app móvil o de escritorio.",
+    "@backupUnavailableOnWeb": {
+      "description": "Explains why backup actions are disabled on web"
+    },
     "practiceTheseTopics": "Practicar estos temas",
     "@practiceTheseTopics": {
       "description": "Button label in lesson summary to practice lesson topics in study hub"
@@ -8521,7 +8889,7 @@
   "@providerChangedTitle": {
     "description": "AlertDialog title when switching AI provider"
   },
-  "providerChangedBody": "Cambiar de proveedor borrará el modelo seleccionado. Deberá seleccionar un modelo nuevo.",
+  "providerChangedBody": "Cambiar de proveedor borra el modelo seleccionado y usa la clave API guardada para el nuevo proveedor.",
   "@providerChangedBody": {
     "description": "AlertDialog body when changing AI provider"
   },
@@ -8616,6 +8984,22 @@
   "masteryProgress": "Progreso de dominio",
   "@masteryProgress": {
     "description": "Label for the mastery progress percentage"
+  },
+  "lessonsRange": "~{min}-{max} lecciones",
+  "@lessonsRange": {
+    "description": "Estimated lessons remaining as a range from pace uncertainty",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonPaceAssumed": "Se asume un ritmo típico: practica más para una estimación personal",
+  "@lessonPaceAssumed": {
+    "description": "Label shown when the question pace is an assumption (new learner or sparse data)"
   },
   "activeStudyPlan": "Plan de estudio activo",
   "@activeStudyPlan": {
@@ -8789,9 +9173,30 @@
   "@fullScreenTooltip": {
     "description": "Tooltip for entering the fullscreen slide presentation"
   },
+  "slideAnswerCorrect": "Respuesta correcta desde las diapositivas",
+  "@slideAnswerCorrect": {
+    "description": "Explanation stored for a correct quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerIncorrect": "Respuesta incorrecta desde las diapositivas",
+  "@slideAnswerIncorrect": {
+    "description": "Explanation stored for an incorrect quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerUngraded": "No se pudo calificar la respuesta de la diapositiva",
+  "@slideAnswerUngraded": {
+    "description": "Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded"
+  },
   "slideGridTooltip": "Cuadrícula de diapositivas",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
+  },
+  "slideThumbnailLabel": "Diapositiva {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "subjectAlreadyInPlan": "La materia ya está en el plan",
   "@subjectAlreadyInPlan": {
@@ -8859,6 +9264,14 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorEncryptedFile": "Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.",
+  "@pipelineErrorEncryptedFile": {
+    "description": "Content pipeline error: encrypted source file"
+  },
+  "pipelineErrorNoTextFound": "No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.",
+  "@pipelineErrorNoTextFound": {
+    "description": "Content pipeline error: file has no extractable text"
+  },
   "pipelineErrorDuplicate": "Este contenido ya se había subido. No se volvió a subir.",
   "@pipelineErrorDuplicate": {
     "description": "Content pipeline error: duplicate upload with no known title"
@@ -8871,6 +9284,30 @@
         "type": "String"
       }
     }
+  },
+  "pipelineErrorUnexpected": "Algo salió mal al procesar esta carga. Intente de nuevo.",
+  "@pipelineErrorUnexpected": {
+    "description": "Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text"
+  },
+  "pipelineErrorCancelled": "El procesamiento fue cancelado.",
+  "@pipelineErrorCancelled": {
+    "description": "Content pipeline error: the student cancelled the run"
+  },
+  "pipelineErrorSyllabusTopicExtractionFailed": "La extracción de temas del programa falló; no se creó ningún tema.",
+  "@pipelineErrorSyllabusTopicExtractionFailed": {
+    "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
+  },
+  "pipelineErrorSyllabusTopicExtractionSkipped": "No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.",
+  "@pipelineErrorSyllabusTopicExtractionSkipped": {
+    "description": "Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run"
+  },
+  "pipelineErrorTopicSuggestionFailed": "No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.",
+  "@pipelineErrorTopicSuggestionFailed": {
+    "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
+  },
+  "cancelling": "Cancelando...",
+  "@cancelling": {
+    "description": "Button label while a cancelled upload waits for its run to end"
   },
   "pipelineStageExtracting": "Extrayendo texto del contenido...",
   "@pipelineStageExtracting": {
@@ -8957,9 +9394,47 @@
       }
     }
   },
+  "prepRemainingTokens": "{tokens} restantes",
+  "@prepRemainingTokens": {
+    "description": "Tokens remaining in a preparation budget category",
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "prepCategoryCost": "Costo de la categoría",
+  "@prepCategoryCost": {
+    "description": "Label for the estimated cost of one preparation budget category"
+  },
   "prepBudgetDisabled": "El presupuesto de preparación está desactivado; las tareas de preparación están pausadas",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetBarDetail": "{cost} · quedan {remaining} tokens",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Presupuesto excedido",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
+  },
+  "prepBudgetTotalShare": "Total asignado: {percent}% del presupuesto de preparación",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
   },
   "prepQueuedSectionTitle": "Preparación en cola",
   "@prepQueuedSectionTitle": {
@@ -8984,6 +9459,10 @@
   "prepTryNow": "Probar ahora",
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"
+  },
+  "prepTryNowFailed": "No se pudo iniciar esta tarea; se reintentará automáticamente",
+  "@prepTryNowFailed": {
+    "description": "Snackbar shown when trying to run a queued prep job now fails unexpectedly"
   },
   "tokenAllocation": "Distribución de tokens",
   "@tokenAllocation": {
@@ -9065,6 +9544,10 @@
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
   },
+  "bulkQueuePersistenceWarning": "Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.",
+  "@bulkQueuePersistenceWarning": {
+    "description": "Warning shown when the durable background job list could not be opened; retry action follows"
+  },
   "noBackgroundJobs": "No hay trabajos en segundo plano en progreso",
   "@noBackgroundJobs": {
     "description": "Empty state for the background queue section"
@@ -9117,6 +9600,20 @@
   "flashcardEasy": "Fácil",
   "@flashcardEasy": {
     "description": "Recall grade meaning the student recalled it effortlessly"
+  },
+  "studyTimeSaved": "Se guardaron {time}",
+  "@studyTimeSaved": {
+    "description": "Message after a focus session was ended early; the time counts",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "4m 25s"
+      }
+    }
+  },
+  "checkAgain": "Buscar de nuevo",
+  "@checkAgain": {
+    "description": "Button that looks again whether something is due"
   },
   "flashcardNoDue": "No hay tarjetas pendientes en este momento. Suba material con la generación de tarjetas activada para crear su mazo.",
   "@flashcardNoDue": {
@@ -9189,6 +9686,26 @@
       "provider": { "type": "String" }
     }
   },
+  "providerLabelCustom": "Personalizado",
+  "@providerLabelCustom": {
+    "description": "Provider picker label for a user-defined endpoint"
+  },
+  "localProviderNoKeyHint": "No se requiere para Ollama local",
+  "@localProviderNoKeyHint": {
+    "description": "API key field hint for the local Ollama provider"
+  },
+  "apiKeyHintCustom": "tu-clave-api",
+  "@apiKeyHintCustom": {
+    "description": "API key field hint for a custom provider"
+  },
+  "openAiKeyDescription": "Se envía a OpenAI. Obtenga su clave en https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "Explains where the OpenAI API key is sent and where to get it"
+  },
+  "customEndpointKeyDescription": "Se envía como token Bearer a su endpoint personalizado.",
+  "@customEndpointKeyDescription": {
+    "description": "Explains how the API key is sent to a custom endpoint"
+  },
   "refreshModels": "Actualizar modelos disponibles",
   "@refreshModels": {
     "description": "Tooltip for reloading the model list from the provider"
@@ -9220,5 +9737,59 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
+  },
+  "questionTextRequired": "El texto de la pregunta es obligatorio",
+  "optionCannotBeEmpty": "La opción no puede estar vacía",
+  "transcriptionUnavailable": "La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.",
+  "transcriptionFileUnreadable": "No se pudo leer el archivo de audio.",
+  "transcriptionServiceFailed": "El servicio de transcripción falló. Inténtelo de nuevo más tarde.",
+  "transcriptionVideoUnavailable": "No hay transcripción disponible para este video.",
+  "transcriptionNoSpeech": "No se detectó voz en la grabación.",
+  "transcriptionUnsupportedFormat": "Formato de audio no compatible. Convierta la grabación a MP3 o WAV, o divídala en segmentos más cortos.",
+  "transcriptionFileTooLarge": "El archivo de audio es demasiado grande para transcribirlo de forma segura (límite {limit} MB). Divida la grabación en segmentos más cortos o configure una clave de ASR en Ajustes.",
+  "transcriptionDownloadTooLarge": "La URL de audio supera el límite de descarga de {limit} MB. Descargue un segmento más corto o importe el archivo localmente.",
+  "transcriptionDownloadTimeout": "Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.",
+  "mentorCheckinFrequency": "Frecuencia de contacto del mentor",
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Desactivado} =1{Cada día} other{Cada {count} días}}",
+  "resetLocalData": "Restablecer datos locales",
+  "resetLocalDataTitle": "¿Restablecer los datos locales?",
+  "resetLocalDataBody": "Esto elimina permanentemente la clave de almacenamiento local y todos los datos de estudio locales de este dispositivo. No se puede deshacer. Si tiene una copia de seguridad, téngala lista para restaurarla después.",
+  "resetLocalDataTypeToConfirm": "Escriba {word} para confirmar.",
+  "resetLocalDataConfirmWord": "BORRAR",
+  "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
+  "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
+  "restoreBackup": "Restaurar copia",
+  "reorderTopic": "Reordenar tema",
+  "moveTopicUp": "Mover hacia arriba",
+  "moveTopicDown": "Mover hacia abajo",
+  "insertMathSymbol": "Insertar {name}",
+  "@insertMathSymbol": {
+    "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mathSymbolPower": "potencia",
+  "mathSymbolSubscript": "subíndice",
+  "mathSymbolSquareRoot": "raíz cuadrada",
+  "mathSymbolPi": "pi",
+  "mathSymbolTheta": "theta",
+  "mathSymbolAlpha": "alfa",
+  "mathSymbolBeta": "beta",
+  "mathSymbolInfinity": "infinito",
+  "mathSymbolSum": "sumatoria",
+  "mathSymbolIntegral": "integral",
+  "mathSymbolFraction": "fracción",
+  "mathSymbolPlusMinus": "más menos",
+  "mathSymbolTimes": "multiplicación",
+  "mathSymbolRightArrow": "flecha a la derecha",
+  "mathSymbolGreaterOrEqual": "mayor o igual que",
+  "mathSymbolLessOrEqual": "menor o igual que",
+  "mathSymbolNotEqual": "distinto de",
+  "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
   }
 }

@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -34,6 +36,34 @@ class _FixedClock implements Clock {
   DateTime now() => _fixed;
 }
 
+/// Counts syllabus-driven plan generation, so the #2124 convergence test can
+/// prove a failed subject reconstruction aborts before regenerating anything.
+class _RecordingPlanService extends PersonalLearningPlanService {
+  _RecordingPlanService({
+    super.masteryService,
+    super.repository,
+    super.topicRepository,
+    super.planRepository,
+    super.adherenceRepository,
+    super.roadmapRepository,
+    super.l10n,
+  });
+
+  int syllabusGenerationCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlanFromSyllabus({
+    required String studentId,
+    required List<SyllabusGoal> syllabusGoals,
+  }) {
+    syllabusGenerationCalls++;
+    return super.generatePlanFromSyllabus(
+      studentId: studentId,
+      syllabusGoals: syllabusGoals,
+    );
+  }
+}
+
 void main() {
   late String hivePath;
 
@@ -46,7 +76,9 @@ void main() {
     await Hive.close();
     try {
       await Directory(hivePath).delete(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   late PlannerService service;
@@ -58,6 +90,7 @@ void main() {
   late FakeSessionRepository sessionRepo;
   late FakePendingActionRepository pendingActionRepo;
   late FakePlanAdherenceOrchestrator planOrchestrator;
+  late FakeAdherenceRepo adherenceRepo;
   late AppLocalizations l10n;
 
   setUp(() {
@@ -68,15 +101,15 @@ void main() {
     sessionRepo = FakeSessionRepository();
     pendingActionRepo = FakePendingActionRepository();
     planOrchestrator = FakePlanAdherenceOrchestrator();
+    adherenceRepo = FakeAdherenceRepo();
     l10n = AppLocalizationsEn();
 
-    final fakeAdherenceRepo = FakeAdherenceRepo();
     planService = PersonalLearningPlanService(
       masteryService: MasteryGraphService(),
       repository: masteryRepo,
       topicRepository: topicRepo,
       planRepository: planRepo,
-      adherenceRepository: fakeAdherenceRepo,
+      adherenceRepository: adherenceRepo,
       roadmapRepository: roadmapRepo,
       l10n: l10n,
     );
@@ -95,7 +128,8 @@ void main() {
       pendingActionRepo: pendingActionRepo,
       planOrchestrator: planOrchestrator,
       planService: planService,
-      adherenceRepo: fakeAdherenceRepo,
+      adherenceRepo: adherenceRepo,
+      planContextRepo: FakePlanContextRepository(),
       syllabusResolver: syllabusResolver,
     );
   });
@@ -196,7 +230,13 @@ void main() {
         daysValue: 1,
         hoursValue: 1,
       );
-      expect(plan.data, isNotNull);
+      expect(plan.data!.studentId, 'test-student');
+      expect(plan.data!.planDurationDays, 1);
+      expect(plan.data!.targetMinutesPerDay, 60.0);
+      expect(plan.data!.dailyPlans, hasLength(1),
+          reason: 'a one-day plan must still contain its single daily plan');
+      expect(plan.data!.name, 'Test',
+          reason: 'the course name becomes the plan name when none is given');
     });
   });
 
@@ -216,6 +256,21 @@ void main() {
   });
 
   group('createRoadmap', () {
+    test('returns failure when the roadmap save fails', () async {
+      // Issue #517: a failed write was reported as a created roadmap.
+      roadmapRepo.failOnSave = true;
+
+      final result = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 14,
+        l10n: l10n,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save roadmap failure');
+      expect(result.data, isNull);
+    });
+
     test('creates roadmap with milestones', () async {
       final roadmap = await service.createRoadmap(
         goal: 'Learn IB Physics',
@@ -267,6 +322,23 @@ void main() {
 
       expect(roadmap.data, isNotNull);
       expect(roadmap.data!.milestones.first.topicsCovered, isNotEmpty);
+    });
+
+    test('fails without saving a roadmap when syllabus resolution fails',
+        () async {
+      // Unknown subject: the resolver finds no topics, so no milestone could
+      // ever cover one (#1262).
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 7,
+        l10n: l10n,
+        subjectId: 'sub_unknown',
+      );
+
+      expect(roadmap.isFailure, isTrue);
+      expect(roadmap.data, isNull);
+      final saved = await roadmapRepo.getRoadmapsByStudent('test-student');
+      expect(saved.data, isEmpty);
     });
 
     test('creates roadmap with milestones (second group)', () async {
@@ -393,6 +465,28 @@ void main() {
       expect(reverted.data!.milestones.firstWhere((m) => m.id == firstId).isCompleted, false);
     });
 
+    test('returns failure when the milestone save fails', () async {
+      // Issue #517: a failed write was reported as a completed toggle.
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn Physics',
+        days: 7,
+        l10n: l10n,
+      );
+      expect(roadmap.data, isNotNull);
+      final milestoneId = roadmap.data!.milestones.first.id;
+      roadmapRepo.failOnSave = true;
+
+      final result = await service.toggleMilestoneCompletion(
+        roadmapId: roadmap.data!.id,
+        milestoneId: milestoneId,
+        isCompleted: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save roadmap failure');
+      expect(result.data, isNull);
+    });
+
     test('returns null when roadmap does not exist', () async {
       final result = await service.toggleMilestoneCompletion(
         roadmapId: 'nonexistent',
@@ -505,6 +599,133 @@ void main() {
         l10n: l10n,
       );
       expect(result.data, isNull);
+    });
+
+    test('editing days 14 -> 30 moves the last milestone deadline', () async {
+      // #524: milestones kept the deadlines generated at creation, so a
+      // lengthened roadmap still ended its milestones at day 14.
+      final fixed = DateTime(2026, 1, 5, 9, 0);
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        planService: planService,
+        adherenceRepo: FakeAdherenceRepo(),
+        syllabusResolver: SyllabusResolver(
+          topicRepository: topicRepo,
+          masteryRepository: masteryRepo,
+        ),
+        clock: _FixedClock(fixed),
+      );
+      final roadmap = await svc.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 14,
+        l10n: l10n,
+      );
+      expect(roadmap.data, isNotNull);
+
+      final updated = await svc.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Learn IB Physics',
+        days: 30,
+        l10n: l10n,
+      );
+
+      expect(updated.data, isNotNull);
+      expect(
+        updated.data!.milestones.last.deadline.isSameDay(
+          addCalendarDays(fixed, 30),
+        ),
+        isTrue,
+        reason: 'the last milestone must follow the edited 30-day horizon',
+      );
+    });
+
+    test('changing the subject re-resolves milestone topics', () async {
+      // #524: milestones kept covering the old subject's topics.
+      topicRepo.addTopic(Topic(
+        id: 'physics-topic',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      topicRepo.addTopic(Topic(
+        id: 'chem-topic',
+        subjectId: 'sub_chem',
+        title: 'Bonding',
+        description: '',
+        syllabusText: '',
+      ));
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn',
+        days: 14,
+        l10n: l10n,
+        subjectId: 'sub_physics',
+      );
+      expect(
+        roadmap.data!.milestones.expand((m) => m.topicsCovered),
+        contains('physics-topic'),
+      );
+
+      final updated = await service.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Learn',
+        days: 14,
+        l10n: l10n,
+        subjectId: 'sub_chem',
+      );
+
+      final topics = updated.data!.milestones.expand((m) => m.topicsCovered);
+      expect(topics, contains('chem-topic'));
+      expect(topics, isNot(contains('physics-topic')));
+    });
+
+    test('preserves milestone completion across a days edit', () async {
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn',
+        days: 14,
+        l10n: l10n,
+      );
+      final firstId = roadmap.data!.milestones.first.id;
+      await service.toggleMilestoneCompletion(
+        roadmapId: roadmap.data!.id,
+        milestoneId: firstId,
+        isCompleted: true,
+      );
+
+      final updated = await service.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Learn',
+        days: 21,
+        l10n: l10n,
+      );
+
+      expect(updated.data!.milestones.first.id, firstId);
+      expect(updated.data!.milestones.first.isCompleted, isTrue);
+    });
+
+    test('propagates the roadmap save failure', () async {
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn',
+        days: 7,
+        l10n: l10n,
+      );
+      roadmapRepo.failOnSave = true;
+
+      final updated = await service.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Updated',
+        days: 7,
+        l10n: l10n,
+      );
+
+      expect(updated.isFailure, isTrue);
+      expect(updated.error, contains('save roadmap failure'));
     });
   });
 
@@ -682,6 +903,18 @@ void main() {
       // chosen rest days and completion state — and the redistribution
       // marker — must survive, matched by calendar date. (vision §83-84:
       // adapt plans as progress changes; track adherence vs intended schedule.)
+      // A real topic/mastery state is required: a syllabus with no loadable
+      // topics now fails instead of producing an all-empty success plan (#1240).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-physics'),
+      );
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -748,6 +981,501 @@ void main() {
         (d) => d.date.dateOnly == existingPlan.dailyPlans[2].date.dateOnly,
       );
       expect(completedDay.isCompleted, isTrue);
+    });
+
+    test('keeps the existing subject when the plan has no syllabus_goals metadata',
+        () async {
+      // #2124: single-subject generatePlan and mentor create_plan persist no
+      // goals metadata, so rebuilding from only the new goal would silently
+      // drop the existing subject.
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-physics'),
+      );
+      final existingPlan = PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'legacy-plan',
+        name: 'Physics',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 1, 1),
+            dayNumber: 1,
+            priorityTopics: [
+              PlannedTopic(
+                topicId: 'topic-physics',
+                topicTitle: 'Kinematics',
+                priority: 1,
+                reason: '',
+                readinessScore: 0.5,
+                reviewUrgency: 0,
+                estimatedQuestions: 5,
+                estimatedMinutes: 60,
+                subjectId: 'sub_physics',
+                reasons: const [],
+              ),
+            ],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 10,
+            targetMinutes: 60,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 10,
+          totalMinutes: 60,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+        planDurationDays: 30,
+        targetMinutesPerDay: 60,
+        targetQuestionsPerDay: 10,
+      );
+      expect(existingPlan.syllabusGoals, isEmpty);
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-biology',
+        subjectId: 'sub_biology',
+        title: 'Cells',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-biology'),
+      );
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_biology',
+          subjectTitle: 'Biology',
+          targetDays: 7,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: existingPlan,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotNull);
+      // Goals were reconstructed from the plan, so the old subject survives
+      // the regeneration alongside the newly added one.
+      expect(
+        result.data!.syllabusGoals.map((g) => g.subjectId),
+        containsAll(<String>['sub_physics', 'sub_biology']),
+      );
+    });
+
+    test('refuses to add a subject when goals cannot be reconstructed',
+        () async {
+      final existingPlan = PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'legacy-plan-no-topics',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: const [],
+        summary: PlanSummary(
+          totalQuestions: 0,
+          totalMinutes: 0,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+        targetMinutesPerDay: 60,
+      );
+      await planRepo.savePlan(existingPlan);
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_biology',
+          subjectTitle: 'Biology',
+        ),
+        existingPlan: existingPlan,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Regenerate the plan'));
+      // The plan was not overwritten with a new-goal-only version.
+      final stored = (await planRepo.loadPlanById('legacy-plan-no-topics')).data!;
+      expect(stored.dailyPlans, isEmpty);
+      expect(stored.syllabusGoals, isEmpty);
+    });
+
+    test('fails loudly when a topic read fails while reconstructing goals',
+        () async {
+      // #2124: one existing topic resolves, the other read fails. Pre-fix the
+      // failed subject was silently dropped and the plan regenerated without
+      // it; now the add aborts with the read error and changes nothing.
+      topicRepo.addTopic(Topic(
+        id: 'topic-math',
+        subjectId: 'sub_math',
+        title: 'Algebra',
+        description: '',
+        syllabusText: '',
+      ));
+      topicRepo.failingTopicIds.add('topic-physics');
+
+      final existingPlan = PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'legacy-plan-failing-topic',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 1, 2),
+            dayNumber: 1,
+            priorityTopics: [
+              PlannedTopic(
+                topicId: 'topic-physics',
+                topicTitle: 'Physics',
+                priority: 1,
+                reason: 'test',
+                readinessScore: 0.5,
+                reviewUrgency: 0,
+                estimatedQuestions: 1,
+                estimatedMinutes: 30,
+                reasons: const ['test'],
+                subjectId: '',
+              ),
+              PlannedTopic(
+                topicId: 'topic-math',
+                topicTitle: 'Math',
+                priority: 1,
+                reason: 'test',
+                readinessScore: 0.5,
+                reviewUrgency: 0,
+                estimatedQuestions: 1,
+                estimatedMinutes: 30,
+                reasons: const ['test'],
+                subjectId: '',
+              ),
+            ],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 5,
+            targetMinutes: 60,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 5,
+          totalMinutes: 60,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+        targetMinutesPerDay: 60,
+      );
+      await planRepo.savePlan(existingPlan);
+
+      final recordingPlanService = _RecordingPlanService(
+        masteryService: MasteryGraphService(),
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepository: planRepo,
+        adherenceRepository: adherenceRepo,
+        roadmapRepository: roadmapRepo,
+        l10n: l10n,
+      );
+      final recordingService = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        planService: recordingPlanService,
+        adherenceRepo: adherenceRepo,
+        planContextRepo: FakePlanContextRepository(),
+        syllabusResolver: SyllabusResolver(
+          topicRepository: topicRepo,
+          masteryRepository: masteryRepo,
+        ),
+      );
+
+      final result = await recordingService.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_biology',
+          subjectTitle: 'Biology',
+        ),
+        existingPlan: existingPlan,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('not open'));
+      // The topics box was opened before the fallback lookup, and the plan was
+      // never regenerated or saved after the failed read.
+      expect(topicRepo.initCalls, 1);
+      expect(recordingPlanService.syllabusGenerationCalls, 0);
+      final stored =
+          (await planRepo.loadPlanById('legacy-plan-failing-topic')).data!;
+      expect(stored.dailyPlans, hasLength(1));
+      expect(stored.syllabusGoals, isEmpty);
+    });
+
+    test('rejects a duplicate subject add (mentor tool path)', () async {
+      // The mentor tool builds a SyllabusGoal and calls addSubjectToPlan
+      // directly (no widget guard); pre-fix the same subject was appended
+      // again, doubling its daily hours and duplicating its sliders (#2126).
+      topicRepo.addTopic(Topic(
+        id: 'topic-math',
+        subjectId: 'sub_math',
+        title: 'Algebra',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-math'),
+      );
+
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_math',
+            subjectTitle: 'Math',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(existingResult.data, isNotNull);
+      final existingPlan = existingResult.data!;
+      final targetBefore = existingPlan.targetMinutesPerDay;
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_math',
+          subjectTitle: 'Math',
+          targetDays: 7,
+          targetHoursPerDay: 2,
+        ),
+        existingPlan: existingPlan,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('already part of this plan'));
+
+      // Nothing was persisted: one goal and the original daily target, so
+      // the subject's hours were not doubled.
+      final stored = (await planRepo.loadPlan('test-student')).data!;
+      expect(stored.syllabusGoals, hasLength(1));
+      expect(stored.targetMinutesPerDay, targetBefore);
+    });
+
+    test('keeps a marked rest day target-free and topic-free across a subject add',
+        () async {
+      // A rest day is target-free by definition; merging only the flag would
+      // re-attach it to the regenerated day's study targets and topics (#1472).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_physics',
+            subjectTitle: 'IB Physics',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(existingResult.data, isNotNull);
+      final restDate = existingResult.data!.dailyPlans[5].date;
+
+      final restResult = await service.markRestDay(restDate, l10n: l10n);
+      expect(restResult.isSuccess, isTrue);
+      expect(restResult.data, isTrue);
+      final markedPlan = (await planRepo.loadPlan('test-student')).data!;
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-new',
+        subjectId: 'sub_new',
+        title: 'New Subject',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new'),
+      );
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new',
+          subjectTitle: 'New Subject',
+          targetDays: 90,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: markedPlan,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final restDay = result.data!.dailyPlans.firstWhere(
+        (d) => d.date.dateOnly == restDate.dateOnly,
+      );
+      expect(restDay.isRestDay, isTrue);
+      expect(restDay.targetMinutes, 0);
+      expect(restDay.targetQuestions, 0);
+      expect(restDay.priorityTopics, isEmpty);
+      expect(restDay.reviewQuestionIds, isEmpty);
+      expect(restDay.stretchGoalQuestionIds, isEmpty);
+      expect(restDay.focus, l10n.planFocusRestAndReview);
+    });
+
+    test('a rest day never produces a low-adherence record after a subject add',
+        () async {
+      // recordDailyAdherence excludes rest days: the plan schedules no work
+      // on them, so a session there must not create an adherence record at
+      // all. Scoring the 0/0 day as 1.0 would inflate the average and the
+      // streaks just for resting (#520).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_physics',
+            subjectTitle: 'IB Physics',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(existingResult.data, isNotNull);
+
+      // Today is day 1, so the adherence call below targets this rest day.
+      final restResult = await service.markRestDay(DateTime.now(), l10n: l10n);
+      expect(restResult.isSuccess, isTrue);
+      expect(restResult.data, isTrue);
+      final markedPlan = (await planRepo.loadPlan('test-student')).data!;
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-new',
+        subjectId: 'sub_new',
+        title: 'New Subject',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new'),
+      );
+
+      final addResult = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new',
+          subjectTitle: 'New Subject',
+          targetDays: 90,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: markedPlan,
+      );
+      expect(addResult.isSuccess, isTrue);
+
+      final adherenceResult = await planService.recordDailyAdherence(
+        studentId: 'test-student',
+        actualQuestions: 3,
+        actualMinutes: 5,
+      );
+      expect(adherenceResult.isSuccess, isTrue);
+
+      final records =
+          (await adherenceRepo.getByStudent('test-student')).data!;
+      expect(records, isEmpty);
+    });
+
+    test('keeps a completed study day completed across a subject add',
+        () async {
+      // A completed study day is not a rest day: the merge must copy the
+      // completion flag onto the regenerated day and leave every other
+      // day untouched (#1472 merge state).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_physics',
+            subjectTitle: 'IB Physics',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(existingResult.data, isNotNull);
+      final existingPlan = existingResult.data!;
+      final studyDays = [
+        for (var i = 0; i < existingPlan.dailyPlans.length; i++)
+          existingPlan.dailyPlans[i].copyWith(
+            isRestDay: false,
+            targetMinutes: 120,
+            targetQuestions: 10,
+            isCompleted: i == 2,
+          ),
+      ];
+      final withCompletedStudyDay =
+          existingPlan.copyWith(dailyPlans: studyDays);
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-new',
+        subjectId: 'sub_new',
+        title: 'New Subject',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new'),
+      );
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new',
+          subjectTitle: 'New Subject',
+          targetDays: 90,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: withCompletedStudyDay,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final completedDate = studyDays[2].date.dateOnly;
+      final completedDay = result.data!.dailyPlans.firstWhere(
+        (d) => d.date.dateOnly == completedDate,
+      );
+      expect(completedDay.isCompleted, isTrue);
+      // A day the student did not complete keeps the regenerated state.
+      final untouchedDate = studyDays[3].date.dateOnly;
+      final untouchedDay = result.data!.dailyPlans.firstWhere(
+        (d) => d.date.dateOnly == untouchedDate,
+      );
+      expect(untouchedDay.isCompleted, isFalse);
     });
   });
 

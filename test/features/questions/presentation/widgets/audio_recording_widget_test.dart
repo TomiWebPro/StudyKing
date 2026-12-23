@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:record/record.dart';
@@ -15,6 +17,26 @@ Widget buildApp(Widget widget) {
   );
 }
 
+/// Flattens the whole semantics tree into a list of node data.
+List<SemanticsData> allSemanticsData(WidgetTester tester) {
+  final result = <SemanticsData>[];
+  void visit(SemanticsNode node) {
+    result.add(node.getSemanticsData());
+    node.visitChildren((child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+  return result;
+}
+
+/// Every node exposed to assistive technologies as a button.
+List<SemanticsData> buttonNodes(WidgetTester tester) => allSemanticsData(tester)
+    .where((data) => data.flagsCollection.isButton == true)
+    .toList();
+
 /// Hand-written fake that keeps permission/start/stop in flight until the
 /// test completes them, so tests can dispose the widget mid-call.
 ///
@@ -24,6 +46,7 @@ class FakePendingRecordPlatform extends RecordPlatform {
   final Completer<bool> _hasPermission = Completer<bool>();
   final Completer<void> _start = Completer<void>();
   final Completer<String?> _stop = Completer<String?>();
+  int hasPermissionCalls = 0;
 
   void completeHasPermission(bool granted) => _hasPermission.complete(granted);
 
@@ -38,8 +61,10 @@ class FakePendingRecordPlatform extends RecordPlatform {
   Future<bool> hasPermission(
     String recorderId, {
     bool request = true,
-  }) =>
-      _hasPermission.future;
+  }) {
+    hasPermissionCalls++;
+    return _hasPermission.future;
+  }
 
   @override
   Future<void> start(
@@ -227,6 +252,74 @@ void main() {
       });
     });
 
+    group('semantics (#3784)', () {
+      testWidgets('exposes exactly one button node labelled by the visible text',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(
+          buildApp(
+            AudioRecordingWidget(
+              currentAnswer: null,
+              isSubmitted: false,
+              onAnswerChanged: (_) {},
+            ),
+          ),
+        );
+
+        final nodes = allSemanticsData(tester);
+        final buttons = buttonNodes(tester);
+        expect(buttons, hasLength(1), reason: 'no nested duplicate button node');
+        expect(buttons.single.label, 'Start recording');
+        expect(buttons.single.hasAction(SemanticsAction.tap), isTrue);
+        expect(
+          nodes.where((data) => data.hasAction(SemanticsAction.tap)),
+          hasLength(1),
+        );
+
+        // Unmount inside the test so the recorder's queued calls drain.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        handle.dispose();
+      });
+    });
+
+    group('re-entrancy guard', () {
+      testWidgets('double tap during a pending start requests the mic once',
+          (tester) async {
+        final previousPlatform = RecordPlatform.instance;
+        final fakeRecord = FakePendingRecordPlatform();
+        RecordPlatform.instance = fakeRecord;
+        try {
+          await tester.pumpWidget(
+            buildApp(
+              AudioRecordingWidget(
+                currentAnswer: null,
+                isSubmitted: false,
+                onAnswerChanged: (_) {},
+              ),
+            ),
+          );
+
+          // Two taps before the first frame rebuild: the second must be
+          // dropped by the shared in-flight guard, so only one start path
+          // ever reaches the recorder.
+          await tester.tap(find.widgetWithText(OutlinedButton, 'Start recording'));
+          await tester.tap(find.widgetWithText(OutlinedButton, 'Start recording'));
+          await tester.pump();
+
+          expect(fakeRecord.hasPermissionCalls, 1);
+
+          // Finish after unmount (as the dispose tests below do) so the
+          // plugin's global call semaphore drains.
+          await tester.pumpWidget(const SizedBox());
+          fakeRecord.completeHasPermission(true);
+          await tester.pump();
+        } finally {
+          RecordPlatform.instance = previousPlatform;
+        }
+      });
+    });
+
     group('dispose mid-flight', () {
       testWidgets('skips setState when disposed while requesting mic permission',
           (tester) async {
@@ -289,6 +382,9 @@ void main() {
         final previousPlatform = RecordPlatform.instance;
         final fakeRecord = FakePendingRecordPlatform();
         RecordPlatform.instance = fakeRecord;
+        final recordingsDir =
+            Directory.systemTemp.createTempSync('audio_dispose_test_');
+        addTearDown(() => recordingsDir.deleteSync(recursive: true));
         try {
           String? changedAnswer;
           await tester.pumpWidget(
@@ -297,6 +393,7 @@ void main() {
                 currentAnswer: null,
                 isSubmitted: false,
                 onAnswerChanged: (value) => changedAnswer = value,
+                recordingDirectoryResolver: () async => recordingsDir,
               ),
             ),
           );
@@ -332,5 +429,6 @@ void main() {
         }
       });
     });
+
   });
 }
