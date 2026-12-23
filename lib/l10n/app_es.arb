@@ -4009,6 +4009,10 @@
       }
     }
   },
+  "markschemeSteps": "Pasos de calificación",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
+  },
   "allStepsFormat": "¡Los {count} pasos se han identificado correctamente!",
   "@allStepsFormat": {
     "description": "Feedback when all required steps are identified",
@@ -5184,6 +5188,10 @@
   "failedToRedistributeWorkload": "Error al redistribuir el trabajo pendiente",
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
+  },
+  "nothingToRedistribute": "Nada que redistribuir",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
   },
   "studyPace": "Ritmo de estudio",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},

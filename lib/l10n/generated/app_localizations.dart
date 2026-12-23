@@ -5383,6 +5383,12 @@ abstract class AppLocalizations {
   /// **'The correct answer is: {answer}'**
   String correctAnswerIs(String answer);
 
+  /// Expandable header for the detailed markscheme steps in answer feedback
+  ///
+  /// In en, this message translates to:
+  /// **'Marking steps'**
+  String get markschemeSteps;
+
   /// Feedback when all required steps are identified
   ///
   /// In en, this message translates to:
@@ -6852,6 +6858,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to redistribute workload'**
   String get failedToRedistributeWorkload;
+
+  /// Message when the redistribute action finds no missed minutes
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to redistribute'**
+  String get nothingToRedistribute;
 
   /// Heading for the study pace adjustment controls
   ///
