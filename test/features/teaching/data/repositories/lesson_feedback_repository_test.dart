@@ -163,6 +163,31 @@ void main() {
       expect(result.error, contains('Failed to open box'));
     });
 
+    test('init opens box and saveFeedback persists', () async {
+      final submit = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'lesson',
+        sentiment: 'negative',
+        reportedIncorrect: true,
+      );
+      expect(submit.isSuccess, isTrue);
+
+      final byStudent = await repo.getByStudent('s1');
+      expect(byStudent.data, hasLength(1));
+      expect(byStudent.data!.first.reportedIncorrect, isTrue);
+    });
+    test('getReportedByStudent only returns the requested student (#2818)',
+        () async {
+      await repo.saveFeedback(makeFeedback(
+          id: 'mine', studentId: 's1', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(
+          id: 'theirs', studentId: 's2', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(
+          id: 'mine-unreported', studentId: 's1', reportedIncorrect: false));
+      final reported = await repo.getReportedByStudent('s1');
+      expect(reported.data, hasLength(1));
+      expect(reported.data!.first.id, 'mine');
+    });
     test('deleteFeedback removes an entry', () async {
       final submit = await repo.submitFeedback(studentId: 's1', targetType: 'explanation');
       final id = submit.data!;

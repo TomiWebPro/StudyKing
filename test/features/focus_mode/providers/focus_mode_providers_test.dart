@@ -123,6 +123,20 @@ class _FailingSessionRepository extends SessionRepository {
   }
 }
 
+/// Fails the first [init] (box unavailable) and succeeds afterwards, so a
+/// retry after the box becomes available can be exercised.
+class _FlakyInitFocusSessionRepository extends FocusSessionRepository {
+  int initCalls = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    return initCalls == 1
+        ? Result.failure('box open failed')
+        : Result.success(null);
+  }
+}
+
 void main() {
   group('FocusModeProviders', () {
     test('sessionRepositoryProvider creates SessionRepository and is singleton', () {
@@ -416,9 +430,9 @@ void main() {
       await expectLater(
         container.read(focusSessionRepositoryProvider.future),
         throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
+          isA<FocusSessionRepositoryInitException>().having(
+            (e) => e.error,
+            'error',
             contains('disk full'),
           ),
         ),
@@ -454,6 +468,45 @@ void main() {
       container.read(studyTimerServiceProvider);
       container.read(focusPracticeServiceProvider);
       expect(() => container.dispose(), returnsNormally);
+    });
+
+    test('focusSessionRepositoryProvider surfaces a failed init as an error, not a dead repository', () async {
+      final repo = _FlakyInitFocusSessionRepository();
+      final container = ProviderContainer(
+        overrides: [
+          focusSessionRepositoryFactoryProvider.overrideWithValue(() => repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(focusSessionRepositoryProvider.future),
+        throwsA(isA<FocusSessionRepositoryInitException>()),
+      );
+      expect(container.read(focusSessionRepositoryProvider).hasError, isTrue);
+      expect(repo.initCalls, 1);
+    });
+
+    test('focusSessionRepositoryProvider retries init after invalidation and returns the repository', () async {
+      final repo = _FlakyInitFocusSessionRepository();
+      final container = ProviderContainer(
+        overrides: [
+          focusSessionRepositoryFactoryProvider.overrideWithValue(() => repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(focusSessionRepositoryProvider.future),
+        throwsA(isA<FocusSessionRepositoryInitException>()),
+      );
+
+      // The box became available: a retry (provider invalidation) recovers
+      // without restarting the app.
+      container.invalidate(focusSessionRepositoryProvider);
+      final resolved = await container.read(focusSessionRepositoryProvider.future);
+      expect(resolved, same(repo));
+      expect(repo.initCalls, 2);
     });
   });
 }
