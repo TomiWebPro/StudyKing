@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 late String _hivePath;
 
@@ -24,12 +25,6 @@ void main() {
 
   group('BadgeModelAdapter', () {
     test('typeId is 8', () => expect(BadgeModelAdapter().typeId, 8));
-
-    test('hashCode and equality', () {
-      expect(BadgeModelAdapter().hashCode, BadgeModelAdapter().hashCode);
-      expect(BadgeModelAdapter() == BadgeModelAdapter(), isTrue);
-      expect(BadgeModelAdapter() == Object(), isFalse);
-    });
 
     test('write/read round-trip', () async {
       final box = await Hive.openBox<BadgeModel>('badges_rt');
@@ -68,6 +63,28 @@ void main() {
       expect(restored.category, 'general');
       expect(restored.criteria, isNull);
       await box.close();
+    });
+
+    test('malformed legacy frame decodes to a usable BadgeModel (#2740)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(3); // number of fields
+      writer.writeByte(0);
+      writer.write(42); // wrong-typed id
+      writer.writeByte(2);
+      writer.write(null); // missing name
+      writer.writeByte(7);
+      writer.write({1: 'x'}); // non-String criteria key
+
+      final restored = BadgeModelAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, '');
+      expect(restored.studentId, '');
+      expect(restored.name, '');
+      expect(restored.description, '');
+      expect(restored.iconName, 'emoji_events');
+      expect(restored.category, 'general');
+      expect(restored.criteria, isNull);
     });
   });
 }

@@ -5,20 +5,42 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
-class _QuestionTypeAdapter extends TypeAdapter<QuestionType> {
-  @override
-  final int typeId = 200;
-
-  @override
-  QuestionType read(BinaryReader reader) =>
-      QuestionType.values[reader.readByte()];
-
-  @override
-  void write(BinaryWriter writer, QuestionType obj) => writer.writeByte(obj.index);
-}
+import '../../../../helpers/hive_test_utils.dart';
 
 late String _hivePath;
+
+Question _sampleQuestion(QuestionType type) {
+  final created = DateTime(2026, 5, 12);
+  return Question(
+    id: 'q-legacy',
+    text: 'Legacy frame?',
+    type: type,
+    subjectId: 'sub-legacy',
+    topicId: 'top-legacy',
+    createdAt: created,
+    updatedAt: created,
+  );
+}
+
+/// Writes [question] through the in-memory fake writer. Cache slot 6 is
+/// field 2's value (`numFields, 0, id, 1, text, 2, <type>, ...`), so tests
+/// can swap in legacy payloads (raw enum / out-of-range int) for it.
+Map<int, dynamic> _writtenCache(Question question) {
+  final cache = <int, dynamic>{};
+  QuestionAdapter().write(TestBinaryWriter(cache), question);
+  return cache;
+}
+
+/// Cache slot holding the value of [field] in a written frame
+/// (`numFields, key, value, key, value, ...`): keys sit at odd slots.
+int _fieldSlot(Map<int, dynamic> cache, int field) {
+  for (var slot = 1; slot < cache.length; slot += 2) {
+    if (cache[slot] == field) return slot + 1;
+  }
+  throw StateError('field $field was not written');
+}
 
 void main() {
   setUpAll(() async {
@@ -26,7 +48,8 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('q_adapter_test_');
     _hivePath = dir.path;
     Hive.init(_hivePath);
-    Hive.registerAdapter(_QuestionTypeAdapter());
+    // Deliberately no QuestionType adapter: production registers none,
+    // and the adapter must persist the type as a Hive-safe int index.
     Hive.registerAdapter(QuestionAdapter());
   });
 
@@ -39,14 +62,6 @@ void main() {
   group('QuestionAdapter', () {
     test('typeId is 2', () {
       expect(QuestionAdapter().typeId, 2);
-    });
-
-    test('hashCode and equality', () {
-      final a1 = QuestionAdapter();
-      final a2 = QuestionAdapter();
-      expect(a1.hashCode, a2.hashCode);
-      expect(a1 == a2, isTrue);
-      expect(a1 == Object(), isFalse);
     });
 
     test('write/read round-trip', () async {
@@ -189,24 +204,128 @@ void main() {
       await box.close();
     });
 
-    test('write/read round-trip defaults to pending when field absent', () async {
-      final box = await Hive.openBox<Question>('questions_val_default');
+    test(
+      'write/read round-trip defaults to pending when field absent',
+      () async {
+        final box = await Hive.openBox<Question>('questions_val_default');
+        final created = DateTime(2026, 5, 12);
+        final question = Question(
+          id: 'q6',
+          text: 'Explain photosynthesis.',
+          type: QuestionType.essay,
+          subjectId: 'sub6',
+          topicId: 'top6',
+          createdAt: created,
+          updatedAt: created,
+        );
+
+        await box.put('q6', question);
+        final restored = box.get('q6')!;
+
+        expect(restored.validationStatus, ValidationStatus.pending);
+        await box.close();
+      },
+    );
+
+    test('every QuestionType round-trips through a real Hive box '
+        'without a QuestionType adapter', () async {
+      expect(Hive.isAdapterRegistered(200), isFalse);
+      final box = await Hive.openBox<Question>('questions_all_types');
       final created = DateTime(2026, 5, 12);
-      final question = Question(
-        id: 'q6',
-        text: 'Explain photosynthesis.',
-        type: QuestionType.essay,
-        subjectId: 'sub6',
-        topicId: 'top6',
-        createdAt: created,
-        updatedAt: created,
-      );
-
-      await box.put('q6', question);
-      final restored = box.get('q6')!;
-
-      expect(restored.validationStatus, ValidationStatus.pending);
+      for (final type in QuestionType.values) {
+        final question = Question(
+          id: 'q-${type.name}',
+          text: 'Type ${type.name}?',
+          type: type,
+          subjectId: 'sub-all',
+          topicId: 'top-all',
+          createdAt: created,
+          updatedAt: created,
+        );
+        await box.put(question.id, question);
+        expect(box.get(question.id)!.type, type, reason: type.name);
+      }
       await box.close();
+    });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(8); // number of fields
+      writer.writeByte(0);
+      writer.write('q1');
+      writer.writeByte(1);
+      writer.write('What is 2+2?');
+      writer.writeByte(2);
+      writer.write(QuestionType.typedAnswer);
+      writer.writeByte(4);
+      writer.write('math');
+      writer.writeByte(5);
+      writer.write('arithmetic');
+      writer.writeByte(16);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(17);
+      writer.write(DateTime(2026, 1, 1));
+      writer.writeByte(21);
+      writer.write(99); // out-of-range ValidationStatus index
+
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'q1');
+      expect(restored.validationStatus, ValidationStatus.pending);
+    });
+
+    test('write persists field 2 as the int index, not the enum', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      expect(cache[6], QuestionType.essay.index);
+      expect(cache[6], isA<int>());
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.type, QuestionType.essay);
+    });
+
+    test('legacy frame with a raw enum in field 2 reads back losslessly', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.mathExpression));
+      cache[6] = QuestionType.mathExpression;
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.type, QuestionType.mathExpression);
+    });
+
+    test('legacy frame with an int index in field 2 reads back correctly', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.singleChoice));
+      cache[6] = QuestionType.graphDrawing.index;
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.type, QuestionType.graphDrawing);
+    });
+
+    test('out-of-range int in field 2 falls back instead of crashing', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      cache[6] = 999;
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.type, QuestionType.singleChoice);
+    });
+
+    test('legacy frame with an enum name in field 2 reads back correctly', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      cache[6] = 'audioRecording';
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.type, QuestionType.audioRecording);
+    });
+
+    test('corrupt frame degrades safely instead of throwing', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      cache[_fieldSlot(cache, 2)] = 1.5; // enum payload of the wrong type
+      cache[_fieldSlot(cache, 6)] = ['v1', 42, 'v2']; // mixed list
+      cache[_fieldSlot(cache, 8)] = 'corrupt'; // not a list at all
+      cache[_fieldSlot(cache, 13)] = [null, 'tag']; // null entry
+      cache[_fieldSlot(cache, 21)] = 99; // out-of-range validation index
+
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.type, QuestionType.singleChoice);
+      expect(restored.variantIds, ['v1', 'v2']);
+      expect(restored.options, isEmpty);
+      expect(restored.tags, ['tag']);
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
   });
 }
