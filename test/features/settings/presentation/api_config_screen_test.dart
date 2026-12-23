@@ -2103,7 +2103,11 @@ void main() {
             reason: 'the API key must never be sent to a disallowed endpoint');
         expect(fakeApiRepo.settings.lastLlmError,
             'Blocked endpoint: http://evil.example');
-        expect(find.textContaining('Connection failed'), findsOneWidget);
+        // Master's UI-level fail-closed guard (#1543) fires before the service
+        // probe, so the snackbar names the endpoint problem instead of a
+        // generic connection failure; the service guard itself is covered in
+        // llm_chat_service_test.dart.
+        expect(find.textContaining('Enter an HTTPS endpoint'), findsOneWidget);
       });
     });
 
