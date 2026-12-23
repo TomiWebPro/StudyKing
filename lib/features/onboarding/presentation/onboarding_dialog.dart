@@ -52,8 +52,9 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     );
   }
 
-  /// Returns true only when the completion/skip flag was persisted.
-  /// On failure the caller must stay on the dialog (no navigation).
+  /// Persists the onboarding flag. Returns true only when the write
+  /// succeeded; on failure it reports the error and stays on the dialog
+  /// so the user is never shown a success exit for a lost write.
   Future<bool> _completeOnboarding() async {
     if (_isSaving) return false;
     setState(() => _isSaving = true);
@@ -79,6 +80,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
       if (mounted) {
         setState(() => _isSaving = false);
       }
+    }
+  }
+
+  /// Leaves onboarding by popping with `true`. Callers own the
+  /// destination: first launch returns to the shell (whose dashboard
+  /// tab is already underneath), the Settings tour returns to Settings.
+  /// Never pushes a second Dashboard route over the shell.
+  void _exitOnboarding() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(true);
     }
   }
 
@@ -162,12 +173,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                       : () async {
                           final completed = await _completeOnboarding();
                           if (!completed || !context.mounted) return;
-                          // The dialog route is the top route here;
-                          // replacing it (instead of pushing on top)
-                          // keeps the dialog from lingering under
-                          // Dashboard.
-                          Navigator.pushReplacementNamed(
-                              context, AppRoutes.dashboard);
+                          _exitOnboarding();
                         },
                   child: _isSaving
                       ? SizedBox(
@@ -198,14 +204,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                         : () async {
                             final completed = await _completeOnboarding();
                             if (!completed || !context.mounted) return;
-                            // The dialog route is the top route
-                            // here; replacing it (instead of
-                            // pushing on top) keeps the dialog
-                            // from lingering under Dashboard.
-                            Navigator.pushReplacementNamed(
-                              context,
-                              AppRoutes.dashboard,
-                            );
+                            _exitOnboarding();
                           },
                     icon: _isSaving
                         ? SizedBox(
@@ -308,8 +307,9 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
       builder: (context, constraints) {
         // The shell bounds this page; subtracting the page's own padding is
         // what lets the content centre instead of hugging the top.
-        final minHeight =
-            math.max(0.0, constraints.maxHeight - padding.vertical);
+        final minHeight = constraints.maxHeight.isFinite
+            ? math.max(0.0, constraints.maxHeight - padding.vertical)
+            : 0.0;
         return SingleChildScrollView(
           padding: padding,
           physics: const ClampingScrollPhysics(),
@@ -360,27 +360,33 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
         InkWell(
           onTap: () => setState(() => _apiKeyExpanded = !_apiKeyExpanded),
           borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  expanded ? Icons.expand_less : Icons.expand_more,
-                  size: 18,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    l10n.whatIsApiKey,
-                    style: theme.textTheme.bodyMedium?.copyWith(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 18,
                       color: theme.colorScheme.primary,
-                      fontWeight: AppWeight.title,
                     ),
-                  ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        l10n.whatIsApiKey,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.primary,
+                          fontWeight: AppWeight.title,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
