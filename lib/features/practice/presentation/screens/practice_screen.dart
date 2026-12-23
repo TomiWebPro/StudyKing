@@ -1499,9 +1499,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
     ref.listen(subjectsRevisionProvider, (_, _) => _loadSubjects());
-    ref
-      ..listen(shellTabRequestProvider, _showTop)
-      ..listen(shellTabReselectedProvider, _showTop);
+    ref.listen<ShellTabRequest?>(shellTabRequestProvider, _showTop);
+    ref.listen<ShellTabRequest?>(shellTabReselectedProvider, _showTop);
     final button = _buildFloatingActionButton();
     return Scaffold(
       appBar: ScreenAppBar(toolbarHeight: ScreenAppBar.heightFor(context),title: Text(l10n.practice), actions: const []),

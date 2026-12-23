@@ -70,6 +70,50 @@ class R99StageState extends State<R99Stage> {
     );
   }
 
+  /// Finds the room of the new interface, so that the rewind can end in it.
+  /// Null if there is none, or if a page lies over the whole of it.
+  R99Landing? _landing() {
+    Element? found;
+    void look(Element element) {
+      if (found != null) return;
+      if (element.widget is R99Room) {
+        found = element;
+      } else {
+        element.visitChildElements(look);
+      }
+    }
+
+    context.visitChildElements(look);
+    final stage = context.findRenderObject();
+    final box = found?.renderObject;
+    if (found?.widget case final R99Room room
+        when stage is RenderBox &&
+            box is RenderBox &&
+            box.hasSize &&
+            !(found!.findAncestorStateOfType<NavigatorState>()?.canPop() ??
+                false)) {
+      final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+      final inset = MediaQuery.paddingOf(context).top;
+      final sheet = room.page == R99Page.sheet;
+      final aside = R99Room.asideIn(box.size, room.railWidth);
+      final band = R99Room.bandIn(box.size, room.railWidth, typing: typing);
+      final place = box.localToGlobal(Offset.zero, ancestor: stage);
+      final frame = R99Room.frameIn(
+        box.size,
+        page: room.page,
+        railWidth: room.railWidth,
+        inset: inset,
+        typing: typing,
+      );
+      return (
+        frame: frame.shift(place),
+        beside: sheet && aside > 0 ? place.dx + room.railWidth + aside : null,
+        below: sheet && band > 0 ? place.dy + inset + band : null,
+      );
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final style = R99Style.maybeOf(context);
@@ -86,6 +130,7 @@ class R99StageState extends State<R99Stage> {
             caption: l10n?.archiveRewindCaption ?? 'The rain is going back up',
             skipLabel: l10n?.skip ?? 'Skip',
             onCovered: () => _onCovered?.call(),
+            landing: _landing,
             onDone: () => setState(() {
               _rewindFrom = null;
               _onCovered = null;

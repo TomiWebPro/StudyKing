@@ -1,4 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
@@ -22,6 +26,13 @@ class _CounterState extends State<_Counter> {
     onPressed: () => setState(() => _taps++),
     child: Text('taps $_taps'),
   );
+}
+
+/// Has no pictures at all.
+class _EmptyBundle extends CachingAssetBundle {
+  @override
+  Future<ByteData> load(String key) async =>
+      throw FlutterError('There is no $key');
 }
 
 Widget _app({
@@ -140,13 +151,147 @@ void main() {
 
     await tester.tap(find.byType(R99Rewind));
     await tester.pump();
+    expect(covered, 0, reason: 'the old screen is still visible');
+
+    // It is covered in a moment, not cut off.
+    await tester.pump(const Duration(milliseconds: 200));
     expect(covered, 1);
 
     await tester.pump();
-    await tester.pump(R99Rewind.length * 0.2);
+    await tester.pump(const Duration(milliseconds: 700));
     await tester.pump();
     expect(find.byType(R99Rewind), findsNothing);
+    expect(covered, 1);
     expect(find.text('taps 0'), findsOneWidget, reason: 'the page kept out');
+  });
+
+  testWidgets('a late tap leaves at once and changes nothing twice', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
+    var covered = 0;
+    _stage(tester).rewind(onCovered: () => covered++);
+    await tester.pump();
+    await tester.pump(R99Rewind.length * 0.5);
+    expect(covered, 1);
+
+    await tester.tap(find.byType(R99Rewind));
+    await tester.pump();
+    await tester.tap(find.byType(R99Rewind));
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump();
+    expect(find.byType(R99Rewind), findsNothing);
+    expect(covered, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('nothing of the old screen is left when it changes '
+        '(${brightness.name})', (tester) async {
+      const loud = Color(0xFFFF00FF);
+      final edge = GlobalKey();
+      ui.Image? shot;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: brightness),
+          home: RepaintBoundary(
+            key: edge,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const ColoredBox(color: loud),
+                R99Rewind(
+                  now: DateTime(2026, 12, 22, 20, 15),
+                  caption: '',
+                  skipLabel: 'Skip',
+                  onCovered: () {},
+                  onDone: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 1200));
+      final boundary =
+          edge.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      shot = boundary.toImageSync();
+      final data = await tester.runAsync(shot.toByteData);
+      var left = 0;
+      for (var i = 0; i < data!.lengthInBytes; i += 4) {
+        final red = data.getUint8(i), green = data.getUint8(i + 1);
+        final blue = data.getUint8(i + 2);
+        if (red > green + 60 && blue > green + 60) left++;
+      }
+      shot.dispose();
+      expect(left, 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('it ends in the room when the picture is there '
+        '(${brightness.name})', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: brightness),
+          home: const SizedBox(),
+        ),
+      );
+      final plate = AssetImage(R99Plate.home.asset(brightness));
+      await tester.runAsync(
+        () => precacheImage(plate, tester.element(find.byType(SizedBox))),
+      );
+      final calls = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: brightness),
+          home: R99Rewind(
+            now: DateTime(2026, 12, 22, 20, 15),
+            caption: '',
+            skipLabel: 'Skip',
+            onCovered: () => calls.add('covered'),
+            landing: () {
+              calls.add('landing');
+              return (
+                frame: const Rect.fromLTWH(-100, 0, 1066, 600),
+                beside: 400,
+                below: null,
+              );
+            },
+            onDone: () => calls.add('done'),
+          ),
+        ),
+      );
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(R99Rewind.length ~/ 58);
+        expect(tester.takeException(), isNull);
+      }
+      expect(calls, ['covered', 'landing', 'done']);
+    });
+  }
+
+  testWidgets('without the picture of the room it still comes to its end', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    await tester.pumpWidget(
+      DefaultAssetBundle(
+        bundle: _EmptyBundle(),
+        child: MaterialApp(
+          home: R99Rewind(
+            now: DateTime(2026, 12, 22, 20, 15),
+            caption: '',
+            skipLabel: 'Skip',
+            onCovered: () => calls.add('covered'),
+            onDone: () => calls.add('done'),
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(R99Rewind.length ~/ 58);
+      expect(tester.takeException(), isNull);
+    }
+    expect(calls, ['covered', 'done']);
   });
 
   testWidgets('without animations the change is immediate', (tester) async {
