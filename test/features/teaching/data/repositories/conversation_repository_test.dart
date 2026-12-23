@@ -78,9 +78,7 @@ class _TestConversationRepository extends ConversationRepository {
 
   @override
   Future<Result<void>> deleteSessionMessages(String sessionId) async {
-    final toDelete = _fakeBox
-        .toMap()
-        .entries
+    final toDelete = _fakeBox.toMap().entries
         .where((e) => e.value.sessionId == sessionId)
         .map((e) => e.key)
         .toList();
@@ -207,9 +205,7 @@ void main() {
       test('create is equivalent to saveMessage', () async {
         final msg = createMessage();
         final createResult = await repository.create(msg);
-        final saveResult = await repository.saveMessage(
-          createMessage(id: 'msg-2'),
-        );
+        final saveResult = await repository.saveMessage(createMessage(id: 'msg-2'));
         expect(createResult.isSuccess, true);
         expect(saveResult.isSuccess, true);
       });
@@ -257,24 +253,9 @@ void main() {
 
     group('getSessionMessages', () {
       test('returns messages in chronological order', () async {
-        final msg1 = createMessage(
-          id: 'm1',
-          sessionId: 's1',
-          content: 'First',
-          timestamp: now,
-        );
-        final msg2 = createMessage(
-          id: 'm2',
-          sessionId: 's1',
-          content: 'Second',
-          timestamp: now.add(const Duration(seconds: 5)),
-        );
-        final msg3 = createMessage(
-          id: 'm3',
-          sessionId: 's1',
-          content: 'Third',
-          timestamp: now.add(const Duration(seconds: 10)),
-        );
+        final msg1 = createMessage(id: 'm1', sessionId: 's1', content: 'First', timestamp: now);
+        final msg2 = createMessage(id: 'm2', sessionId: 's1', content: 'Second', timestamp: now.add(const Duration(seconds: 5)));
+        final msg3 = createMessage(id: 'm3', sessionId: 's1', content: 'Third', timestamp: now.add(const Duration(seconds: 10)));
         await repository.saveMessage(msg3);
         await repository.saveMessage(msg1);
         await repository.saveMessage(msg2);
@@ -328,13 +309,11 @@ void main() {
     group('getRecentMessages', () {
       test('returns most recent messages limited by count', () async {
         for (var i = 0; i < 20; i++) {
-          await repository.saveMessage(
-            createMessage(
-              id: 'm$i',
-              content: 'Msg $i',
-              timestamp: now.add(Duration(minutes: i)),
-            ),
-          );
+          await repository.saveMessage(createMessage(
+            id: 'm$i',
+            content: 'Msg $i',
+            timestamp: now.add(Duration(minutes: i)),
+          ));
         }
         final recentResult = await repository.getRecentMessages(limit: 5);
         expect(recentResult.isSuccess, true);
@@ -346,25 +325,16 @@ void main() {
 
       test('filters by sessionId when provided', () async {
         for (var i = 0; i < 5; i++) {
-          await repository.saveMessage(
-            createMessage(
-              id: 's1_m$i',
-              sessionId: 's1',
-              timestamp: now.add(Duration(minutes: i)),
-            ),
-          );
-          await repository.saveMessage(
-            createMessage(
-              id: 's2_m$i',
-              sessionId: 's2',
-              timestamp: now.add(Duration(minutes: i)),
-            ),
-          );
+          await repository.saveMessage(createMessage(
+            id: 's1_m$i', sessionId: 's1',
+            timestamp: now.add(Duration(minutes: i)),
+          ));
+          await repository.saveMessage(createMessage(
+            id: 's2_m$i', sessionId: 's2',
+            timestamp: now.add(Duration(minutes: i)),
+          ));
         }
-        final recentResult = await repository.getRecentMessages(
-          limit: 10,
-          sessionId: 's1',
-        );
+        final recentResult = await repository.getRecentMessages(limit: 10, sessionId: 's1');
         expect(recentResult.isSuccess, true);
         final recent = recentResult.data!;
         expect(recent.length, 5);
@@ -387,26 +357,15 @@ void main() {
       });
 
       test('sorts most recent first within sessionId filter', () async {
-        await repository.saveMessage(
-          createMessage(
-            id: 'm1',
-            sessionId: 's1',
-            content: 'Old',
-            timestamp: now.subtract(const Duration(hours: 2)),
-          ),
-        );
-        await repository.saveMessage(
-          createMessage(
-            id: 'm2',
-            sessionId: 's1',
-            content: 'New',
-            timestamp: now,
-          ),
-        );
-        final recentResult = await repository.getRecentMessages(
-          limit: 10,
-          sessionId: 's1',
-        );
+        await repository.saveMessage(createMessage(
+          id: 'm1', sessionId: 's1', content: 'Old',
+          timestamp: now.subtract(const Duration(hours: 2)),
+        ));
+        await repository.saveMessage(createMessage(
+          id: 'm2', sessionId: 's1', content: 'New',
+          timestamp: now,
+        ));
+        final recentResult = await repository.getRecentMessages(limit: 10, sessionId: 's1');
         expect(recentResult.isSuccess, true);
         final recent = recentResult.data!;
         expect(recent.length, 2);
@@ -423,10 +382,7 @@ void main() {
 
       test('returns empty for sessionId with no matches', () async {
         await repository.saveMessage(createMessage(id: 'm1', sessionId: 's1'));
-        final result = await repository.getRecentMessages(
-          limit: 10,
-          sessionId: 'nonexistent',
-        );
+        final result = await repository.getRecentMessages(limit: 10, sessionId: 'nonexistent');
         expect(result.isSuccess, true);
         expect(result.data, isEmpty);
       });
@@ -434,10 +390,7 @@ void main() {
       test('returns all when fewer than limit with sessionId filter', () async {
         await repository.saveMessage(createMessage(id: 'm1', sessionId: 's1'));
         await repository.saveMessage(createMessage(id: 'm2', sessionId: 's1'));
-        final result = await repository.getRecentMessages(
-          limit: 10,
-          sessionId: 's1',
-        );
+        final result = await repository.getRecentMessages(limit: 10, sessionId: 's1');
         expect(result.isSuccess, true);
         expect(result.data!.length, 2);
       });
@@ -494,9 +447,7 @@ void main() {
 
     setUp(() async {
       TestWidgetsFlutterBinding.ensureInitialized();
-      final dir = await Directory.systemTemp.createTemp(
-        'hive_conversation_test_',
-      );
+      final dir = await Directory.systemTemp.createTemp('hive_conversation_test_');
       hivePath = dir.path;
       Hive.init(hivePath);
       if (!Hive.isAdapterRegistered(27)) {
@@ -553,14 +504,11 @@ void main() {
         expect(retrieved.data!.type, MessageType.text);
       });
 
-      test(
-        'getMessage returns Result with null data for non-existent id',
-        () async {
-          final result = await hiveRepo.getMessage('non-existent');
-          expect(result, isA<SuccessResult<ConversationMessage?>>());
-          expect(result.data, isNull);
-        },
-      );
+      test('getMessage returns Result with null data for non-existent id', () async {
+        final result = await hiveRepo.getMessage('non-existent');
+        expect(result, isA<SuccessResult<ConversationMessage?>>());
+        expect(result.data, isNull);
+      });
 
       test('saveMessage overwrites existing message with same id', () async {
         final msg1 = hiveMsg(content: 'First');
@@ -574,34 +522,16 @@ void main() {
         final msg = hiveMsg(id: 'create-msg');
         final result = await hiveRepo.create(msg);
         expect(result.isSuccess, true);
-        expect(
-          (await hiveRepo.getMessage('create-msg')).data?.content,
-          'Hello',
-        );
+        expect((await hiveRepo.getMessage('create-msg')).data?.content, 'Hello');
       });
     });
 
     group('getSessionMessages', () {
       test('returns messages in chronological order', () async {
         final now = DateTime(2025, 1, 15, 10, 0, 0);
-        final m1 = hiveMsg(
-          id: 'm1',
-          sessionId: 's1',
-          content: 'First',
-          timestamp: now,
-        );
-        final m2 = hiveMsg(
-          id: 'm2',
-          sessionId: 's1',
-          content: 'Second',
-          timestamp: now.add(const Duration(seconds: 5)),
-        );
-        final m3 = hiveMsg(
-          id: 'm3',
-          sessionId: 's1',
-          content: 'Third',
-          timestamp: now.add(const Duration(seconds: 10)),
-        );
+        final m1 = hiveMsg(id: 'm1', sessionId: 's1', content: 'First', timestamp: now);
+        final m2 = hiveMsg(id: 'm2', sessionId: 's1', content: 'Second', timestamp: now.add(const Duration(seconds: 5)));
+        final m3 = hiveMsg(id: 'm3', sessionId: 's1', content: 'Third', timestamp: now.add(const Duration(seconds: 10)));
         await hiveRepo.saveMessage(m3);
         await hiveRepo.saveMessage(m1);
         await hiveRepo.saveMessage(m2);
@@ -664,13 +594,11 @@ void main() {
       test('returns most recent messages limited by count', () async {
         final now = DateTime(2025, 1, 15, 10, 0, 0);
         for (var i = 0; i < 20; i++) {
-          await hiveRepo.saveMessage(
-            hiveMsg(
-              id: 'm$i',
-              content: 'Msg $i',
-              timestamp: now.add(Duration(minutes: i)),
-            ),
-          );
+          await hiveRepo.saveMessage(hiveMsg(
+            id: 'm$i',
+            content: 'Msg $i',
+            timestamp: now.add(Duration(minutes: i)),
+          ));
         }
         final recentResult = await hiveRepo.getRecentMessages(limit: 5);
         expect(recentResult.isSuccess, true);
@@ -683,25 +611,16 @@ void main() {
       test('filters by sessionId when provided', () async {
         final now = DateTime(2025, 1, 15, 10, 0, 0);
         for (var i = 0; i < 5; i++) {
-          await hiveRepo.saveMessage(
-            hiveMsg(
-              id: 's1_m$i',
-              sessionId: 's1',
-              timestamp: now.add(Duration(minutes: i)),
-            ),
-          );
-          await hiveRepo.saveMessage(
-            hiveMsg(
-              id: 's2_m$i',
-              sessionId: 's2',
-              timestamp: now.add(Duration(minutes: i)),
-            ),
-          );
+          await hiveRepo.saveMessage(hiveMsg(
+            id: 's1_m$i', sessionId: 's1',
+            timestamp: now.add(Duration(minutes: i)),
+          ));
+          await hiveRepo.saveMessage(hiveMsg(
+            id: 's2_m$i', sessionId: 's2',
+            timestamp: now.add(Duration(minutes: i)),
+          ));
         }
-        final recentResult = await hiveRepo.getRecentMessages(
-          limit: 10,
-          sessionId: 's1',
-        );
+        final recentResult = await hiveRepo.getRecentMessages(limit: 10, sessionId: 's1');
         expect(recentResult.isSuccess, true);
         final recent = recentResult.data!;
         expect(recent.length, 5);
@@ -733,10 +652,7 @@ void main() {
       test('returns all when fewer than limit with sessionId filter', () async {
         await hiveRepo.saveMessage(hiveMsg(id: 'm1', sessionId: 's1'));
         await hiveRepo.saveMessage(hiveMsg(id: 'm2', sessionId: 's1'));
-        final result = await hiveRepo.getRecentMessages(
-          limit: 10,
-          sessionId: 's1',
-        );
+        final result = await hiveRepo.getRecentMessages(limit: 10, sessionId: 's1');
         expect(result.isSuccess, true);
         expect(result.data!.length, 2);
       });
@@ -841,14 +757,11 @@ void main() {
         expect(result.isFailure, true);
       });
 
-      test(
-        'returns failure when box.values throws with sessionId filter',
-        () async {
-          errorBox.throwOnValues = true;
-          final result = await repository.getRecentMessages(sessionId: 's1');
-          expect(result.isFailure, true);
-        },
-      );
+      test('returns failure when box.values throws with sessionId filter', () async {
+        errorBox.throwOnValues = true;
+        final result = await repository.getRecentMessages(sessionId: 's1');
+        expect(result.isFailure, true);
+      });
     });
 
     group('deleteSessionMessages', () {

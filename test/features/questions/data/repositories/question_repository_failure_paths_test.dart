@@ -36,7 +36,8 @@ class _CorruptQuestionBox implements Box<Question> {
       throw Exception('Box put error');
 
   @override
-  Future<void> delete(dynamic key) async => throw Exception('Box delete error');
+  Future<void> delete(dynamic key) async =>
+      throw Exception('Box delete error');
 
   @override
   Future<int> clear() async => throw Exception('Box clear error');
@@ -52,14 +53,14 @@ class _CorruptQuestionBox implements Box<Question> {
 }
 
 Question _question() => Question(
-  id: 'q1',
-  text: 'Q?',
-  type: QuestionType.singleChoice,
-  subjectId: 's',
-  topicId: 't',
-  createdAt: DateTime(2026, 1, 1),
-  updatedAt: DateTime(2026, 1, 1),
-);
+      id: 'q1',
+      text: 'Q?',
+      type: QuestionType.singleChoice,
+      subjectId: 's',
+      topicId: 't',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
 
 void main() {
   group('QuestionRepository: a failed read is never an empty success', () {
@@ -74,125 +75,70 @@ void main() {
       Future<Result<dynamic>> Function() operation,
     ) async {
       final result = await operation();
-      expect(
-        result.isFailure,
-        isTrue,
-        reason: '$label must fail when the underlying box throws',
-      );
-      expect(
-        result.data,
-        isNull,
-        reason: '$label must not carry data on failure',
-      );
+      expect(result.isFailure, isTrue,
+          reason: '$label must fail when the underlying box throws');
+      expect(result.data, isNull,
+          reason: '$label must not carry data on failure');
     }
 
     test('get', () => expectFailure('get', () => repository.get('q1')));
 
-    test('getAll', () => expectFailure('getAll', () => repository.getAll()));
+    test('getAll',
+        () => expectFailure('getAll', () => repository.getAll()));
 
-    test(
-      'getByTopic',
-      () => expectFailure('getByTopic', () => repository.getByTopic('t')),
-    );
+    test('getByTopic',
+        () => expectFailure('getByTopic', () => repository.getByTopic('t')));
 
-    test(
-      'getBySubject',
-      () => expectFailure('getBySubject', () => repository.getBySubject('s')),
-    );
+    test('getBySubject', () => expectFailure(
+        'getBySubject', () => repository.getBySubject('s')));
 
-    test(
-      'getBySubjectAndTopic',
-      () => expectFailure(
-        'getBySubjectAndTopic',
-        () => repository.getBySubjectAndTopic('s', 't'),
-      ),
-    );
+    test('getBySubjectAndTopic', () => expectFailure(
+        'getBySubjectAndTopic', () => repository.getBySubjectAndTopic('s', 't')));
 
-    test(
-      'getByType',
-      () => expectFailure(
-        'getByType',
-        () => repository.getByType(QuestionType.singleChoice),
-      ),
-    );
+    test('getByType', () => expectFailure(
+        'getByType', () => repository.getByType(QuestionType.singleChoice)));
 
-    test(
-      'getBySubjectAndType',
-      () => expectFailure(
+    test('getBySubjectAndType', () => expectFailure(
         'getBySubjectAndType',
-        () => repository.getBySubjectAndType('s', QuestionType.singleChoice),
-      ),
-    );
+        () => repository.getBySubjectAndType('s', QuestionType.singleChoice)));
 
-    test(
-      'getQuestionsWithMarkschemes',
-      () => expectFailure(
+    test('getQuestionsWithMarkschemes', () => expectFailure(
         'getQuestionsWithMarkschemes',
-        () => repository.getQuestionsWithMarkschemes('s'),
-      ),
-    );
+        () => repository.getQuestionsWithMarkschemes('s')));
 
-    test(
-      'getByVariantGroupId',
-      () => expectFailure(
-        'getByVariantGroupId',
-        () => repository.getByVariantGroupId('g'),
-      ),
-    );
+    test('getByVariantGroupId', () => expectFailure(
+        'getByVariantGroupId', () => repository.getByVariantGroupId('g')));
 
     test('getVariantFamily', () async {
       final result = await repository.getVariantFamily('q1');
 
       expect(result.isFailure, isTrue);
       expect(result.data, isNull);
-      expect(
-        result.failure?.code,
-        DataFailureCode.storageGet,
-        reason: 'the failed read must stay a storage failure',
-      );
-      expect(
-        result.failure?.technicalDetail,
-        contains('Box get error'),
-        reason: 'the original read error must be propagated',
-      );
-      expect(
-        result.failure?.technicalDetail,
-        isNot(contains('Question_not_found')),
-      );
+      expect(result.failure?.code, DataFailureCode.storageGet,
+          reason: 'the failed read must stay a storage failure');
+      expect(result.failure?.technicalDetail, contains('Box get error'),
+          reason: 'the original read error must be propagated');
+      expect(result.failure?.technicalDetail, isNot(contains('Question_not_found')));
     });
 
-    test(
-      'create',
-      () => expectFailure('create', () => repository.create(_question())),
-    );
+    test('create',
+        () => expectFailure('create', () => repository.create(_question())));
 
-    test(
-      'setValidationStatus',
-      () => expectFailure(
+    test('setValidationStatus', () => expectFailure(
         'setValidationStatus',
-        () => repository.setValidationStatus('q1', ValidationStatus.approved),
-      ),
-    );
+        () => repository.setValidationStatus('q1', ValidationStatus.approved)));
 
-    test(
-      'linkVariant',
-      () => expectFailure(
+    test('linkVariant', () => expectFailure(
         'linkVariant',
-        () => repository.linkVariant(baseId: 'a', variantId: 'b', groupId: 'g'),
-      ),
-    );
+        () => repository.linkVariant(
+            baseId: 'a', variantId: 'b', groupId: 'g')));
 
-    test(
-      'updateMarkscheme',
-      () => expectFailure(
+    test('updateMarkscheme', () => expectFailure(
         'updateMarkscheme',
-        () => repository.updateMarkscheme('q1', Markscheme(correctAnswer: 'A')),
-      ),
-    );
+        () => repository.updateMarkscheme(
+            'q1', Markscheme(correctAnswer: 'A'))));
 
-    test(
-      'delete',
-      () => expectFailure('delete', () => repository.delete('q1')),
-    );
+    test('delete',
+        () => expectFailure('delete', () => repository.delete('q1')));
   });
 }

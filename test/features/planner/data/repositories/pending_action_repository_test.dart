@@ -25,12 +25,10 @@ class _FakePendingActionRepository extends PendingActionRepository {
 
   @override
   Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
-    return Result.success(
-      _storage.values
-          .where((a) => a.studentId == studentId && a.status == 'pending')
-          .toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
-    );
+    return Result.success(_storage.values
+        .where((a) => a.studentId == studentId && a.status == 'pending')
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
   }
 
   @override
@@ -50,8 +48,7 @@ class _FakePendingActionRepository extends PendingActionRepository {
     }
     if (action.status != 'pending') {
       return Result.failure(
-        'Pending action $id is not pending (status: ${action.status})',
-      );
+          'Pending action $id is not pending (status: ${action.status})');
     }
     _storage[id] = action.copyWith(status: 'executing');
     return Result.success(null);
@@ -65,8 +62,7 @@ class _FakePendingActionRepository extends PendingActionRepository {
     }
     if (action.status != 'executing') {
       return Result.failure(
-        'Pending action $id is not executing (status: ${action.status})',
-      );
+          'Pending action $id is not executing (status: ${action.status})');
     }
     _storage[id] = action.copyWith(status: 'executed-unconfirmed');
     return Result.success(null);
@@ -80,8 +76,7 @@ class _FakePendingActionRepository extends PendingActionRepository {
     }
     if (action.status != 'executing') {
       return Result.failure(
-        'Pending action $id is not executing (status: ${action.status})',
-      );
+          'Pending action $id is not executing (status: ${action.status})');
     }
     _storage[id] = action.copyWith(status: 'pending');
     return Result.success(null);
@@ -115,11 +110,8 @@ class _FakePendingActionRepository extends PendingActionRepository {
 
   @override
   Future<Result<bool>> hasPending(String studentId) async {
-    return Result.success(
-      _storage.values.any(
-        (a) => a.studentId == studentId && a.status == 'pending',
-      ),
-    );
+    return Result.success(_storage.values
+        .any((a) => a.studentId == studentId && a.status == 'pending'));
   }
 }
 
@@ -165,10 +157,7 @@ void main() {
       test('overwrites existing action with same id', () async {
         await repository.create(createTestAction(actionType: 'schedule'));
         await repository.create(createTestAction(actionType: 'reschedule'));
-        expect(
-          (await repository.get('action-1')).data?.actionType,
-          'reschedule',
-        );
+        expect((await repository.get('action-1')).data?.actionType, 'reschedule');
       });
     });
 
@@ -189,24 +178,20 @@ void main() {
       test('returns pending actions sorted by createdAt descending', () async {
         final earlier = DateTime(2024, 1, 1);
         final later = DateTime(2024, 6, 1);
-        await repository.create(
-          createTestAction(id: 'a1', studentId: 's1', createdAt: earlier),
-        );
-        await repository.create(
-          createTestAction(id: 'a2', studentId: 's1', createdAt: later),
-        );
-        await repository.create(
-          createTestAction(id: 'a3', studentId: 's1', status: 'completed'),
-        );
+        await repository.create(createTestAction(
+          id: 'a1', studentId: 's1', createdAt: earlier));
+        await repository.create(createTestAction(
+          id: 'a2', studentId: 's1', createdAt: later));
+        await repository.create(createTestAction(
+          id: 'a3', studentId: 's1', status: 'completed'));
         final result = (await repository.getPending('s1')).data!;
         expect(result.length, 2);
         expect(result.first.id, 'a2');
       });
 
       test('returns empty when no pending actions', () async {
-        await repository.create(
-          createTestAction(id: 'a1', studentId: 's1', status: 'completed'),
-        );
+        await repository.create(createTestAction(
+          id: 'a1', studentId: 's1', status: 'completed'));
         expect((await repository.getPending('s1')).data, isEmpty);
       });
 
@@ -267,8 +252,7 @@ void main() {
 
       test('completed action cannot be claimed again', () async {
         await repository.create(
-          createTestAction(id: 'a1', studentId: 's1', status: 'completed'),
-        );
+            createTestAction(id: 'a1', studentId: 's1', status: 'completed'));
         final result = await repository.markExecuting('a1');
         expect(result.isFailure, isTrue);
         expect((await repository.get('a1')).data?.status, 'completed');
@@ -276,8 +260,7 @@ void main() {
 
       test('rejected action cannot be claimed', () async {
         await repository.create(
-          createTestAction(id: 'a1', studentId: 's1', status: 'rejected'),
-        );
+            createTestAction(id: 'a1', studentId: 's1', status: 'rejected'));
         final result = await repository.markExecuting('a1');
         expect(result.isFailure, isTrue);
         expect((await repository.get('a1')).data?.status, 'rejected');
@@ -311,9 +294,7 @@ void main() {
         final result = await repository.markExecutedUnconfirmed('a1');
         expect(result.isSuccess, isTrue);
         expect(
-          (await repository.get('a1')).data?.status,
-          'executed-unconfirmed',
-        );
+            (await repository.get('a1')).data?.status, 'executed-unconfirmed');
         expect((await repository.getPending('s1')).data, isEmpty);
       });
 
@@ -326,9 +307,7 @@ void main() {
         final revert = await repository.markPending('a1');
         expect(revert.isFailure, isTrue);
         expect(
-          (await repository.get('a1')).data?.status,
-          'executed-unconfirmed',
-        );
+            (await repository.get('a1')).data?.status, 'executed-unconfirmed');
       });
 
       test('fails for an action that was never claimed', () async {
@@ -387,9 +366,8 @@ void main() {
       });
 
       test('returns false when no pending actions exist', () async {
-        await repository.create(
-          createTestAction(id: 'a1', studentId: 's1', status: 'completed'),
-        );
+        await repository.create(createTestAction(
+          id: 'a1', studentId: 's1', status: 'completed'));
         expect((await repository.hasPending('s1')).data, isFalse);
       });
 
@@ -482,24 +460,19 @@ void main() {
 
     test('releaseClaim returns failure when the write fails', () async {
       final box = _WriteFailingPendingActionBox();
-      box.seed(
-        createTestAction(id: 'a1', studentId: 's1', status: 'executing'),
-      );
+      box.seed(createTestAction(id: 'a1', studentId: 's1', status: 'executing'));
       final repo = PendingActionRepository();
       repo.attachBox(box);
       final result = await repo.releaseClaim('a1');
       expect(result.isFailure, isTrue);
     });
 
-    test(
-      'resetStaleExecutingActions returns failure when box throws',
-      () async {
-        final repo = PendingActionRepository();
-        repo.attachBox(_ThrowingPendingActionBox());
-        final result = await repo.resetStaleExecutingActions();
-        expect(result.isFailure, isTrue);
-      },
-    );
+    test('resetStaleExecutingActions returns failure when box throws', () async {
+      final repo = PendingActionRepository();
+      repo.attachBox(_ThrowingPendingActionBox());
+      final result = await repo.resetStaleExecutingActions();
+      expect(result.isFailure, isTrue);
+    });
   });
 
   group('write failure propagation', () {
@@ -530,25 +503,23 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test(
-      'clearAll restores records when the bulk delete fails midway',
-      () async {
-        final box = _PartiallyFailingPendingActionBox()
-          ..seed(createTestAction(id: 'a1', studentId: 's1'))
-          ..seed(createTestAction(id: 'a2', studentId: 's1'));
-        final repo = PendingActionRepository();
-        repo.attachBox(box);
+    test('clearAll restores records when the bulk delete fails midway',
+        () async {
+      final box = _PartiallyFailingPendingActionBox()
+        ..seed(createTestAction(id: 'a1', studentId: 's1'))
+        ..seed(createTestAction(id: 'a2', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
 
-        final result = await repo.clearAll('s1');
+      final result = await repo.clearAll('s1');
 
-        expect(result.isFailure, isTrue);
-        expect(
-          box.keysInStorage,
-          containsAll(<String>['a1', 'a2']),
-          reason: 'a mid-way delete failure must not leave a partial clear',
-        );
-      },
-    );
+      expect(result.isFailure, isTrue);
+      expect(
+        box.keysInStorage,
+        containsAll(<String>['a1', 'a2']),
+        reason: 'a mid-way delete failure must not leave a partial clear',
+      );
+    });
 
     test('clearAll flushes the box before reporting success', () async {
       final box = _PartiallyFailingPendingActionBox(failDeleteAll: false)
@@ -577,28 +548,21 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test(
-      'resetStaleExecutingActions returns failure when a reset write fails',
-      () async {
-        final box = _WriteFailingPendingActionBox();
-        box.seed(
-          createTestAction(id: 'a1', studentId: 's1', status: 'executing'),
-        );
-        final repo = PendingActionRepository();
-        repo.attachBox(box);
-        final result = await repo.resetStaleExecutingActions();
-        expect(result.isFailure, isTrue);
-      },
-    );
+    test('resetStaleExecutingActions returns failure when a reset write fails',
+        () async {
+      final box = _WriteFailingPendingActionBox();
+      box.seed(createTestAction(id: 'a1', studentId: 's1', status: 'executing'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+      final result = await repo.resetStaleExecutingActions();
+      expect(result.isFailure, isTrue);
+    });
 
     test('init returns failure when opening the box fails', () async {
       final repo = _FailingOpenPendingActionRepository();
       final result = await repo.init();
       expect(result.isFailure, isTrue);
-      expect(
-        result.failure?.technicalDetail,
-        contains('simulated open failure'),
-      );
+      expect(result.failure?.technicalDetail, contains('simulated open failure'));
     });
 
     test('resetStaleExecutingActions succeeds when nothing is stale', () async {
@@ -643,9 +607,7 @@ void main() {
 
     test('getPending works after init', () async {
       await repository.create(createTestAction(id: 'a1', studentId: 's1'));
-      await repository.create(
-        createTestAction(id: 'a2', studentId: 's1', status: 'completed'),
-      );
+      await repository.create(createTestAction(id: 'a2', studentId: 's1', status: 'completed'));
       expect((await repository.getPending('s1')).data, hasLength(1));
     });
 
@@ -687,15 +649,10 @@ void main() {
       expect((await repository.hasPending('s1')).data, isTrue);
     });
 
-    test(
-      'hasPending returns false when only completed actions exist',
-      () async {
-        await repository.create(
-          createTestAction(id: 'hp2', studentId: 's1', status: 'completed'),
-        );
-        expect((await repository.hasPending('s1')).data, isFalse);
-      },
-    );
+    test('hasPending returns false when only completed actions exist', () async {
+      await repository.create(createTestAction(id: 'hp2', studentId: 's1', status: 'completed'));
+      expect((await repository.hasPending('s1')).data, isFalse);
+    });
 
     test('claimPendingAction claims a pending action once', () async {
       await repository.create(createTestAction(id: 'c1', studentId: 's1'));
@@ -723,21 +680,18 @@ void main() {
       await repository.releaseClaim('missing');
     });
 
-    test(
-      'init resets a stale executing action to pending (crash recovery)',
-      () async {
-        await repository.create(
-          createTestAction(id: 'stuck-1', studentId: 's1', status: 'executing'),
-        );
-        expect((await repository.getPending('s1')).data, isEmpty);
-        // Simulate a restart: opening the box again sweeps stale claims.
-        final restart = await repository.init();
-        expect(restart.isSuccess, isTrue);
-        final pending = await repository.getPending('s1');
-        expect(pending.isSuccess, isTrue);
-        expect(pending.data!.map((a) => a.id), contains('stuck-1'));
-      },
-    );
+    test('init resets a stale executing action to pending (crash recovery)',
+        () async {
+      await repository.create(
+          createTestAction(id: 'stuck-1', studentId: 's1', status: 'executing'));
+      expect((await repository.getPending('s1')).data, isEmpty);
+      // Simulate a restart: opening the box again sweeps stale claims.
+      final restart = await repository.init();
+      expect(restart.isSuccess, isTrue);
+      final pending = await repository.getPending('s1');
+      expect(pending.isSuccess, isTrue);
+      expect(pending.data!.map((a) => a.id), contains('stuck-1'));
+    });
 
     test('init does not reset a claim held by this process', () async {
       await repository.create(createTestAction(id: 'live-1', studentId: 's1'));
@@ -751,18 +705,14 @@ void main() {
       expect((await repository.markPending('live-1')).isSuccess, isTrue);
     });
 
-    test(
-      'resetStaleExecutingActions leaves completed rows untouched',
-      () async {
-        await repository.create(
-          createTestAction(id: 'done-1', studentId: 's1', status: 'completed'),
-        );
-        final result = await repository.resetStaleExecutingActions();
-        expect(result.isSuccess, isTrue);
-        expect((await repository.get('done-1')).data?.status, 'completed');
-        expect((await repository.getPending('s1')).data, isEmpty);
-      },
-    );
+    test('resetStaleExecutingActions leaves completed rows untouched', () async {
+      await repository.create(
+          createTestAction(id: 'done-1', studentId: 's1', status: 'completed'));
+      final result = await repository.resetStaleExecutingActions();
+      expect(result.isSuccess, isTrue);
+      expect((await repository.get('done-1')).data?.status, 'completed');
+      expect((await repository.getPending('s1')).data, isEmpty);
+    });
   });
 }
 
@@ -880,8 +830,7 @@ class _TestPendingActionAdapter extends TypeAdapter<PendingActionModel> {
       actionType: fields[2] as String,
       topicTitle: fields[3] as String? ?? '',
       sessionId: fields[4] as String?,
-      payload:
-          (fields[5] as Map?)?.map((k, v) => MapEntry(k as String, v)) ?? {},
+      payload: (fields[5] as Map?)?.map((k, v) => MapEntry(k as String, v)) ?? {},
       createdAt: fields[6] as DateTime,
       status: fields[7] as String? ?? 'pending',
     );

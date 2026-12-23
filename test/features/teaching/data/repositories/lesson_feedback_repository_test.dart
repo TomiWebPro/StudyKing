@@ -28,29 +28,24 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   }
 
   @override
-  Future<Result<List<LessonFeedbackModel>>> getByStudent(
-    String studentId,
-  ) async {
+  Future<Result<List<LessonFeedbackModel>>> getByStudent(String studentId) async {
     if (!_open) return Result.failure('Box unavailable');
     return Result.success(
-      _store.where((f) => f.studentId == studentId).toList(),
-    );
+        _store.where((f) => f.studentId == studentId).toList());
   }
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getByLesson(String lessonId) async {
     if (!_open) return Result.failure('Box unavailable');
-    return Result.success(_store.where((f) => f.lessonId == lessonId).toList());
+    return Result.success(
+        _store.where((f) => f.lessonId == lessonId).toList());
   }
 
   @override
-  Future<Result<List<LessonFeedbackModel>>> getByMessage(
-    String messageId,
-  ) async {
+  Future<Result<List<LessonFeedbackModel>>> getByMessage(String messageId) async {
     if (!_open) return Result.failure('Box unavailable');
     return Result.success(
-      _store.where((f) => f.messageId == messageId).toList(),
-    );
+        _store.where((f) => f.messageId == messageId).toList());
   }
 
   @override
@@ -61,14 +56,11 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
 
   @override
   Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
-    String studentId,
-  ) async {
+      String studentId) async {
     if (!_open) return Result.failure('Box unavailable');
-    return Result.success(
-      _store
-          .where((f) => f.reportedIncorrect && f.studentId == studentId)
-          .toList(),
-    );
+    return Result.success(_store
+        .where((f) => f.reportedIncorrect && f.studentId == studentId)
+        .toList());
   }
 }
 
@@ -96,7 +88,8 @@ LessonFeedbackModel makeFeedback({
   );
 }
 
-class _FailingOpenBoxLessonFeedbackRepository extends LessonFeedbackRepository {
+class _FailingOpenBoxLessonFeedbackRepository
+    extends LessonFeedbackRepository {
   @override
   Future<void> openBox(String boxName) async {
     throw Exception('Failed to open box');
@@ -147,45 +140,35 @@ void main() {
       expect(stored.data!.first.sentiment, 'positive');
     });
 
-    test(
-      'submitFeedback stores separate rows for different messages',
-      () async {
-        await repo.submitFeedback(
-          studentId: 's1',
-          targetType: 'explanation',
-          messageId: 'M1',
-          sentiment: 'positive',
-        );
-        await repo.submitFeedback(
-          studentId: 's1',
-          targetType: 'explanation',
-          messageId: 'M2',
-          sentiment: 'negative',
-        );
-        expect((await repo.getByMessage('M1')).data, hasLength(1));
-        expect((await repo.getByMessage('M2')).data, hasLength(1));
-      },
-    );
+    test('submitFeedback stores separate rows for different messages',
+        () async {
+      await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M1',
+        sentiment: 'positive',
+      );
+      await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M2',
+        sentiment: 'negative',
+      );
+      expect((await repo.getByMessage('M1')).data, hasLength(1));
+      expect((await repo.getByMessage('M2')).data, hasLength(1));
+    });
 
     test('getByLesson filters by lessonId', () async {
-      await repo.saveFeedback(
-        makeFeedback(id: 'a', lessonId: 'L1', studentId: 's1'),
-      );
-      await repo.saveFeedback(
-        makeFeedback(id: 'b', lessonId: 'L2', studentId: 's1'),
-      );
+      await repo.saveFeedback(makeFeedback(id: 'a', lessonId: 'L1', studentId: 's1'));
+      await repo.saveFeedback(makeFeedback(id: 'b', lessonId: 'L2', studentId: 's1'));
       final result = await repo.getByLesson('L1');
       expect(result.data, hasLength(1));
       expect(result.data!.first.id, 'a');
     });
 
     test('getByMessage filters by messageId', () async {
-      await repo.saveFeedback(
-        makeFeedback(id: 'a', messageId: 'M1', studentId: 's1'),
-      );
-      await repo.saveFeedback(
-        makeFeedback(id: 'b', messageId: 'M2', studentId: 's1'),
-      );
+      await repo.saveFeedback(makeFeedback(id: 'a', messageId: 'M1', studentId: 's1'));
+      await repo.saveFeedback(makeFeedback(id: 'b', messageId: 'M2', studentId: 's1'));
       final result = await repo.getByMessage('M2');
       expect(result.data, hasLength(1));
       expect(result.data!.first.id, 'b');
@@ -200,18 +183,15 @@ void main() {
     });
 
     test('getReportedByStudent filters by student and reported flag', () async {
-      await repo.saveFeedback(
-        makeFeedback(id: 'a', studentId: 's1', reportedIncorrect: true),
-      );
-      await repo.saveFeedback(
-        makeFeedback(id: 'b', studentId: 's2', reportedIncorrect: true),
-      );
+      await repo.saveFeedback(makeFeedback(id: 'a', studentId: 's1', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(id: 'b', studentId: 's2', reportedIncorrect: true));
       final result = await repo.getReportedByStudent('s1');
       expect(result.data, hasLength(1));
       expect(result.data!.first.id, 'a');
     });
 
-    test('gracefully handles closed box: reads and writes fail', () async {
+    test('gracefully handles closed box: reads and writes fail',
+        () async {
       repo.setOpen(false);
       final getResult = await repo.getByStudent('s1');
       expect(getResult.isFailure, isTrue);
@@ -271,55 +251,41 @@ void main() {
       expect(reported.data!.first.id, 'r1');
     });
 
-    test(
-      'getReportedByStudent only returns the requested student (#2818)',
-      () async {
-        await repo.saveFeedback(
-          makeFeedback(id: 'mine', studentId: 's1', reportedIncorrect: true),
-        );
-        await repo.saveFeedback(
-          makeFeedback(id: 'theirs', studentId: 's2', reportedIncorrect: true),
-        );
-        await repo.saveFeedback(
-          makeFeedback(
-            id: 'mine-unreported',
-            studentId: 's1',
-            reportedIncorrect: false,
-          ),
-        );
-        final reported = await repo.getReportedByStudent('s1');
-        expect(reported.data, hasLength(1));
-        expect(reported.data!.first.id, 'mine');
-      },
-    );
+    test('getReportedByStudent only returns the requested student (#2818)',
+        () async {
+      await repo.saveFeedback(makeFeedback(
+          id: 'mine', studentId: 's1', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(
+          id: 'theirs', studentId: 's2', reportedIncorrect: true));
+      await repo.saveFeedback(makeFeedback(
+          id: 'mine-unreported', studentId: 's1', reportedIncorrect: false));
+      final reported = await repo.getReportedByStudent('s1');
+      expect(reported.data, hasLength(1));
+      expect(reported.data!.first.id, 'mine');
+    });
 
-    test(
-      'submitFeedback twice for one message stores exactly one row (#1749)',
-      () async {
-        final first = await repo.submitFeedback(
-          studentId: 's1',
-          targetType: 'explanation',
-          messageId: 'msg-1',
-          sentiment: 'positive',
-        );
-        final second = await repo.submitFeedback(
-          studentId: 's1',
-          targetType: 'explanation',
-          messageId: 'msg-1',
-          sentiment: 'negative',
-        );
-        expect(second.data, first.data);
-        final byMessage = await repo.getByMessage('msg-1');
-        expect(byMessage.data, hasLength(1));
-        expect(byMessage.data!.first.sentiment, 'positive');
-      },
-    );
-
-    test('deleteFeedback removes an entry', () async {
-      final submit = await repo.submitFeedback(
+    test('submitFeedback twice for one message stores exactly one row (#1749)',
+        () async {
+      final first = await repo.submitFeedback(
         studentId: 's1',
         targetType: 'explanation',
+        messageId: 'msg-1',
+        sentiment: 'positive',
       );
+      final second = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'msg-1',
+        sentiment: 'negative',
+      );
+      expect(second.data, first.data);
+      final byMessage = await repo.getByMessage('msg-1');
+      expect(byMessage.data, hasLength(1));
+      expect(byMessage.data!.first.sentiment, 'positive');
+    });
+
+    test('deleteFeedback removes an entry', () async {
+      final submit = await repo.submitFeedback(studentId: 's1', targetType: 'explanation');
       final id = submit.data!;
       await repo.deleteFeedback(id);
       final byStudent = await repo.getByStudent('s1');

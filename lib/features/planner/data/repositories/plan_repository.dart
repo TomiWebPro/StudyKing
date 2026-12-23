@@ -21,8 +21,8 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   final PlanContextRepository _planContextRepo;
 
   PlanRepository({PlanContextRepository? planContextRepo})
-    : _planContextRepo = planContextRepo ?? PlanContextRepository(),
-      super(boxName: HiveBoxNames.learningPlans);
+      : _planContextRepo = planContextRepo ?? PlanContextRepository(),
+        super(boxName: HiveBoxNames.learningPlans);
 
   Future<Result<void>> init() async {
     return Result.capture(
@@ -56,13 +56,14 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   }
 
   Future<Result<List<PersonalLearningPlan>>> getAllPlansForStudent(
-    String studentId,
-  ) async {
+      String studentId) async {
     // Enumeration query (list all plans of a student), not a single-plan
     // read: it is the only consumer of the box scan and is not used to
     // resolve which plan is active.
     return Result.capture(
-      () async => box.values.where((p) => p.studentId == studentId).toList(),
+      () async => box.values
+          .where((p) => p.studentId == studentId)
+          .toList(),
       context: 'getAllPlansForStudent',
     );
   }
@@ -81,11 +82,11 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
     }
     final planId = idResult.data!;
     final planResult = (await super.get(planId)).resolveRead(
-      onMissing: () =>
-          'Plan_not_found: no plan stored for $studentId (resolved id: $planId)',
-      logger: _logger,
-      context: 'PlanRepository.deletePlan',
-    );
+          onMissing: () =>
+              'Plan_not_found: no plan stored for $studentId (resolved id: $planId)',
+          logger: _logger,
+          context: 'PlanRepository.deletePlan',
+        );
     if (planResult.isFailure) {
       return Result.propagate(planResult);
     }
@@ -130,8 +131,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
       }
     }
     final activeId = activeResult.data;
-    if (activeId != null && activeId.isNotEmpty)
-      return Result.success(activeId);
+    if (activeId != null && activeId.isNotEmpty) return Result.success(activeId);
     return Result.success(studentId);
   }
 

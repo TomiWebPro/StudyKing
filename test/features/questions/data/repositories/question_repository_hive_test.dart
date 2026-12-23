@@ -104,15 +104,12 @@ void main() {
       test('getByVariantGroupId returns family members only', () async {
         final repo = QuestionRepository();
         await repo.init();
-        final base = _createTestQuestion(
-          id: 'base',
-        ).copyWith(variantGroupId: 'g1', variantIds: ['v1']);
-        final variant = _createTestQuestion(
-          id: 'v1',
-        ).copyWith(variantGroupId: 'g1', variantIds: ['base']);
-        final other = _createTestQuestion(
-          id: 'other',
-        ).copyWith(variantGroupId: 'g2');
+        final base = _createTestQuestion(id: 'base')
+            .copyWith(variantGroupId: 'g1', variantIds: ['v1']);
+        final variant = _createTestQuestion(id: 'v1')
+            .copyWith(variantGroupId: 'g1', variantIds: ['base']);
+        final other = _createTestQuestion(id: 'other')
+            .copyWith(variantGroupId: 'g2');
 
         await repo.create(base);
         await repo.create(variant);
@@ -120,14 +117,8 @@ void main() {
 
         final result = await repo.getByVariantGroupId('g1');
         expect(result.isSuccess, isTrue);
-        expect(
-          result.data!.map((q) => q.id).toList(),
-          containsAll(['base', 'v1']),
-        );
-        expect(
-          result.data!.map((q) => q.id).toList(),
-          isNot(contains('other')),
-        );
+        expect(result.data!.map((q) => q.id).toList(), containsAll(['base', 'v1']));
+        expect(result.data!.map((q) => q.id).toList(), isNot(contains('other')));
       });
 
       test('getByVariantGroupId returns empty for blank id', () async {
@@ -175,12 +166,10 @@ void main() {
       test('getVariantFamily returns base + linked variant', () async {
         final repo = QuestionRepository();
         await repo.init();
-        final base = _createTestQuestion(
-          id: 'base',
-        ).copyWith(variantGroupId: 'g1', variantIds: ['v1']);
-        final variant = _createTestQuestion(
-          id: 'v1',
-        ).copyWith(variantGroupId: 'g1', variantIds: ['base']);
+        final base = _createTestQuestion(id: 'base')
+            .copyWith(variantGroupId: 'g1', variantIds: ['v1']);
+        final variant = _createTestQuestion(id: 'v1')
+            .copyWith(variantGroupId: 'g1', variantIds: ['base']);
         await repo.create(base);
         await repo.create(variant);
 

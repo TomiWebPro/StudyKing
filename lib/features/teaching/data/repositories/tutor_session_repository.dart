@@ -14,8 +14,8 @@ class TutorSessionRepository extends Repository<TutorSession> {
   final Clock _clock;
 
   TutorSessionRepository({Clock? clock})
-    : _clock = clock ?? SystemClock(),
-      super(boxName: HiveBoxNames.tutorSessions);
+      : _clock = clock ?? SystemClock(),
+        super(boxName: HiveBoxNames.tutorSessions);
 
   Future<void> init() async {
     await openBox(HiveBoxNames.tutorSessions);
@@ -45,8 +45,7 @@ class TutorSessionRepository extends Repository<TutorSession> {
   }
 
   Future<Result<List<TutorSession>>> getStudentSessions(
-    String studentId,
-  ) async {
+      String studentId) async {
     return Result.capture(() async {
       final sessions = filterBy((s) => s.studentId, studentId);
       sessions.sort((a, b) => b.startTime.compareTo(a.startTime));
@@ -72,24 +71,23 @@ class TutorSessionRepository extends Repository<TutorSession> {
   /// unsorted list could show, resume or cancel another student's session
   /// (#2659). Sorted by [TutorSession.startTime] descending so `.first` is
   /// the most recent active session deterministically.
-  Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
     return Result.capture(() async {
       final byStudent = filterBy((s) => s.studentId, studentId);
-      final active =
-          byStudent.where((s) => s.status == SessionStatus.inProgress).toList()
-            ..sort((a, b) => b.startTime.compareTo(a.startTime));
+      final active = byStudent
+          .where((s) => s.status == SessionStatus.inProgress)
+          .toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
       return active;
     }, context: 'getActiveSessions');
   }
 
   Future<Result<List<TutorSession>>> getCompletedSessions(
-    String studentId,
-  ) async {
+      String studentId) async {
     return Result.capture(() async {
       final byStudent = filterBy((s) => s.studentId, studentId);
-      return byStudent
-          .where((s) => s.status == SessionStatus.completed)
-          .toList();
+      return byStudent.where((s) => s.status == SessionStatus.completed).toList();
     }, context: 'getCompletedSessions');
   }
 
@@ -103,16 +101,16 @@ class TutorSessionRepository extends Repository<TutorSession> {
     }, context: 'clearAll');
   }
 
-  Future<Result<Map<String, dynamic>>> getSessionStats(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getSessionStats(
+      String studentId) async {
     try {
       final sessionsResult = await getStudentSessions(studentId);
       if (sessionsResult.isFailure) {
         return Result.failure(sessionsResult.error);
       }
       final sessions = sessionsResult.data!;
-      final completed = sessions.where(
-        (s) => s.status == SessionStatus.completed,
-      );
+      final completed =
+          sessions.where((s) => s.status == SessionStatus.completed);
       // Explanation-only lessons (or sessions the student ended before
       // answering anything) have no accuracy to contribute: their
       // `accuracy` is a hard 0.0 by definition, so averaging them in drags
@@ -125,19 +123,17 @@ class TutorSessionRepository extends Repository<TutorSession> {
         'totalSessions': sessions.length,
         'completedSessions': completed.length,
         'totalHours': completed.fold<double>(
-          0,
-          (sum, s) =>
-              sum +
-              (s.durationAt(now).inMilliseconds / Duration.millisecondsPerHour),
-        ),
-        'totalQuestions': completed.fold<int>(
-          0,
-          (sum, s) => sum + s.questionsAsked,
-        ),
+            0,
+            (sum, s) =>
+                sum +
+                (s.durationAt(now).inMilliseconds /
+                    Duration.millisecondsPerHour)),
+        'totalQuestions':
+            completed.fold<int>(0, (sum, s) => sum + s.questionsAsked),
         'averageAccuracy': graded.isEmpty
             ? 0.0
             : graded.fold<double>(0, (sum, s) => sum + s.accuracy) /
-                  graded.length,
+                graded.length,
       });
     } catch (e, stackTrace) {
       _logger.w('Failed to get session stats', e, stackTrace);

@@ -187,7 +187,9 @@ class QuestionRepository extends Repository<Question>
         if (markscheme == null) {
           continue;
         }
-        pairs.add(QuestionWithMarkscheme(question: q, markscheme: markscheme));
+        pairs.add(
+          QuestionWithMarkscheme(question: q, markscheme: markscheme),
+        );
       }
 
       if (pairs.isEmpty) {
