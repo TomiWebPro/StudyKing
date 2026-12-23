@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
@@ -150,6 +151,31 @@ class _SlowDripHttpClient extends http.BaseClient {
       200,
       headers: {'Content-Type': 'image/png'},
     );
+  }
+}
+
+/// Fake client whose body streams past any sane byte ceiling and records
+/// whether the reader cancelled it (#3764).
+class _OversizeBodyHttpClient extends http.BaseClient {
+  static const int chunkSize = 1024 * 1024;
+  static const int chunkCount = 20;
+  bool cancelled = false;
+  int deliveredChunks = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Stream<List<int>> body() async* {
+      try {
+        for (var i = 0; i < chunkCount; i++) {
+          deliveredChunks++;
+          yield List<int>.filled(chunkSize, 0x20);
+        }
+      } finally {
+        cancelled = true;
+      }
+    }
+
+    return http.StreamedResponse(body(), 200);
   }
 }
 
@@ -381,6 +407,45 @@ void main() {
       expect(client.closeCount, 1);
     });
 
+    // #3692: the endpoint guard validates only the first URL, so a redirect
+    // from the provider must never be followed to an unvalidated host.
+    test('a provider redirect is surfaced, not followed (#3692)', () async {
+      final client = _FakeHttpClient();
+      final attempted = <http.Request>[];
+      client.handler = (request) async {
+        attempted.add(request);
+        if (request.followRedirects) {
+          // Emulate package:http/IOClient following the 302.
+          attempted.add(
+            http.Request('GET', Uri.parse('http://127.0.0.1:8080/admin')),
+          );
+        }
+        return http.Response(
+          '',
+          302,
+          headers: {'location': 'http://127.0.0.1:8080/admin'},
+        );
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'test',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chat(message: 'hello', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        attempted,
+        hasLength(1),
+        reason: 'exactly one request, to the validated provider host',
+      );
+      expect(attempted.single.url.host, isNot('127.0.0.1'));
+    });
+
     test('chat with empty API key returns failure', () async {
       final config = const LlmConfiguration(
         provider: LlmProvider.openRouter,
@@ -529,6 +594,25 @@ void main() {
       expect(client.callCount, 1);
       expect(client.lastUrl, contains('/chat/completions'));
       expect(client.lastHeaders, containsPair('Authorization', 'Bearer test-key'));
+    });
+
+    test('chat rejects a provider body past the byte ceiling', () async {
+      final client = _OversizeBodyHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'test-key',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chat(message: 'Hi', modelId: 'test-model');
+
+      expect(result.isFailure, isTrue);
+      expect(result.errorKind, ResultErrorKind.responseTooLarge);
+      expect(client.deliveredChunks, lessThan(_OversizeBodyHttpClient.chunkCount));
+      expect(client.cancelled, isTrue);
     });
 
     test('chat returns failure on non-200 status code', () async {
