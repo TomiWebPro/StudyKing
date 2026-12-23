@@ -174,7 +174,8 @@ class SubjectRepository extends Repository<Subject> {
         // also repairs a duplicate link whose topic row points elsewhere.
         final topics = await openSubjectBox<Topic>(HiveBoxNames.topics);
         final topic = topics.get(topicId);
-        if (topic != null && topic.subjectId != subjectId) {
+        final stamped = topic != null && topic.subjectId != subjectId;
+        if (stamped) {
           await topics.put(topicId, topic.copyWith(subjectId: subjectId));
         }
 
@@ -184,7 +185,10 @@ class SubjectRepository extends Repository<Subject> {
         final updated = subject.copyWith(
           topicIds: [...subject.topicIds, topicId],
         );
-        return await super.put(subjectId, updated);
+        final saved = await super.put(subjectId, updated);
+        // Put the topic row back so the two boxes still agree (#3952).
+        if (saved.isFailure && stamped) await topics.put(topicId, topic);
+        return saved;
       } catch (e, stackTrace) {
         _logger.w('Failed to add topic to subject', e, stackTrace);
         return Result.failure(e.toString());
@@ -220,14 +224,17 @@ class SubjectRepository extends Repository<Subject> {
         // not keep listing a topic after it is unlinked from the subject.
         final topics = await openSubjectBox<Topic>(HiveBoxNames.topics);
         final topic = topics.get(topicId);
-        if (topic != null && topic.subjectId == subjectId) {
+        final cleared = topic != null && topic.subjectId == subjectId;
+        if (cleared) {
           await topics.put(topicId, topic.copyWith(subjectId: ''));
         }
 
         final updated = subject.copyWith(
           topicIds: subject.topicIds.where((id) => id != topicId).toList(),
         );
-        return await super.put(subjectId, updated);
+        final saved = await super.put(subjectId, updated);
+        if (saved.isFailure && cleared) await topics.put(topicId, topic);
+        return saved;
       } catch (e, stackTrace) {
         _logger.w('Failed to remove topic from subject', e, stackTrace);
         return Result.failure(e.toString());

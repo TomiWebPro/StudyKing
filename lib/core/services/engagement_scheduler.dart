@@ -122,6 +122,7 @@ class EngagementScheduler {
   final Clock _clock;
 
   Timer? _proactiveTimer;
+  Duration? _proactiveInterval;
   final Set<String> _sentProactiveKeys = {};
 
   /// Reads the student's configured daily study cap in minutes
@@ -474,12 +475,39 @@ class EngagementScheduler {
     return attempt;
   }
 
+  static const String _markerStudentKey = 'engagement_marker_student';
+
+  /// The cadence markers describe one student; when another becomes active on
+  /// this device they start over (#3934).
+  Future<void> _resetMarkersOnStudentChange() async {
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      final owner = box.get(_markerStudentKey);
+      if (owner == _config.studentId) return;
+      if (owner != null) {
+        await box.deleteAll([
+          _weeklyDigestLastSentKey,
+          _dailyCheckLastRunKey,
+          _eveningCheckLastRunKey,
+          _schedulerLastRunKey,
+          SettingsService.mentorLastCheckinKey,
+        ]);
+      }
+      await box.put(_markerStudentKey, _config.studentId);
+    } catch (e, st) {
+      _logger.w('Failed to check the owner of the engagement markers', e, st);
+    }
+  }
+
   /// Runs one full init attempt. The attempt is recorded in [_initFuture]
   /// while it runs and its outcome in [_initResult]: timers are armed only
   /// inside the success body, and a failed attempt is never cached as
   /// initialized, so callers can simply retry [init] (#315).
   Future<Result<void>> _runInit() async {
     try {
+      await _resetMarkersOnStudentChange();
       final notifResult = await _notificationService.init();
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
@@ -897,6 +925,7 @@ class EngagementScheduler {
       'planAdjustment' => s.planAdjustmentNotificationsEnabled,
       'lessonReminder' => s.lessonNotificationsEnabled,
       'weeklyDigest' => s.weeklyDigestEnabled,
+      'weakTopics' => s.weakTopicsEnabled,
       _ => true,
     };
   }
@@ -908,8 +937,10 @@ class EngagementScheduler {
   /// Calendar-day comparison keeps the boundary DST-safe. Fail-open: when the
   /// repository is unavailable the check is skipped rather than suppressing
   /// a nudge the student has not seen.
+  /// [cause] is the prefix of the nudge id: a late-night wellbeing note and
+  /// a long study day are both "overwork" but separate conditions (#3968).
   Future<bool> _hasTodayNudge(String studentId, String nudgeType,
-      {String? topicId}) async {
+      {String? topicId, String? cause}) async {
     try {
       final existingResult =
           await _nudgeRepository.getByType(studentId, nudgeType);
@@ -921,6 +952,7 @@ class EngagementScheduler {
       for (final nudge in existingResult.data ?? <EngagementNudgeModel>[]) {
         if (calendarDaysBetween(now, nudge.sentAt) != 0) continue;
         if (topicId != null && nudge.topicId != topicId) continue;
+        if (cause != null && nudge.id.split('_').first != cause) continue;
         return true;
       }
       return false;
@@ -1041,7 +1073,8 @@ class EngagementScheduler {
       _logger.d('Overwork nudges disabled by user preferences');
       return;
     }
-    if (await _hasTodayNudge(studentId, NudgeType.overwork.name)) {
+    if (await _hasTodayNudge(studentId, NudgeType.overwork.name,
+        cause: 'overwork')) {
       _logger.d('Overwork nudge already sent today, skipping duplicate');
       return;
     }
@@ -1128,7 +1161,8 @@ class EngagementScheduler {
       _logger.d('Plan adjustment nudges disabled by user preferences');
       return;
     }
-    if (await _hasTodayNudge(studentId, NudgeType.planAdjustment.name)) {
+    if (await _hasTodayNudge(studentId, NudgeType.planAdjustment.name,
+        cause: 'plan')) {
       _logger.d('Plan adjustment nudge already sent today, skipping duplicate');
       return;
     }
@@ -1976,7 +2010,13 @@ class EngagementScheduler {
     }
     try {
       if (_disposed) return Result.success(null);
+      // The app root calls this on every rebuild; restarting the timer each
+      // time would keep pushing the next check away (#3758).
+      if (_proactiveTimer?.isActive == true && _proactiveInterval == interval) {
+        return Result.success(null);
+      }
       _proactiveTimer?.cancel();
+      _proactiveInterval = interval;
       _proactiveTimer = Timer.periodic(interval, (_) async {
         await sendProactiveTriggerNudges();
         await armProactiveLessonReminders();

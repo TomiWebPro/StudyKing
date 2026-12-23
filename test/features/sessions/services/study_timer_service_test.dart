@@ -99,7 +99,7 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository, super.studentIdService, super.fixedStudentId});
+  TestableStudyTimerService({required super.repository, super.studentIdService, super.fixedStudentId, super.clock});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
@@ -163,6 +163,41 @@ void main() {
 
       test('elapsedSeconds is 0 initially', () {
         expect(service.elapsedSeconds, 0);
+      });
+    });
+
+    group('addOnChange', () {
+      test('tells at once when the clock starts, rests, goes on and ends', () async {
+        final seen = <String>[];
+        void look() => seen.add(
+          !service.hasActiveSession
+              ? 'none'
+              : service.isPaused
+              ? 'rests'
+              : 'runs',
+        );
+        service.addOnChange(look);
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          type: SessionType.focus,
+          studentId: 'student-1',
+        );
+        expect(seen.last, 'runs');
+        service.pauseSession();
+        expect(seen.last, 'rests');
+        service.resumeSession();
+        expect(seen.last, 'runs');
+        await service.cancelSession();
+        expect(seen.last, 'none');
+
+        service.removeOnChange(look);
+        final told = seen.length;
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          type: SessionType.focus,
+          studentId: 'student-1',
+        );
+        expect(seen, hasLength(told));
       });
     });
 
@@ -564,6 +599,13 @@ void main() {
       });
 
       test('cancels with zero elapsedMs', () async {
+        // A stopped clock: with the real one a loaded machine can spend a
+        // millisecond between start and cancel.
+        service = TestableStudyTimerService(
+          repository: repository,
+          fixedStudentId: 'student-1',
+          clock: _FakeClock(DateTime(2026, 1, 1, 10)),
+        );
         await service.startSession(plannedDurationMinutes: 25);
         final result = await service.cancelSession();
         expect(result.isSuccess, true);
@@ -589,8 +631,10 @@ void main() {
       test('does nothing when session is paused', () async {
         await service.startSession(plannedDurationMinutes: 25);
         service.pauseSession();
+        // Whatever ran before the pause is already credited, maybe 1 ms.
+        final atPause = service.elapsedMs;
         service.reconcileElapsedMs(5000);
-        expect(service.elapsedMs, 0);
+        expect(service.elapsedMs, atPause);
       });
 
       test('increments elapsedMs when active and not paused', () async {

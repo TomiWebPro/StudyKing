@@ -27,7 +27,7 @@ class PracticeFeedbackWidget extends StatelessWidget {
           color: isCorrect
               ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.1)
               : Theme.of(context).colorScheme.error.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
