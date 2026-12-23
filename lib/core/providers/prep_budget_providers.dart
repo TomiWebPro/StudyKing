@@ -179,6 +179,9 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     if (result.isFailure) {
       _logger.w('Failed to persist $what: ${result.error}');
       _setSaveError(result.error ?? 'Failed to persist $what');
+      // Notify watchers so the error surfaces even when the controller was
+      // constructed without an error callback (same trick as _failLoad).
+      state = state.copyWith();
       return result;
     }
     _setSaveError(null);

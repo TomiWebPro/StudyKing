@@ -222,9 +222,6 @@ class FakeQuestionRepository extends QuestionRepository {
 
   FakeQuestionRepository([this._all = const []]);
 
-  /// When non-null, every question read returns this failure.
-  String? failure;
-
   void setQuestions(List<Question> questions) => _all = questions;
 
   @override
