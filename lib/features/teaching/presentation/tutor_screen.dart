@@ -1154,21 +1154,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
-        Row(
+        // Wrap, not Row: at 2.0x text scale (and in es) the chips' intrinsic
+        // widths exceed the dialog, and Wrap moves the ones that no longer
+        // fit to a new run instead of painting an overflow (#3342). Each
+        // chip fits on its own run because a Wrap gives a child the full
+        // available width.
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             _statChip(
               context,
               Icons.quiz_outlined,
               l10n.questionsCountLabel(manager.exerciseCount),
             ),
-            const SizedBox(width: 8),
             _statChip(
               context,
               Icons.check_circle,
               l10n.correctCount(manager.correctCount),
               color: Theme.of(context).colorScheme.primary,
             ),
-            const SizedBox(width: 8),
             _statChip(
               context,
               Icons.speed,

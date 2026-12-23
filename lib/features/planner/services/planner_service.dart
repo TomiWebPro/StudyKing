@@ -1234,7 +1234,7 @@ class PlannerService {
     final topicTitle =
         session.tutorMetadata?.topicTitle ?? session.topicId ?? 'Lesson';
     try {
-      await executor.enqueuePrepTool(
+      final enqueued = await executor.enqueuePrepTool(
         'Pre-generate lesson: $topicTitle',
         () => _generateAndLinkLesson(session, topicTitle),
         requiresHeavy: true,
@@ -1245,6 +1245,12 @@ class PlannerService {
         estimatedOutputTokens: 3000,
         jobId: session.id,
       );
+      if (enqueued.isFailure) {
+        _logger.w(
+          'Failed to enqueue lesson prep for session ${session.id}: '
+          '${enqueued.error}',
+        );
+      }
     } catch (e) {
       _logger.w('Failed to enqueue lesson prep for session ${session.id}', e);
     }

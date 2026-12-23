@@ -203,7 +203,13 @@ void main() {
         daysValue: 1,
         hoursValue: 1,
       );
-      expect(plan.data, isNotNull);
+      expect(plan.data!.studentId, 'test-student');
+      expect(plan.data!.planDurationDays, 1);
+      expect(plan.data!.targetMinutesPerDay, 60.0);
+      expect(plan.data!.dailyPlans, hasLength(1),
+          reason: 'a one-day plan must still contain its single daily plan');
+      expect(plan.data!.name, 'Test',
+          reason: 'the course name becomes the plan name when none is given');
     });
   });
 

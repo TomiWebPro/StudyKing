@@ -219,55 +219,57 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
                         children: [
                           const Icon(Icons.timer, size: 14),
                           const SizedBox(width: 4),
-                          sessionCountsAsync.when(
-                            skipLoadingOnRefresh: true,
-                            data: (counts) {
-                              final count = counts[subject.id];
-                              // A missing count means the read failed;
-                              // never present it as "0 sessions".
-                              final label = count == null
-                                  ? l10n.somethingWentWrong
-                                  : count > 0
-                                      ? l10n.sessionsCount(count)
-                                      : l10n.practiceSessions;
-                              return Text(
-                                label,
+                          Flexible(
+                            child: sessionCountsAsync.when(
+                              skipLoadingOnRefresh: true,
+                              data: (counts) {
+                                final count = counts[subject.id];
+                                // A missing count means the read failed;
+                                // never present it as "0 sessions".
+                                final label = count == null
+                                    ? l10n.somethingWentWrong
+                                    : count > 0
+                                        ? l10n.sessionsCount(count)
+                                        : l10n.practiceSessions;
+                                return Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                                );
+                              },
+                              loading: () => Text(
+                                '…',
+                                key: ValueKey(
+                                  'session-count-loading-${subject.id}',
+                                ),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: Theme.of(
                                     context,
                                   ).colorScheme.onSurfaceVariant,
                                 ),
-                              );
-                            },
-                            loading: () => Text(
-                              '…',
-                              key: ValueKey(
-                                'session-count-loading-${subject.id}',
                               ),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
-                              ),
+                              error: (error, stack) {
+                                _logger.w(
+                                  'Error loading session count for subject ${subject.id}',
+                                  error,
+                                  stack,
+                                );
+                                return Text(
+                                  l10n.somethingWentWrong,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                                );
+                              },
                             ),
-                            error: (error, stack) {
-                              _logger.w(
-                                'Error loading session count for subject ${subject.id}',
-                                error,
-                                stack,
-                              );
-                              return Text(
-                                l10n.somethingWentWrong,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                              );
-                            },
                           ),
                         ],
                       ),
