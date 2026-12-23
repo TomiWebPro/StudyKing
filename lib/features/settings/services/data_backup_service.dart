@@ -890,6 +890,12 @@ class DataBackupService {
 
   static bool _acceptsSettingsValue(Object? key, Object? value) {
     if (key is! String) return false;
+    // Credential records are migrated out of this box as Strings
+    // (`box.get(name) as String?` in SettingsRepository._migrateCredentials),
+    // so anything else would brick the next startup. Prefix keys
+    // (`apiKey_<service>`) can never be table entries, so this branch is the
+    // only complete place to enforce their shape (#4107).
+    if (_isSensitiveSettingsKey(key)) return value is String;
     final contract = _settingsKeyContracts[key];
     if (contract != null) return contract(key, value);
     return _isUncontractedSettingsValue(value);
