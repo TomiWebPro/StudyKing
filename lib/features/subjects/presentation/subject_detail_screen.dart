@@ -129,6 +129,15 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     final color = ColorUtils.stringToColor(_subject.color);
     final l10n = AppLocalizations.of(context)!;
     final highContrast = MediaQuery.highContrastOf(context);
+    // What is actually painted behind the hero content (gradient stops or the
+    // solid high-contrast colour), so every foreground ink is chosen against
+    // its real background instead of a raw palette colour.
+    final heroBackgrounds = ColorUtils.subjectHeroBackgrounds(
+      color,
+      theme.colorScheme.surface,
+      highContrast: highContrast,
+    );
+    final heroInk = ColorUtils.contrastingTextColorFor(heroBackgrounds);
     final archive = R99Style.maybeOf(context);
 
     return Scaffold(
@@ -183,10 +192,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                           ],
                         )
                       : LinearGradient(
-                          colors: [
-                            color.withValues(alpha: 0.8),
-                            color.withValues(alpha: 0.6),
-                          ],
+                          colors: heroBackgrounds,
                           begin: AlignmentDirectional.topStart,
                           end: AlignmentDirectional.bottomEnd,
                         ),
@@ -220,7 +226,12 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                   child: Text(
                                     _subject.name.isNotEmpty ? _subject.name[0].toUpperCase() : '?',
                                     style: TextStyle(
-                                      color: color,
+                                      // The avatar's own background is the
+                                      // surface, so the initial must contrast
+                                      // with that, not with the subject hue.
+                                      color: ColorUtils.contrastingTextColor(
+                                        theme.colorScheme.surface,
+                                      ),
                                       fontSize: 24,
                                       fontWeight: AppWeight.emphasis,
                                     ),
@@ -254,7 +265,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                   label: l10n.settings,
                                   child: IconButton(
                                     icon: const Icon(Icons.more_vert),
-                                    color: theme.colorScheme.onPrimary,
+                                    color: heroInk,
                                     tooltip: l10n.moreOptions,
                                     onPressed: () => _showMoreOptions(),
                                   ),

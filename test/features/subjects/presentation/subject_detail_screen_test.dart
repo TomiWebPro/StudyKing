@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -384,6 +385,113 @@ void main() {
       await tester.pump();
 
       expect(find.byIcon(Icons.more_vert), findsOneWidget);
+    });
+
+    // Representative hues: amber/cyan are the reported worst cases and blue
+    // is the default. The exhaustive all-colours x both-themes matrix lives
+    // in test/core/utils/color_utils_test.dart.
+    // Returns every sampled (ink, background, label) pair so the tests below
+    // can assert on them directly: a test that only delegates to a helper
+    // cannot fail for the behaviour in its own name (vacuous-test gate).
+    Future<List<(Color, Color, String)>> checkHeroInks(
+      WidgetTester tester,
+      Brightness brightness,
+    ) async {
+      final samples = <(Color, Color, String)>[];
+      final theme = brightness == Brightness.light
+          ? AppTheme.lightTheme()
+          : AppTheme.darkTheme();
+      for (final hex in ['#FFC107', '#00BCD4', '#2196F3']) {
+        final subject = Subject(
+          id: 'test-id',
+          name: 'Mathematics',
+          color: hex,
+          topicIds: const [],
+          createdAt: DateTime(2024, 1, 1),
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: theme,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              onGenerateRoute: _testRoute,
+              home: SubjectDetailScreen(
+                key: ValueKey(hex),
+                subject: subject,
+                fixedStudentId: 'student-1',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final avatar = tester.widget<CircleAvatar>(
+          find.descendant(
+            of: find.byType(SliverAppBar),
+            matching: find.byType(CircleAvatar),
+          ),
+        );
+        final initial = tester.widget<Text>(
+          find.descendant(
+            of: find.byType(CircleAvatar),
+            matching: find.byType(Text),
+          ),
+        );
+        samples.add((
+          initial.style!.color!,
+          avatar.backgroundColor!,
+          '$hex $brightness avatar initial',
+        ));
+
+        final iconButton = tester.widget<IconButton>(
+          find.ancestor(
+            of: find.byIcon(Icons.more_vert),
+            matching: find.byType(IconButton),
+          ),
+        );
+        final backgrounds = ColorUtils.subjectHeroBackgrounds(
+          ColorUtils.stringToColor(hex),
+          theme.colorScheme.surface,
+        );
+        expect(
+          iconButton.color,
+          ColorUtils.contrastingTextColorFor(backgrounds),
+          reason: '$hex $brightness overflow icon ink',
+        );
+        for (final background in backgrounds) {
+          samples.add((
+            iconButton.color!,
+            background,
+            '$hex $brightness overflow icon on $background',
+          ));
+        }
+      }
+      return samples;
+    }
+
+    testWidgets('hero inks are contrast-safe in the light theme', (tester) async {
+      final samples = await checkHeroInks(tester, Brightness.light);
+      expect(samples, isNotEmpty);
+      for (final (ink, background, label) in samples) {
+        expect(
+          ColorUtils.contrastRatio(ink, background),
+          greaterThanOrEqualTo(3.0),
+          reason: label,
+        );
+      }
+    });
+
+    testWidgets('hero inks are contrast-safe in the dark theme', (tester) async {
+      final samples = await checkHeroInks(tester, Brightness.dark);
+      expect(samples, isNotEmpty);
+      for (final (ink, background, label) in samples) {
+        expect(
+          ColorUtils.contrastRatio(ink, background),
+          greaterThanOrEqualTo(3.0),
+          reason: label,
+        );
+      }
     });
 
     for (final wide in [true, false]) {
