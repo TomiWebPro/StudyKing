@@ -65,7 +65,7 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
   @override
   void write(BinaryWriter writer, SettingsBox obj) {
     writer
-      ..writeByte(39)
+      ..writeByte(40)
       ..writeByte(1)
       ..write(obj.apiBaseUrl)
       ..writeByte(2)
