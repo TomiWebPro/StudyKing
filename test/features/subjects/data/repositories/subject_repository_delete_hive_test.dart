@@ -347,4 +347,16 @@ void main() {
       expect(attempts.get('a1')!.subjectId, 's1');
     });
   });
+
+  test('concurrent topic links keep every topic (#2612)', () async {
+    await subjects.put('s-links', _subject('s-links'));
+
+    final results = await Future.wait([
+      repository.addTopicToSubject('s-links', 't1'),
+      repository.addTopicToSubject('s-links', 't2'),
+    ]);
+
+    expect(results.every((r) => r.isSuccess), isTrue);
+    expect(subjects.get('s-links')!.topicIds, ['t1', 't2']);
+  });
 }

@@ -462,6 +462,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     );
     try {
       final result = await service.testConnection();
+
       if (!mounted) return;
       if (result.isSuccess) {
         final latencyMs = result.data!;
