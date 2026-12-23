@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:intl/intl.dart' show DateFormat;
@@ -29,6 +30,48 @@ class DailyActivityHeatmap extends StatefulWidget {
 
   const DailyActivityHeatmap({super.key, required this.dailyTrend, this.now});
 
+  // Alternating luminance gives adjacent steps 3:1 contrast. The inset
+  // bar grows with activity so the ordering also works without color.
+  static const _lightLevels = [
+    Color(0xFFCDCDCD),
+    Color(0xFF388051),
+    Color(0xFF062015),
+    Color(0xFF24836F),
+    Color(0xFF00192B),
+  ];
+  static const _darkLevels = [
+    Color(0xFF2C2C2C),
+    Color(0xFF389259),
+    Color(0xFFE0FFEB),
+    Color(0xFF258F91),
+    Color(0xFFF0FDFF),
+  ];
+
+  // One ink that gets stronger: the 1999 interface reads its legend from one
+  // end to the other. The bar keeps the steps apart for those who cannot.
+  static const _paperLevels = [
+    Color(0xFFD9CFBE),
+    Color(0xFFBE8D62),
+    Color(0xFF935A33),
+    Color(0xFF5E3319),
+    Color(0xFF220F06),
+  ];
+  static const _nightLevels = [
+    Color(0xFF2B2724),
+    Color(0xFF70472B),
+    Color(0xFFB26A3C),
+    Color(0xFFE3A877),
+    Color(0xFFFFF6E8),
+  ];
+  /// The colours from no activity to the highest band.
+  @visibleForTesting
+  static List<Color> levelsOf(ThemeData theme) {
+    final dark = theme.brightness == Brightness.dark;
+    return theme.extension<R99Style>() == null
+        ? (dark ? _darkLevels : _lightLevels)
+        : (dark ? _nightLevels : _paperLevels);
+  }
+
   @override
   State<DailyActivityHeatmap> createState() => _DailyActivityHeatmapState();
 }
@@ -46,23 +89,6 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
 
   static const double _cellGap = 2.0;
   static const int _highestQuestionBand = 31;
-
-  // Alternating luminance gives adjacent steps 3:1 contrast. The inset
-  // bar grows with activity so the ordering also works without color.
-  static const _lightLevels = [
-    Color(0xFFCDCDCD),
-    Color(0xFF388051),
-    Color(0xFF062015),
-    Color(0xFF24836F),
-    Color(0xFF00192B),
-  ];
-  static const _darkLevels = [
-    Color(0xFF2C2C2C),
-    Color(0xFF389259),
-    Color(0xFFE0FFEB),
-    Color(0xFF258F91),
-    Color(0xFFF0FDFF),
-  ];
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -134,8 +160,9 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
       l10n.localeName,
     ).dateSymbols.NARROWWEEKDAYS;
     final dayLabels = [
-      for (var i = 1; i <= 7; i++)
-        i == 1 || i == 3 || i == 5 ? weekdays[i] : '',
+      // Row 0 is Monday; the symbols start at Sunday (#257).
+      for (var row = 0; row < 7; row++)
+        row == 0 || row == 2 || row == 4 ? weekdays[row + 1] : '',
     ];
     final days = columns
         .expand((week) => week)
@@ -151,9 +178,7 @@ class _DailyActivityHeatmapState extends State<DailyActivityHeatmap> {
 
     final monthLabels = _computeMonthLabels(columns, startDate, l10n);
 
-    final palette = theme.brightness == Brightness.dark
-        ? _darkLevels
-        : _lightLevels;
+    final palette = DailyActivityHeatmap.levelsOf(theme);
     final labelStyle = theme.textTheme.labelSmall!.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );

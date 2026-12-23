@@ -10,6 +10,7 @@ StudyKing uses Material 3 components with a custom palette in `lib/core/theme/ap
 - **Dark theme** — `AppTheme.darkTheme(fontSize, largeTouchTargets)`
 - **High contrast light** — `AppTheme.highContrastLightTheme(fontSize, largeTouchTargets)`
 - **High contrast dark** — `AppTheme.highContrastDarkTheme(fontSize, largeTouchTargets)`
+- **1999 (experimental)** — `AppTheme.archive1999Theme(brightness, fontSize, largeTouchTargets)`, see [Experimental mode and the 1999 interface](experimental_1999_ui.md)
 
 The active theme is controlled by the `themeModeEnum` setting (system/light/dark) from the settings provider.
 
@@ -35,6 +36,7 @@ Users can toggle between light, dark, and system themes in Settings. The current
 - Separate high-contrast theme variants
 - Can be triggered by system settings or manually enabled
 - Uses `MediaQuery.highContrastOf(context)` combined with settings flag
+- Takes precedence over the experimental 1999 interface
 
 ### Large Touch Targets
 
