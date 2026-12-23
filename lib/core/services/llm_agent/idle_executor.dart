@@ -748,7 +748,11 @@ class IdleExecutor with InitGate {
       ..isCompleted = false
       ..isRunning = false
       ..error = null
-      ..deferredReason = null;
+      ..deferredReason = null
+      // An explicit student Retry grants a fresh attempt budget: a task that
+      // already hit the retry cap (#1685) must actually run again instead of
+      // being re-failed by the cap check before it ever starts.
+      ..attempts = 0;
     _logger.d('Re-queued idle task "$sourceId" after portal retry');
     unawaited(_persist());
     _notify();
@@ -1346,6 +1350,11 @@ class IdleExecutor with InitGate {
             'Deferring idle task "${next.description}" (deferrable result)',
           );
           next.error = null;
+          // A deferral is a gate, not a failed attempt: hand back only the
+          // attempt this run added, so a legitimately deferred task is never
+          // killed by the retry cap while its crash history survives
+          // (issue #1685).
+          if (next.attempts > 0) next.attempts -= 1;
           // Charge whatever this attempt spent before the deferral (#2211):
           // otherwise repeated retries re-spend with nothing attributed and
           // the category cap is silently bypassed.
