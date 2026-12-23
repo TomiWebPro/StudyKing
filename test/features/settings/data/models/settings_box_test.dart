@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 
 void main() {
@@ -169,4 +172,86 @@ void main() {
     });
   });
 
+  group('Hive schema (#2773)', () {
+    Map<int, String> annotatedFields() {
+      final source = File(
+        'lib/features/settings/data/models/settings_box.dart',
+      ).readAsStringSync();
+      final matches = RegExp(
+        r'@HiveField\((\d+)\)\s*\n\s*late [\w<>?]+ (\w+);',
+      ).allMatches(source);
+      return {
+        for (final match in matches)
+          int.parse(match.group(1)!): match.group(2)!,
+      };
+    }
+
+    test('@HiveField ids are unique and match SettingsBoxAdapter', () {
+      final annotated = annotatedFields();
+      expect(
+        annotated.values.toSet().length,
+        annotated.length,
+        reason: 'duplicate @HiveField id in settings_box.dart',
+      );
+
+      // The SR settings and the experimental UI fields must never share ids:
+      // the adapter persists them under distinct keys.
+      expect(annotated[34], 'experimentalModeEnabled');
+      expect(annotated[35], 'uiStyle');
+      expect(annotated[36], 'srMinIntervalDays');
+      expect(annotated[37], 'srMaxIntervalDays');
+      expect(annotated[38], 'srDailyReviewLimit');
+      expect(annotated[39], 'srMinEaseFactor');
+
+      final adapter = File(
+        'lib/features/settings/data/models/settings_box.g.dart',
+      ).readAsStringSync();
+      final writeBody = adapter.substring(
+        adapter.indexOf('void write(BinaryWriter writer, SettingsBox obj)'),
+      );
+      final declaredCount = int.parse(
+        RegExp(r'writeByte\((\d+)\)').firstMatch(writeBody)!.group(1)!,
+      );
+      final written = {
+        for (final match in RegExp(
+          r'writeByte\((\d+)\)\s*\n\s*\.\.write\(obj\.(\w+)\)',
+        ).allMatches(writeBody))
+          int.parse(match.group(1)!): match.group(2)!,
+      };
+      expect(written.length, declaredCount, reason: 'adapter count byte');
+      expect(written, annotated, reason: 'adapter fields must match @HiveField ids');
+    });
+
+    test('binary round-trip keeps experimental/uiStyle and SR fields apart', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_settings_fields');
+      addTearDown(() async {
+        await Hive.close();
+        await dir.delete(recursive: true);
+      });
+      Hive.init(dir.path);
+      Hive.registerAdapter<SettingsBox>(SettingsBoxAdapter(), override: true);
+
+      final written = SettingsBox(
+        experimentalModeEnabled: true,
+        uiStyle: '1999',
+        srMinIntervalDays: 5,
+        srMaxIntervalDays: 77,
+        srDailyReviewLimit: 9,
+        srMinEaseFactor: 2.5,
+      );
+      var box = await Hive.openBox<SettingsBox>('settings_fields');
+      await box.put('record', written);
+      await box.close();
+
+      box = await Hive.openBox<SettingsBox>('settings_fields');
+      final restored = box.get('record')!;
+      expect(restored.experimentalModeEnabled, isTrue);
+      expect(restored.uiStyle, '1999');
+      expect(restored.srMinIntervalDays, 5);
+      expect(restored.srMaxIntervalDays, 77);
+      expect(restored.srDailyReviewLimit, 9);
+      expect(restored.srMinEaseFactor, 2.5);
+      await box.close();
+    });
+  });
 }

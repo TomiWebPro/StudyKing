@@ -121,16 +121,16 @@ class SettingsBox {
   /// Spaced-repetition bounds/limit (#2773). They live in the settings
   /// record so every reader goes through [SettingsRepository] and the
   /// SettingsController instead of opening the Hive box directly.
-  @HiveField(34)
+  @HiveField(36)
   late int srMinIntervalDays;
 
-  @HiveField(35)
+  @HiveField(37)
   late int srMaxIntervalDays;
 
-  @HiveField(36)
+  @HiveField(38)
   late int srDailyReviewLimit;
 
-  @HiveField(37)
+  @HiveField(39)
   late double srMinEaseFactor;
 
   /// Unlocks the interface styles that are still being tried out.
