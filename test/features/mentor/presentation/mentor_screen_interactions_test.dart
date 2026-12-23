@@ -40,6 +40,7 @@ class ToggleableFakeLlmService extends FakeLlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     messages.add(message);
     if (shouldThrowNow) throw Exception('Simulated LLM error');
