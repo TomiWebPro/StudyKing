@@ -38,7 +38,7 @@ class AdherenceBanner extends ConsumerWidget {
           color: deviation.requiresEscalation
               ? colors.errorContainer
               : colors.tertiaryContainer,
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
         ),
         child: Row(
           children: [
