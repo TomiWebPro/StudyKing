@@ -188,5 +188,61 @@ void main() {
 
       expect(logs.single, endsWith('hello world'));
     });
+
+    // #4034: the cheap prefilter in Logger must know every shape the shared
+    // pattern list in secret_redaction.dart scrubs. Each sample below matches
+    // one credential prefix from that list; if a prefix is dropped from the
+    // prefilter, Logger short-circuits before redaction and the raw value
+    // reaches debugPrint unredacted, failing these tests.
+    const syntheticSecrets = <String, String>{
+      'sk-': 'sk-live-SENTINEL-0123456789abcdef',
+      'AIza': 'AIzaSyA-SENTINEL-0123456789',
+      'ghp_': 'ghp_SENTINEL0123456789',
+      'github_pat_': 'github_pat_SENTINEL_0123456789',
+      'AKIA': 'AKIASENTINEL0123456789',
+      'xoxb-': 'xoxb-SENTINEL-0123456789',
+    };
+
+    for (final entry in syntheticSecrets.entries) {
+      final prefix = entry.key;
+      final secret = entry.value;
+
+      test('$prefix credential is redacted at i and w', () {
+        logger.i('info payload $secret');
+        logger.w('warn payload $secret');
+
+        expect(logs, hasLength(2));
+        for (final line in logs) {
+          expect(line, contains(redacted));
+          expect(line, isNot(contains(secret)));
+        }
+      });
+
+      test('$prefix credential is redacted in warn error and stack', () {
+        logger.w(
+          'warn payload $secret',
+          Exception('boom $secret'),
+          StackTrace.fromString('explicit-trace $secret'),
+        );
+
+        expect(logs, hasLength(1));
+        final line = logs.single;
+        expect(line, contains('Error:'));
+        expect(line, contains('Stack:'));
+        expect(line, isNot(contains(secret)));
+        // One marker for the message, one for the exception, one for the
+        // explicit stack.
+        expect(redacted.allMatches(line), hasLength(3));
+      });
+    }
+
+    test('ordinary bearer prose survives unchanged', () {
+      logger.i('the bearer of bad news arrived');
+      logger.w('the bearer of bad news', Exception('boom'));
+
+      expect(logs, hasLength(2));
+      expect(logs.first, endsWith('the bearer of bad news arrived'));
+      expect(logs.last, contains('the bearer of bad news'));
+    });
   });
 }
