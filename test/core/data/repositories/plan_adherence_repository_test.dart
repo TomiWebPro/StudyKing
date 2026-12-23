@@ -657,6 +657,7 @@ void main() {
           date: DateTime.now().subtract(const Duration(days: 1))));
         expect((await repository.getToday('s1')).data, isNull);
       });
+
     });
 
     group('delete', () {
@@ -1028,6 +1029,24 @@ void main() {
       await repository.create(createTestAdherence(
         id: 'next', studentId: 's1', date: DateTime(2025, 10, 27, 0, 30)));
       expect((await repository.getToday('s1')).data, isNull);
+    });
+
+    test('with two same-day rows getToday returns the latest (#2823)',
+        () async {
+      // Box-key order must disagree with chronological order, otherwise
+      // the pre-fix "first row in the box" implementation already returns
+      // the latest row and the test proves nothing. Hive stores rows under
+      // their model id, so 'a-morning' < 'z-evening' is the counterexample:
+      // pre-fix returns the 09:00 row, post-fix the 20:00 row.
+      await repository.create(createTestAdherence(
+        id: 'a-morning', studentId: 's1',
+        date: DateTime(2025, 10, 26, 9)));
+      await repository.create(createTestAdherence(
+        id: 'z-evening', studentId: 's1',
+        date: DateTime(2025, 10, 26, 20)));
+      final result = await repository.getToday('s1');
+      expect(result.data, isNotNull);
+      expect(result.data!.id, 'z-evening');
     });
 
     test('a metric before today\'s midnight is not today', () async {
