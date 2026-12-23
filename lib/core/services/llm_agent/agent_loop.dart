@@ -792,7 +792,7 @@ class AgentLoop {
     // Price the exact invocation being deferred through the tool's single
     // estimator (shared TokenEstimator), never a default-count baseline.
     final estimate = tool.estimateTokens(args);
-    await _idleExecutor!.enqueuePrepTool(
+    final enqueued = await _idleExecutor!.enqueuePrepTool(
       '$toolName (preparation)',
       () async {
         final result = await tool.execute(args);
@@ -807,7 +807,14 @@ class AgentLoop {
       estimatedInputTokens: estimate.input,
       estimatedOutputTokens: estimate.output,
     );
-    _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
+    if (enqueued.isFailure) {
+      _logger.w(
+        'Deferred prep tool "$toolName" could not be persisted; '
+        'it will run in this process but is lost on restart: ${enqueued.error}',
+      );
+    } else {
+      _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
+    }
   }
 
   String _buildAgentSystemPrompt(String basePrompt) {
