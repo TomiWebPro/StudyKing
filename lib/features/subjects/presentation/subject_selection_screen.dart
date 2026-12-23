@@ -8,6 +8,9 @@ import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
@@ -83,7 +86,44 @@ class _SubjectSelectionScreenState
     if (mounted) ref.read(subjectsRevisionProvider.notifier).state++;
   }
 
+  /// Compensates a half-committed create: the subject was written, but seed
+  /// topic creation or attaching them failed. Deletes the topics written for
+  /// [subjectId] and then the subject itself, so a retry cannot leave a
+  /// second subject behind while the first keeps no topic links (#1394).
+  Future<void> _rollbackSeed(
+    String subjectId,
+    SubjectRepository repo,
+    TopicRepository topicRepo,
+  ) async {
+    final topicsResult = await topicRepo.getBySubject(subjectId);
+    if (topicsResult.isFailure) {
+      _logger.w(
+        'Rollback: failed to list seed topics of subject $subjectId',
+        topicsResult.error,
+      );
+    } else {
+      for (final Topic topic in topicsResult.data ?? <Topic>[]) {
+        final deleteResult = await topicRepo.delete(topic.id);
+        if (deleteResult.isFailure) {
+          _logger.w(
+            'Rollback: failed to delete seed topic ${topic.id}',
+            deleteResult.error,
+          );
+        }
+      }
+    }
+    final deleteSubjectResult = await repo.delete(subjectId);
+    if (deleteSubjectResult.isFailure) {
+      _logger.w(
+        'Rollback: failed to delete subject $subjectId',
+        deleteSubjectResult.error,
+      );
+    }
+    _announceChange();
+  }
+
   Future<void> _saveSubject() async {
+    if (_isLoading) return;
     final l10n = AppLocalizations.of(context)!;
     if (!_formKey.currentState!.validate()) return;
 
@@ -110,6 +150,10 @@ class _SubjectSelectionScreenState
         color: _selectedColor,
         topicIds: widget.isEditing ? widget.editingSubject!.topicIds : null,
         createdAt: widget.isEditing ? widget.editingSubject!.createdAt : null,
+        // Fields the form does not expose must survive an edit instead of
+        // falling back to null (#507, #1325).
+        examDate: widget.isEditing ? widget.editingSubject!.examDate : null,
+        iconName: widget.isEditing ? widget.editingSubject!.iconName : null,
       );
 
       final repo = await ref.read(subjectsRepositoryProvider.future);
@@ -127,8 +171,9 @@ class _SubjectSelectionScreenState
           ? findSeedEntry(_nameController.text.trim())
           : null;
       if (seedEntry != null && mounted) {
+        final topicRepo = ref.read(topicRepositoryProvider);
+        var seedAttached = false;
         try {
-          final topicRepo = ref.read(topicRepositoryProvider);
           final topicInit = await topicRepo.init();
           if (topicInit.isFailure) {
             // Skip seeding (but keep the saved subject) when the topics
@@ -141,6 +186,9 @@ class _SubjectSelectionScreenState
             final createdTopicsResult =
                 await createSeedTopics(topicRepo, subject.id, seedEntry);
             if (createdTopicsResult.isFailure) {
+              // Roll back the already-written subject and any seeded topics:
+              // leaving them behind makes a retry create a duplicate subject.
+              await _rollbackSeed(subject.id, repo, topicRepo);
               _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
               return;
             }
@@ -148,9 +196,11 @@ class _SubjectSelectionScreenState
             final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
             final putResult = await repo.put(updatedSubject.id, updatedSubject);
             if (putResult.isFailure) {
+              await _rollbackSeed(subject.id, repo, topicRepo);
               _showSaveError('Failed to attach seed topics to subject', putResult.error);
               return;
             }
+            seedAttached = true;
             _announceChange();
             if (mounted) {
               final choice = await _showTopicsCreatedDialog(
@@ -166,7 +216,9 @@ class _SubjectSelectionScreenState
                 navigator.pop(true);
                 navigator.pushNamed(
                   AppRoutes.subjectDetail,
-                  arguments: Subject(id: subject.id, name: subject.name),
+                  // The real saved subject (color, topicIds, ...), not a
+                  // name-only stub with default fields (#1323).
+                  arguments: updatedSubject,
                 );
                 return;
               }
@@ -174,6 +226,13 @@ class _SubjectSelectionScreenState
           }
         } catch (e) {
           _logger.w('Failed to auto-create seed topics', e);
+          // The catch used to fall through into the success dialogs, so a
+          // thrown seed error looked like a successful creation (#1394).
+          if (!seedAttached) {
+            await _rollbackSeed(subject.id, repo, topicRepo);
+          }
+          _showSaveError('Failed to auto-create seed topics', e.toString());
+          return;
         }
       }
 

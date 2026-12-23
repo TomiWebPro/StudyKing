@@ -3143,6 +3143,17 @@
   "@accessibility": {
     "description": "Section title for accessibility settings"
   },
+  "experimentalMode": "Modo experimental",
+  "experimentalModeDescription": "Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.",
+  "interfaceStyle": "Estilo de interfaz",
+  "interfaceStyleStandard": "Estándar",
+  "interfaceStyleStandardDescription": "El aspecto habitual de StudyKing",
+  "interfaceStyle1999": "1999",
+  "interfaceStyle1999Description": "Lluvia, grano de película y una torre del reloj",
+  "interfaceStyleHighContrastNote": "El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.",
+  "interfaceStyleReplay": "Repetir la apertura",
+  "archiveRewindCaption": "La lluvia vuelve a subir",
+  "archiveCoverTitle": "Antes de que cese la lluvia",
   "highContrastMode": "Modo de alto contraste",
   "@highContrastMode": {
     "description": "Title for high contrast toggle"
@@ -4068,6 +4079,14 @@
   "refreshStats": "Actualizar estadísticas",
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
+  },
+  "focusStorageUnavailable": "El almacenamiento de las sesiones de enfoque no está disponible",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
   },
   "resume": "Reanudar",
   "@resume": {
@@ -9699,15 +9718,8 @@
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
   "mathSymbolNotEqual": "distinto de",
-  "experimentalMode": "Modo experimental",
-  "experimentalModeDescription": "Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.",
-  "interfaceStyle": "Estilo de interfaz",
-  "interfaceStyleStandard": "Estándar",
-  "interfaceStyleStandardDescription": "El aspecto habitual de StudyKing",
-  "interfaceStyle1999": "1999",
-  "interfaceStyle1999Description": "Lluvia, grano de película y una torre del reloj",
-  "interfaceStyleHighContrastNote": "El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.",
-  "interfaceStyleReplay": "Repetir la apertura",
-  "archiveRewindCaption": "La lluvia vuelve a subir",
-  "archiveCoverTitle": "Antes de que cese la lluvia"
+  "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }

@@ -2521,6 +2521,43 @@ class AppLocalizationsEs extends AppLocalizations {
   String get accessibility => 'Accesibilidad';
 
   @override
+  String get experimentalMode => 'Modo experimental';
+
+  @override
+  String get experimentalModeDescription =>
+      'Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.';
+
+  @override
+  String get interfaceStyle => 'Estilo de interfaz';
+
+  @override
+  String get interfaceStyleStandard => 'Estándar';
+
+  @override
+  String get interfaceStyleStandardDescription =>
+      'El aspecto habitual de StudyKing';
+
+  @override
+  String get interfaceStyle1999 => '1999';
+
+  @override
+  String get interfaceStyle1999Description =>
+      'Lluvia, grano de película y una torre del reloj';
+
+  @override
+  String get interfaceStyleHighContrastNote =>
+      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.';
+
+  @override
+  String get interfaceStyleReplay => 'Repetir la apertura';
+
+  @override
+  String get archiveRewindCaption => 'La lluvia vuelve a subir';
+
+  @override
+  String get archiveCoverTitle => 'Antes de que cese la lluvia';
+
+  @override
   String get highContrastMode => 'Modo de alto contraste';
 
   @override
@@ -3233,6 +3270,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get refreshStats => 'Actualizar estadísticas';
+
+  @override
+  String get focusStorageUnavailable =>
+      'El almacenamiento de las sesiones de enfoque no está disponible';
+
+  @override
+  String get focusStorageUnavailableBody =>
+      'Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.';
 
   @override
   String errorStartingSession(String error) {
@@ -7860,39 +7905,5 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mathSymbolNotEqual => 'distinto de';
 
   @override
-  String get experimentalMode => 'Modo experimental';
-
-  @override
-  String get experimentalModeDescription =>
-      'Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.';
-
-  @override
-  String get interfaceStyle => 'Estilo de interfaz';
-
-  @override
-  String get interfaceStyleStandard => 'Estándar';
-
-  @override
-  String get interfaceStyleStandardDescription =>
-      'El aspecto habitual de StudyKing';
-
-  @override
-  String get interfaceStyle1999 => '1999';
-
-  @override
-  String get interfaceStyle1999Description =>
-      'Lluvia, grano de película y una torre del reloj';
-
-  @override
-  String get interfaceStyleHighContrastNote =>
-      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.';
-
-  @override
-  String get interfaceStyleReplay => 'Repetir la apertura';
-
-  @override
-  String get archiveRewindCaption => 'La lluvia vuelve a subir';
-
-  @override
-  String get archiveCoverTitle => 'Antes de que cese la lluvia';
+  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 }
