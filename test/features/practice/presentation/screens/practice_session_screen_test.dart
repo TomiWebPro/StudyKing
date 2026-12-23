@@ -22,6 +22,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsProvid
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
@@ -1018,6 +1019,28 @@ void main() {
 
         expect(repo.calls, 2);
         expect(find.text('Q1'), findsOneWidget);
+      });
+
+      // #1730: the dialog is not barrier-dismissible, and the body behind
+      // it is a terminal empty state (Upload/Back), never a spinner.
+      testWidgets(
+          'tapping outside the no-questions dialog leaves a terminal empty state, not a spinner',
+          (tester) async {
+        await tester.pumpWidget(sessionApp(result: Result.success(const [])));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
+
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        // Dialog cannot be dismissed by scrim tap...
+        expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
+        // ...and behind it the body renders Upload/Back instead of spinning.
+        expect(find.byType(LoadingIndicator), findsNothing);
+        expect(find.text(_l10n.uploadMaterials), findsWidgets);
+        expect(find.text(_l10n.goBack), findsOneWidget);
       });
     });
 
@@ -2666,7 +2689,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
-      expect(find.text('Upload Materials'), findsOneWidget);
+      // The terminal empty-state body behind the dialog (#1730) also has
+      // an Upload button; the dialog itself must have one too.
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Upload Materials'),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('no-questions dialog has ok button', (tester) async {
@@ -2753,18 +2784,36 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.text('Second'), findsOneWidget);
 
-        // The lookup completes after the navigation. The variant must
-        // land at the position captured at call time (immediately
-        // after q1), so it becomes the current question — it must not
-        // be queued after q2.
+        // The lookup completes after the navigation (#1729). The variant
+        // is re-located by id and inserted immediately after the answered
+        // q1, and the question on screen stays q2 (the insertion shifts
+        // the index, not the displayed question or its submitted state).
         variantService.completeWith(Result.success(variant));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
+        expect(find.text('Second'), findsOneWidget);
+        expect(find.text('Retry variant'), findsNothing);
+
+        // Answer q2, then Previous must land on the variant: it sits
+        // immediately after q1, right before q2.
+        await tester.enterText(find.byType(TextField).first, 'b');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.ensureVisible(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+
         expect(find.text('Retry variant'), findsOneWidget);
         expect(find.text('Second'), findsNothing);
 
-        // q2 is still reachable, right after the variant.
+        // Forward again: q2 is still reachable, right after the variant,
+        // with its own submitted state.
         await tester.enterText(find.byType(TextField).first, 'wrong');
         await tester.pump();
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
@@ -2779,6 +2828,114 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(find.text('Second'), findsOneWidget);
+      },
+    );
+
+    // #1729: a lookup resolving after two Next taps must keep the same
+    // question displayed and insert the variant after the answered q1.
+    testWidgets(
+      'lookup resolving after two Next taps keeps current question and inserts after the answered question',
+      (tester) async {
+        final variantService = _ControllableQuestionVariantService();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ).copyWith(variantIds: ['v1']),
+          question(
+            id: 'q2',
+            text: 'Second',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+          question(
+            id: 'q3',
+            text: 'Third',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'c',
+          ),
+          question(
+            id: 'q4',
+            text: 'Fourth',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'd',
+          ),
+        ];
+        final variant = question(
+          id: 'v1',
+          text: 'Retry variant',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        );
+
+        Future<void> answerAndNext(String answer) async {
+          await tester.enterText(find.byType(TextField).first, answer);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.ensureVisible(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.next));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          // Finish the 100ms question transition before typing into the
+          // next question: during it the previous answer field is still
+          // mounted and find.byType(TextField).first would target it.
+          await tester.pumpAndSettle();
+        }
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: const ['q1', 'q2', 'q3', 'q4'],
+          variantService: variantService,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Answer q1 and q2 wrong/correct while the q1 variant lookup is
+        // still pending, advancing twice (two Next taps) onto q3.
+        await answerAndNext('wrong');
+        expect(find.text('Second'), findsOneWidget);
+        await answerAndNext('b');
+        expect(find.text('Third'), findsOneWidget);
+
+        variantService.completeWith(Result.success(variant));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Same question stays displayed; the variant was inserted behind
+        // it (after q1), not swapped in as the current question.
+        expect(find.text('Third'), findsOneWidget);
+        expect(find.text('Retry variant'), findsNothing);
+        expect(find.text('Second'), findsNothing);
+
+        // Answer q3 and walk back: q3 -> q2 -> variant proves the insert
+        // landed immediately after q1.
+        await tester.enterText(find.byType(TextField).first, 'c');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await tester.ensureVisible(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        expect(find.text('Second'), findsOneWidget);
+
+        await tester.ensureVisible(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
+        expect(find.text('Retry variant'), findsOneWidget);
       },
     );
 
