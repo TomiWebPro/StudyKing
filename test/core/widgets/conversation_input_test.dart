@@ -474,6 +474,68 @@ void main() {
       expect(sent, isTrue);
     });
 
+    testWidgets('Enter on a focused composer button activates it, not send', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: 'hello');
+      addTearDown(controller.dispose);
+      final micFocus = FocusNode();
+      addTearDown(micFocus.dispose);
+      bool sent = false;
+      bool micPressed = false;
+
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () => sent = true,
+            trailing: [
+              IconButton(
+                focusNode: micFocus,
+                icon: const Icon(Icons.mic),
+                onPressed: () => micPressed = true,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      micFocus.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(micPressed, isTrue);
+      expect(sent, isFalse);
+    });
+
+    testWidgets('Enter in the focused text field still sends', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      bool sent = false;
+
+      await tester.pumpWidget(
+        wrapApp(
+          ConversationInput(
+            controller: controller,
+            hintText: 'Message',
+            sendTooltip: 'Send',
+            onSend: () => sent = true,
+          ),
+        ),
+      );
+
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(sent, isTrue);
+    });
+
     testWidgets('does not render CircularProgressIndicator when not loading', (
       tester,
     ) async {

@@ -145,6 +145,22 @@ class ActionExecutor {
 
     final durationMinutes = (action.payload['durationMinutes'] as num?)?.toInt() ?? 30;
 
+    // The start the proposal was based on (#363): rescheduleLesson refuses to
+    // move a session whose start changed or that was completed/cancelled in
+    // the meantime. Absent only on legacy actions, which skip the match check.
+    final originalSessionStartStr =
+        action.payload['originalSessionStart'] as String?;
+    DateTime? originalSessionStart;
+    if (originalSessionStartStr != null && originalSessionStartStr.isNotEmpty) {
+      originalSessionStart = DateTime.tryParse(originalSessionStartStr);
+      if (originalSessionStart == null) {
+        _logger.w('Invalid originalSessionStart for reschedule action ${action.id}: $originalSessionStartStr');
+        return Result.failure(
+          'Invalid originalSessionStart: $originalSessionStartStr',
+        );
+      }
+    }
+
     // Re-check validity inside the executor, before anything is touched:
     // the replacement must be in the future and must not collide with
     // another lesson (the session being moved is excluded). A stale or
@@ -186,6 +202,7 @@ class ActionExecutor {
           sessionId: sessionId,
           newStartTime: scheduledTime,
           durationMinutes: durationMinutes,
+          expectedStartTime: originalSessionStart,
         );
         if (result.isFailure) {
           _logger.w('Failed to reschedule lesson $sessionId: ${result.error}');
@@ -262,6 +279,21 @@ class ActionExecutor {
           'Failed to create plan for action ${action.id}: ${result.error}',
         );
         return Result.failure(result.error);
+      }
+      final replacedPlanId = action.payload['expectedActivePlanId']?.toString();
+      if (result.data != null &&
+          args['replaceExisting'] == true &&
+          replacedPlanId != null &&
+          replacedPlanId.isNotEmpty) {
+        // Only after the replacement is saved. A failed delete is logged, not
+        // reported: retrying the action would generate yet another plan.
+        final deleted = await _plannerService.deletePlan(replacedPlanId);
+        if (deleted.isFailure) {
+          _logger.w(
+            'Created the new plan for action ${action.id} but could not '
+            'delete the replaced one: ${deleted.error}',
+          );
+        }
       }
       return Result.success(result.data != null);
     } catch (e) {

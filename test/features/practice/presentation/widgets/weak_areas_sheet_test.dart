@@ -17,8 +17,17 @@ class FakeMasteryGraphService extends MasteryGraphService {
   static final Logger _logger = const Logger('FakeMasteryGraphService');
   bool fail = false;
   final List<MasteryState> weakTopics;
+  final List<MasteryState> all;
 
-  FakeMasteryGraphService({this.weakTopics = const []});
+  FakeMasteryGraphService({
+    this.weakTopics = const [],
+    this.all = const [],
+  });
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+    String studentId,
+  ) async => Result.success(all);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -68,7 +77,8 @@ void main() {
     testWidgets('a failed query offers retry before showing success', (
       tester,
     ) async {
-      final service = FakeMasteryGraphService()..fail = true;
+      final service = FakeMasteryGraphService(all: [_weakTopic('strong')])
+        ..fail = true;
       await tester.pumpWidget(
         _buildTestApp(
           WeakAreasSheet(subjects: const [], onSubjectSelected: (_) {}),
@@ -82,6 +92,26 @@ void main() {
       await tester.tap(find.byIcon(Icons.refresh));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    });
+
+    testWidgets('lists the subject a mastery record belongs to (#3802)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _buildTestApp(
+          WeakAreasSheet(
+            subjects: [_subject(id: 'Mathematics', topicIds: const [])],
+            onSubjectSelected: (_) {},
+          ),
+          FakeMasteryGraphService(weakTopics: [
+            _weakTopic('switched-syllabus').copyWith(subjectId: 'Mathematics'),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mathematics'), findsOneWidget);
+      expect(find.text('1 weak topic'), findsOneWidget);
     });
 
     testWidgets('shows only subjects with weak topics and a count', (
@@ -150,7 +180,7 @@ void main() {
         await tester.pumpWidget(
           _buildTestApp(
             WeakAreasSheet(subjects: subjects, onSubjectSelected: (_) {}),
-            FakeMasteryGraphService(),
+            FakeMasteryGraphService(all: [_weakTopic('strong')]),
           ),
         );
         await tester.pumpAndSettle();
@@ -163,6 +193,27 @@ void main() {
         );
       },
     );
+
+    testWidgets('does not praise a student who has not answered anything', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _buildTestApp(
+          WeakAreasSheet(subjects: const [], onSubjectSelected: (_) {}),
+          FakeMasteryGraphService(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('No weak areas found. Keep up the great work!'),
+        findsNothing,
+      );
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(WeakAreasSheet)),
+      )!;
+      expect(find.text(l10n.noAnswersForWeakAreas), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsNothing);
+    });
 
     testWidgets('static show displays the weak-areas filtered sheet', (
       tester,

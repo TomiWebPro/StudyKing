@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -135,6 +137,15 @@ class _FakeNudgeRepository extends EngagementNudgeRepository {
     );
   }
 
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByType(
+      String studentId, String nudgeType) async {
+    return Result.success(_nudgesById.values
+        .where((n) => n.studentId == studentId && n.nudgeType == nudgeType)
+        .toList()
+      ..sort((a, b) => b.sentAt.compareTo(a.sentAt)));
+  }
+
   List<EngagementNudgeModel> get storedNudges => _nudgesById.values.toList();
 }
 
@@ -173,7 +184,7 @@ class _FakeAdherenceRepo extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold, Set<DateTime> restDays = const {}}) async {
     if (failConsecutiveLow) return Result.failure('simulated adherence failure');
     final metrics = _records.where((r) => r.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0);
@@ -479,6 +490,90 @@ class _FakeLlmService extends LlmService {
 /// MentorService stub that overrides checkWellbeingAndGenerateNudges() to
 /// return canned messages, so the scheduler's _sendMentorNudges path can be
 /// tested without LLM or Hive involvement.
+/// Scheduler whose morning batch blocks until the test releases it and
+/// counts how many batches were started, so two catch-up calls can be held
+/// inside the same batch window.
+class _GatedMorningScheduler extends EngagementScheduler {
+  _GatedMorningScheduler({
+    required NotificationService notificationService,
+    required Clock clock,
+  }) : super(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _TodayDurationSessionRepo(0),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+
+  final Completer<void> _entered = Completer<void>();
+  final Completer<void> _release = Completer<void>();
+  int morningCalls = 0;
+
+  Future<void> get entered => _entered.future;
+
+  void release() {
+    if (!_release.isCompleted) _release.complete();
+  }
+
+  @override
+  Future<Result<void>> runMorningChecksNow() async {
+    morningCalls++;
+    if (!_entered.isCompleted) _entered.complete();
+    await _release.future;
+    return super.runMorningChecksNow();
+  }
+}
+
+/// Scheduler whose morning batch fails while [failNext] is set, used to
+/// verify that a failed batch neither persists the per-day marker nor caches
+/// its in-flight future.
+class _FlakyMorningScheduler extends EngagementScheduler {
+  _FlakyMorningScheduler({
+    required NotificationService notificationService,
+    required Clock clock,
+    required MentorService mentorService,
+  }) : super(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _TodayDurationSessionRepo(0),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+          mentorService: mentorService,
+        );
+
+  int morningCalls = 0;
+  bool failNext = true;
+
+  @override
+  Future<Result<void>> runMorningChecksNow() async {
+    morningCalls++;
+    if (failNext) return Result.failure('simulated morning batch failure');
+    return super.runMorningChecksNow();
+  }
+}
+
 class _FakeMentorService extends MentorService {
   final List<String> nudges;
   int checkCount = 0;
@@ -1059,6 +1154,94 @@ void main() {
         expect(adherence.initCalls, 2);
         expect(s.isInitialized, isTrue);
         s.dispose();
+      });
+    });
+
+    group('unusable student id (#2669)', () {
+      EngagementScheduler buildWithStudentId(String studentId) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _FakeSessionRepo(),
+          config: EngagementSchedulerConfig(studentId: studentId),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('isUsableSchedulerStudentId rejects empty and fabricated ids', () {
+        expect(isUsableSchedulerStudentId(null), isFalse);
+        expect(isUsableSchedulerStudentId(''), isFalse);
+        expect(isUsableSchedulerStudentId('  '), isFalse);
+        expect(isUsableSchedulerStudentId('default'), isFalse);
+        expect(isUsableSchedulerStudentId(' Default '), isFalse);
+        expect(isUsableSchedulerStudentId('student-42'), isTrue);
+        expect(
+          const EngagementSchedulerConfig().hasUsableStudentId,
+          isFalse,
+        );
+        expect(
+          const EngagementSchedulerConfig(studentId: 'student-42')
+              .hasUsableStudentId,
+          isTrue,
+        );
+      });
+
+      test('init refuses to run under an empty id and creates no nudges',
+          () async {
+        final unusable = buildWithStudentId('');
+
+        final result = await unusable.init();
+
+        expect(result.isFailure, isTrue);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+
+      test('init refuses to run under the fabricated default id', () async {
+        final unusable = buildWithStudentId('default');
+
+        final result = await unusable.init();
+
+        expect(result.isFailure, isTrue);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+
+      test('morning checks refuse to run under an empty id', () async {
+        final unusable = buildWithStudentId('');
+
+        final result = await unusable.runMorningChecksNow();
+
+        expect(result.isFailure, isTrue);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+
+      test('evening checks refuse to run under the fabricated default id',
+          () async {
+        final unusable = buildWithStudentId('default');
+
+        final result = await unusable.runEveningChecksNow();
+
+        expect(result.isFailure, isTrue);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+
+      test('proactive trigger paths refuse under an empty id', () async {
+        final unusable = buildWithStudentId('');
+
+        final start = await unusable.startProactiveTriggerChecks();
+        expect(start.isFailure, isTrue);
+        expect(unusable.hasActiveTimers, isFalse);
+
+        final send = await unusable.sendProactiveTriggerNudges();
+        expect(send.isFailure, isTrue);
+
+        final evaluate = await unusable.evaluateProactiveTriggers();
+        expect(evaluate.isFailure, isTrue);
+
+        expect(nudgeRepo.storedNudges, isEmpty);
       });
     });
 
@@ -2533,6 +2716,27 @@ void main() {
         expect(result.data, isEmpty);
       });
 
+      test('the weak-topic switch stops that nudge (#3905)', () async {
+        masteryService.weakTopics.add(MasteryState(
+          studentId: 'test-student',
+          topicId: 't-weak',
+          lastAttempt: DateTime.now(),
+          lastUpdated: DateTime.now(),
+        ));
+        Future<Iterable<String>> nudgeTypes() async =>
+            (await nudgeRepo.getByStudent('test-student'))
+                .data!
+                .map((n) => n.nudgeType);
+
+        await scheduler.updateSettings(SettingsBox(weakTopicsEnabled: false));
+        await scheduler.runDailyChecksNow();
+        expect(await nudgeTypes(), isNot(contains(NudgeType.weakTopics.name)));
+
+        await scheduler.updateSettings(SettingsBox());
+        await scheduler.runDailyChecksNow();
+        expect(await nudgeTypes(), contains(NudgeType.weakTopics.name));
+      });
+
       test('individual toggle gating works via _sendNudgeNotifications', () async {
         final settings = SettingsBox(
           studyRemindersEnabled: true,
@@ -2780,6 +2984,51 @@ void main() {
 
         expect(result.isSuccess, true);
         expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('concurrent catch-up calls share one morning batch', () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 10, 15));
+        final catchUp = _GatedMorningScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        // The init path and the app-resume hook can both pass the
+        // "not run today" check before either persists the per-day marker.
+        final first = catchUp.runDailyCheckCatchUpIfDue();
+        final second = catchUp.runDailyCheckCatchUpIfDue();
+        await catchUp.entered.timeout(const Duration(seconds: 10));
+        // Give the second call time to reach the same batch window.
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        catchUp.release();
+        await Future.wait([first, second]);
+        catchUp.dispose();
+
+        expect(catchUp.morningCalls, 1);
+      });
+
+      test(
+          'a failed morning batch leaves the marker unset and the next call retries',
+          () async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        final flaky = _FlakyMorningScheduler(
+          notificationService: _FakeNotificationService(),
+          clock: _MutableClock(DateTime(2026, 9, 15, 10, 15)),
+          mentorService: _FakeMentorService(),
+        );
+
+        await flaky.runDailyCheckCatchUpIfDue();
+        expect(flaky.morningCalls, 1);
+        expect(box.get(dailyKey), isNull);
+
+        flaky.failNext = false;
+        await flaky.runDailyCheckCatchUpIfDue();
+        expect(flaky.morningCalls, 2);
+        expect(box.get(dailyKey), isNotNull);
+        flaky.dispose();
       });
     });
 
@@ -4847,6 +5096,265 @@ void main() {
           reason: 'a display-name failure never drops the nudge',
         );
       });
+    });
+    group('manual check honors every notification toggle (issue #158)', () {
+      EngagementScheduler toggledScheduler({
+        required SettingsBox settings,
+        required _FakeNotificationService notif,
+        SessionRepository? sessionRepo,
+        PlannerService? plannerService,
+        NotificationService? notificationService,
+      }) {
+        final scheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: notificationService ?? notif,
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo ?? _FakeSessionRepo(),
+          plannerService: plannerService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        scheduler.applySettingsSnapshot(settings);
+        return scheduler;
+      }
+
+      MasteryState staleTopic(String topicId) => MasteryState(
+            studentId: 'test-student',
+            topicId: topicId,
+            lastAttempt:
+                DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          );
+
+      test('disabled revision reminders produce no revision notification', () async {
+        masteryService.topicsNeedingReview.add(staleTopic('topic-stale'));
+        final notif = _FakeNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(revisionRemindersEnabled: false),
+          notif: notif,
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.revisionTopicNames, isEmpty);
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'revision'),
+          isEmpty,
+        );
+      });
+
+      test('disabled overwork alerts produce no overwork notification', () async {
+        final notif = _FakeNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(overworkAlertsEnabled: false),
+          notif: notif,
+          sessionRepo: _TodayDurationSessionRepo(5 * 3600000),
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, isEmpty);
+      });
+
+      test('disabled plan-adjustment notifications produce no plan notification',
+          () async {
+        for (var i = 0; i < 3; i++) {
+          adherenceRepo.addRecord(PlanAdherenceModel(
+            id: 'adh_toggle_$i',
+            studentId: 'test-student',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.3,
+          ));
+        }
+        final notif = _FakeNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(planAdjustmentNotificationsEnabled: false),
+          notif: notif,
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.planAdjustmentLowDays, isEmpty);
+      });
+
+      test('disabled lesson notifications suppress the upcoming-lesson reminder',
+          () async {
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-toggle',
+            studentId: 'test-student',
+            topicId: 'lesson-toggle',
+            startTime: DateTime.now().add(const Duration(minutes: 20)),
+            status: SessionStatus.planned,
+          ));
+        final lessonNotif = _LessonReminderRecordingNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(lessonNotificationsEnabled: false),
+          notif: _FakeNotificationService(),
+          plannerService: planner,
+          notificationService: lessonNotif,
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(lessonNotif.lessonReminders, isEmpty);
+      });
+
+      test('master toggle suppresses every persisted nudge type', () async {
+        masteryService.topicsNeedingReview.add(staleTopic('topic-master'));
+        for (var i = 0; i < 3; i++) {
+          adherenceRepo.addRecord(PlanAdherenceModel(
+            id: 'adh_master_$i',
+            studentId: 'test-student',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.3,
+          ));
+        }
+        final notif = _FakeNotificationService();
+        final scheduler = toggledScheduler(
+          settings: SettingsBox(studyRemindersEnabled: false),
+          notif: notif,
+          sessionRepo: _TodayDurationSessionRepo(5 * 3600000),
+        );
+
+        final result = await scheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        expect(notif.revisionTopicNames, isEmpty);
+        expect(notif.overworkHoursStudied, isEmpty);
+        expect(notif.planAdjustmentLowDays, isEmpty);
+        expect(nudgeRepo.storedNudges, isEmpty);
+      });
+    });
+
+    group('manual repeat runs do not duplicate same-day nudges (issue #158)', () {
+      EngagementScheduler dedupeScheduler({
+        required NotificationService notif,
+        SessionRepository? sessionRepo,
+        PlannerService? plannerService,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: notif,
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo ?? _FakeSessionRepo(),
+          plannerService: plannerService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      MasteryState staleTopic(String topicId) => MasteryState(
+            studentId: 'test-student',
+            topicId: topicId,
+            lastAttempt:
+                DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          );
+
+      test('a repeated manual run does not re-persist or re-notify the same revision topic',
+          () async {
+        masteryService.topicsNeedingReview.add(staleTopic('topic-repeat'));
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(notif: notif);
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'revision'),
+          hasLength(1),
+        );
+        expect(notif.revisionTopicNames, hasLength(1));
+      });
+
+      test('dedupe is per topic: a newly-stale topic still notifies', () async {
+        masteryService.topicsNeedingReview.add(staleTopic('topic-a'));
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(notif: notif);
+
+        await scheduler.runDailyChecksNow();
+        masteryService.topicsNeedingReview.add(staleTopic('topic-b'));
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          nudgeRepo.storedNudges
+              .where((n) => n.nudgeType == 'revision')
+              .map((n) => n.topicId),
+          containsAll(['topic-a', 'topic-b']),
+        );
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'revision'),
+          hasLength(2),
+        );
+        expect(notif.revisionTopicNames, hasLength(2));
+      });
+
+      test('a repeated manual run does not duplicate the overwork nudge',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(
+          notif: notif,
+          sessionRepo: _TodayDurationSessionRepo(5 * 3600000),
+        );
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'overwork'),
+          hasLength(1),
+        );
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('a repeated manual run does not duplicate the plan-adjustment nudge',
+          () async {
+        for (var i = 0; i < 3; i++) {
+          adherenceRepo.addRecord(PlanAdherenceModel(
+            id: 'adh_dedupe_$i',
+            studentId: 'test-student',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.3,
+          ));
+        }
+        final notif = _FakeNotificationService();
+        final scheduler = dedupeScheduler(notif: notif);
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'planAdjustment'),
+          hasLength(1),
+        );
+        expect(
+          nudgeRepo.storedNudges
+              .where((n) => n.nudgeType == 'autoRegeneration'),
+          hasLength(1),
+        );
+        expect(notif.planAdjustmentLowDays, hasLength(1));
+      });
+
     });
   });
 }

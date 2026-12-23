@@ -1,6 +1,7 @@
 import '../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -50,7 +51,7 @@ class FakeQuestionRepository extends QuestionRepository {
   FakeQuestionRepository(this.result);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
@@ -174,7 +175,7 @@ class FakeSettingsRepository extends SettingsRepository {
 }
 
 class FakeSettingsController extends SettingsController {
-  FakeSettingsController() : super(FakeSettingsRepository());
+  FakeSettingsController({super.initialSettings}) : super(FakeSettingsRepository());
 }
 
 class FakeTopicRepository extends TopicRepository {
@@ -187,7 +188,7 @@ class FakeTopicRepository extends TopicRepository {
 
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success([]);
@@ -357,10 +358,12 @@ Widget sessionApp({
   Clock? clock,
   LlmAnswerEvaluator? llmEvaluator,
   SessionDraftRepository? draftRepo,
+  SettingsController? settingsController,
+  StudyCapGuard? capGuard,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => FakeSettingsController()),
+      settingsProvider.overrideWith((ref) => settingsController ?? FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(
         questionRepository ?? FakeQuestionRepository(result),
       ),
@@ -378,6 +381,8 @@ Widget sessionApp({
         planOrchestratorProvider.overrideWithValue(planOrchestrator),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
+      if (capGuard != null)
+        studyCapGuardProvider.overrideWithValue(capGuard),
       sessionDraftRepositoryProvider
           .overrideWithValue(draftRepo ?? FakeSessionDraftRepository()),
       if (clock != null) practiceClockProvider.overrideWithValue(clock),

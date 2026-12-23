@@ -569,6 +569,11 @@ class NotificationService {
     }
   }
 
+  /// [base] plus [hash], folded so the plugin's int32 limit is never passed.
+  /// Ids that already fitted are unchanged (#4031).
+  static int _inBand(int base, int hash) =>
+      base + hash % (0x7FFFFFFF - base + 1);
+
   /// Derives a stable OS notification ID for a lesson session.
   ///
   /// Uses a deterministic string hash (not Dart's runtime-salted
@@ -580,7 +585,7 @@ class NotificationService {
     for (final c in sessionId.codeUnits) {
       hash = ((hash << 5) + hash + c) & 0x7FFFFFFF;
     }
-    return NotificationIds.lessonReminderBase + hash;
+    return _inBand(NotificationIds.lessonReminderBase, hash);
   }
 
   /// Derives a stable OS notification ID for a "lesson ready" notification
@@ -595,7 +600,7 @@ class NotificationService {
     for (final c in lessonId.codeUnits) {
       hash = ((hash << 5) + hash + c) & 0x7FFFFFFF;
     }
-    return NotificationIds.lessonReadyBase + hash;
+    return _inBand(NotificationIds.lessonReadyBase, hash);
   }
 
   /// Schedules a one-shot OS-level lesson-reminder alarm via

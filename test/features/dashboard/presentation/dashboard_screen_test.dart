@@ -13,10 +13,14 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal, PersonalLearningPlan;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/export_section.dart';
@@ -353,6 +357,29 @@ class _FakeDashboardSubjectRepo extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
 }
 
+/// PlannerService stub so dashboard providers that resolve the active
+/// plan / adherence summary never open real Hive boxes under fake-async
+/// widget tests (pumpAndSettle would never complete).
+class _FakePlannerService extends PlannerService {
+  _FakePlannerService() : super(fixedStudentId: 'student-1');
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
+      Result.success(null);
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async =>
+      Result.success(const []);
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async =>
+      Result.success(const []);
+
+  @override
+  Future<Result<List<Session>>> getMissedLessons() async =>
+      Result.success(const []);
+}
+
 /// In-memory settings store so [SettingsController] never opens the real
 /// Hive-backed repository in a widget test.
 class _FakeDashboardSettingsRepo extends SettingsRepository {
@@ -434,6 +461,9 @@ Widget _buildTestApp(
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
   List<Override> extraOverrides = const [],
+  ThemeData? theme,
+  Locale locale = const Locale('en'),
+  double textScale = 1.0,
 }) {
   return ProviderScope(
     overrides: [
@@ -443,6 +473,7 @@ Widget _buildTestApp(
       dashboardInitProvider.overrideWith(
         (ref) => dashboardReady ?? Future.value(),
       ),
+      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
       if (checklist != null)
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
@@ -479,9 +510,18 @@ Widget _buildTestApp(
       ),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
+      builder: textScale == 1.0
+          ? null
+          : (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(textScale),
+              ),
+              child: child!,
+            ),
       home: Scaffold(body: screen),
       routes: {
         '/session-history': (_) => const Scaffold(body: Text('Session History Page')),
@@ -508,6 +548,7 @@ Widget _buildTestAppWithRoutes(
         (ref) => SettingsController(_FakeDashboardSettingsRepo()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
+      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
       ..._optionalCardOverrides(),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       if (masteryService != null)
@@ -775,6 +816,56 @@ void main() {
     });
 
     group('header', () {
+      testWidgets('the 1999 interface opens with its cover', (tester) async {
+        Widget app(ThemeData? theme) => _buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          theme: theme,
+        );
+
+        await tester.pumpWidget(app(null));
+        await tester.pumpAndSettle();
+        expect(find.byType(ArchiveCover), findsNothing);
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: app(
+              AppTheme.archive1999Theme(
+                brightness: Brightness.dark,
+                fontSize: 16,
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(ArchiveCover), findsOneWidget);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DashboardScreen)),
+        );
+        // Its tab brings the page back to the cover.
+        final page = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byType(RefreshIndicator),
+            matching: find.byType(Scrollable),
+          ).first,
+        ).position;
+        page.jumpTo(400);
+        container.read(shellTabReselectedProvider.notifier).state =
+            ShellTabRequest(ShellTab.home);
+        await tester.pump();
+        expect(page.pixels, 0);
+
+        await tester.tap(find.text('Start Practice'));
+        expect(
+          container.read(shellTabRequestProvider)?.tab,
+          ShellTab.practice,
+        );
+      });
+
       testWidgets('shows dashboard title', (tester) async {
         final masteryService = FakeMasteryGraphService();
         final tracker = FakeStudyProgressTracker();
@@ -2303,6 +2394,38 @@ void main() {
         expect(find.text('Study Dashboard'), findsOneWidget);
         expect(find.bySemanticsLabel('Study Dashboard'), findsOneWidget);
       });
+    });
+  });
+
+  // #3342: the subject-progress card header was a plain Row, so its Text
+  // painted a RenderFlex overflow at 2.0x in es. It is Expanded now.
+  group('text scale (#3342)', () {
+    testWidgets('syllabus progress header fits at 2.0x in es', (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+
+      final ready = Completer<void>();
+      await tester.pumpWidget(_buildTestApp(
+        const TickerMode(
+          enabled: false,
+          child: DashboardScreen(studentId: 'student-1'),
+        ),
+        dashboardReady: ready.future,
+        populatedOptionalCards: true,
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+      ready.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('dashboard-syllabus-progress')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.subjectProgress), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }
