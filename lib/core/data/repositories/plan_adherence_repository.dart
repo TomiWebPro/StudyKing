@@ -3,6 +3,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/study_streak.dart';
@@ -314,6 +315,12 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     }
   }
 
+  /// Returns the latest adherence row for today, or null when the
+  /// student has no row today. Several rows are written per day (one
+  /// per finished session, #2823), so "today" is defined as the row
+  /// with the greatest [PlanAdherenceModel.date] - never the first row
+  /// in box (insertion) order, which would resurface the morning row
+  /// after later sessions. [newestBy] is the one shared rule for that.
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
     return Result.capture(() async {
       final today = _clock.now();
@@ -323,7 +330,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       final endOfDay = DateTime(startOfDay.year, startOfDay.month, startOfDay.day + 1);
       final todayMetrics = filterBy((m) => m.studentId, studentId).where(
           (m) => !m.date.isBefore(startOfDay) && m.date.isBefore(endOfDay));
-      return todayMetrics.isNotEmpty ? todayMetrics.first : null;
+      return newestBy(todayMetrics, at: (m) => m.date);
     }, context: 'getToday');
   }
 

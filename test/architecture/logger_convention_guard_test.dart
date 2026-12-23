@@ -169,9 +169,11 @@ void main() {
       final occurrences = <String, List<int>>{};
       for (final entity in Directory('lib').listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        // Allowlist keys use forward slashes; Windows lists backslashes.
+        final path = entity.path.replaceAll(r'\', '/');
         for (final logger in findModuleLoggers(entity.readAsStringSync())) {
           occurrences
-              .putIfAbsent('${entity.path}:${logger.name}', () => <int>[])
+              .putIfAbsent('$path:${logger.name}', () => <int>[])
               .add(logger.line);
         }
       }

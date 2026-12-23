@@ -76,6 +76,8 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
+import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
@@ -259,6 +261,10 @@ class _StubStudentIdService extends StudentIdService {
   final String studentId;
   final int daysSinceLastActivity;
 
+  // No Hive in widget tests: the real init opens the student-id box.
+  @override
+  Future<void> init() async {}
+
   @override
   Result<String> getStudentId() => Result.success(studentId);
 
@@ -289,6 +295,8 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
   Future<Result<List<TutorSession>>> getActiveSessions(
       String studentId) async {
     lastRequestedStudentId = studentId;
+    // One orphaned session regardless of the id: this fake only drives the
+    // orphaned-session dialog in its own test.
     return Result.success([session]);
   }
 
@@ -401,6 +409,15 @@ Widget _buildTestApp({
         _FakeStudyProgressTracker(),
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
+      // Resolve due reviews immediately: the real provider awaits
+      // dashboardInitProvider, whose Hive box opens never complete under
+      // FakeAsync in this harness. NextUpCard now shows a spinner while
+      // loading (previously static "All caught up"), which would block
+      // pumpAndSettle in the settings navigation tests below.
+      dashboardDueReviewsProvider.overrideWith(
+        (ref, id) async =>
+            const DueReviewsData(totalDue: 0, subjectBreakdown: []),
+      ),
       settingsProvider.overrideWith(
         (ref) =>
             SettingsController(settingsRepository ?? _FakeSettingsRepository()),
@@ -635,8 +652,8 @@ void main() {
     setUpAll(() async {
       try {
         Hive.init(Directory.systemTemp.createTempSync('main_screen_').path);
-      } catch (_) {
-        // Hive may already be initialized by the global test bootstrap.
+      } catch (e) {
+        debugPrint('Ignored test fixture error: $e');
       }
       HiveInitializer.registerAdapters();
       await SubjectRepository().init();
@@ -1622,6 +1639,9 @@ void main() {
         await tester.pumpWidget(
           _buildTestApp(
             databaseService: databaseService,
+            // The orphaned-session check reads studentIdProvider; the real
+            // service needs Hive, which widget tests do not set up.
+            studentIdService: _StubStudentIdService(),
             onboardingService: OnboardingService(
               storage: InMemoryOnboardingStorage({
                 OnboardingService.onboardingKey: true,
