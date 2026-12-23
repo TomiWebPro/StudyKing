@@ -2161,7 +2161,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                // Wrap, not Row: at large text scales or in long locales the
+                // two bulk-selection actions do not fit one 375dp dialog line
+                // (#3511) - they stack instead of overflowing.
+                Wrap(
                   children: [
                     TextButton(
                       onPressed: () => setInnerState(() => selected.addAll(allKeys)),

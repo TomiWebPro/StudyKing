@@ -2629,6 +2629,80 @@ void main() {
       });
     });
 
+    group('retry backoff cancellation (#1922)', () {
+      test('cancelling during backoff does not start another attempt',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('Server Error', 500);
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 3,
+            initialDelay: Duration(milliseconds: 400),
+          ),
+        );
+
+        final sub = service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'retry-cancel')
+            .listen((_) {}, onError: (_) {});
+
+        // Wait until the first (failing) attempt has hit the network; the
+        // generator is now in the retry backoff.
+        for (var i = 0; i < 200 && client.callCount == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(client.callCount, 1);
+
+        await sub.cancel();
+
+        // Well past the backoff delay (and the 500ms call throttle): the
+        // cancelled retry must not have created a second billable request.
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        expect(client.callCount, 1);
+      });
+
+      test('normal retry after a transient error still works', () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls == 1) {
+            return http.Response('Server Error', 500);
+          }
+          return http.Response(
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "Recovered"}}]})}\n'
+            'data: [DONE]\n',
+            200,
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 2,
+            initialDelay: Duration(milliseconds: 10),
+          ),
+        );
+
+        final chunks = await service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'retry-ok')
+            .toList();
+        expect(chunks.join(), 'Recovered');
+        expect(client.callCount, 2);
+      });
+    });
+
     group('streaming usage payload parsing', () {
       test('OpenRouter stream parses usage and records nonzero tokens and cost', () async {
         final client = _FakeHttpClient();

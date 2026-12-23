@@ -63,14 +63,26 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 
 class FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> _topics = {};
+  final Set<String> failingTopicIds = {};
+  bool failOnInit = false;
+  int initCalls = 0;
 
   void addTopic(Topic topic) => _topics[topic.id] = topic;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    initCalls++;
+    if (failOnInit) return Result.failure('topics init failed');
+    return Result.success(null);
+  }
 
   @override
-  Future<Result<Topic?>> get(String id) async => Result.success(_topics[id]);
+  Future<Result<Topic?>> get(String id) async {
+    if (failingTopicIds.contains(id)) {
+      return Result.failure('Box "topics" is not open');
+    }
+    return Result.success(_topics[id]);
+  }
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {

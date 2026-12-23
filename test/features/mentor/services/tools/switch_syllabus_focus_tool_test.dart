@@ -29,11 +29,21 @@ void main() {
 
   group('SwitchSyllabusFocusTool', () {
     List<Map<String, dynamic>> receivedCalls = [];
+    int clearCallCount = 0;
+
+    const defaultGoals = [
+      SyllabusGoal(subjectId: 'math-hl', subjectTitle: 'Math AA HL'),
+      SyllabusGoal(subjectId: 'science', subjectTitle: 'Science'),
+    ];
 
     SwitchSyllabusFocusTool buildTool({
       bool shouldSucceed = true,
+      bool clearShouldSucceed = true,
+      bool goalsShouldFail = false,
+      List<SyllabusGoal> goals = defaultGoals,
     }) {
       receivedCalls = [];
+      clearCallCount = 0;
       return SwitchSyllabusFocusTool(
         onFocusChanged: ({
           required String subjectId,
@@ -49,6 +59,15 @@ void main() {
               ? Result.success(null)
               : Result.failure('focus service unavailable');
         },
+        onClearFocus: () async {
+          clearCallCount++;
+          return clearShouldSucceed
+              ? Result.success(null)
+              : Result.failure('focus clear unavailable');
+        },
+        loadSyllabusGoals: () async => goalsShouldFail
+            ? Result.failure('plan store unavailable')
+            : Result.success(goals),
       );
     }
 
@@ -57,20 +76,25 @@ void main() {
       expect(tool.name, 'switch_syllabus_focus');
     });
 
-    test('description mentions focus switching', () {
+    test('description mentions focus switching and clearing', () {
       final tool = buildTool();
       expect(tool.description, contains('focus'));
       expect(tool.description, contains('switch'));
+      expect(tool.description, contains('clear'));
     });
 
-    test('parameters include subjectId (required) and optional title/days', () {
+    test('parameters expose action (required) plus subjectId/title/days', () {
       final tool = buildTool();
       final params = tool.parameters;
       expect(params['type'], 'object');
-      expect(params['properties'], containsPair('subjectId', isA<Map>()));
-      expect(params['properties'], containsPair('subjectTitle', isA<Map>()));
-      expect(params['properties'], containsPair('days', isA<Map>()));
-      expect(params['required'], contains('subjectId'));
+      final properties = params['properties'] as Map;
+      expect(properties, containsPair('action', isA<Map>()));
+      expect((properties['action'] as Map)['enum'],
+          [SwitchSyllabusFocusTool.setAction, SwitchSyllabusFocusTool.clearAction]);
+      expect(properties, containsPair('subjectId', isA<Map>()));
+      expect(properties, containsPair('subjectTitle', isA<Map>()));
+      expect(properties, containsPair('days', isA<Map>()));
+      expect(params['required'], contains('action'));
       expect(params['required'], isNot(contains('subjectTitle')));
       expect(params['required'], isNot(contains('days')));
     });
@@ -99,8 +123,8 @@ void main() {
       final tool = buildTool();
 
       final result = await tool.execute({
-        'subjectId': 'physics',
-        'subjectTitle': 'Physics',
+        'subjectId': 'science',
+        'subjectTitle': 'Science',
         'days': 21,
       });
 
@@ -113,8 +137,8 @@ void main() {
       final tool = buildTool();
 
       final result = await tool.execute({
-        'subjectId': 'chemistry',
-        'subjectTitle': 'Chemistry',
+        'subjectId': 'math-hl',
+        'subjectTitle': 'Math AA HL',
         'days': '30',
       });
 
@@ -127,11 +151,11 @@ void main() {
       final tool = buildTool();
 
       final result = await tool.execute({
-        'subjectId': 'biology',
+        'subjectId': 'science',
       });
 
       expect(result['success'], isTrue);
-      expect(result['subjectId'], 'biology');
+      expect(result['subjectId'], 'science');
       expect(result.containsKey('days'), isFalse);
       expect(receivedCalls.first['days'], isNull);
     });
@@ -147,6 +171,101 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['subjectId'], 'math-hl');
       expect(receivedCalls.first['subjectId'], 'math-hl');
+    });
+
+    test('stores the goal canonical id when goal ids differ only by case',
+        () async {
+      final tool = buildTool(
+        goals: const [SyllabusGoal(subjectId: 'Math-HL', subjectTitle: 'Math')],
+      );
+
+      final result = await tool.execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isTrue);
+      expect(receivedCalls.first['subjectId'], 'Math-HL');
+    });
+
+    // #2506: a hallucinated subjectId must never become the active focus.
+    test('rejects an unknown subjectId and lists the valid ids', () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'subjectId': 'astrology-hl',
+        'subjectTitle': 'Astrology',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['code'], 'unknown_subject_id');
+      expect(result['subjectId'], 'astrology-hl');
+      expect(result['validSubjectIds'], ['math-hl', 'science']);
+      expect(result['error'], contains('astrology-hl'));
+      expect(result['error'], contains('math-hl'));
+      expect(result['error'], contains('science'));
+      expect(receivedCalls, isEmpty);
+    });
+
+    test('rejects any subjectId when no syllabus goals are configured',
+        () async {
+      final tool = buildTool(goals: const []);
+
+      final result = await tool.execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isFalse);
+      expect(result['code'], 'unknown_subject_id');
+      expect(result['validSubjectIds'], isEmpty);
+      expect(result['error'], contains('study plan'));
+      expect(receivedCalls, isEmpty);
+    });
+
+    test('returns a structured error when syllabus goals cannot be loaded',
+        () async {
+      final tool = buildTool(goalsShouldFail: true);
+
+      final result = await tool.execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('plan store unavailable'));
+      expect(result['subjectId'], 'math-hl');
+      expect(receivedCalls, isEmpty);
+    });
+
+    // #2506: clear is the only way to remove an indefinite focus.
+    test('clear action clears the focus without requiring subjectId',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({'action': 'clear'});
+
+      expect(result['success'], isTrue);
+      expect(result['action'], 'clear');
+      expect(result['message'], contains('cleared'));
+      expect(clearCallCount, 1);
+      expect(receivedCalls, isEmpty);
+    });
+
+    test('clear action reports a failure from onClearFocus', () async {
+      final tool = buildTool(clearShouldSucceed: false);
+
+      final result = await tool.execute({'action': 'clear'});
+
+      expect(result['success'], isFalse);
+      expect(result['action'], 'clear');
+      expect(result['error'], contains('focus clear unavailable'));
+    });
+
+    test('rejects an unknown action', () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'action': 'toggle',
+        'subjectId': 'math-hl',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['validActions'],
+          [SwitchSyllabusFocusTool.setAction, SwitchSyllabusFocusTool.clearAction]);
+      expect(receivedCalls, isEmpty);
+      expect(clearCallCount, 0);
     });
 
     test('returns failure when subjectId is empty', () async {
@@ -177,7 +296,7 @@ void main() {
       final tool = buildTool();
 
       final result = await tool.execute({
-        'subjectId': 'math',
+        'subjectId': 'math-hl',
         'days': 0,
       });
 
@@ -190,7 +309,7 @@ void main() {
       final tool = buildTool();
 
       final result = await tool.execute({
-        'subjectId': 'math',
+        'subjectId': 'math-hl',
         'days': -5,
       });
 
@@ -205,8 +324,8 @@ void main() {
       final tool = buildTool();
 
       final result = await tool.execute({
-        'subjectId': 'math',
-        'subjectTitle': 'Math',
+        'subjectId': 'math-hl',
+        'subjectTitle': 'Math AA HL',
         'days': 100000,
       });
 
@@ -258,8 +377,8 @@ void main() {
       );
     });
 
-    test('sets active syllabus via tool callback', () async {
-      final tool = SwitchSyllabusFocusTool(
+    SwitchSyllabusFocusTool buildWiredTool() {
+      return SwitchSyllabusFocusTool(
         onFocusChanged: ({
           required String subjectId,
           String? subjectTitle,
@@ -268,12 +387,35 @@ void main() {
           focusService.setFocus(subjectId, subjectTitle: subjectTitle, days: days);
           return Result.success(null);
         },
+        onClearFocus: () async {
+          focusService.clearFocus();
+          return Result.success(null);
+        },
+        loadSyllabusGoals: () async => Result.success(goals),
       );
+    }
 
-      await expectLater(tool.execute({'subjectId': 'subj2'}), completes);
+    test('sets active syllabus via tool callback', () async {
+      final tool = buildWiredTool();
+
+      final result = await tool.execute({'subjectId': 'subj2'});
+
+      expect(result['success'], isTrue);
       // The named behavior: the tool delegates to the focus-service callback.
       // This fails if SwitchSyllabusFocusTool stops invoking onFocusChanged.
+      expect(focusService.hasFocus, isTrue);
       expect(focusService.subjectId, 'subj2');
+    });
+
+    test('clear action is wired to clearFocus', () async {
+      final tool = buildWiredTool();
+      focusService.setFocus('subj2', subjectTitle: 'Science');
+      expect(focusService.hasFocus, isTrue);
+
+      final result = await tool.execute({'action': 'clear'});
+
+      expect(result['success'], isTrue);
+      expect(focusService.hasFocus, isFalse);
     });
 
     test('explicit focus overrides implicit upcoming-lesson resolution', () {
