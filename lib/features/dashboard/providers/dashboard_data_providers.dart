@@ -30,21 +30,34 @@ import 'package:studyking/core/providers/service_providers.dart' show learningMe
 final _dashboardLogger = const Logger('DashboardDataProviders');
 
 final dashboardInitProvider = FutureProvider<void>((ref) async {
-  final initSteps = [
-    () => ref.watch(masteryGraphServiceProvider).init(),
-    () => ref.watch(dashboardInstrumentationServiceProvider).init(),
-    () => ref.watch(topicRepositoryProvider).init(),
-    () => ref.watch(engagementAdherenceRepoProvider).init(),
-    () => ref.watch(engagementNudgeRepoProvider).init(),
-  ];
-  for (final step in initSteps) {
-    try {
-      await step().then<void>((_) {}, onError: (e, st) {
-        _dashboardLogger.w('Dashboard init step failed; continuing', e, st);
-      });
-    } catch (e, st) {
-      _dashboardLogger.w('Dashboard init step failed; continuing', e, st);
+  Future<void> runResultStep(
+    String name,
+    Future<Result<void>> Function() step,
+  ) async {
+    final result = await step();
+    if (result.isFailure) {
+      throw StateError('Dashboard init step $name failed: ${result.error}');
     }
+  }
+
+  try {
+    await runResultStep(
+      'masteryGraphService',
+      () => ref.watch(masteryGraphServiceProvider).init(),
+    );
+    await ref.watch(dashboardInstrumentationServiceProvider).init();
+    await runResultStep(
+      'topicRepository',
+      () => ref.watch(topicRepositoryProvider).init(),
+    );
+    await runResultStep(
+      'engagementAdherenceRepo',
+      () => ref.watch(engagementAdherenceRepoProvider).init(),
+    );
+    await ref.watch(engagementNudgeRepoProvider).init();
+  } catch (e, st) {
+    _dashboardLogger.w('Dashboard init failed; surfacing error state', e, st);
+    rethrow;
   }
 });
 
@@ -188,22 +201,29 @@ final dashboardAdherenceDataProvider =
         final loadedId = planResult.data?.planId;
         if (loadedId != null && loadedId.isNotEmpty) planId = loadedId;
       } catch (e) {
-        _dashboardLogger.w('Failed to resolve active plan for dashboard adherence', e);
+        _dashboardLogger.w(
+          'Failed to resolve active plan for dashboard adherence',
+          e,
+        );
       }
     }
     final avgResult = planId != null
         ? await adherenceRepo.getAverageAdherenceForPlan(studentId, planId)
         : await adherenceRepo.getAverageAdherence(studentId);
     if (avgResult.isFailure) {
-      _dashboardLogger.w(
-        'Failed to load average adherence',
-        avgResult.error,
+      throw StateError(
+        'Failed to load average adherence: ${avgResult.error}',
       );
     }
     final averageAdherence = avgResult.data ?? 0.0;
     final weeklyResult = planId != null
         ? await adherenceRepo.getWeeklyForPlan(studentId, planId)
         : await adherenceRepo.getWeekly(studentId);
+    if (weeklyResult.isFailure) {
+      throw StateError(
+        'Failed to load weekly adherence: ${weeklyResult.error}',
+      );
+    }
     // Weight each calendar day once (shared rule
     // PlanAdherenceRepository.meanAdherenceByDay) instead of weighting a day
     // by how many sessions it happened to record.
@@ -217,9 +237,9 @@ final dashboardAdherenceDataProvider =
       averageAdherence: averageAdherence,
       weeklyAdherence: weeklyAdherence,
     );
-  } catch (e) {
-    _dashboardLogger.w('Failed to get adherence data', e);
-    return AdherenceData(averageAdherence: 0.0, weeklyAdherence: 0.0);
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get adherence data', e, st);
+    rethrow;
   }
 });
 
@@ -329,6 +349,11 @@ final dashboardDueReviewsProvider =
     final subjectRepo = ref.watch(subjectRepositoryProvider);
     final srService = ref.watch(spacedRepetitionServiceProvider);
     final subjectsResult = await subjectRepo.getAll();
+    if (subjectsResult.isFailure) {
+      throw StateError(
+        'Failed to load subjects for due reviews: ${subjectsResult.error}',
+      );
+    }
     final subjects = subjectsResult.data ?? [];
 
     int totalDue = 0;
@@ -336,6 +361,11 @@ final dashboardDueReviewsProvider =
     final dueCounts = <String, int>{};
     for (final subject in subjects) {
       final result = await srService.getSubjectDueCount(subject.id);
+      if (result.isFailure) {
+        throw StateError(
+          'Failed to load due count for subject ${subject.id}: ${result.error}',
+        );
+      }
       dueCounts[subject.id] = result.data ?? 0;
     }
     for (final subject in subjects) {
@@ -349,9 +379,9 @@ final dashboardDueReviewsProvider =
     }
 
     return DueReviewsData(totalDue: totalDue, subjectBreakdown: breakdown);
-  } catch (e) {
-    _dashboardLogger.w('Failed to load due reviews', e);
-    return null;
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to load due reviews', e, st);
+    rethrow;
   }
 });
 

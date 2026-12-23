@@ -6925,6 +6925,14 @@
   "@allSessions": {
     "description": "Filter label showing all sessions"
   },
+  "sessionUsageTitle": "Session Usage",
+  "@sessionUsageTitle": {
+    "description": "Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager"
+  },
+  "sessionUsageEmpty": "No metered usage recorded for this session yet.",
+  "@sessionUsageEmpty": {
+    "description": "Shown when the selected teaching session has no metered LLM usage records"
+  },
   "allSources": "All sources",
   "@allSources": {
     "description": "Filter label showing all sources"
@@ -9547,6 +9555,10 @@
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
   },
+  "bulkQueuePersistenceWarning": "Background jobs can't be saved right now. Queued jobs will not survive a restart.",
+  "@bulkQueuePersistenceWarning": {
+    "description": "Warning shown when the durable background job list could not be opened; retry action follows"
+  },
   "noBackgroundJobs": "No background jobs in progress",
   "@noBackgroundJobs": {
     "description": "Empty state for the background queue section"
@@ -9860,5 +9872,9 @@
   "mathSymbolRightArrow": "right arrow",
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
-  "mathSymbolNotEqual": "not equal"
+  "mathSymbolNotEqual": "not equal",
+  "failedToLoadQuestions": "Could not load questions.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }

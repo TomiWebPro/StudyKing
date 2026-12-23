@@ -667,9 +667,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               size: AppIconSize.inline,
             ),
             const SizedBox(width: 8),
-            Text(
-              l10n.subjectProgress,
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                l10n.subjectProgress,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
           ],
         ),
