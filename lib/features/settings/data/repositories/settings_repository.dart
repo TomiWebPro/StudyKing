@@ -97,22 +97,34 @@ class SettingsRepository {
   }
 
   Future<Result<void>> _migrateCredentials(Box<dynamic> box) async {
-    final stored=box.get(_settingsKey);
-    final map=stored is Map ? Map<String,dynamic>.from(stored) : <String,dynamic>{};
-    bool secret(dynamic key)=>key is String && (key=='apiKey'||key=='backupApiKey'||key.startsWith('apiKey_'));
-    final names=box.keys.where(secret).toList();
-    if(names.isEmpty && !map.keys.any(secret) && stored is! SettingsBox) return Result.success(null);
-    final values={for(final key in names)key:box.get(key),...map,
-      if(stored is SettingsBox)...{'apiKey':stored.apiKey,'backupApiKey':stored.backupApiKey}};
-    String read(String name) => values[name] is String && (values[name] as String).isNotEmpty
-      ? values[name] as String : box.get(name) as String? ?? '';
-    final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
-      services:{for(final name in values.keys.whereType<String>()) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
-    if(result.isFailure) return result;
-    if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
-    if(map.keys.any(secret)) await box.put(_settingsKey,map..removeWhere((k,v)=>secret(k)));
-    await box.deleteAll(names);
-    await box.compact();
+    final stored = box.get(_settingsKey);
+    if (stored is SettingsBox) {
+      // A legacy record carries its credentials in its own fields: move them
+      // first, then rewrite it as the settings map that getSettings reads.
+      final migrated = await _keys.migrateLegacyCredentials({
+        'apiKey': stored.apiKey,
+        'backupApiKey': stored.backupApiKey,
+      });
+      if (migrated.isFailure) return migrated;
+      await box.put(_settingsKey, stored.toJson());
+    }
+    // The legacy key schema is owned by SecureApiKeyService: it migrates the
+    // standalone entries and any credential fields left in the record.
+    return _keys.migrateLegacyKeysFromBox(box, settingsKey: _settingsKey);
+  }
+
+  /// A stored [SettingsBox] object means the credential migration has not
+  /// completed yet (e.g. secure storage was unavailable at init). Rewriting
+  /// the settings map would silently drop the API keys embedded in it, so
+  /// writers must refuse until `init()` has migrated it (#556).
+  Result<void> _guardUnmigratedLegacyRecord(Box<dynamic> box) {
+    if (box.get(_settingsKey) is SettingsBox) {
+      _logger.w(
+        'Settings are pending legacy credential migration; refusing to '
+        'overwrite',
+      );
+      return Result.failure('Settings are pending legacy credential migration');
+    }
     return Result.success(null);
   }
 
@@ -177,6 +189,8 @@ class SettingsRepository {
         if (currentResult.isFailure) {
           return Result.failure(currentResult.error);
         }
+        final guard = _guardUnmigratedLegacyRecord(box);
+        if (guard.isFailure) return guard;
         await box.put(
           _settingsKey,
           currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
@@ -319,6 +333,12 @@ class SettingsRepository {
       if (stored is Map) {
         return Result.success(SettingsBox.fromJson(stored.cast<String, dynamic>()));
       }
+      if (stored is SettingsBox) {
+        // A failed credential migration leaves the legacy object in the box
+        // (#556): return its persisted values without rebuilding defaults
+        // over it. The next init() retries the migration into secure storage.
+        return Result.success(SettingsBox.fromJson(stored.toJson()));
+      }
 
       final legacy = SettingsBox(
         apiBaseUrl: box.get('apiBaseUrl', defaultValue: ApiConfig.openRouterBaseUrlString),
@@ -418,6 +438,8 @@ class SettingsRepository {
         touchesApiKey: update.apiKey != null,
         touchesBackupApiKey: update.backupApiKey != null,
         apply: () async {
+          final guard = _guardUnmigratedLegacyRecord(box);
+          if (guard.isFailure) return guard;
           await box.put(_settingsKey, updated.toJson());
           if (update.apiKey != null) {
             final saved = await _keys.saveApiKey(update.apiKey!);
@@ -541,6 +563,8 @@ class SettingsRepository {
           totalStudyTimeMs: studyTimeMs,
           totalQuestions: questions,
         );
+        final guard = _guardUnmigratedLegacyRecord(box);
+        if (guard.isFailure) return guard;
         await box.put(_settingsKey, updated.toJson());
         return Result.success(null);
       } catch (e) {

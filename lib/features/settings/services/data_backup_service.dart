@@ -78,6 +78,7 @@ import '../../../core/data/hive_box_names.dart';
 import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/prep_budget.dart' show PrepCategory;
+import '../../../core/services/secure_api_key_service.dart';
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/services/llm_task_manager.dart' show LlmTask;
 import '../../../core/services/llm_usage_meter.dart' show LlmUsageRecord;
@@ -149,11 +150,14 @@ class DataBackupService {
 
   final int maxCompressedBackupBytes;
   final int maxDecompressedBackupBytes;
+  final SecureApiKeyService _secureKeys;
 
   DataBackupService({
     this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
     this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
-  }) : assert(
+    SecureApiKeyService? secureKeys,
+  }) : _secureKeys = secureKeys ?? SecureApiKeyService(),
+       assert(
          maxCompressedBackupBytes > 0,
          'Compressed backup size limit must be positive',
        ),
@@ -531,6 +535,20 @@ class DataBackupService {
         writes.add(_RestoreWrite(entry.key, target, records));
       }
       await _applyRestoreWrites(writes, merge: merge);
+      if (data.containsKey(HiveBoxNames.settings)) {
+        // A backup from a pre-migration install carries standalone apiKey /
+        // apiKey_<service> entries: move them to secure storage instead of
+        // leaving them in Hive forever (#1484).
+        final scrubbed = await _secureKeys.migrateLegacyKeysFromBox(
+          Hive.box(HiveBoxNames.settings),
+        );
+        if (scrubbed.isFailure) {
+          return Result.failure(
+            'Backup restored, but legacy API keys could not be migrated: '
+            '${scrubbed.error}',
+          );
+        }
+      }
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
       return Result.success(
         RestoreOutcome(
@@ -1971,12 +1989,6 @@ class DataBackupService {
     return MasteryImprovementMetric.fromJson(record);
   }
 
-  /// Keys holding credential material in the settings box: the legacy
-  /// `apiKey`/`backupApiKey` records and per-service `apiKey_<service>` ones.
-  static bool _isSensitiveSettingsKey(Object? key) =>
-      key is String &&
-      (key == 'apiKey' || key == 'backupApiKey' || key.startsWith('apiKey_'));
-
   /// Strips credential material from the settings records of [boxData]
   /// while keeping every other preference (theme, font size, accessibility
   /// flags, prep-budget caps, quiet hours, ...).
@@ -1986,7 +1998,9 @@ class DataBackupService {
   /// preference (#2077). Records keyed by a sensitive name are dropped
   /// entirely; sensitive fields inside an otherwise safe record (legacy
   /// settings maps that merged credentials into the `settings` payload) are
-  /// removed in place.
+  /// removed in place. Credential names are classified by
+  /// [SecureApiKeyService.isLegacySecretKey], the single owner of that
+  /// schema.
   static void stripSensitiveSettings(
     Map<String, List<Map<String, dynamic>>> boxData,
   ) {
@@ -1994,9 +2008,11 @@ class DataBackupService {
     if (records == null) return;
     final kept = <Map<String, dynamic>>[];
     for (final record in records) {
-      if (_isSensitiveSettingsKey(record['_backupKey'])) continue;
+      if (SecureApiKeyService.isLegacySecretKey(record['_backupKey'])) {
+        continue;
+      }
       final sanitized = Map<String, dynamic>.of(record)
-        ..removeWhere((key, _) => _isSensitiveSettingsKey(key));
+        ..removeWhere((key, _) => SecureApiKeyService.isLegacySecretKey(key));
       kept.add(sanitized);
     }
     if (kept.isEmpty) {

@@ -1608,6 +1608,78 @@ void main() {
       expect(box.storage, isEmpty);
     });
   });
+
+  // #556: a failed credential migration leaves the legacy SettingsBox object
+  // in the settings box; reads must not rebuild defaults over it and writes
+  // must not overwrite it before init() retries the migration.
+  group('legacy settings object (#556)', () {
+    test('getSettings returns a stored SettingsBox without overwriting it',
+        () async {
+      await repository.init();
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put(
+        'settings',
+        SettingsBox(
+          themeMode: 2,
+          fontSize: 22.0,
+          selectedModel: 'legacy-model',
+        ),
+      );
+
+      final result = await repository.getSettings();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.themeMode, 2);
+      expect(result.data!.fontSize, 22.0);
+      expect(result.data!.selectedModel, 'legacy-model');
+      expect(box.get('settings'), isA<SettingsBox>());
+    });
+
+    test('stored SettingsBox survives init failure followed by getSettings',
+        () async {
+      final box = await Hive.openBox(HiveBoxNames.settings);
+      await box.put('settings', SettingsBox(themeMode: 2, fontSize: 22.0));
+      final repo = SettingsRepository(
+        keys: _FailingMigrationSecureApiKeyService(),
+      );
+
+      final initResult = await repo.init();
+      expect(initResult.isFailure, isTrue);
+
+      final result = await repo.getSettings();
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.themeMode, 2);
+      expect(result.data!.fontSize, 22.0);
+      expect(box.get('settings'), isA<SettingsBox>());
+    });
+
+    test('updateSettings refuses to overwrite an un-migrated legacy object',
+        () async {
+      final box = await Hive.openBox(HiveBoxNames.settings);
+      await box.put('settings', SettingsBox(themeMode: 2, fontSize: 22.0));
+      final repo = SettingsRepository(
+        keys: _FailingMigrationSecureApiKeyService(),
+      );
+      await repo.init();
+
+      final result = await repo.updateSettings(SettingsUpdate(fontSize: 30.0));
+
+      expect(result.isFailure, isTrue);
+      expect(box.get('settings'), isA<SettingsBox>());
+      expect((box.get('settings') as SettingsBox).fontSize, 22.0);
+    });
+  });
+}
+
+/// Fails the credential migration like unavailable secure storage would.
+class _FailingMigrationSecureApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<void>> migrateFromHive(
+    String primary,
+    String backup, {
+    Map<String, String> services = const {},
+  }) async =>
+      Result.failure('secure storage unavailable');
 }
 
 /// In-memory fake secure-storage service with forced-failure switches.
