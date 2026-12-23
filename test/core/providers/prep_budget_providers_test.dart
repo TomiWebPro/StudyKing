@@ -454,10 +454,13 @@ void main() {
             .read(prepBudgetSettingsProvider)
             .caps[PrepCategory.lessonPrep]!;
 
+        // Stay inside the #1041 partition room: the default caps already sum
+        // to the 500k reference, so raising lessonPrep would be clamped to its
+        // current cap and the revert assertion below would be vacuous.
         fakeRepo.shouldFail = true;
         await controller.setCategoryCap(
           PrepCategory.lessonPrep,
-          previousCap + 1000,
+          previousCap - 1000,
         );
 
         expect(
@@ -474,13 +477,13 @@ void main() {
         fakeRepo.shouldFail = false;
         await controller.setCategoryCap(
           PrepCategory.lessonPrep,
-          previousCap + 1000,
+          previousCap - 1000,
         );
         expect(
           container
               .read(prepBudgetSettingsProvider)
               .caps[PrepCategory.lessonPrep],
-          previousCap + 1000,
+          previousCap - 1000,
         );
         expect(controller.saveError, isNull);
         expect(container.read(prepBudgetSaveErrorProvider), isNull);
