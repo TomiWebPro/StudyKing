@@ -784,7 +784,7 @@ class TutorService {
   /// Only exercises the evaluator actually graded count: an evaluator failure
   /// is recorded with a neutral 0.5 placeholder and `evaluable: false`, and
   /// averaging that placeholder would drag the learning-method outcome toward
-  /// a score the student never earned (#2183). Falls back to the binary
+  /// a score the student never earned (#2183, #1010). Falls back to the binary
   /// session accuracy when no per-exercise grade exists (legacy/offline path),
   /// so the learning-method signal still records something meaningful.
   double _lessonOutcomeScore(TutorSession session) {
