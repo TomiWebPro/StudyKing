@@ -7285,7 +7285,7 @@ abstract class AppLocalizations {
   /// Welcome back message after absence
   ///
   /// In en, this message translates to:
-  /// **'Welcome back! You\'ve been away for {days} days.'**
+  /// **'Welcome back! You\'ve been away for {days, plural, =1{1 day} other{{days} days}}.'**
   String welcomeBackDays(int days);
 
   /// Title for absence detection banner
@@ -7297,13 +7297,13 @@ abstract class AppLocalizations {
   /// Body for absence detection banner
   ///
   /// In en, this message translates to:
-  /// **'You haven\'t used StudyKing in {days} days. How would you like to proceed?'**
+  /// **'You haven\'t used StudyKing in {days, plural, =1{1 day} other{{days} days}}. How would you like to proceed?'**
   String absenceDetectedBody(int days);
 
   /// Button to extend study plan
   ///
   /// In en, this message translates to:
-  /// **'Extend study plan by {days} days'**
+  /// **'Extend study plan by {days, plural, =1{1 day} other{{days} days}}'**
   String extendPlan(int days);
 
   /// Label for missed lessons
@@ -7333,7 +7333,7 @@ abstract class AppLocalizations {
   /// Description for catch-up bottom sheet
   ///
   /// In en, this message translates to:
-  /// **'You were away for {days} days. Choose a catch-up strategy:'**
+  /// **'You were away for {days, plural, =1{1 day} other{{days} days}}. Choose a catch-up strategy:'**
   String catchUpDescription(int days);
 
   /// Redistribute workload option in catch-up sheet
@@ -7345,13 +7345,13 @@ abstract class AppLocalizations {
   /// Extend plan option in catch-up sheet
   ///
   /// In en, this message translates to:
-  /// **'Extend plan by {days} days'**
+  /// **'Extend plan by {days, plural, =1{1 day} other{{days} days}}'**
   String catchUpExtend(int days);
 
   /// Success message after extending plan
   ///
   /// In en, this message translates to:
-  /// **'Study plan extended by {days} days'**
+  /// **'Study plan extended by {days, plural, =1{1 day} other{{days} days}}'**
   String planExtended(int days);
 
   /// Error message when extending plan fails
@@ -8651,7 +8651,7 @@ abstract class AppLocalizations {
   /// Hint shown in focus timer when no subjects exist yet
   ///
   /// In en, this message translates to:
-  /// **'Add subjects in Settings to track focus by subject.'**
+  /// **'Add a subject to track focus by subject.'**
   String get addSubjectsForFocusHint;
 
   /// Button label when retrying an operation
@@ -10090,7 +10090,7 @@ abstract class AppLocalizations {
   /// Label showing number of topics
   ///
   /// In en, this message translates to:
-  /// **'{count} topics'**
+  /// **'{count, plural, =1{1 topic} other{{count} topics}}'**
   String topicCountTemplate(int count);
 
   /// Popup menu item for topic dependencies

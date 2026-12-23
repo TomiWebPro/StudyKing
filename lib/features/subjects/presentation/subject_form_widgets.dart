@@ -167,6 +167,7 @@ class SubjectFormFields extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     return Form(
       key: formKey,
+      autovalidateMode: AutovalidateMode.onUserInteractionIfError,
       child: ListView(
         shrinkWrap: true,
         physics: const ClampingScrollPhysics(),

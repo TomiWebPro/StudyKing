@@ -7,6 +7,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -228,6 +229,21 @@ void main() {
 
       expect(repo.getAllCalls, callsAfterFirstBuild);
       expect(find.text('Mathematics'), findsOneWidget);
+    });
+
+    testWidgets('shows a subject that was added on another tab', (tester) async {
+      final box = _FakeSubjectBox();
+      await tester.pumpWidget(_buildTestApp(_FakeSubjectRepository(box)));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics'), findsNothing);
+
+      box.addSubject(_subject(id: '1', name: 'Physics'));
+      ProviderScope.containerOf(tester.element(find.byType(SubjectListScreen)))
+          .read(subjectsRevisionProvider.notifier)
+          .state++;
+      await tester.pumpAndSettle();
+
+      expect(find.text('Physics'), findsOneWidget);
     });
 
     testWidgets('displays subject cards with icons', (tester) async {

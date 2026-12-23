@@ -5614,7 +5614,7 @@
       "days": { "type": "int" }
     }
   },
-  "welcomeBackDays": "¡Bienvenido de nuevo! Ha estado ausente durante {days} días.",
+  "welcomeBackDays": "¡Bienvenido de nuevo! Ha estado ausente durante {days, plural, =1{1 día} other{{days} días}}.",
   "@welcomeBackDays": {
     "description": "Welcome back message after absence",
     "placeholders": {
@@ -5625,14 +5625,14 @@
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"
   },
-  "absenceDetectedBody": "No ha usado StudyKing en {days} días. ¿Cómo le gustaría proceder?",
+  "absenceDetectedBody": "No ha usado StudyKing en {days, plural, =1{1 día} other{{days} días}}. ¿Cómo le gustaría proceder?",
   "@absenceDetectedBody": {
     "description": "Cuerpo para el banner de detección de ausencia",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "extendPlan": "Extender plan de estudio por {days} días",
+  "extendPlan": "Extender plan de estudio por {days, plural, =1{1 día} other{{days} días}}",
   "@extendPlan": {
     "description": "Botón para extender el plan de estudio",
     "placeholders": {
@@ -5655,7 +5655,7 @@
   "@catchUpTitle": {
     "description": "Title for catch-up sheet"
   },
-  "catchUpDescription": "Estuvo ausente durante {days} días. Elija una estrategia:",
+  "catchUpDescription": "Estuvo ausente durante {days, plural, =1{1 día} other{{days} días}}. Elija una estrategia:",
   "@catchUpDescription": {
     "description": "Description for catch-up sheet",
     "placeholders": {
@@ -5666,14 +5666,14 @@
   "@catchUpRedistribute": {
     "description": "Opción de redistribuir carga de trabajo"
   },
-  "catchUpExtend": "Extender plan por {days} días",
+  "catchUpExtend": "Extender plan por {days, plural, =1{1 día} other{{days} días}}",
   "@catchUpExtend": {
     "description": "Opción de extender el plan",
     "placeholders": {
       "days": { "type": "int" }
     }
   },
-  "planExtended": "Plan de estudio extendido por {days} días",
+  "planExtended": "Plan de estudio extendido por {days, plural, =1{1 día} other{{days} días}}",
   "@planExtended": {
     "description": "Success message after extending plan",
     "placeholders": {
@@ -6728,7 +6728,7 @@
   "@dailyReminderNotificationBody": {
     "description": "Body for daily reminder study notification"
   },
-  "addSubjectsForFocusHint": "Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.",
+  "addSubjectsForFocusHint": "Agregue una materia para realizar un seguimiento del enfoque por materia.",
   "@addSubjectsForFocusHint": {
     "description": "Hint shown in focus timer when no subjects exist yet"
   },
@@ -7975,7 +7975,7 @@
   "@addTopicTitle": {
     "description": "Dialog title for adding a topic"
   },
-  "topicCountTemplate": "{count} temas",
+  "topicCountTemplate": "{count, plural, =1{1 tema} other{{count} temas}}",
   "@topicCountTemplate": {
     "description": "Label showing number of topics",
     "placeholders": {

@@ -190,11 +190,14 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         daysValue <= 0 ||
         hoursValue <= 0 ||
         hoursValue > 24) {
+      // The fields say themselves what is wrong with them. Without a subject
+      // there are no fields to say it.
       setState(() => _showValidation = true);
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10nGen.fillAllFieldsCorrectly)));
+      if (subjects.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10nGen.addSubjectFirst)));
+      }
       return;
     }
 
@@ -459,7 +462,12 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             isDense: true,
             style: Theme.of(context).textTheme.bodyLarge,
             initialValue: subjectDropdown.value,
-            decoration: InputDecoration(labelText: l10n.courseSubject),
+            decoration: InputDecoration(
+              labelText: l10n.courseSubject,
+              errorText: _showValidation && effectiveSubjectId == null
+                  ? l10n.requiredField
+                  : null,
+            ),
             hint: Text(l10n.courseHint),
             isExpanded: true,
             items: subjectDropdown.items,

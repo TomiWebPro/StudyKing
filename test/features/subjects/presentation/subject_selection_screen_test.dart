@@ -11,6 +11,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
@@ -50,6 +51,11 @@ class _FakeSubjectRepository extends SubjectRepository {
 class _FakeSecureApiKeyService extends SecureApiKeyService {
   @override
   Future<Result<String>> getApiKey() async => Result.success('test-api-key');
+}
+
+class _NoApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<String>> getApiKey() async => Result.success('');
 }
 
 class _FakeSessionRepository extends SessionRepository {
@@ -185,6 +191,7 @@ Widget _buildTestApp(
   SubjectRepository repo, {
   TestNavigatorObserver? navigatorObserver,
   List<Override> extraOverrides = const [],
+  Widget below = const SubjectSelectionScreen(),
 }) {
   return ProviderScope(
     overrides: [
@@ -212,7 +219,7 @@ Widget _buildTestApp(
         }
         return null;
       },
-      home: const SubjectSelectionScreen(),
+      home: below,
     ),
   );
 }
@@ -302,6 +309,44 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       expect(find.text('Please enter a subject name'), findsOneWidget);
+
+      // The answer takes the question away.
+      await tester.enterText(find.byType(TextFormField).first, 'M');
+      await tester.pump();
+      expect(find.text('Please enter a subject name'), findsNothing);
+    });
+
+    testWidgets('without an API key saving asks nothing and offers the upload',
+        (tester) async {
+      final repo = _FakeSubjectRepository(_FakeSubjectBox());
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        extraOverrides: [
+          secureApiKeyServiceProvider.overrideWith((ref) => _NoApiKeyService()),
+        ],
+        below: const Scaffold(body: Text('Before')),
+      ));
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const SubjectSelectionScreen(),
+      ));
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SubjectSelectionScreen)),
+      );
+
+      await tester.enterText(find.byType(TextFormField).first, 'SAT Math');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Before'), findsOneWidget);
+      expect(find.textContaining('No curriculum topics found'), findsOneWidget);
+      expect(container.read(subjectsRevisionProvider), 1);
+
+      await tester.tap(find.byType(SnackBarAction));
+      await tester.pumpAndSettle();
+      expect(find.text('Upload Mock'), findsOneWidget);
     });
 
     testWidgets('color selector is interactive', (tester) async {

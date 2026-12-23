@@ -47,6 +47,7 @@ import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
@@ -521,10 +522,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ]),
             _section(l10n.srSectionTitle, [
               _tile(l10n.srMinInterval,
-                  '${_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)} ${l10n.days}',
+                  l10n.daysCount(_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)),
                   Icons.calendar_today, () => _showSrMinIntervalDialog()),
               _tile(l10n.srMaxInterval,
-                  '${_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)} ${l10n.days}',
+                  l10n.daysCount(_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)),
                   Icons.date_range, () => _showSrMaxIntervalDialog()),
               _tile(l10n.srDailyReviewLimit,
                   _getDailyReviewLimitLabel(l10n),
@@ -1260,7 +1261,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => ListView(
         children: options
             .map((d) => ListTile(
-                  title: Text('$d ${l10n.days}'),
+                  title: Text(l10n.daysCount(d)),
                   selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
@@ -1284,7 +1285,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => ListView(
         children: options
             .map((d) => ListTile(
-                  title: Text('$d ${l10n.days}'),
+                  title: Text(l10n.daysCount(d)),
                   selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
@@ -2062,6 +2063,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ref.invalidate(settingsProvider);
         ref.invalidate(databaseProvider);
         ref.invalidate(subjectListProvider);
+        ref.read(subjectsRevisionProvider.notifier).state++;
         ref.invalidate(masteryGraphServiceProvider);
         ref.invalidate(studyProgressTrackerProvider);
         ref.invalidate(mentorServiceProvider(currentStudentId));

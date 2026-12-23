@@ -4392,7 +4392,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String welcomeBackDays(int days) {
-    return 'Welcome back! You\'ve been away for $days days.';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    return 'Welcome back! You\'ve been away for $_temp0.';
   }
 
   @override
@@ -4400,12 +4406,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String absenceDetectedBody(int days) {
-    return 'You haven\'t used StudyKing in $days days. How would you like to proceed?';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    return 'You haven\'t used StudyKing in $_temp0. How would you like to proceed?';
   }
 
   @override
   String extendPlan(int days) {
-    return 'Extend study plan by $days days';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    return 'Extend study plan by $_temp0';
   }
 
   @override
@@ -4422,7 +4440,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String catchUpDescription(int days) {
-    return 'You were away for $days days. Choose a catch-up strategy:';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    return 'You were away for $_temp0. Choose a catch-up strategy:';
   }
 
   @override
@@ -4430,12 +4454,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String catchUpExtend(int days) {
-    return 'Extend plan by $days days';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    return 'Extend plan by $_temp0';
   }
 
   @override
   String planExtended(int days) {
-    return 'Study plan extended by $days days';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    return 'Study plan extended by $_temp0';
   }
 
   @override
@@ -5254,7 +5290,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get addSubjectsForFocusHint =>
-      'Add subjects in Settings to track focus by subject.';
+      'Add a subject to track focus by subject.';
 
   @override
   String get retrying => 'Retrying...';
@@ -6193,7 +6229,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String topicCountTemplate(int count) {
-    return '$count topics';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count topics',
+      one: '1 topic',
+    );
+    return '$_temp0';
   }
 
   @override

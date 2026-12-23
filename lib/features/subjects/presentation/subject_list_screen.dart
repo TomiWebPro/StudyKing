@@ -13,6 +13,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
@@ -32,8 +33,8 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
   /// The subject read is cached per repository instance: a plain rebuild
   /// (locale/theme change, session counts resolving, ...) must not start
   /// another Hive read and flash the FutureBuilder back to loading. A new
-  /// repository (pull-to-refresh invalidates the provider) starts a fresh
-  /// read (#2250).
+  /// repository (pull-to-refresh invalidates the provider) or a change made
+  /// to a subject anywhere starts a fresh read (#2250).
   Future<List<Subject>> _subjectsFutureFor(SubjectRepository repository) {
     if (!identical(_repository, repository) || _subjectsFuture == null) {
       _repository = repository;
@@ -52,6 +53,9 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
     final l10n = AppLocalizations.of(context)!;
     final subjectsAsync = ref.watch(subjectsRepositoryProvider);
     final sessionCountsAsync = ref.watch(subjectSessionCountsProvider);
+    ref.listen(subjectsRevisionProvider, (_, _) {
+      setState(() => _subjectsFuture = null);
+    });
 
     return Scaffold(
       appBar: ScreenAppBar(

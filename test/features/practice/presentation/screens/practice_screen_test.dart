@@ -33,6 +33,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -672,6 +673,20 @@ void main() {
       expect(find.textContaining('No Practice'), findsWidgets);
       expect(find.text(_kAddSubjectsAndQuestions), findsOneWidget);
       expect(find.text(_kAddSubject), findsOneWidget);
+    });
+
+    testWidgets('shows a subject that was added on another tab', (tester) async {
+      final box = _FakeSubjectBox();
+      await tester.pumpWidget(_buildTestApp(subjectRepo: _FakeSubjectRepository(box)));
+      await tester.pumpAndSettle();
+
+      box.addSubject(Subject(id: 's1', name: 'Physics'));
+      ProviderScope.containerOf(tester.element(find.byType(PracticeScreen)))
+          .read(subjectsRevisionProvider.notifier)
+          .state++;
+      await tester.pumpAndSettle();
+
+      expect(find.text(_kAddSubjectsAndQuestions), findsNothing);
     });
 
     testWidgets('weak-areas failure logs warning and shows error snackbar',

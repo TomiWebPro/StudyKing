@@ -26,6 +26,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_lessons_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_practice_tab.dart';
@@ -604,6 +605,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
       // surface keeps rendering the deleted subject or its topic titles.
       ref.invalidate(subjectsRepositoryProvider);
       ref.invalidate(topicTitlesProvider);
+      ref.read(subjectsRevisionProvider.notifier).state++;
       if (!mounted) return;
       if (report.hasFailures) {
         // The subject is deleted but part of its content could not be

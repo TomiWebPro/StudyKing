@@ -11,7 +11,7 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
-import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -78,6 +78,11 @@ class _SubjectSelectionScreenState
     );
   }
 
+  /// Makes every tab read the subjects again.
+  void _announceChange() {
+    if (mounted) ref.read(subjectsRevisionProvider.notifier).state++;
+  }
+
   Future<void> _saveSubject() async {
     final l10n = AppLocalizations.of(context)!;
     if (!_formKey.currentState!.validate()) return;
@@ -114,25 +119,13 @@ class _SubjectSelectionScreenState
         return;
       }
 
-      // #2352: drop the cached subject list and its session counts. The
-      // list screen re-reads Hive itself, but the counts map would keep
-      // the pre-create entries and render the new subject card as an
-      // error ("Something went wrong") instead of its real count.
-      if (mounted) {
-        ref.invalidate(subjectListProvider);
-        ref.invalidate(subjectSessionCountsProvider);
-      }
+      // #2352: the cached subject list and its session counts are stale now,
+      // and so is what the other tabs show.
+      _announceChange();
 
       final seedEntry = !widget.isEditing
           ? findSeedEntry(_nameController.text.trim())
           : null;
-      if (seedEntry == null && !widget.isEditing && mounted) {
-        // Do not leave the student guessing why the new subject is empty:
-        // suggestions are broader than the seeded curricula (#2601).
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.noCurriculumTopicsFor(subject.name))),
-        );
-      }
       if (seedEntry != null && mounted) {
         try {
           final topicRepo = ref.read(topicRepositoryProvider);
@@ -158,6 +151,7 @@ class _SubjectSelectionScreenState
               _showSaveError('Failed to attach seed topics to subject', putResult.error);
               return;
             }
+            _announceChange();
             if (mounted) {
               final choice = await _showTopicsCreatedDialog(
                   context, l10n, seedEntry.topics);
@@ -199,42 +193,46 @@ class _SubjectSelectionScreenState
       if(!mounted) return;
       final hasApiKey = key.data?.isNotEmpty ?? false;
 
+      // Do not leave the student guessing why the new subject is empty:
+      // suggestions are broader than the seeded curricula (#2601).
+      final emptyNote = seedEntry == null
+          ? l10nCtx.noCurriculumTopicsFor(subjectName)
+          : null;
+
       if (!hasApiKey) {
-        if (!mounted) return;
-        final goToConfig = await showDialog<bool>(
-          context: context,
-          builder: (ctx2) => AlertDialog(
-            title: Text(l10nCtx.apiKeyRequiredForUploadTitle),
-            content: Text(l10nCtx.apiKeyRequiredForUpload),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx2, false),
-                child: Text(l10nCtx.maybeLater),
+        // Material can be kept without a key, so there is nothing to ask
+        // here: the upload page says what a key would add.
+        final navigator = Navigator.of(context);
+        final messenger = ScaffoldMessenger.of(context);
+        navigator.pop(true);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(emptyNote ?? l10nCtx.subjectCreatedSuccessfully),
+            action: SnackBarAction(
+              label: l10nCtx.uploadMaterials,
+              onPressed: () => navigator.pushNamed(
+                AppRoutes.upload,
+                arguments: subject.id,
               ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx2, true),
-                child: Text(l10nCtx.configureApiKey),
-              ),
-            ],
+            ),
           ),
         );
-
-        if (mounted) {
-          final navigator = Navigator.of(context);
-          navigator.pop(true);
-          if (goToConfig == true) {
-            navigator.pushNamed(AppRoutes.apiConfig);
-          }
-        }
         return;
       }
-
       if (!mounted) return;
       final shouldUpload = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10nCtx.subjectCreatedSuccessfully),
-          content: Text(l10nCtx.uploadPrompt(subjectName)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              if (emptyNote != null) Text(emptyNote),
+              Text(l10nCtx.uploadPrompt(subjectName)),
+            ],
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),

@@ -970,6 +970,43 @@ void main() {
         expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
       });
 
+      testWidgets('OK leaves the session and keeps the shell around its tab', (tester) async {
+        // As in the app: the page lies on the navigator of a tab, the dialog
+        // on the root navigator.
+        final inner = sessionApp(result: Result.success(const [])) as ProviderScope;
+        final app = inner.child as MaterialApp;
+        await tester.pumpWidget(ProviderScope(
+          overrides: inner.overrides,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Column(children: [
+              const Text('shell'),
+              Expanded(
+                child: Navigator(
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => app.home!),
+                ),
+              ),
+            ]),
+          ),
+        ));
+        Future<void> settle() async {
+          // The session's own clock never rests, so step past the routes.
+          for (var i = 0; i < 8; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        await tester.tap(find.text('Open Session'));
+        await settle();
+        await tester.tap(find.text(_l10n.ok));
+        await settle();
+
+        expect(find.text('shell'), findsOneWidget);
+        expect(find.text('Open Session'), findsOneWidget);
+        expect(find.byType(PracticeSessionScreen), findsNothing);
+      });
+
       testWidgets('shows no-questions dialog when filtered by topic yields empty', (tester) async {
         final questions = [
           question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a', topicId: 'topic-b'),

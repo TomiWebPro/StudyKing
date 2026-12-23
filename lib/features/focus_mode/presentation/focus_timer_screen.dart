@@ -27,6 +27,7 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_type.dar
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
@@ -69,7 +70,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   int _breakDuration = 300;
   Timer? _breakTimer;
   String _selectedSubjectId = '';
-  bool _studyMode = true;
+
+  /// What the student picked, or null for what the page opens with.
+  bool? _pickedStudyMode;
+
+  /// Practice instead of the timer. In 1999 the page opens with the timer,
+  /// which is what the hourglass beside it promises, unless a lesson sent the
+  /// student here to practice.
+  bool get _studyMode =>
+      _pickedStudyMode ??
+      (R99Style.maybeOf(context) == null || widget.preselectedTopicId != null);
+
   FocusSessionType _sessionType = FocusSessionType.spacedRepetition;
   Map<String, double> _masteryBeforeValues = {};
 
@@ -908,6 +919,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context)!;
+    ref.listen(subjectsRevisionProvider, (_, _) => _loadInitialData());
     // Chip label (#857): show the topic title, never the raw topic id;
     // fall back to the plain label when no title was carried along.
     final rawTopicTitle = widget.preselectedTopicTitle;
@@ -923,6 +935,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       );
     }
 
+    final archive = R99Style.maybeOf(context);
+
     return PopScope(
       // An in-flight start must not be popped: startSession would keep
       // ticking with no UI behind the route (#2377).
@@ -937,7 +951,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       },
       child: Scaffold(
       appBar: AppBar(
-        title: Text(l10n.focusMode),
+        // The page goes by the name its tab has.
+        title: Text(archive == null ? l10n.focusMode : l10n.focus),
         actions: [
           IconButton(
             icon: const Icon(Icons.help_outline),
@@ -975,7 +990,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               _buildOnboardingCard(l10n),
               const SizedBox(height: 12),
             ],
-            _buildModeToggle(cs, l10n),
+            if (archive == null)
+              _buildModeToggle(cs, l10n)
+            else
+              _buildModeTabs(l10n),
             if (widget.preselectedTopicId != null || widget.preselectedSubjectId != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -1082,6 +1100,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  bool get _modeLocked =>
+      _service.hasActiveSession || _inBreak || _inlinePracticeActive;
+
+  /// Both modes by name, the timer first.
+  Widget _buildModeTabs(AppLocalizations l10n) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: SegmentedButton<bool>(
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(value: false, label: Text(l10n.focus)),
+        ButtonSegment(value: true, label: Text(l10n.practice)),
+      ],
+      selected: {_studyMode},
+      onSelectionChanged: _modeLocked
+          ? null
+          : (picked) => setState(() => _pickedStudyMode = picked.single),
+    ),
+  );
+
   Widget _buildModeToggle(ColorScheme cs, AppLocalizations l10n) {
     return Card(
       margin: EdgeInsets.zero,
@@ -1114,11 +1151,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     // Inline practice wins over both body branches, so
                     // flipping the toggle while it is active would change
                     // nothing visible (#2160).
-                    onChanged: (_service.hasActiveSession ||
-                            _inBreak ||
-                            _inlinePracticeActive)
+                    onChanged: _modeLocked
                         ? null
-                        : (v) => setState(() => _studyMode = v),
+                        : (v) => setState(() => _pickedStudyMode = v),
                   ),
                 ),
               ],
@@ -2062,7 +2097,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     await _loadSubjects();
                     await _loadDueCounts();
                   },
-                  child: Text(l10n.settings),
+                  child: Text(l10n.addSubject),
                 ),
               ],
             ),
