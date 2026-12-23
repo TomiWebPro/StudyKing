@@ -114,8 +114,19 @@ class DataBackupService {
   /// services (some are expensive and most call sites never mutate boxes).
   final List<BoxMemoryOwner> Function() _boxOwners;
 
-  DataBackupService({List<BoxMemoryOwner> Function()? boxOwners})
-      : _boxOwners = boxOwners ?? (() => const <BoxMemoryOwner>[]);
+  DataBackupService({
+    this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
+    this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
+    List<BoxMemoryOwner> Function()? boxOwners,
+  }) : _boxOwners = boxOwners ?? (() => const <BoxMemoryOwner>[]),
+       assert(
+         maxCompressedBackupBytes > 0,
+         'Compressed backup size limit must be positive',
+       ),
+       assert(
+         maxDecompressedBackupBytes > 0,
+         'Decompressed backup size limit must be positive',
+       );
 
   /// Magic of the current encrypted envelope (SKB4). The header records the
   /// KDF id and iteration count so they can evolve without breaking old
@@ -159,18 +170,6 @@ class DataBackupService {
 
   final int maxCompressedBackupBytes;
   final int maxDecompressedBackupBytes;
-
-  DataBackupService({
-    this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
-    this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
-  }) : assert(
-         maxCompressedBackupBytes > 0,
-         'Compressed backup size limit must be positive',
-       ),
-       assert(
-         maxDecompressedBackupBytes > 0,
-         'Decompressed backup size limit must be positive',
-       );
 
   /// Envelope marker added at export to records whose restore type cannot be
   /// derived from the box name alone. The settings box mixes a SettingsBox
