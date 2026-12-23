@@ -99,7 +99,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final backupService = ref.read(dataBackupServiceProvider);
       // The settings box is part of the backup (preferences + prep budget);
       // collectAutoBackupBoxData strips only credential material and
-      // bookkeeping (#1568, #2077).
+      // bookkeeping and leaves the profile PII box out (#1568, #2077, #2262).
       final snapshot = backupService.collectAutoBackupBoxData();
       if (snapshot.isFailure) {
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
@@ -1431,7 +1431,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var snapshot = _collectAllBoxData();
+      var snapshot = _collectAllBoxData(excludeSensitive: includeSensitive == true);
       if (snapshot.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1446,12 +1446,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       var boxData = snapshot.data!.boxData;
 
-      // If user chose to exclude sensitive data, strip only credential
-      // material: dropping the whole settings box also lost theme, font,
-      // accessibility and prep-budget preferences on restore (#2077).
-      if (includeSensitive == true) {
-        DataBackupService.stripSensitiveSettings(boxData);
-      } else {
+      // Excluding sensitive data is handled by the service: the profile PII
+      // box is dropped and credential material is stripped from the settings
+      // box, whose preferences (theme, font, accessibility, prep budget)
+      // stay restorable (#2262, #2077).
+      if (includeSensitive != true) {
         final proceed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -2184,9 +2183,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Result<BackupSnapshot> _collectAllBoxData() {
+  Result<BackupSnapshot> _collectAllBoxData({bool excludeSensitive = false}) {
     final service = ref.read(dataBackupServiceProvider);
-    return service.collectAllBoxData();
+    return service.collectAllBoxData(excludeSensitive: excludeSensitive);
   }
 
   void _showTokenUsageDetails() {
