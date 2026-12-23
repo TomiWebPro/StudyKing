@@ -21,7 +21,6 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -54,10 +53,12 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart'
     show sessionRepositoryProvider;
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/fakes.dart';
 import '../../../../helpers/visual_goldens.dart';
 
 /// ---------------------------------------------------------------------------
@@ -411,25 +412,9 @@ Widget _buildPracticeScreen({
   required ThemeMode theme,
   double textScale = 1.0,
 }) {
-  final themeData = theme == ThemeMode.dark
-      ? AppTheme.darkTheme()
-      : AppTheme.lightTheme();
-  return MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: locale,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    theme: themeData,
-    darkTheme: themeData,
-    themeMode: theme,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
+  return screenGoldenApp(
     // PracticeScreen already contains its own Scaffold.
-    home: ProviderScope(
+    ProviderScope(
       overrides: [
         subjectRepositoryProvider.overrideWithValue(
           _FakeSubjectRepository(_subjects(locale)),
@@ -449,6 +434,7 @@ Widget _buildPracticeScreen({
         sessionRepositoryProvider.overrideWithValue(
           _FakeSessionRepository(_kSessions),
         ),
+        planRepositoryProvider.overrideWithValue(FakePlanRepository()),
         studyProgressTrackerProvider.overrideWithValue(
           _FakeStudyProgressTracker(overallStats: _kStats),
         ),
@@ -456,6 +442,9 @@ Widget _buildPracticeScreen({
       ],
       child: const PracticeScreen(),
     ),
+    locale: locale,
+    theme: theme,
+    textScale: textScale,
   );
 }
 
@@ -584,6 +573,7 @@ void main() {
                 l10n.examMode,
                 l10n.sourcePractice,
                 l10n.atRiskQuestions,
+                l10n.reviewPendingMistakes,
                 l10n.questionBankLink,
                 l10n.examHistory,
               ]

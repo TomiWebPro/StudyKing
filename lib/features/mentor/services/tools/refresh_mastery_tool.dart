@@ -1,9 +1,11 @@
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Refresh mastery analysis as an off-period prep task (Vision Next-Term
@@ -58,15 +60,17 @@ class RefreshMasteryTool extends PrepTool {
         'required': [],
       };
 
-  // No LLM call: the tool only reads mastery data, so it declares a zero
-  // token estimate. The IdleExecutor cap gate is skipped for zero-estimate
-  // tasks (the master switch still applies) - otherwise an exhausted
-  // background cap would defer this free task forever (#2027).
   @override
-  int get estimatedInputTokens => 0;
-
-  @override
-  int get estimatedOutputTokens => 0;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) {
+    // No LLM call: the tool only reads mastery data, so it declares a zero
+    // token estimate. The IdleExecutor cap gate is skipped for zero-estimate
+    // tasks (the master switch still applies) - otherwise an exhausted
+    // background cap would defer this free task forever (#2027).
+    return const TokenEstimate(input: 0, output: 0);
+  }
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.light;
@@ -89,66 +93,58 @@ class RefreshMasteryTool extends PrepTool {
     // proceed even when a category cap is exhausted — the check is advisory
     // — but we log so the student can see budget pressure in the task manager.
     final budget = _budgetService;
-    if (budget != null && !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    if (budget != null && !budget.canSpend(prepCategory, estimateTokens(args).total)) {
       _logger.d(
         'Mastery refresh proceeding despite budget pressure for '
         '${prepCategory.taskTypeKey} (light task, no LLM call)',
       );
     }
 
-    final taskId = _taskManager?.createTask(
-          feature: 'mastery_refresh',
-          modelId: 'background',
-          taskType: prepCategory.taskTypeKey,
-        ) ??
-        '';
-    if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
-
     try {
-      final weakResult = await _masteryService.getWeakTopics(studentId);
-      if (weakResult.isFailure) {
-        return _failure(taskId, 'getWeakTopics', weakResult.error);
-      }
-      final atRiskResult =
-          await _masteryService.getAtRiskQuestions(studentId);
-      if (atRiskResult.isFailure) {
-        return _failure(taskId, 'getAtRiskQuestions', atRiskResult.error);
-      }
+      // #405: one shared completion contract. Both mastery reads are checked:
+      // a failed read fails the task instead of being rendered as an empty
+      // result (failure-as-empty), and success settles the task with the
+      // actual usage (0 for this light tool, which makes no LLM call).
+      final refreshResult = await runPrepTask(
+        taskManager: _taskManager,
+        feature: 'mastery_refresh',
+        modelId: 'background',
+        body: () async {
+          final weakResult = await _masteryService.getWeakTopics(studentId);
+          if (weakResult.isFailure) {
+            return Result.failure(
+              weakResult.error ?? 'Failed to read weak topics',
+            );
+          }
+          final atRiskResult = await _masteryService.getAtRiskQuestions(
+            studentId,
+          );
+          if (atRiskResult.isFailure) {
+            return Result.failure(
+              atRiskResult.error ?? 'Failed to read at-risk questions',
+            );
+          }
+          return Result.success((
+            weakTopics: weakResult.data ?? const [],
+            atRiskQuestions: atRiskResult.data ?? const [],
+          ));
+        },
+      );
 
-      final weakTopics = weakResult.data!;
-      final atRiskQuestions = atRiskResult.data!;
-
-      if (taskId.isNotEmpty) {
-        _taskManager?.completeTask(
-          taskId,
-          tokensUsed: 0,
-        );
+      if (refreshResult.isFailure) {
+        return {'success': false, 'error': refreshResult.error};
       }
+      final stats = refreshResult.data!;
 
       return {
         'success': true,
         'studentId': studentId,
-        'weakTopicCount': weakTopics.length,
-        'atRiskQuestionCount': atRiskQuestions.length,
+        'weakTopicCount': stats.weakTopics.length,
+        'atRiskQuestionCount': stats.atRiskQuestions.length,
       };
     } catch (e) {
       _logger.w('Mastery refresh failed: $e', e);
-      if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
     }
-  }
-
-  /// Reports a failed mastery read as a failure: the parent task is marked
-  /// failed and the tool returns `success: false` with the error, so the
-  /// mentor never reads a masked failure as "nothing to review" (#2404).
-  Map<String, dynamic> _failure(
-    String taskId,
-    String operation,
-    String? error,
-  ) {
-    final message = '$operation failed: ${error ?? 'Unknown error'}';
-    _logger.w('Mastery refresh failed: $message');
-    if (taskId.isNotEmpty) _taskManager?.failTask(taskId, message);
-    return {'success': false, 'error': message};
   }
 }

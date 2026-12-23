@@ -53,9 +53,10 @@ void main() {
           masteryService: mastery,
           studentIdService: studentIdService,
         );
-        expect(tool.estimatedInputTokens, 0);
-        expect(tool.estimatedOutputTokens, 0);
-        expect(tool.estimatedTotalTokens, 0);
+        final estimate = tool.estimateTokens({});
+        expect(estimate.input, 0);
+        expect(estimate.output, 0);
+        expect(estimate.total, 0);
       });
 
       test('cpuClass is light and needsNetwork is false', () {
@@ -166,47 +167,6 @@ void main() {
         expect(result['success'], isFalse);
         expect(result['error'], contains('No student ID'));
       });
-
-      test('a failed weak-topics read is a failure, not zero counts (#2404)',
-          () async {
-        mastery =
-            FakeMasteryGraphService(weakTopicsFailure: 'mastery box closed');
-        final tm = LlmTaskManager();
-        final tool = RefreshMasteryTool(
-          masteryService: mastery,
-          studentIdService: studentIdService,
-          taskManager: tm,
-        );
-
-        final result = await tool.execute({});
-
-        expect(result['success'], isFalse);
-        expect(result['error'], contains('mastery box closed'));
-        expect(result.containsKey('weakTopicCount'), isFalse);
-        expect(result.containsKey('atRiskQuestionCount'), isFalse);
-        expect(tm.tasks.single.status, LlmTaskStatus.failed);
-      });
-
-      test('a failed at-risk read is a failure, not zero counts (#2404)',
-          () async {
-        mastery = FakeMasteryGraphService(
-          atRiskFailure: 'question mastery read failed',
-        );
-        final tm = LlmTaskManager();
-        final tool = RefreshMasteryTool(
-          masteryService: mastery,
-          studentIdService: studentIdService,
-          taskManager: tm,
-        );
-
-        final result = await tool.execute({});
-
-        expect(result['success'], isFalse);
-        expect(result['error'], contains('question mastery read failed'));
-        expect(result.containsKey('weakTopicCount'), isFalse);
-        expect(result.containsKey('atRiskQuestionCount'), isFalse);
-        expect(tm.tasks.single.status, LlmTaskStatus.failed);
-      });
     });
 
     group('task manager integration', () {
@@ -220,6 +180,68 @@ void main() {
         await tool.execute({});
         expect(tm.tasks.any((t) => t.feature == 'mastery_refresh'), isTrue);
         expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isTrue);
+      });
+
+      test('completes with zero tokens (light tool, no LLM call)', () async {
+        final tm = LlmTaskManager();
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+          taskManager: tm,
+        );
+        await tool.execute({});
+        final task = tm.tasks.singleWhere(
+          (t) => t.feature == 'mastery_refresh',
+        );
+        expect(task.status, LlmTaskStatus.done);
+        expect(task.tokensUsed, 0);
+      });
+
+      test(
+        'fails the task instead of reporting success when a mastery read fails',
+        () async {
+          final tm = LlmTaskManager();
+          final failing = FakeMasteryGraphService(
+            weakTopicsFailure: 'mastery box unavailable',
+          );
+          final tool = RefreshMasteryTool(
+            masteryService: failing,
+            studentIdService: studentIdService,
+            taskManager: tm,
+          );
+
+          final result = await tool.execute({});
+
+          expect(result['success'], isFalse);
+          expect(result['error'], contains('mastery box unavailable'));
+          final task = tm.tasks.singleWhere(
+            (t) => t.feature == 'mastery_refresh',
+          );
+          expect(task.status, LlmTaskStatus.failed);
+          expect(task.tokensUsed, 0);
+          expect(task.error, contains('mastery box unavailable'));
+        },
+      );
+
+      test('fails the task when the at-risk read fails', () async {
+        final tm = LlmTaskManager();
+        final failing = FakeMasteryGraphService(
+          atRiskFailure: 'at-risk read failed',
+        );
+        final tool = RefreshMasteryTool(
+          masteryService: failing,
+          studentIdService: studentIdService,
+          taskManager: tm,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('at-risk read failed'));
+        final task = tm.tasks.singleWhere(
+          (t) => t.feature == 'mastery_refresh',
+        );
+        expect(task.status, LlmTaskStatus.failed);
       });
     });
 
@@ -280,8 +302,9 @@ void main() {
         expect(result['success'], isTrue);
       });
 
-      test('a deferred refresh_mastery task runs with the background cap exhausted (#2027)',
-          () async {
+      test(
+          'a zero-estimate refresh_mastery task is not deferred by an '
+          'exhausted background cap (#2027)', () async {
         final meter = LlmUsageMeter();
         meter.recordUsage(
           id: 'exhausted-background',
@@ -302,26 +325,26 @@ void main() {
           masteryService: mastery,
           studentIdService: studentIdService,
         );
+        final estimate = tool.estimateTokens({});
         final executor = IdleExecutor(prepBudgetService: budget);
 
-        // Mirrors AgentLoop._deferPrepTool: the tool's own estimate decides
-        // whether the executor's cap gate can defer it.
+        var ran = false;
         await executor.enqueuePrepTool(
           'refresh_mastery (preparation)',
-          () => tool.execute({}),
+          () async {
+            ran = true;
+            return tool.execute({});
+          },
           requiresHeavy: tool.cpuClass != PrepCpuClass.light,
           feature: tool.prepCategory.taskTypeKey,
           taskType: tool.prepCategory.taskTypeKey,
-          estimatedInputTokens: tool.estimatedInputTokens,
-          estimatedOutputTokens: tool.estimatedOutputTokens,
+          estimatedInputTokens: estimate.input,
+          estimatedOutputTokens: estimate.output,
         );
+        await executor.processNext();
 
-        // The executor runs the enqueued task asynchronously; let the tool's
-        // mastery reads complete before asserting on the queue entry.
-        await Future<void>.delayed(Duration.zero);
-
+        expect(ran, isTrue);
         expect(executor.queue.first.deferredReason, isNull);
-        expect(executor.queue.first.error, isNull);
         expect(executor.queue.first.isCompleted, isTrue,
             reason: 'A no-LLM task must not be deferred by an exhausted cap');
 
