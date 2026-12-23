@@ -1848,6 +1848,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                                     PracticeFeedbackWidget(
                                       isCorrect: _isCorrect,
                                       explanation: question.explanation,
+                                      correctAnswer: question.markscheme?.correctAnswer,
+                                      steps: question.markscheme?.steps ?? const [],
                                     ),
                                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                                     _buildConfidenceSelector(),
