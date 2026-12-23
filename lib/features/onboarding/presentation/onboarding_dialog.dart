@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,8 +49,9 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     );
   }
 
-  /// Returns true only when the completion/skip flag was persisted.
-  /// On failure the caller must stay on the dialog (no navigation).
+  /// Persists the onboarding flag. Returns true only when the write
+  /// succeeded; on failure it reports the error and stays on the dialog
+  /// so the user is never shown a success exit for a lost write.
   Future<bool> _completeOnboarding() async {
     if (_isSaving) return false;
     setState(() => _isSaving = true);
@@ -77,6 +80,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     }
   }
 
+  /// Leaves onboarding by popping with `true`. Callers own the
+  /// destination: first launch returns to the shell (whose dashboard
+  /// tab is already underneath), the Settings tour returns to Settings.
+  /// Never pushes a second Dashboard route over the shell.
+  void _exitOnboarding() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -84,6 +97,11 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     final reduceMotion = ref.watch(settingsProvider).reduceMotion ||
         MediaQuery.disableAnimationsOf(context);
     final pages = _buildPages(l10n, theme);
+
+    // Bound the dialog by the screen height so the page area can
+    // flex (and the pages themselves scroll) on short/landscape
+    // viewports instead of overflowing.
+    final dialogMaxHeight = MediaQuery.sizeOf(context).height - 48;
 
     // System back must not dismiss this (barrier-non-dismissible)
     // dialog before a completion/skip flag is persisted; the
@@ -98,18 +116,27 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
       },
       child: Dialog(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
+        constraints: BoxConstraints(
+          maxWidth: 480,
+          maxHeight: dialogMaxHeight > 0 ? dialogMaxHeight : 0,
+        ),
         child: Padding(
           padding: const EdgeInsets.all(8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                height: 360,
-                child: PageView(
-                  controller: _pageController,
-                  onPageChanged: (page) => setState(() => _currentPage = page),
-                  children: pages,
+              Flexible(
+                fit: FlexFit.loose,
+                child: SizedBox(
+                  height: 360,
+                  child: PageView(
+                    controller: _pageController,
+                    onPageChanged: (page) {
+                      setState(() => _currentPage = page);
+                      _announcePage(page, pages.length, l10n);
+                    },
+                    children: pages,
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
@@ -158,12 +185,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                         : () async {
                             final completed = await _completeOnboarding();
                             if (!completed || !context.mounted) return;
-                            // The dialog route is the top route here;
-                            // replacing it (instead of pushing on top)
-                            // keeps the dialog from lingering under
-                            // Dashboard.
-                            Navigator.pushReplacementNamed(
-                                context, AppRoutes.dashboard);
+                            _exitOnboarding();
                           },
                     child: _isSaving
                         ? SizedBox(
@@ -196,15 +218,10 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                               : () async {
                                   final completed =
                                       await _completeOnboarding();
-                                  if (!completed || !context.mounted) return;
-                                  // The dialog route is the top route
-                                  // here; replacing it (instead of
-                                  // pushing on top) keeps the dialog
-                                  // from lingering under Dashboard.
-                                  Navigator.pushReplacementNamed(
-                                    context,
-                                    AppRoutes.dashboard,
-                                  );
+                                  if (!completed || !context.mounted) {
+                                    return;
+                                  }
+                                  _exitOnboarding();
                                 },
                           icon: _isSaving
                               ? SizedBox(
@@ -247,6 +264,24 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
       ),
       ),
     );
+  }
+
+  /// Tells a screen reader which page arrived; focus stays on Next (#3677).
+  void _announcePage(int page, int total, AppLocalizations l10n) {
+    // Same order as _buildPages.
+    final titles = [
+      l10n.subjects,
+      l10n.practice,
+      l10n.mentor,
+      l10n.aiConfiguration,
+      l10n.focusMode,
+      l10n.settings,
+    ];
+    unawaited(SemanticsService.sendAnnouncement(
+      View.of(context),
+      '${l10n.pageIndicator(page + 1, total)}. ${titles[page]}',
+      Directionality.of(context),
+    ));
   }
 
   List<Widget> _buildPages(AppLocalizations l10n, ThemeData theme) {
@@ -330,25 +365,31 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                   onTap: () =>
                       setState(() => _apiKeyExpanded = !_apiKeyExpanded),
                   borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          expanded ? Icons.expand_less : Icons.expand_more,
-                          size: 18,
-                          color: theme.colorScheme.primary,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              expanded ? Icons.expand_less : Icons.expand_more,
+                              size: 18,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              l10n.whatIsApiKey,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: AppWeight.title,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          l10n.whatIsApiKey,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: AppWeight.title,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -377,30 +418,43 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     required String description,
     required ThemeData theme,
   }) {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 80, color: theme.colorScheme.primary),
-          const SizedBox(height: 24),
-          Text(
-            title,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: AppWeight.emphasis,
+    // Scrollable like the API-key page so a shrunken page area on
+    // short/landscape viewports scrolls instead of overflowing.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableHeight = constraints.maxHeight.isFinite
+            ? (constraints.maxHeight - 48).clamp(0.0, double.infinity)
+            : 0.0;
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          physics: const ClampingScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: availableHeight),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 80, color: theme.colorScheme.primary),
+                const SizedBox(height: 24),
+                Text(
+                  title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: AppWeight.emphasis,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  description,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
-            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 12),
-          Text(
-            description,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

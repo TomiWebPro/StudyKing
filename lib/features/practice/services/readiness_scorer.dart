@@ -1,21 +1,13 @@
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/questions/services/variant_mastery_rules.dart';
-
-/// Calendar-day difference `a - b` in whole days. Both
-/// arguments are local timestamps; the computation is done
-/// on UTC-normalized dates so a DST transition (a 23h or
-/// 25h calendar day) cannot shift the result the way
-/// elapsed-time `difference().inDays` does.
-int _calendarDayDiff(DateTime a, DateTime b) {
-  final utcA = DateTime.utc(a.year, a.month, a.day);
-  final utcB = DateTime.utc(b.year, b.month, b.day);
-  return utcA.difference(utcB).inDays;
-}
 
 class ScoredQuestion {
   final Question question;
@@ -121,45 +113,99 @@ class ReadinessScorer {
     }
   }
 
-  bool _loading = false;
+  /// Single-flight guard for the mastery snapshot read: concurrent callers
+  /// share one in-flight load instead of each starting a duplicate read
+  /// (architect CONVERGE `single-flight-serialization`).
+  final InFlightGuard _loadGuard = InFlightGuard();
 
   /// Loads the current mastery snapshot from the service. Called on every
   /// [scoreQuestions] invocation so that mastery updates recorded during the
   /// app run (via MasteryGraphService.recordAttempt) are reflected without
   /// requiring an app restart. Constructor-injected maps skip this entirely.
-  Future<void> _ensureDataLoaded() async {
-    if (_mapsInjected || _loading) return;
-    if (_masteryService == null || _studentIdService == null) return;
-    _loading = true;
+  ///
+  /// Returns a failure when the snapshot could not be read (student id,
+  /// mastery init or either mastery read) so callers can distinguish "no
+  /// mastery data" from "could not load". The previously loaded maps are kept
+  /// on failure - a later successful reload replaces them.
+  Future<Result<void>> _ensureDataLoaded() {
+    if (_mapsInjected ||
+        _masteryService == null ||
+        _studentIdService == null) {
+      return Future.value(Result<void>.success(null));
+    }
+    // Concurrent callers share one in-flight load instead of being told
+    // "success" while the snapshot is still empty. The guard releases the
+    // slot on completion or failure, so a later call retries.
+    return _loadGuard.run('readiness-load', _loadMasteryData);
+  }
 
+  Future<Result<void>> _loadMasteryData() async {
+    final masteryService = _masteryService!;
+    final studentIdService = _studentIdService!;
     try {
-      await _masteryService.init();
-      final studentId = _studentIdService.getStudentId().data ?? '';
+      final initResult = await masteryService.init();
+      if (initResult.isFailure) {
+        return Result.failure(
+          initResult.error ?? 'Failed to initialize mastery service',
+          errorKind: initResult.errorKind,
+        );
+      }
 
-      final topicResult = await _masteryService.getAllTopicMastery(studentId);
-      if (topicResult.isSuccess && topicResult.data != null) {
+      final studentIdResult = studentIdService.getStudentId();
+      final studentId = studentIdResult.data;
+      if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
+        return Result.failure(
+          studentIdResult.error ?? 'Student id unavailable',
+          errorKind: studentIdResult.errorKind,
+        );
+      }
+
+      final topicResult = await masteryService.getAllTopicMastery(studentId);
+      if (topicResult.isFailure) {
+        return Result.failure(
+          topicResult.error ?? 'Failed to load topic mastery',
+          errorKind: topicResult.errorKind,
+        );
+      }
+      if (topicResult.data != null) {
         _topicMasteryMap = {
           for (final state in topicResult.data!) state.topicId: state,
         };
       }
 
       final questionResult =
-          await _masteryService.getAllQuestionMastery(studentId);
-      if (questionResult.isSuccess && questionResult.data != null) {
+          await masteryService.getAllQuestionMastery(studentId);
+      if (questionResult.isFailure) {
+        return Result.failure(
+          questionResult.error ?? 'Failed to load question mastery',
+          errorKind: questionResult.errorKind,
+        );
+      }
+      if (questionResult.data != null) {
         _questionMasteryMap = {
           for (final state in questionResult.data!) state.questionId: state,
         };
       }
+
+      return Result<void>.success(null);
     } catch (e) {
       _logger.w('Error loading mastery data', e);
-    } finally {
-      _loading = false;
+      return Result.failure(e.toString(),
+          errorKind: classifyResultError(e));
     }
   }
 
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
-    await _ensureDataLoaded();
-    if (questions.isEmpty) return [];
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
+    final loadResult = await _ensureDataLoaded();
+    if (loadResult.isFailure) {
+      return Result.failure(
+        loadResult.error,
+        errorKind: loadResult.errorKind,
+      );
+    }
+    if (questions.isEmpty) return Result.success([]);
 
     final idToQuestion = {for (final q in questions) q.id: q};
     final wrongSet = wrongQuestionIds ?? const <String>{};
@@ -211,7 +257,7 @@ class ReadinessScorer {
     final deduped = _deduplicateByVariantGroup(scored);
 
     deduped.sort((a, b) => b.score.compareTo(a.score));
-    return deduped;
+    return Result.success(deduped);
   }
 
   /// Returns per-topic readiness scores for the current student — the SAME
@@ -224,8 +270,14 @@ class ReadinessScorer {
   /// state that drives practice difficulty rather than only raw weak-topic
   /// accuracy. Each entry also carries [TopicReadiness.recentAccuracy] so the
   /// mentor can observe short accuracy trends per topic.
-  Future<List<TopicReadiness>> topicReadiness() async {
-    await _ensureDataLoaded();
+  Future<Result<List<TopicReadiness>>> topicReadiness() async {
+    final loadResult = await _ensureDataLoaded();
+    if (loadResult.isFailure) {
+      return Result.failure(
+        loadResult.error,
+        errorKind: loadResult.errorKind,
+      );
+    }
     final topics = [
       for (final entry in _topicMasteryMap.entries)
         TopicReadiness(
@@ -240,7 +292,7 @@ class ReadinessScorer {
     // Least-ready first — the mentor cares most about what the student is
     // not ready for, matching the practice tool's urgency-first ordering.
     topics.sort((a, b) => a.readinessScore.compareTo(b.readinessScore));
-    return topics;
+    return Result.success(topics);
   }
 
   /// Per-variant mastery states for [question]'s family: every question in
@@ -329,7 +381,10 @@ class ReadinessScorer {
     double score = 0.0;
 
     if (topicMastery != null) {
-      score += topicMastery.reviewUrgency * urgencyWeight;
+      // Recompute urgency from the time since the last attempt: the persisted
+      // value describes the gap before that attempt, so using it verbatim
+      // ranks a freshly reviewed topic above a neglected one (#1351).
+      score += topicMastery.reviewUrgencyAt(now) * urgencyWeight;
       score += (1.0 - topicMastery.readinessScore) * readinessInverseWeight;
     } else {
       score += 0.8 * urgencyWeight;
@@ -342,7 +397,7 @@ class ReadinessScorer {
       // even when the elapsed span is under 24h (always the
       // case on a 23h DST-transition day).
       final daysSinceLastAttempt =
-          _calendarDayDiff(now, questionMastery.lastAttempt).toDouble();
+          calendarDaysBetween(now, questionMastery.lastAttempt).toDouble();
       final daysNorm = (daysSinceLastAttempt / 30.0).clamp(0.0, 1.0);
       score += daysNorm * daysSinceLastAttemptWeight;
 

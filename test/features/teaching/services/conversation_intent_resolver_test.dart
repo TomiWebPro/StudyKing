@@ -32,6 +32,7 @@ class ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -57,6 +58,75 @@ void main() {
       );
 
   group('LlmConversationIntentResolver.classifyStudentMessage', () {
+    test('model selects a known syllabus and ambiguous or invalid targets are ignored', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[],"syllabusIndex":1}'),
+        Result.success('{"intents":[],"syllabusIndex":0,"ambiguous":true}'),
+        Result.success('{"intents":[],"syllabusIndex":2}'),
+        Result.success('{"intents":[],"syllabusIndex":-1}'),
+      ]);
+      final resolver = LlmConversationIntentResolver(llmService: llm, modelId: 'm', syllabusTitles: ['Math','Physics']);
+      for (final expected in [1, null, null, -1]) {
+        final response = await resolver.classifyStudentMessage(message: 'Pasemos a física', phase: ConversationPhase.teaching);
+        expect(response.data!.syllabusIndex, expected);
+        expect(llm.capturedMessage, contains('Physics'));
+      }
+    });
+
+    test('syllabus context lists the titles and the active syllabus', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+        Result.success('{"intents":[]}'),
+      ]);
+      final resolver = LlmConversationIntentResolver(
+        llmService: llm,
+        modelId: 'm',
+        syllabusTitles: ['Math', 'Physics'],
+      );
+      await resolver.classifyStudentMessage(
+        message: 'hola',
+        phase: ConversationPhase.teaching,
+      );
+      expect(llm.capturedMessage, contains('Math'));
+      expect(llm.capturedMessage, contains('Physics'));
+      expect(llm.capturedMessage, contains('Current active syllabus: none'));
+
+      await resolver.classifyStudentMessage(
+        message: 'hola otra vez',
+        phase: ConversationPhase.teaching,
+        currentSyllabusTitle: 'Physics',
+      );
+      expect(
+        llm.capturedMessage,
+        contains('Current active syllabus: "Physics"'),
+      );
+    });
+
+    test('tool description explains when to emit a syllabus index', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+      ]);
+      await classifyStudent(llm, 'switch to Math');
+      expect(llm.capturedSystemPrompt, contains('syllabusIndex'));
+      expect(llm.capturedSystemPrompt, contains('cambiar a Matemáticas'));
+    });
+
+    test('an index without the intents list is ignored', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"syllabusIndex":1}'),
+      ]);
+      final resolver = LlmConversationIntentResolver(
+        llmService: llm,
+        modelId: 'm',
+        syllabusTitles: ['Math', 'Physics'],
+      );
+      final result = await resolver.classifyStudentMessage(
+        message: 'switch to physics',
+        phase: ConversationPhase.teaching,
+      );
+      expect(result.data!.syllabusIndex, isNull);
+    });
+
     test('explicit intent yields the structured decision', () async {
       final llm = ScriptedLlmService([
         Result.success('{"intents":["confusion"]}'),

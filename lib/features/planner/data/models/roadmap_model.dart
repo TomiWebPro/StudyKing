@@ -99,8 +99,19 @@ class RoadmapModel extends HiveObject {
     completionPercentage: (json['completionPercentage'] ?? 0.0).toDouble(),
     status: json['status'] ?? 'active',
     subjectId: json['subjectId'],
-    plannedVsActual: json['plannedVsActual'] != null
-        ? Map<String, double>.from(json['plannedVsActual'])
+    // JSON integral values decode as int; Map<String, double>.from would
+    // throw a TypeError and abort the whole backup restore. Coerce via num.
+    plannedVsActual: json['plannedVsActual'] is Map
+        ? Map<String, double>.fromEntries(
+            (json['plannedVsActual'] as Map).entries
+                .where((e) => e.key is String && e.value is num)
+                .map(
+                  (e) => MapEntry(
+                    e.key as String,
+                    (e.value as num).toDouble(),
+                  ),
+                ),
+          )
         : null,
   );
 }

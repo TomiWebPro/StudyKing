@@ -42,6 +42,12 @@ class _FakeSubjectRepository extends SubjectRepository {
     await _box.put(subject.id, subject);
     return Result.success(null);
   }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    _box._storage.remove(key);
+    return Result.success(null);
+  }
 }
 
 /// The save flow gates the upload prompt on a configured API key
@@ -167,6 +173,16 @@ class _FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<void>> create(Topic topic) async {
     _topics[topic.id] = topic;
+    return Result.success(null);
+  }
+
+  // The seed flow writes through the atomic batch; keep it in memory so
+  // the widget test exercises the screen flow without a Hive box.
+  @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    for (final topic in topics) {
+      _topics[topic.id] = topic;
+    }
     return Result.success(null);
   }
 }
@@ -719,6 +735,52 @@ void main() {
       expect(updated.data!.name, 'New Name');
     });
 
+    testWidgets('editing a subject preserves examDate and iconName', (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+      final existingSubject = Subject(
+        id: 'edit-id-4',
+        name: 'Biology',
+        color: '#4CAF50',
+        topicIds: const ['topic-a'],
+        createdAt: DateTime(2024, 1, 1),
+        examDate: DateTime(2025, 6, 1),
+        iconName: 'Icons.science',
+      );
+      box.addSubject('edit-id-4', existingSubject);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: SubjectSelectionScreen(editingSubject: existingSubject),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'Biology II');
+      await tester.pump();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final updated = await repo.get('edit-id-4');
+      expect(updated.data, isNotNull);
+      expect(updated.data!.name, 'Biology II');
+      // The form does not expose these fields, so an edit must carry them
+      // over instead of silently nulling them (#507, #1325).
+      expect(updated.data!.examDate, DateTime(2025, 6, 1));
+      expect(updated.data!.iconName, 'Icons.science');
+      expect(updated.data!.color, '#4CAF50');
+      expect(updated.data!.topicIds, const ['topic-a']);
+    });
+
     testWidgets('navigator pushes upload route on Upload Study Material tap', (tester) async {
       final observer = TestNavigatorObserver();
       final box = _FakeSubjectBox();
@@ -785,9 +847,8 @@ void main() {
 
         await tester.tap(find.text('Save'));
         await tester.pump();
-        // The seed flow awaits many sequential repository writes and
-        // only renders the dialog on pumped frames, so interleave
-        // pumps until the dialog appears.
+        // The seed flow awaits repository writes and only renders the
+        // dialog on pumped frames, so interleave pumps until it appears.
         for (var i = 0; i < 300; i++) {
           if (find.text('Topics Created').evaluate().isNotEmpty) break;
           await tester.pump(const Duration(milliseconds: 10));
@@ -864,6 +925,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextFormField).first, 'IB Chemistry');
         await tester.pump();
+        await tester.tap(find.text('Green'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Save'));
         await tester.pump();
         for (var i = 0; i < 300; i++) {
@@ -887,11 +950,15 @@ void main() {
         expect(find.text('Subject Detail Mock'), findsOneWidget);
         expect(find.text('Subject created successfully'), findsNothing);
         expect(find.text('Topics Created'), findsNothing);
-        expect(
-          observer.pushedRoutes
-              .any((r) => r.settings.name == AppRoutes.subjectDetail),
-          isTrue,
-        );
+        final detailRoute = observer.pushedRoutes
+            .firstWhere((r) => r.settings.name == AppRoutes.subjectDetail);
+        // The detail route receives the real saved subject, not a
+        // name-only stub with default color / empty topicIds (#1323).
+        expect(detailRoute.settings.arguments, isA<Subject>());
+        final pushedSubject = detailRoute.settings.arguments as Subject;
+        expect(pushedSubject.name, 'IB Chemistry');
+        expect(pushedSubject.color, '#4CAF50');
+        expect(pushedSubject.topicIds, isNotEmpty);
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
         expect(find.text('Subject Detail Mock'), findsOneWidget);

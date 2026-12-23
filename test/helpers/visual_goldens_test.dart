@@ -1,11 +1,63 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'visual_goldens.dart';
 
 void main() {
+  group('screenGoldenApp route shape', () {
+    final screen = Scaffold(appBar: AppBar(title: const Text('Screen')));
+
+    testWidgets('root mount has no back affordance', (tester) async {
+      await tester.pumpWidget(
+        screenGoldenApp(
+          screen,
+          locale: const Locale('en'),
+          theme: ThemeMode.light,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BackButton), findsNothing);
+      expect(find.byType(CloseButton), findsNothing);
+    });
+
+    testWidgets('pushed mount captures the back affordance', (tester) async {
+      await tester.pumpWidget(
+        screenGoldenApp(
+          screen,
+          locale: const Locale('en'),
+          theme: ThemeMode.light,
+          pushed: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BackButton), findsOneWidget);
+      expect(find.byType(CloseButton), findsNothing);
+    });
+
+    testWidgets('pushed fullscreen dialog captures the close affordance', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        screenGoldenApp(
+          screen,
+          locale: const Locale('en'),
+          theme: ThemeMode.light,
+          pushed: true,
+          fullscreenDialog: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CloseButton), findsOneWidget);
+      expect(find.byType(BackButton), findsNothing);
+    });
+  });
+
   testWidgets('a missing baseline is skipped (untracked golden fixtures)', (
     tester,
   ) async {
