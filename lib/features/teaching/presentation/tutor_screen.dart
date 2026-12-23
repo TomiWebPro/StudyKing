@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -25,9 +26,11 @@ import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart'
-    show tutorServiceProvider;
+    show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
 import '../services/conversation_manager.dart';
 import '../services/conversation_phase.dart';
 import '../services/tutor_service.dart';
@@ -52,6 +55,10 @@ class TutorScreen extends ConsumerStatefulWidget {
   final TutorService? tutorService;
   final String? scheduledSessionId;
 
+  /// Optional prerequisite checker (tests / callers with a preconfigured
+  /// service). Defaults to a plain [PrerequisiteCheckService].
+  final PrerequisiteCheckService? prerequisiteCheckService;
+
   /// Optional pre-roll prompt injected into the conversation after the initial
   /// greeting so the tutor can pick up from a specific student context (e.g.
   /// "I'm stuck on practice question q42 …"). Carried over from the launching
@@ -69,7 +76,10 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// the id the lesson detail screen reads (#1853).
   final String? lessonId;
 
+  final bool byCall;
+
   const TutorScreen({
+    this.byCall = false,
     super.key,
     required this.topicId,
     required this.topicTitle,
@@ -77,6 +87,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.durationMinutes = Timeouts.defaultLessonDurationMinutes,
     this.tutorService,
     this.scheduledSessionId,
+    this.prerequisiteCheckService,
     this.initialPrompt,
     this.contextQuestionId,
     this.lessonId,
@@ -99,6 +110,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   ConversationManager? _manager;
   bool _isInitialized = false;
   bool _showSlides = false;
+
+  /// Block ids already answered in the slides deck, so re-entering the deck
+  /// cannot record the same block twice (#3775).
+  final Set<String> _slideAnsweredBlockIds = {};
   bool _isSending = false;
   bool _initError = false;
 
@@ -125,11 +140,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   String? _initialPrompt;
   List<ConversationMessage> _displayMessages = [];
   Timer? _timer;
+  DateTime? _deadline;
   Timer? _closingTimer;
   int _elapsedMinutes = 0;
   LessonPlan? _lessonPlan;
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
+
+  /// Whether the current lesson's LLM calls failed over to the backup
+  /// provider (#1140). Driven out of band by the manager's failover
+  /// callback so the notice is a localized banner, never tutor text.
+  bool _providerFailoverOccurred = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -182,7 +203,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _tutorService.llmAgent = agent;
 
     if (widget.topicId.isNotEmpty) {
-      final prereqCheck = PrerequisiteCheckService();
+      final prereqCheck =
+          widget.prerequisiteCheckService ?? PrerequisiteCheckService();
       final prereqResult = await prereqCheck.checkPrerequisites(
         topicId: widget.topicId,
         studentId: studentId,
@@ -191,12 +213,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           !prereqResult.data!.isReady &&
           prereqResult.data!.unmetPrerequisiteTopics.isNotEmpty &&
           mounted) {
-        final shouldContinue =
+        // The dialog returns `true` when the student chose to practice the
+        // prerequisites first (same polarity as the practice-screen callers),
+        // so `true` must leave the tutor and `false` must start the lesson.
+        final wantsPrerequisitePractice =
             await PrerequisiteCheckService.showPrerequisiteDialog(
               context,
               unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
             );
-        if (!shouldContinue) {
+        if (wantsPrerequisitePractice) {
           if (!mounted) return;
           Navigator.pop(context);
           return;
@@ -204,6 +229,24 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       }
     }
 
+    if (!mounted) return;
+    // The Daily Study Cap also covers tutor lessons (#3945): a lesson is
+    // real study time, so it must not bypass the overwork guard. Declining
+    // leaves the lesson, mirroring the prerequisite decline above.
+    // A booked lesson already counts its planned minutes in the cap read,
+    // so only an ad-hoc lesson adds its duration on top.
+    final booked = widget.scheduledSessionId != null;
+    final capAllowsStart = await enforceStudyCapBeforeStart(
+      context,
+      guard: ref.read(studyCapGuardProvider),
+      additionalMinutes: booked ? 0 : _plannedDurationMinutes,
+      plannedMinutes: _plannedDurationMinutes,
+    );
+    if (!capAllowsStart) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      return;
+    }
     if (mounted) await _startLesson();
   }
 
@@ -236,6 +279,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           // the failed attempt must not survive into the new lesson (#1748).
           _retryMessage = null;
           _showSlides = false;
+          _slideAnsweredBlockIds.clear();
           _ratedMessageIds.clear();
         });
       }
@@ -253,6 +297,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         openedLessonId: widget.lessonId,
         localeName: l10n.localeName,
       );
+      if (startResult.isFailure || startResult.data == null) {
+        _logger.w(
+            'Failed to initialize tutor conversation', startResult.error);
+        if (mounted) {
+          setState(() {
+            _initError = true;
+          });
+        }
+        return;
+      }
+      final manager = startResult.data!;
 
       if (!mounted || _cancelRequested) {
         // The route was left (Cancel/back) while startLesson was still in
@@ -268,17 +323,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
         return;
       }
-      if (startResult.isFailure) {
-        _logger.w('Failed to start tutor lesson: ${startResult.error}');
-        setState(() {
-          _initError = true;
-        });
-        return;
-      }
-      final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
+      _deadline = ref
+          .read(clockProvider)
+          .now()
+          .add(Duration(minutes: _plannedDurationMinutes));
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         setState(() => _elapsedMinutes++);
@@ -295,22 +346,63 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _manager!.enableVoiceOutput = _voiceOutputEnabled;
           _manager!.reduceMotion =
               settings.reduceMotion || MediaQuery.disableAnimationsOf(context);
+          // Failover arrives out of band from the LLM service (#1140):
+          // show the localized banner instead of any notice text in the
+          // tutor's reply bubble.
+          _manager!.onProviderFailover = () {
+            if (mounted) setState(() => _providerFailoverOccurred = true);
+          };
           _displayMessages = List.of(manager.messages);
           _isInitialized = true;
           _initError = false;
           // Start every lesson with a clean retry/slides state (#1748).
           _retryMessage = null;
           _showSlides = false;
+          _slideAnsweredBlockIds.clear();
           _ratedMessageIds.clear();
         });
 
-        _sendInitialGreeting();
+        if (widget.byCall) {
+          unawaited(_openVoice(call: true));
+        } else {
+          _sendInitialGreeting();
+        }
       }
     } catch (e) {
       _logger.w('Failed to initialize tutor conversation', e);
       if (mounted) {
         setState(() {
           _initError = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _openVoice({bool call = false}) async {
+    final manager = _manager;
+    if (manager == null || _isSending) return;
+    final turns = await showLiveVoice(
+      context,
+      ref,
+      _displayMessages
+          .where((m) => m.isLiveVoiceContext)
+          .map((m) => m.liveVoiceTurn),
+      clock: ref.read(clockProvider),
+      topic: widget.topicTitle,
+      call: call,
+      goals: _lessonPlan?.goals ?? const [],
+      deadline: _deadline,
+    );
+    if (!mounted || manager != _manager || turns.isEmpty) return;
+    setState(() => _isSending = true);
+    try {
+      final result = await manager.recordCall(turns);
+      if (result.isFailure) _logger.w('Could not record call');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _displayMessages = List.of(manager.messages);
+          _isSending = false;
         });
       }
     }
@@ -916,6 +1008,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Future<Result<void>> _endLessonInternal() async {
     if (_manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
+    // A reply still streaming must not grade or speak after the save (#3474).
+    if (_isSending) _manager!.requestStop();
     // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
     // duplicate LLM call whose text no caller displays. Its Result is
@@ -1069,21 +1163,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
-        Row(
+        // Wrap, not Row: at 2.0x text scale (and in es) the chips' intrinsic
+        // widths exceed the dialog, and Wrap moves the ones that no longer
+        // fit to a new run instead of painting an overflow (#3342). Each
+        // chip fits on its own run because a Wrap gives a child the full
+        // available width.
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             _statChip(
               context,
               Icons.quiz_outlined,
               l10n.questionsCountLabel(manager.exerciseCount),
             ),
-            const SizedBox(width: 8),
             _statChip(
               context,
               Icons.check_circle,
               l10n.correctCount(manager.correctCount),
               color: Theme.of(context).colorScheme.primary,
             ),
-            const SizedBox(width: 8),
             _statChip(
               context,
               Icons.speed,
@@ -1174,6 +1273,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                   primary: true,
                 ),
               AppBarAction(
+                Icons.call_outlined,
+                l10n.lessonByCall,
+                _isSending || isEnding ? null : () => _openVoice(call: true),
+                primary: true,
+              ),
+              AppBarAction(
+                Icons.graphic_eq,
+                l10n.liveVoice,
+                _isSending || isEnding ? null : _openVoice,
+              ),
+              AppBarAction(
                 _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
                 _voiceOutputEnabled ? l10n.speakerDisable : l10n.speakerEnable,
                 () => setState(() {
@@ -1237,6 +1347,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 if (isEnding && _isInitialized && _manager != null)
                   _buildTimeEndedBanner(l10n),
                 if (_retryMessage != null) _buildRetryBanner(l10n),
+                if (_providerFailoverOccurred)
+                  _buildProviderFailoverBanner(l10n),
                 if (_throttleWasActive)
                   Semantics(
                     liveRegion: true,
@@ -1472,6 +1584,47 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     );
   }
 
+  /// Localized out-of-band failover banner (#1140): rendered in the
+  /// presentation layer so the English control text never becomes part of
+  /// the tutor's persisted reply.
+  Widget _buildProviderFailoverBanner(AppLocalizations l10n) {
+    final cs = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      label: l10n.providerFailoverNotice,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        color: cs.tertiaryContainer,
+        child: Row(
+          children: [
+            Icon(
+              Icons.swap_horiz,
+              size: AppIconSize.inline,
+              color: cs.onTertiaryContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.providerFailoverNotice,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onTertiaryContainer),
+              ),
+            ),
+            IconButton(
+              onPressed: () =>
+                  setState(() => _providerFailoverOccurred = false),
+              icon: const Icon(Icons.close, size: AppIconSize.inline),
+              color: cs.onTertiaryContainer,
+              tooltip: l10n.cancel,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _submitMessageFeedback(
     ConversationMessage message,
     FeedbackSentiment sentiment,
@@ -1582,11 +1735,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   List<LessonBlock> get _lessonBlocks =>
       _tutorService.currentLessonBlocks ?? [];
 
+  /// Persists an answer submitted from the slides deck. The deck renders the
+  /// same lesson blocks as the chat, so an answer there is a real in-lesson
+  /// exercise: the manager keeps it for the lesson-end mastery/SM-2
+  /// write-through instead of discarding it (#3775). Block ids are deduped so
+  /// re-entering the deck cannot record one block twice.
+  void _onSlideAnswered(LessonBlock block, bool? isCorrect, String answer) {
+    if (!_slideAnsweredBlockIds.add(block.id)) return;
+    _manager?.recordSlideAnswer(
+      questionText: block.content,
+      studentAnswer: answer,
+      isCorrect: isCorrect,
+    );
+  }
+
   Widget _buildSlidesView() {
     final blocks = _lessonBlocks;
     return SlidesPresentationWidget(
       blocks: blocks,
       onClose: () => setState(() => _showSlides = false),
+      onAnswered: _onSlideAnswered,
     );
   }
 }
