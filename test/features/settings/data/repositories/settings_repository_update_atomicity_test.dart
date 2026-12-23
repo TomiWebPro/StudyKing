@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -6,9 +7,14 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
+
+final _logger = Logger('SettingsRepositoryUpdateAtomicityTest');
 
 /// A settings box whose writes fail, simulating a closed box or a full disk.
 class _ThrowingPutBox implements Box<dynamic> {
@@ -105,6 +111,12 @@ class _ThrowingKeyBox implements Box<dynamic> {
       _inner.deleteAll(keys.toList());
 
   @override
+  bool containsKey(dynamic key) => _inner.containsKey(key);
+
+  @override
+  Future<void> delete(dynamic key) => _inner.delete(key);
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} is not supported');
 }
@@ -167,6 +179,31 @@ class _ThrowingClearBox implements Box<dynamic> {
 void main() {
   late Directory hiveDir;
   late SettingsRepository repository;
+
+  setUpAll(() {
+    // Register the adapters the repository writes through: without them the
+    // first Hive put throws "unknown type" and write-failure tests would pass
+    // before any fix (#331 gate-3 blocker 2).
+    try {
+      Hive.registerAdapter(SettingsBoxAdapter());
+    } catch (e, st) {
+      _logger.w('SettingsBoxAdapter already registered: $e', e, st);
+    }
+    try {
+      Hive.registerAdapter(UserProfileAdapter());
+    } catch (e, st) {
+      _logger.w('UserProfileAdapter already registered: $e', e, st);
+    }
+    try {
+      Hive.registerAdapter(AccessibilityPreferencesAdapter());
+    } catch (e, st) {
+      _logger.w(
+        'AccessibilityPreferencesAdapter already registered: $e',
+        e,
+        st,
+      );
+    }
+  });
 
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -317,6 +354,8 @@ void main() {
           reason: 'no plaintext secret may survive');
       expect(box.get('settings'), {'fontSize': 16.0},
           reason: 'rollback must not restore embedded plaintext keys');
+      expect(jsonEncode(box.toMap()), isNot(contains('sk-embedded')),
+          reason: 'no plaintext secret may remain anywhere in the box');
       expect((await repository.getApiKey(service: 'openai')).data, 'sk-embedded');
       expect(
         (await repository.getApiKey(service: 'default')).data,
@@ -363,6 +402,9 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('profile'));
+      expect(result.error, contains('current_profile'),
+          reason: 'the pointer write must be the failing step - a failure on '
+              'the profile record write would prove nothing');
       expect(box.containsKey('profile-1'), isFalse);
       expect(box.containsKey('current_profile'), isFalse);
     });
