@@ -786,6 +786,9 @@ class DataBackupService {
       'engagement_marker_student',
     ])
       key: _isString,
+    // Written by EngagementScheduler as the List<String> of lesson reminder
+    // dedupe keys already shown (#1579); read back filtered to String.
+    'notified_lesson_reminder_keys': _isStringList,
     // Remaining PrepBudgetRepository keys.
     'prepBudgetEnabled': _isBool,
     'prepBudgetQuietStart': _isInt,
