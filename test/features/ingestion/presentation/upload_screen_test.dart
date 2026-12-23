@@ -1785,6 +1785,50 @@ void main() {
     });
 
     group('bulk ingestion', () {
+      testWidgets(
+          'a failed jobs-box open shows a persistent retryable warning '
+          '(#4120)', (tester) async {
+        var openAttempts = 0;
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+          boxOpener: (name) async {
+            openAttempts++;
+            throw StateError('box unavailable');
+          },
+        );
+        addTearDown(bulkService.dispose);
+
+        final initResult = await bulkService.init();
+        expect(initResult.isFailure, isTrue);
+
+        await tester.pumpWidget(_buildWidgetWithBulkService(
+          bulkService: bulkService,
+        ));
+        await tester.pumpAndSettle();
+
+        final warning = find.byKey(
+          const Key('bulk-ingestion-persistence-warning'),
+        );
+        await tester.ensureVisible(warning);
+        await tester.pumpAndSettle();
+        expect(warning, findsOneWidget);
+        expect(
+          find.textContaining('will not survive a restart'),
+          findsOneWidget,
+        );
+        expect(openAttempts, equals(1));
+
+        await tester.tap(find.widgetWithText(TextButton, 'Retry'));
+        await tester.pumpAndSettle();
+
+        // Retry re-attempts the open; it still fails, so the warning stays
+        // and remains retryable.
+        expect(openAttempts, equals(2));
+        expect(warning, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
       testWidgets('leaving during enqueue avoids updates after disposal', (tester) async {
         final service = _DelayedBulkService();
         final previous = FilePickerPlatform.instance;

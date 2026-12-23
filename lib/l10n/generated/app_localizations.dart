@@ -12017,6 +12017,12 @@ abstract class AppLocalizations {
   /// **'Background Queue'**
   String get backgroundQueue;
 
+  /// Warning shown when the durable background job list could not be opened; retry action follows
+  ///
+  /// In en, this message translates to:
+  /// **'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'**
+  String get bulkQueuePersistenceWarning;
+
   /// Empty state for the background queue section
   ///
   /// In en, this message translates to:
