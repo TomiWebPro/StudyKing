@@ -230,6 +230,7 @@ void main() {
     test('breakRemainingLabel', () => expect(l10n.breakRemainingLabel('test_formattedTime'), isNotEmpty));
     test('breakTime', () => expect(l10n.breakTime, 'Break Time!'));
     test('browseAndManageQuestions', () => expect(l10n.browseAndManageQuestions, 'Browse and manage questions'));
+    test('bulkQueuePersistenceWarning', () => expect(l10n.bulkQueuePersistenceWarning, 'Background jobs can\'t be saved right now. Queued jobs will not survive a restart.'));
     test('bulkUploadEnqueued', () => expect(l10n.bulkUploadEnqueued(3, 3), isNotEmpty));
     test('calendar', () => expect(l10n.calendar, 'Calendar'));
     test('callConsent', () => expect(l10n.callConsent, 'Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.'));
@@ -1037,6 +1038,8 @@ void main() {
     test('milestoneForWeek', () => expect(l10n.milestoneForWeek(3), isNotEmpty));
     test('milestoneOfWithDeadline', () => expect(l10n.milestoneOfWithDeadline('test_title', 'test_deadline'), isNotEmpty));
     test('milestoneShort', () => expect(l10n.milestoneShort(3), isNotEmpty));
+    test('milestoneStatusOverdue', () => expect(l10n.milestoneStatusOverdue, 'Overdue'));
+    test('milestoneStatusUpcoming', () => expect(l10n.milestoneStatusUpcoming, 'Upcoming'));
     test('milestoneUpdated', () => expect(l10n.milestoneUpdated, 'Milestone updated'));
     test('milestones', () => expect(l10n.milestones, 'Milestones'));
     test('minutesCountMetric', () => expect(l10n.minutesCountMetric(3), isNotEmpty));
@@ -1111,6 +1114,7 @@ void main() {
     test('noQuestionsForSelectedSubject', () => expect(l10n.noQuestionsForSelectedSubject, 'There are no questions for the selected subject/topic. Start creating questions!'));
     test('noQuestionsForSubject', () => expect(l10n.noQuestionsForSubject, 'No practice questions found for this subject. Try uploading study materials first.'));
     test('noQuestionsFromSource', () => expect(l10n.noQuestionsFromSource, 'No questions from this source'));
+    test('noQuestionsMatchFilters', () => expect(l10n.noQuestionsMatchFilters, 'No questions match your filters'));
     test('noQuestionsPracticeHint', () => expect(l10n.noQuestionsPracticeHint, 'You don\'t have any practice questions yet. Upload study materials to generate questions.'));
     test('noQuestionsToPractice', () => expect(l10n.noQuestionsToPractice, 'No questions to practice'));
     test('noReviewsScheduled', () => expect(l10n.noReviewsScheduled, 'No reviews scheduled.'));
@@ -1280,7 +1284,9 @@ void main() {
     test('pipelineErrorNoTextFound', () => expect(l10n.pipelineErrorNoTextFound, 'No readable text was found in this file. It may be a scanned or image-only document.'));
     test('pipelineErrorRateLimited', () => expect(l10n.pipelineErrorRateLimited, 'You\'ve been rate-limited. Please wait a moment and try again.'));
     test('pipelineErrorSyllabusTopicExtractionFailed', () => expect(l10n.pipelineErrorSyllabusTopicExtractionFailed, 'Topic extraction from the syllabus failed; no topics were created.'));
+    test('pipelineErrorSyllabusTopicExtractionSkipped', () => expect(l10n.pipelineErrorSyllabusTopicExtractionSkipped, 'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.'));
     test('pipelineErrorTimeout', () => expect(l10n.pipelineErrorTimeout, 'The AI service timed out. Check your internet connection or try a different model.'));
+    test('pipelineErrorTopicSuggestionFailed', () => expect(l10n.pipelineErrorTopicSuggestionFailed, 'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'));
     test('pipelineErrorUnreadableFile', () => expect(l10n.pipelineErrorUnreadableFile, 'Could not read this file. Make sure it\'s a valid PDF or document.'));
     test('pipelineStageClassifyingTopic', () => expect(l10n.pipelineStageClassifyingTopic, 'Classifying content topic...'));
     test('pipelineStageComplete', () => expect(l10n.pipelineStageComplete, 'Pipeline complete'));
@@ -1516,6 +1522,7 @@ void main() {
     test('regenerateStudyGuide', () => expect(l10n.regenerateStudyGuide, 'Regenerate study guide'));
     test('remainingLessonsToMastery', () => expect(l10n.remainingLessonsToMastery(3), isNotEmpty));
     test('remainingMinLabel', () => expect(l10n.remainingMinLabel(3), isNotEmpty));
+    test('remainingTopics', () => expect(l10n.remainingTopics, 'Remaining'));
     test('remainingWorkload', () => expect(l10n.remainingWorkload, 'Remaining Workload'));
     test('reminderTime', () => expect(l10n.reminderTime, 'Reminder Time'));
     test('removeFile', () => expect(l10n.removeFile, 'Remove'));
@@ -1851,6 +1858,7 @@ void main() {
     test('today', () => expect(l10n.today, 'Today'));
     test('todaysPlan', () => expect(l10n.todaysPlan, 'Today\'s Plan'));
     test('todaysProgress', () => expect(l10n.todaysProgress, 'Today\'s Progress'));
+    test('toggleSlideControls', () => expect(l10n.toggleSlideControls, 'Show or hide slide controls'));
     test('toggleVisibility', () => expect(l10n.toggleVisibility, 'Toggle visibility'));
     test('tokenAllocation', () => expect(l10n.tokenAllocation, 'Token allocation'));
     test('tokenUsageSummary', () => expect(l10n.tokenUsageSummary, 'Token Usage Summary'));
@@ -2035,11 +2043,14 @@ void main() {
     test('visualLearnerLabel', () => expect(l10n.visualLearnerLabel, 'Visual Learner'));
     test('voiceInput', () => expect(l10n.voiceInput, 'Voice Input'));
     test('voiceInputNotAvailable', () => expect(l10n.voiceInputNotAvailable, 'Voice input not available'));
+    test('voiceListeningFailed', () => expect(l10n.voiceListeningFailed, 'Failed to start listening'));
     test('voiceListeningHint', () => expect(l10n.voiceListeningHint, 'Listening. Speak now.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Weak Areas'));
     test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 60%)'));
     test('weakAreasLoadFailed', () => expect(l10n.weakAreasLoadFailed, 'Could not load weak areas.'));
     test('weakLabel', () => expect(l10n.weakLabel, 'Weak'));
+    test('weakTopicAlerts', () => expect(l10n.weakTopicAlerts, 'Weak topic reminders'));
+    test('weakTopicAlertsDescription', () => expect(l10n.weakTopicAlertsDescription, 'Nudges about topics where your mastery is low.'));
     test('weakTopicsCount', () => expect(l10n.weakTopicsCount(3), isNotEmpty));
     test('webPageLabel', () => expect(l10n.webPageLabel, 'Web Page'));
     test('webSessionKeys', () => expect(l10n.webSessionKeys, 'In a browser, API keys are kept only for this session.'));
@@ -2286,6 +2297,7 @@ void main() {
     test('breakRemainingLabel', () => expect(l10n.breakRemainingLabel('test_formattedTime'), isNotEmpty));
     test('breakTime', () => expect(l10n.breakTime, '¡Descanso!'));
     test('browseAndManageQuestions', () => expect(l10n.browseAndManageQuestions, 'Explorar y gestionar preguntas'));
+    test('bulkQueuePersistenceWarning', () => expect(l10n.bulkQueuePersistenceWarning, 'Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.'));
     test('bulkUploadEnqueued', () => expect(l10n.bulkUploadEnqueued(3, 3), isNotEmpty));
     test('calendar', () => expect(l10n.calendar, 'Calendario'));
     test('callConsent', () => expect(l10n.callConsent, '¿Iniciar una llamada de pago por internet? El proveedor recibirá el audio, los objetivos, el tema y hasta seis mensajes de texto recientes. La transcripción se añadirá al historial de la clase. Si sale de StudyKing, la llamada finalizará.'));
@@ -3093,6 +3105,8 @@ void main() {
     test('milestoneForWeek', () => expect(l10n.milestoneForWeek(3), isNotEmpty));
     test('milestoneOfWithDeadline', () => expect(l10n.milestoneOfWithDeadline('test_title', 'test_deadline'), isNotEmpty));
     test('milestoneShort', () => expect(l10n.milestoneShort(3), isNotEmpty));
+    test('milestoneStatusOverdue', () => expect(l10n.milestoneStatusOverdue, 'Atrasado'));
+    test('milestoneStatusUpcoming', () => expect(l10n.milestoneStatusUpcoming, 'Próximo'));
     test('milestoneUpdated', () => expect(l10n.milestoneUpdated, 'Hito actualizado'));
     test('milestones', () => expect(l10n.milestones, 'Hitos'));
     test('minutesCountMetric', () => expect(l10n.minutesCountMetric(3), isNotEmpty));
@@ -3167,6 +3181,7 @@ void main() {
     test('noQuestionsForSelectedSubject', () => expect(l10n.noQuestionsForSelectedSubject, 'No hay preguntas para la materia/tema seleccionado. ¡Comience a crear preguntas!'));
     test('noQuestionsForSubject', () => expect(l10n.noQuestionsForSubject, 'No se encontraron preguntas de práctica para esta materia. Intenta subir materiales de estudio primero.'));
     test('noQuestionsFromSource', () => expect(l10n.noQuestionsFromSource, 'No hay preguntas de esta fuente'));
+    test('noQuestionsMatchFilters', () => expect(l10n.noQuestionsMatchFilters, 'Ninguna pregunta coincide con los filtros'));
     test('noQuestionsPracticeHint', () => expect(l10n.noQuestionsPracticeHint, 'Aún no tiene preguntas de práctica. Suba materiales de estudio para generar preguntas.'));
     test('noQuestionsToPractice', () => expect(l10n.noQuestionsToPractice, 'Sin preguntas para practicar'));
     test('noReviewsScheduled', () => expect(l10n.noReviewsScheduled, 'No hay repasos programados.'));
@@ -3336,7 +3351,9 @@ void main() {
     test('pipelineErrorNoTextFound', () => expect(l10n.pipelineErrorNoTextFound, 'No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.'));
     test('pipelineErrorRateLimited', () => expect(l10n.pipelineErrorRateLimited, 'Ha superado el límite de solicitudes. Espere un momento e inténtelo de nuevo.'));
     test('pipelineErrorSyllabusTopicExtractionFailed', () => expect(l10n.pipelineErrorSyllabusTopicExtractionFailed, 'La extracción de temas del programa falló; no se creó ningún tema.'));
+    test('pipelineErrorSyllabusTopicExtractionSkipped', () => expect(l10n.pipelineErrorSyllabusTopicExtractionSkipped, 'No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.'));
     test('pipelineErrorTimeout', () => expect(l10n.pipelineErrorTimeout, 'El servicio de IA superó el tiempo de espera. Compruebe su conexión a internet o pruebe con otro modelo.'));
+    test('pipelineErrorTopicSuggestionFailed', () => expect(l10n.pipelineErrorTopicSuggestionFailed, 'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.'));
     test('pipelineErrorUnreadableFile', () => expect(l10n.pipelineErrorUnreadableFile, 'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.'));
     test('pipelineStageClassifyingTopic', () => expect(l10n.pipelineStageClassifyingTopic, 'Clasificando el tema del contenido...'));
     test('pipelineStageComplete', () => expect(l10n.pipelineStageComplete, 'Proceso completado'));
@@ -3572,6 +3589,7 @@ void main() {
     test('regenerateStudyGuide', () => expect(l10n.regenerateStudyGuide, 'Regenerar guía de estudio'));
     test('remainingLessonsToMastery', () => expect(l10n.remainingLessonsToMastery(3), isNotEmpty));
     test('remainingMinLabel', () => expect(l10n.remainingMinLabel(3), isNotEmpty));
+    test('remainingTopics', () => expect(l10n.remainingTopics, 'Pendientes'));
     test('remainingWorkload', () => expect(l10n.remainingWorkload, 'Carga de trabajo restante'));
     test('reminderTime', () => expect(l10n.reminderTime, 'Hora del recordatorio'));
     test('removeFile', () => expect(l10n.removeFile, 'Eliminar'));
@@ -3907,6 +3925,7 @@ void main() {
     test('today', () => expect(l10n.today, 'Hoy'));
     test('todaysPlan', () => expect(l10n.todaysPlan, 'Plan de hoy'));
     test('todaysProgress', () => expect(l10n.todaysProgress, 'Progreso de hoy'));
+    test('toggleSlideControls', () => expect(l10n.toggleSlideControls, 'Mostrar u ocultar los controles de las diapositivas'));
     test('toggleVisibility', () => expect(l10n.toggleVisibility, 'Alternar visibilidad'));
     test('tokenAllocation', () => expect(l10n.tokenAllocation, 'Distribución de tokens'));
     test('tokenUsageSummary', () => expect(l10n.tokenUsageSummary, 'Resumen de uso de tokens'));
@@ -4091,11 +4110,14 @@ void main() {
     test('visualLearnerLabel', () => expect(l10n.visualLearnerLabel, 'Aprendiz visual'));
     test('voiceInput', () => expect(l10n.voiceInput, 'Entrada de voz'));
     test('voiceInputNotAvailable', () => expect(l10n.voiceInputNotAvailable, 'Entrada de voz no disponible'));
+    test('voiceListeningFailed', () => expect(l10n.voiceListeningFailed, 'No se pudo empezar a escuchar'));
     test('voiceListeningHint', () => expect(l10n.voiceListeningHint, 'Escuchando. Hable ahora.'));
     test('weakAreas', () => expect(l10n.weakAreas, 'Áreas por mejorar'));
     test('weakAreasAccuracy', () => expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 60 %)'));
     test('weakAreasLoadFailed', () => expect(l10n.weakAreasLoadFailed, 'No se pudieron cargar las áreas débiles.'));
     test('weakLabel', () => expect(l10n.weakLabel, 'Por mejorar'));
+    test('weakTopicAlerts', () => expect(l10n.weakTopicAlerts, 'Recordatorios de temas débiles'));
+    test('weakTopicAlertsDescription', () => expect(l10n.weakTopicAlertsDescription, 'Avisos sobre los temas que menos dominas.'));
     test('weakTopicsCount', () => expect(l10n.weakTopicsCount(3), isNotEmpty));
     test('webPageLabel', () => expect(l10n.webPageLabel, 'Página web'));
     test('webSessionKeys', () => expect(l10n.webSessionKeys, 'En el navegador, las claves de API se guardan solo durante esta sesión.'));
