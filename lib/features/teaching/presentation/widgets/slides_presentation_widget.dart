@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -14,11 +16,17 @@ class SlidesPresentationWidget extends StatefulWidget {
   final int initialIndex;
   final VoidCallback? onClose;
 
+  /// Reports a quiz/exercise answer submitted from a slide, so the lesson can
+  /// record it instead of discarding it (#3775). Same contract as
+  /// [LessonBlockCard.onAnswered].
+  final LessonAnswerCallback? onAnswered;
+
   const SlidesPresentationWidget({
     super.key,
     required this.blocks,
     this.initialIndex = 0,
     this.onClose,
+    this.onAnswered,
   });
 
   @override
@@ -148,6 +156,28 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   }
 
   Widget _buildPresentationView(AppLocalizations l10n) {
+    // Hiding the bars removes every button, so keyboard and screen reader
+    // users need their own way back (#3862).
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f10): _toggleControls,
+      },
+      child: FocusScope(
+        autofocus: true,
+        child: Semantics(
+          container: true,
+          explicitChildNodes: true,
+          customSemanticsActions: {
+            CustomSemanticsAction(label: l10n.toggleSlideControls):
+                _toggleControls,
+          },
+          child: _buildSlides(l10n),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlides(AppLocalizations l10n) {
     return GestureDetector(
       onTap: _toggleControls,
       child: SafeArea(
@@ -157,7 +187,15 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
             Expanded(
               child: PageView.builder(
                 controller: _pageController,
-                onPageChanged: (index) => setState(() => _currentIndex = index),
+                onPageChanged: (index) {
+                  setState(() => _currentIndex = index);
+                  // Nothing else tells a screen reader it changed (#3677).
+                  unawaited(SemanticsService.sendAnnouncement(
+                    View.of(context),
+                    l10n.pageIndicator(index + 1, widget.blocks.length),
+                    Directionality.of(context),
+                  ));
+                },
                 itemCount: widget.blocks.length,
                 itemBuilder: (context, index) => InteractiveViewer(
                   minScale: 1,
@@ -168,6 +206,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                       block: widget.blocks[index],
                       allBlocks: widget.blocks,
                       blockIndex: index,
+                      onAnswered: widget.onAnswered,
                     ),
                   ),
                 ),
@@ -324,7 +363,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 : Theme.of(context).dividerColor,
             width: isSelected ? 3 : (isFocused ? 2 : 1),
           ),
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           color: Theme.of(context).colorScheme.surfaceContainerLow,
         ),
         child: Column(
@@ -342,8 +381,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(AppRadius.sm),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(AppRadius.resolve(AppRadius.sm)),
                   ),
                 ),
                 child: Column(
@@ -374,8 +413,8 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                 color: isSelected
                     ? Theme.of(context).colorScheme.primaryContainer
                     : null,
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(AppRadius.sm),
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(AppRadius.resolve(AppRadius.sm)),
                 ),
               ),
               child: Text(

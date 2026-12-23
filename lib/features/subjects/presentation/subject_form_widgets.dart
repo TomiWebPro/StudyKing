@@ -1,103 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/color_utils.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-
-const _commonSyllabi = [
-  // Advanced Placement (AP)
-  'AP Biology',
-  'AP Chemistry',
-  'AP Physics 1',
-  'AP Physics 2',
-  'AP Physics C: Mechanics',
-  'AP Physics C: E&M',
-  'AP Calculus AB',
-  'AP Calculus BC',
-  'AP Statistics',
-  'AP English Language',
-  'AP English Literature',
-  'AP US History',
-  'AP World History',
-  'AP European History',
-  'AP Economics (Macro)',
-  'AP Economics (Micro)',
-  'AP Psychology',
-  'AP Computer Science A',
-  'AP Computer Science Principles',
-  'AP Environmental Science',
-  'AP Human Geography',
-  'AP Spanish Language',
-  'AP French Language',
-  'AP Art History',
-  'AP Music Theory',
-  // A-Levels (UK)
-  'A-Level Biology',
-  'A-Level Chemistry',
-  'A-Level Physics',
-  'A-Level Mathematics',
-  'A-Level Further Mathematics',
-  'A-Level English Literature',
-  'A-Level History',
-  'A-Level Economics',
-  'A-Level Geography',
-  'A-Level Psychology',
-  'A-Level Computer Science',
-  'A-Level French',
-  'A-Level Spanish',
-  'A-Level German',
-  'A-Level Business Studies',
-  'A-Level Law',
-  'A-Level Art & Design',
-  // GCSE / IGCSE
-  'GCSE Biology',
-  'GCSE Chemistry',
-  'GCSE Physics',
-  'GCSE Mathematics',
-  'GCSE English Language',
-  'GCSE English Literature',
-  'GCSE History',
-  'GCSE Geography',
-  'GCSE French',
-  'GCSE Spanish',
-  'GCSE Computer Science',
-  'IGCSE Biology',
-  'IGCSE Chemistry',
-  'IGCSE Physics',
-  'IGCSE Mathematics',
-  'IGCSE English',
-  'IGCSE Economics',
-  'IGCSE Business Studies',
-  // International Baccalaureate (IB)
-  'IB Biology',
-  'IB Chemistry',
-  'IB Physics',
-  'IB Mathematics: Analysis & Approaches',
-  'IB Mathematics: Applications & Interpretation',
-  'IB English A: Literature',
-  'IB English A: Language & Literature',
-  'IB History',
-  'IB Economics',
-  'IB Psychology',
-  'IB Computer Science',
-  'IB Environmental Systems & Societies',
-  'IB French B',
-  'IB Spanish B',
-  'IB German B',
-  'IB Chinese B',
-  'IB Visual Arts',
-  'IB Theory of Knowledge',
-  // Standardized Tests
-  'SAT Math',
-  'SAT Reading & Writing',
-  'ACT',
-  'GRE',
-  'GMAT',
-  'MCAT',
-  'LSAT',
-  'DAT',
-];
 
 /// Suggestion list for the subject-name autocomplete.
 ///
@@ -116,7 +25,7 @@ Widget _buildNameOptions(
     alignment: Alignment.topLeft,
     child: Material(
       elevation: 4.0,
-      borderRadius: BorderRadius.circular(12.0),
+      borderRadius: AppRadius.circularMd,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 250.0),
         child: ListView.builder(
@@ -171,6 +80,7 @@ class SubjectColorSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final archive = R99Style.maybeOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -184,11 +94,18 @@ class SubjectColorSelector extends StatelessWidget {
           runSpacing: 8,
           children: ColorUtils.availableColors.map((colorString) {
             final isSelected = selectedColor == colorString;
-            final color = ColorUtils.stringToColor(colorString);
-            return InkWell(
+            final dye = ColorUtils.stringToColor(colorString);
+            // On the shelf a subject is a book, and this is its cloth.
+            final color = archive == null ? dye : R99Spine.clothOf(dye);
+            return MergeSemantics(
+              child: Semantics(
+                button: true,
+                selected: isSelected,
+                child: InkWell(
               onTap: () => onColorSelected(colorString),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
               child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
@@ -197,7 +114,7 @@ class SubjectColorSelector extends StatelessWidget {
                     color: isSelected ? color : Theme.of(context).colorScheme.outlineVariant,
                     width: isSelected ? 2 : 1,
                   ),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -214,12 +131,16 @@ class SubjectColorSelector extends StatelessWidget {
                     Text(
                       ColorUtils.getColorLabel(colorString, l10n: l10n),
                       style: TextStyle(
-                        color: isSelected ? color : Theme.of(context).colorScheme.onSurface,
+                        color: isSelected && archive == null
+                            ? color
+                            : Theme.of(context).colorScheme.onSurface,
                         fontWeight:
                             isSelected ? AppWeight.emphasis : AppWeight.regular,
                       ),
                     ),
                   ],
+                ),
+              ),
                 ),
               ),
             );
@@ -253,15 +174,18 @@ class SubjectFormFields extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     return Form(
       key: formKey,
+      autovalidateMode: AutovalidateMode.onUserInteractionIfError,
       child: ListView(
         shrinkWrap: true,
         physics: const ClampingScrollPhysics(),
         children: [
           Autocomplete<String>(
             optionsBuilder: (TextEditingValue value) {
-              if (value.text.isEmpty) return [];
-              final matches = _commonSyllabi.where((s) =>
-                  s.normalized.contains(value.text.normalized));
+              final query = value.text.searchFold;
+              if (query.isEmpty) return [];
+              final matches = syllabusAutocompleteSuggestions.where(
+                (s) => s.searchFold.contains(query),
+              );
 
               return matches.take(10);
             },
@@ -313,16 +237,18 @@ class SubjectFormFields extends StatelessWidget {
           const SizedBox(height: 16),
           Autocomplete<String>(
             optionsBuilder: (TextEditingValue value) {
-              if (value.text.isEmpty) return [];
-              return _commonSyllabi.where((s) =>
-                  s.normalized.contains(value.text.normalized));
+              final query = value.text.searchFold;
+              if (query.isEmpty) return [];
+              return syllabusAutocompleteSuggestions.where(
+                (s) => s.searchFold.contains(query),
+              );
             },
             optionsViewBuilder: (context, onSelected, options) {
               return Align(
                 alignment: Alignment.topLeft,
                 child: Material(
                   elevation: 4.0,
-                  borderRadius: BorderRadius.circular(12.0),
+                  borderRadius: AppRadius.circularMd,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 250.0),
                     child: ListView.builder(

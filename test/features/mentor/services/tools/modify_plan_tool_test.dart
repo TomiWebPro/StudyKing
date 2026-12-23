@@ -155,6 +155,7 @@ class _SelfConfirmingFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(_respond(message));
   }
@@ -171,6 +172,7 @@ class _SelfConfirmingFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield _respond(message);
   }
@@ -225,6 +227,34 @@ void main() {
       expect(result['newTargetMinutesPerDay'], equals(40));
       expect(result['planId'], equals('student-1'));
       expect(result['totalDays'], equals(2));
+    });
+
+    test('notifies plan listeners only after a confirmed mutation', () async {
+      var changes = 0;
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+        confirmationGate: gate,
+        onPlanChanged: () => changes++,
+      );
+
+      // The proposal phase must not be reported as a plan change.
+      final proposal = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      expect(changes, 0);
+
+      // The student replied in the chat: a token is only confirmable in a
+      // later student turn than the one that minted it (#3708).
+      gate.beginStudentTurn();
+      final result = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+      expect(result['success'], isTrue);
+      expect(changes, 1);
     });
 
     test('extend returns previous and new totals after confirmation', () async {
@@ -703,6 +733,81 @@ void main() {
       expect(proposal['requiresConfirmation'], isTrue);
       expect(proposal['planId'], equals('plan-uuid-42'));
       expect(proposal['proposal']['planId'], equals('plan-uuid-42'));
+    });
+
+    test('switching the active plan between proposal and confirm cannot apply '
+        'the change (#2120)', () async {
+      final planA = sampleLearningPlan().copyWith(planId: 'plan-a');
+      final planB = sampleLearningPlan().copyWith(planId: 'plan-b');
+      final planner = FakePlannerService(planA);
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      // Proposals created while plan-a is active, one without planId and one
+      // that echoes it back.
+      final proposalNoId = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      final proposalWithId = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 45,
+      });
+      expect(proposalWithId['planId'], equals('plan-a'));
+
+      // The student activates a different plan before confirming.
+      planner.plan = planB;
+
+      final noIdResult = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+        'confirmationToken': proposalNoId['confirmationToken'],
+      });
+      final withIdResult = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 45,
+        'planId': proposalWithId['planId'],
+        'confirmationToken': proposalWithId['confirmationToken'],
+      });
+
+      expect(noIdResult['success'], isFalse,
+          reason: 'the token was bound to plan-a; plan-b must not match it');
+      expect(noIdResult['requiresConfirmation'], isTrue);
+      expect(withIdResult['success'], isFalse,
+          reason: 'plan-a is no longer the active plan');
+      expect(planner.plan!.planId, equals('plan-b'));
+      expect(planner.plan!.targetMinutesPerDay,
+          equals(planB.targetMinutesPerDay),
+          reason: 'the confirmed change must never land on a different plan');
+    });
+
+    test('re-sending the displayed proposal (including planId) still '
+        'confirms (#2120)', () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
+      final planner = FakePlannerService(plan);
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+        confirmationGate: gate,
+      );
+
+      final proposal = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      final displayedProposal =
+          Map<String, dynamic>.from(proposal['proposal'] as Map);
+
+      // The student replied in the chat: a token is only confirmable in a
+      // later student turn than the one that minted it (#3708).
+      gate.beginStudentTurn();
+      final result = await tool.execute({
+        ...displayedProposal,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isTrue,
+          reason: 'echoing the displayed proposal must confirm it');
+      expect(planner.plan!.targetMinutesPerDay, equals(40));
     });
 
     test('logs warning and preserves user-facing message on exception', () async {

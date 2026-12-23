@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_paper.dart';
+import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -24,6 +27,10 @@ class ChatBubble extends StatelessWidget {
   final VoidCallback? onThumbsUp;
   final VoidCallback? onThumbsDown;
 
+  /// Draws a tinted surface, with the student's turns at the end side, so the
+  /// two voices can be told apart (#236). Off keeps the flat transcript.
+  final bool bubble;
+
   const ChatBubble({
     super.key,
     required this.message,
@@ -32,6 +39,7 @@ class ChatBubble extends StatelessWidget {
     this.onSpeak,
     this.onThumbsUp,
     this.onThumbsDown,
+    this.bubble = false,
   });
 
   @override
@@ -47,6 +55,18 @@ class ChatBubble extends StatelessWidget {
       _ => l10n.senderSystem,
     };
 
+    if (R99Style.maybeOf(context) case final archive?) {
+      return Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: ResponsiveUtils.screenPadding(context).left,
+          vertical: 10,
+        ),
+        child: isStudent
+            ? _slip(context, sender)
+            : _voice(context, archive, sender),
+      );
+    }
+
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final accent = isStudent
@@ -54,15 +74,11 @@ class ChatBubble extends StatelessWidget {
         : isMentor
         ? colors.secondary
         : colors.primary;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: ResponsiveUtils.screenPadding(context).left,
-      ),
-      child: Column(
+    final body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (showSender) ...[
-            const SizedBox(height: 16),
+            if (!bubble) const SizedBox(height: 16),
             Row(
               children: [
                 Icon(
@@ -101,11 +117,100 @@ class ChatBubble extends StatelessWidget {
               alignment: AlignmentDirectional.centerStart,
               child: _buildMessageFeedback(context),
             ),
-          const SizedBox(height: 12),
+          if (!bubble) const SizedBox(height: 12),
         ],
+      );
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).left,
       ),
+      child: !bubble
+          ? body
+          : Align(
+              alignment: isStudent
+                  ? AlignmentDirectional.centerEnd
+                  : AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: 0.85,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 6),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isStudent
+                        ? colors.surfaceContainerHighest
+                        : colors.surfaceContainerLow,
+                    borderRadius: AppRadius.circularMd,
+                  ),
+                  child: body,
+                ),
+              ),
+            ),
     );
   }
+
+  /// What the student said: a slip of paper handed across the desk.
+  Widget _slip(BuildContext context, String sender) => Align(
+    alignment: AlignmentDirectional.centerEnd,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * (bubble ? 0.72 : 0.86),
+      ),
+      child: R99Paper(
+        lift: 0.4,
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+        child: Builder(
+          builder: (context) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showSender) _speaker(context, sender),
+              _buildContent(context),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// What the room answers: plain text beside a star, without a balloon.
+  Widget _voice(BuildContext context, R99Style style, String sender) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 14,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: ExcludeSemantics(
+          child: R99StarMark(color: style.star, size: 16),
+        ),
+      ),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (showSender) _speaker(context, sender),
+            _buildContent(context),
+            if (!message.isStreaming &&
+                (onSpeak != null || onThumbsUp != null || onThumbsDown != null))
+              _buildMessageFeedback(context),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Widget _speaker(BuildContext context, String sender) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Semantics(
+      headingLevel: 3,
+      child: Text(
+        sender,
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+          color: R99Style.maybeOf(context)?.camel,
+          fontWeight: AppWeight.title,
+        ),
+      ),
+    ),
+  );
 
   Widget _buildMessageFeedback(BuildContext context) {
     final l10n = _localizations(context);
@@ -261,7 +366,7 @@ class ChatBubble extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.xs),
+            borderRadius: AppRadius.circularXs,
             child: LinearProgressIndicator(
               value: score,
               minHeight: AppTheme.regularProgressHeight,

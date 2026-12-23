@@ -1,8 +1,8 @@
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
-import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
@@ -51,7 +51,8 @@ import 'package:studyking/features/mentor/services/tools/revisit_sources_tool.da
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart'
+    show LlmConfiguration, LlmProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
@@ -414,7 +415,17 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       progressTracker: progressTracker,
       studentIdService: studentIdService,
     ),
-    GenerateLessonBlocksTool(lessonAgentService: lessonAgentService, localeName: localeName),
+    // #3750: same prep-gated implementation as pre_generate_lesson below,
+    // under the mentor-facing name, so budget, per-subject opt-in and
+    // deferral apply to it too.
+    GenerateLessonBlocksTool(
+      lessonAgentService: lessonAgentService,
+      localeName: localeName,
+      taskManager: taskManager,
+      usageMeter: usageMeter,
+      budgetService: budgetService,
+      notificationService: notificationService,
+    ),
     // The proposal is persisted as a PendingAction the student confirms in the
     // Planner UI; sharing the planner's repository keeps it in the same box.
     CreatePlanTool(
@@ -428,6 +439,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       plannerService: plannerService,
       localeName: localeName,
       confirmationGate: confirmationGate,
+      // Plan writes made by the mentor must refresh plan-scoped UI
+      // providers (the planner progress card, #2122) just like notifier
+      // actions do.
+      onPlanChanged: () => ref.read(planRevisionProvider.notifier).state++,
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active
@@ -462,8 +477,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     // Vision Next-Term §3.1: explicit syllabus focus so the mentor can honor a
     // "switch focus to Math" request from the student and scope subsequent tool
-    // calls. The callback writes to the shared SyllabusFocusService that
-    // MentorContextBuilder reads on the next context rebuild.
+    // calls. The callbacks write to the shared SyllabusFocusService that
+    // MentorContextBuilder reads on the next context rebuild. #2506: the tool
+    // validates subjectId against the student's real SyllabusGoal ids and can
+    // explicitly clear the focus instead of only replacing it.
     SwitchSyllabusFocusTool(
       onFocusChanged: ({
         required String subjectId,
@@ -495,29 +512,71 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         );
         return Result.success(null);
       },
+      onClearFocus: () async {
+        focusService.clearFocus();
+        return Result.success(null);
+      },
+      loadSyllabusGoals: () async {
+        final planResult = await plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(
+            planResult.error ?? 'Failed to load the active study plan',
+          );
+        }
+        return Result.success(
+          planResult.data?.syllabusGoals ?? const <SyllabusGoal>[],
+        );
+      },
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 3):
     // the mentor agent can switch AI provider at runtime. The callback
-    // persists the new provider/endpoint/model and API key (#2125) and then
-    // updates the Riverpod StateProviders so the switch takes effect for
-    // subsequent LlmService reads AND survives the next launch.
+    // persists the new provider/model and restores that provider's stored key
+    // (#2125), then updates the Riverpod StateProviders so the switch takes
+    // effect for subsequent LlmService reads AND survives the next launch.
+    //
+    // Endpoint and key are never model-supplied (#3470): the host is always
+    // the provider's default, or the custom host already configured in
+    // Settings, and the key always comes from secure storage.
     SwitchProviderTool(
+      // Keys come only from secure stored settings (#2500): never from chat
+      // tool arguments, which would expose them to the previous provider
+      // and persist them in conversation memory. The provider-scoped slot
+      // owned by ProviderSwitchController is authoritative: the API
+      // configuration screen and this tool write it together with the
+      // endpoint and model (#417), so a switch can never inherit another
+      // provider's credential.
       onSwitch: ({
         required LlmProvider provider,
-        required String? apiKey,
-        required String? baseUrl,
         required String? model,
       }) async {
+        final currentBaseUrl = ref.read(apiBaseUrlProvider);
+        final keepingCustomHost = provider == LlmProvider.custom &&
+            currentBaseUrl.isNotEmpty &&
+            !ProviderSwitchController.knownDefaultUrls
+                .contains(currentBaseUrl);
+        if (provider == LlmProvider.custom && !keepingCustomHost) {
+          return Result.failure(
+            'No custom endpoint is configured. Set the custom base URL and '
+            'API key in Settings first.',
+          );
+        }
         // Resolve the endpoint for the NEW provider before mutating any
-        // state: a switch without an explicit baseUrl resets to the new
-        // provider's default instead of keeping the previous host, so the
-        // new key is never sent to the previous endpoint.
-        final effectiveBaseUrl = (baseUrl != null && baseUrl.isNotEmpty)
-            ? baseUrl
+        // state: a switch always resets to the new provider's default (or
+        // keeps the configured custom host), so the new key is never sent to
+        // the previous endpoint.
+        final effectiveBaseUrl = keepingCustomHost
+            ? currentBaseUrl
             : defaultBaseUrlForProvider(provider);
+        // Custom has no safe default host: switching to it without an
+        // explicit base URL is rejected before any state changes, so the
+        // new key is never paired with another provider's endpoint (#985).
+        if (provider == LlmProvider.custom && effectiveBaseUrl.isEmpty) {
+          return Result.failure('Base URL required for custom provider');
+        }
         if (effectiveBaseUrl.isNotEmpty &&
             !isAllowedEndpoint(effectiveBaseUrl,
-                ollama: provider == LlmProvider.ollama)) {
+                ollama: provider == LlmProvider.ollama,
+                localService: provider == LlmProvider.custom)) {
           return Result.failure('Insecure provider endpoint');
         }
         // Always apply the resolved model: keeping the previous provider's
@@ -527,20 +586,48 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             : defaultModelForProvider(provider);
 
         // One controller owns the provider-scoped state (#417): the outgoing
-        // provider's key is remembered, the incoming provider's key is
-        // restored, and an explicit key wins over stored state.
+        // provider's key is remembered and the incoming provider's key is
+        // restored from secure storage.
         final controller = ref.read(providerSwitchControllerProvider);
+        // Read the incoming key before mutating anything so a storage failure
+        // fails closed with a Settings-directed message instead of being read
+        // as "no key" (#2500).
+        final keys = ref.read(secureApiKeyServiceProvider);
+        final scoped =
+            await controller.storedKey(provider: provider, backup: false);
+        if (scoped.isFailure) {
+          return Result.failure(
+            'Could not read the stored API key for ${provider.name}. '
+            'Open Settings (API configuration) and retry.',
+          );
+        }
+        var incomingKey = scoped.data ?? '';
+        // Migration only: the legacy single slot mirrors the ACTIVE
+        // provider's key (startup seeding reads it). Serving it to any other
+        // provider would send one provider's credential to another host, so
+        // it is consulted only when switching to the currently active
+        // provider and only when the provider-scoped slot is empty (#2500).
+        if (incomingKey.isEmpty &&
+            provider == ref.read(llmProviderProvider)) {
+          final primary = await keys.getApiKey();
+          if (primary.isFailure) {
+            return Result.failure(
+              'Could not read the stored API key for ${provider.name}. '
+              'Open Settings (API configuration) and retry.',
+            );
+          }
+          incomingKey = primary.data ?? '';
+        }
         final switched = await controller.switchProvider(
           from: ref.read(llmProviderProvider),
           to: provider,
           backup: false,
           currentKey: ref.read(apiKeyProvider).reveal(),
-          currentBaseUrl: ref.read(apiBaseUrlProvider),
+          currentBaseUrl: currentBaseUrl,
           currentModel: ref.read(selectedModelProvider),
-          apiKey: apiKey,
-          baseUrl: effectiveBaseUrl,
           model: effectiveModel,
-          keepCustomBaseUrl: false,
+          apiKey: incomingKey.isEmpty ? null : incomingKey,
+          keepCustomBaseUrl: keepingCustomHost,
         );
         if (switched.isFailure) {
           return Result.failure(
@@ -548,6 +635,19 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
           );
         }
         final resolved = switched.data!;
+        // Fail closed before persisting anything: an endpoint that needs a key
+        // must have one stored for it, otherwise the student would switch to
+        // an unusable configuration. The key itself is never taken from the
+        // model; it is added in Settings. The capability rule is endpoint-aware
+        // (#1030): Ollama and a custom provider on a loopback/LAN host run
+        // keyless, so a keyless local server must not be rejected.
+        if (!LlmConfiguration.isKeylessEndpoint(provider, resolved.baseUrl) &&
+            resolved.apiKey.trim().isEmpty) {
+          return Result.failure(
+            'No API key is stored for ${provider.name}. Add one in Settings '
+            'before switching.',
+          );
+        }
 
         // Persist BEFORE mutating the in-memory providers (#2125):
         // main.dart seeds apiKey/llmProvider/apiBaseUrl/selectedModel from
@@ -561,7 +661,6 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
                     selectedModel: resolved.model,
                     llmProviderName: provider.name,
                   ),
-                  llmProvider: provider,
                 );
         if (settingsResult.isFailure) {
           return Result.failure(
@@ -704,6 +803,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
 
   final taskManager = ref.watch(llmTaskManagerProvider);
   final usageMeter = ref.watch(llmUsageMeterProvider);
+  final idleExecutor = ref.watch(idleExecutorProvider);
   
   // Vision §4.2: quiet-hours + per-subject opt-in — the shared off-period
   // prep queue (idleExecutorProvider) defers prep tasks when (a) the student
@@ -723,6 +823,13 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   // (init/monitor/dispose); the agent must not dispose it.
   final agent = AgentFactory.create(
     llmService: llmService,
+    // #2168: a switch_provider tool call rebuilds llmServiceProvider and
+    // disposes the previous LlmService (closing its HTTP client) while this
+    // agent turn is still running. Resolve the live service from the container
+    // before every LLM call so the next loop iteration never uses the closed
+    // instance. The container is used instead of this ref because applying the
+    // switch invalidates this very provider mid-turn.
+    llmServiceResolver: () => ref.container.read(llmServiceProvider),
     modelId: modelId,
     studentId: studentId,
     taskManager: taskManager,
@@ -733,11 +840,21 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
         prepBudget.isPrepEnabledForSubject(subjectId),
     usageMeter: usageMeter,
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
-    idleExecutor: ref.watch(idleExecutorProvider),
+    idleExecutor: idleExecutor,
     // Same gate instance the plan-mutation tools use: the loop marks each
     // student turn so a token can never be consumed in the turn that minted
     // it (#3708).
     confirmationGate: confirmationGate,
+  );
+
+  // Issue #1827: prep tools the agent deferred are persisted with a payload
+  // naming the tool and its args. Keep a reconstructor registered on the
+  // shared queue so a restarted process can re-run them; unregister it when
+  // this provider rebuilds so repeated rebuilds never stack stale closures.
+  final prepToolReconstructor = agent.loop.prepToolReconstructor;
+  idleExecutor.addTaskReconstructor(prepToolReconstructor);
+  ref.onDispose(
+    () => idleExecutor.removeTaskReconstructor(prepToolReconstructor),
   );
 
   return agent;

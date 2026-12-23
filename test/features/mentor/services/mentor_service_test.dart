@@ -24,6 +24,7 @@ import 'package:studyking/features/lessons/data/repositories/lesson_repository.d
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -95,6 +96,18 @@ class FakeSessionRepository extends SessionRepository {
   }
 }
 
+class _FakeTopicRepo extends TopicRepository {
+  List<Topic> _topics = [];
+
+  void setTopics(List<Topic> topics) => _topics = topics;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.success(_topics);
+}
+
 class FakeSubjectRepository extends SubjectRepository {
   final List<Subject> _subjects = [];
   bool _throwOnGetAll = false;
@@ -152,6 +165,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     searchMessage = message;
     return Result.success('{"queries":["aldol condensation"]}');
@@ -169,6 +183,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -698,9 +713,61 @@ void main() {
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Mentor response'));
       });
+
+      // #2508: an oversized digit run in the message must never escape chat
+      // as a FormatException (the old regex + int.parse extraction path is
+      // gone; the LLM resolver bounds integers with int.tryParse).
+      test('oversized number in a mentor message does not throw', () async {
+        final chunks = await service
+            .chat('schedule a lesson for 123456789012345678901234567890 minutes')
+            .toList();
+        expect(chunks, isNotEmpty);
+      });
+
+      // #2559: the non-agent path keeps the localized dialog wording because
+      // the system confirmation dialog really appears there.
+      test('non-agent system prompt keeps the scheduling dialog wording',
+          () async {
+        await service.chat('Hello mentor').toList();
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(
+          llmService.capturedSystemPrompt,
+          contains(l10n.mentorSystemPromptScheduling),
+        );
+      });
+      // #2500: a key pasted into mentor chat must not be persisted verbatim
+      // in conversation memory nor reach the LLM prompt.
+      test('key-shaped chat text is scrubbed from memory and prompt',
+          () async {
+        await service
+            .chat('switch to openAI, my key is sk-live-secret-381')
+            .toList();
+
+        final history = service.memory.getHistory();
+        expect(history.first.content,
+            isNot(contains('sk-live-secret-381')));
+        expect(history.first.content, contains('[REDACTED]'));
+        expect(llmService.capturedMessage,
+            isNot(contains('sk-live-secret-381')));
+      });
     });
 
     group('chat - agent streaming path', () {
+      test('a retried turn is stored once (#3674)', () async {
+        final agent = _FakeStreamingAgent([], streamError: Exception('offline'));
+        final service = createMentorService(agent: agent);
+
+        await expectLater(service.chat('Hello').toList(), throwsException);
+        await expectLater(service.chat('Hello').toList(), throwsException);
+
+        expect(
+          service.memory
+              .getHistory()
+              .where((m) => m.role == MessageRole.student),
+          hasLength(1),
+        );
+      });
+
       test('streams multiple chunks progressively when agent is set', () async {
         final agent = _FakeStreamingAgent(['Hello ', 'student ', 'how ', 'can ', 'I ', 'help']);
         final service = createMentorService(agent: agent);
@@ -724,6 +791,23 @@ void main() {
         expect(history[0].content, equals('Hello'));
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Response chunk two'));
+      });
+
+      // #2500: the agent path receives the scrubbed message, so the key
+      // never reaches the (previous) provider that drives the agent loop.
+      test('agent receives scrubbed message when chat contains a key',
+          () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+
+        await service.chat('use Bearer abcdef123456 for openAI').toList();
+
+        expect(agent.capturedMessages.single,
+            isNot(contains('abcdef123456')));
+        expect(
+          service.memory.getHistory().first.content,
+          isNot(contains('abcdef123456')),
+        );
       });
 
       test('a stream failure is never persisted as an assistant reply (#2169)',
@@ -804,6 +888,23 @@ void main() {
           agent.capturedSystemPrompts.single,
           contains('AGENT SCHEDULING RULE'),
         );
+      });
+
+      // #2559: agent mode has no automatic confirmation dialog, so the
+      // localized suffix promising one must not be part of the prompt; the
+      // agent rules are the sole confirmation instruction.
+      test('agent system prompt does not promise a confirmation dialog',
+          () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+
+        await service.chat('Schedule a lesson').toList();
+
+        final prompt = agent.capturedSystemPrompts.single;
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(prompt, isNot(contains(l10n.mentorSystemPromptScheduling)));
+        expect(prompt, contains('AGENT SCHEDULING RULE'));
+        expect(prompt, contains('AGENT PLAN-MUTATION RULE'));
       });
 
       test('agent scheduling tool call queues no second reschedule action',
@@ -2042,11 +2143,45 @@ void main() {
     });
 
     group('confirmSchedule', () {
-      test('schedules lesson and returns success message when no conflict', () async {
+      MentorService serviceWithTopic({
+        required String topicTitle,
+        required FakePlannerService fakePlanner,
+      }) {
+        final topicRepo = _FakeTopicRepo();
+        topicRepo.setTopics([
+          Topic(
+            id: 'topic-1',
+            title: topicTitle,
+            subjectId: 'subject-1',
+            description: 'desc',
+            syllabusText: topicTitle,
+          ),
+        ]);
+        final db = DatabaseService(
+          topicRepository: topicRepo,
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: FakeSessionRepository(),
+          subjectRepository: FakeSubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: FakeTutorSessionRepository(),
+        );
+        return createMentorService(
+          database: db,
+          plannerService: fakePlanner,
+        );
+      }
+
+      test('schedules lesson and returns success message when no conflict',
+          () async {
         final fakePlanner = FakePlannerService();
         fakePlanner.setHasConflict(false);
         fakePlanner.setScheduleResult(true);
-        final service = createMentorService(plannerService: fakePlanner);
+        final service = serviceWithTopic(
+          topicTitle: 'Algebra Basics',
+          fakePlanner: fakePlanner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
@@ -2064,10 +2199,13 @@ void main() {
         final fakePlanner = FakePlannerService();
         fakePlanner.setHasConflict(false);
         fakePlanner.setScheduleResult(false);
-        final service = createMentorService(plannerService: fakePlanner);
+        final service = serviceWithTopic(
+          topicTitle: 'Algebra Basics',
+          fakePlanner: fakePlanner,
+        );
 
         final proposal = ScheduleProposal(
-          topicTitle: 'general',
+          topicTitle: 'Algebra Basics',
           topicId: 'topic-1',
           subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
@@ -2076,6 +2214,20 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('unable to schedule'));
         expect(fakePlanner.scheduleCallCount, equals(1));
+      });
+
+      test('refuses a general topic without booking empty ids', () async {
+        final fakePlanner = FakePlannerService();
+        fakePlanner.setHasConflict(false);
+        final service = createMentorService(plannerService: fakePlanner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'general',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        final result = await service.confirmSchedule(proposal);
+        expect(result.isFailure, isTrue);
+        expect(fakePlanner.scheduleCallCount, equals(0));
       });
 
       test('returns conflict message when scheduling conflict detected', () async {

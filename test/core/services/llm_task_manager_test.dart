@@ -6,12 +6,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 
 void main() {
   group('LlmTaskManager.init without usable storage', () {
     // #2429: init() is called fire-and-forget by the provider, so a failed
     // box open must be logged and swallowed instead of escaping as an
     // unhandled async error.
+    test('Retry is offered only for tasks the handler can re-run (#3845)', () {
+      final manager = LlmTaskManager()
+        ..onRetry = ((_) {})
+        ..retryableTask = (task) => task.sourceId != null;
+      final owned = manager.createTask(
+          feature: 'prep', modelId: 'm', sourceId: 'idle-1');
+      final foreground = manager.createTask(feature: 'chat', modelId: 'm');
+      LlmTask byId(String id) => manager.tasks.firstWhere((t) => t.id == id);
+
+      expect(manager.canRetryTask(byId(owned)), isTrue);
+      expect(manager.canRetryTask(byId(foreground)), isFalse);
+    });
+
     test('init never throws when the task box cannot be opened (#2429)',
         () async {
       final lines = <String?>[];
@@ -30,7 +44,10 @@ void main() {
         if (await blocker.exists()) await blocker.delete();
       });
       final originalPath = (Hive as dynamic).homePath as String?;
-      Hive.init('${blocker.path}/unopenable');
+      // The path is isolated under systemTemp (the blocker file lives there);
+      // only the last segment makes it unopenable.
+      final unopenablePath = '${blocker.path}/unopenable';
+      Hive.init(unopenablePath);
       addTearDown(() => Hive.init(originalPath));
 
       final manager = LlmTaskManager();
@@ -126,6 +143,7 @@ void main() {
         estimatedCost: 0.01,
         error: null,
         taskType: 'tutor',
+        parentTaskId: 'rt-parent',
       );
       final json = original.toJson();
       final restored = LlmTask.fromJson(json);
@@ -139,6 +157,7 @@ void main() {
       expect(restored.estimatedCost, original.estimatedCost);
       expect(restored.error, original.error);
       expect(restored.taskType, 'tutor');
+      expect(restored.parentTaskId, 'rt-parent');
     });
 
     test('toJson/fromJson round-trip with null endTime and error', () {
@@ -271,6 +290,59 @@ void main() {
       final updated = task.copyWith(status: LlmTaskStatus.done);
       expect(updated.sessionId, equals('sess_001'));
     });
+
+    test('fromJson tolerates numeric strings and missing legacy fields', () {
+      final restored = LlmTask.fromJson({
+        'id': 'task_1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        'tokensUsed': '500',
+        'estimatedCost': '0.01',
+      });
+      expect(restored.tokensUsed, equals(500));
+      expect(restored.estimatedCost, closeTo(0.01, 1e-9));
+      // Missing status keeps the legacy default instead of throwing.
+      expect(restored.status, equals(LlmTaskStatus.queued));
+      expect(restored.endTime, isNull);
+      expect(restored.isAggregatedParent, isFalse);
+    });
+
+    test('fromJson throws for an unknown status instead of resetting', () {
+      expect(
+        () => LlmTask.fromJson({
+          'id': 'task_1',
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'status': 'no-such-status',
+          'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
+
+    test('fromJson throws for a malformed optional endTime', () {
+      expect(
+        () => LlmTask.fromJson({
+          'id': 'task_1',
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'startTime': DateTime(2026, 5, 19).toIso8601String(),
+          'endTime': 'not-a-timestamp',
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
+
+    test('fromJson throws for a missing required field', () {
+      expect(
+        () => LlmTask.fromJson({
+          'id': 'task_1',
+          'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
   });
 
   group('LlmTaskManager', () {
@@ -286,6 +358,53 @@ void main() {
     test('starts with empty task list', () {
       expect(manager.tasks, isEmpty);
       expect(manager.activeTasks, isEmpty);
+    });
+
+    test('init skips a malformed task and loads the valid one', () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      await box.put('task_good', {
+        'id': 'task_good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        'tokensUsed': 10,
+        'estimatedCost': 0.001,
+      });
+      // Missing modelId plus malformed timestamp: must not abort loading
+      // of the valid task above.
+      await box.put('task_bad', {
+        'id': 'task_bad',
+        'feature': 'chat',
+        'startTime': 'not-a-timestamp',
+      });
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      final ids = reloaded.tasks.map((t) => t.id);
+      expect(ids, contains('task_good'));
+      expect(ids, isNot(contains('task_bad')));
+    });
+
+    test('init skips a non-map entry and loads the valid task', () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      await box.put('task_good', {
+        'id': 'task_good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        'tokensUsed': 10,
+        'estimatedCost': 0.001,
+      });
+      await box.put('task_not_a_map', 'garbage');
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      expect(reloaded.tasks.map((t) => t.id), contains('task_good'));
+      expect(reloaded.tasks, hasLength(1));
     });
 
     test('creates a task and adds to list', () {
@@ -313,6 +432,49 @@ void main() {
         reloaded.tasks.where((t) => t.status == LlmTaskStatus.done).length,
         20,
       );
+    });
+
+    // Issue #1037: a save must write the snapshot taken before its first
+    // await. Creating a task while a put is gated mid-save used to throw
+    // ConcurrentModificationError and leave the box partially written; the
+    // snapshot save writes every entry, and the chained follow-up save then
+    // persists the new task.
+    test('mutation during an in-flight save cannot abort the save', () async {
+      final fakeBox = _GatedFakeBox();
+      final gated = LlmTaskManager();
+      gated.boxForTesting = fakeBox;
+
+      final idA = gated.createTask(feature: 'chat', modelId: 'gpt-4');
+      final idB = gated.createTask(feature: 'chat', modelId: 'gpt-4');
+      final idC = gated.createTask(feature: 'chat', modelId: 'gpt-4');
+      await gated.persistenceComplete;
+
+      fakeBox.ops.clear();
+      fakeBox.armGate();
+      // Trigger a save without adding a task, then wait until the save is
+      // suspended inside its first put.
+      gated.startTask(idA);
+      await fakeBox.putStarted.future.timeout(const Duration(seconds: 5));
+
+      // Mutate the live list mid-save: create task D. This also chains a
+      // follow-up save, which must run only after the in-flight save.
+      final idD = gated.createTask(feature: 'chat', modelId: 'gpt-4');
+      fakeBox.releaseGate();
+      await gated.persistenceComplete;
+
+      // First save segment (up to the follow-up save's clear) must contain
+      // a put for every snapshot entry — the mutation did not abort it.
+      final secondClear = fakeBox.ops.indexOf('clear', 1);
+      final firstSegment = secondClear == -1
+          ? fakeBox.ops
+          : fakeBox.ops.sublist(0, secondClear);
+      for (final id in [idA, idB, idC]) {
+        expect(firstSegment, contains('put:$id'),
+            reason: 'in-flight save must write snapshot entry $id');
+      }
+      // Final persisted state reflects the follow-up save: A, B, C and D.
+      expect(fakeBox.storage.keys,
+          containsAll(<String>[idA, idB, idC, idD]));
     });
 
     test('startTask updates status to running', () {
@@ -800,6 +962,101 @@ void main() {
       expect(reloaded.tasks, isEmpty);
     });
 
+    // #2003/#2004: lineage is explicit, never re-derived from overlapping
+    // time windows or identical sums.
+    test('completeAggregatedTask links child tasks to their parent', () async {
+      final parent = manager.createTask(feature: 'mentor', modelId: 'm');
+      final c1 = manager.createTask(feature: 'mentor', modelId: 'm');
+      final c2 = manager.createTask(feature: 'mentor', modelId: 'm');
+      manager.completeTask(c1, tokensUsed: 100);
+      manager.completeTask(c2, tokensUsed: 200);
+
+      manager.completeAggregatedTask(
+        parent,
+        tokensUsed: 300,
+        childTaskIds: [c1, c2],
+      );
+
+      final tasks = {for (final t in manager.tasks) t.id: t};
+      expect(tasks[parent]!.isAggregatedParent, isTrue);
+      expect(tasks[c1]!.parentTaskId, parent);
+      expect(tasks[c2]!.parentTaskId, parent);
+      // Drain the box writes before the next test clears the shared box,
+      // otherwise a late save repopulates it mid-test.
+      await manager.persistenceComplete;
+    });
+
+    test('restored prep-attribution children are migrated to explicit lineage',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final parent = LlmTask(
+        id: 'task_1_100',
+        feature: 'lesson_prep',
+        modelId: 'background',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1, 10),
+        endTime: DateTime(2026, 1, 1, 10, 1),
+        tokensUsed: 400,
+      );
+      final child = LlmTask(
+        id: 'task_2_200',
+        feature: 'lesson_prep',
+        modelId: 'm1',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1, 10, 0, 10),
+        endTime: DateTime(2026, 1, 1, 10, 0, 20),
+        tokensUsed: 400,
+        // Legacy prep attribution stamp recorded before parentTaskId existed.
+        sessionId: parent.id,
+      );
+      await box.put(parent.id, parent.toJson());
+      await box.put(child.id, child.toJson());
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      final restoredChild = reloaded.tasks.firstWhere((t) => t.id == child.id);
+      expect(restoredChild.parentTaskId, parent.id,
+          reason: 'the prep attribution stamp is real lineage and migrates');
+      await reloaded.persistenceComplete;
+      final persisted = Map<String, dynamic>.from(
+        Hive.box<dynamic>(HiveBoxNames.llmTasks).get(child.id) as Map,
+      );
+      expect(persisted['parentTaskId'], parent.id,
+          reason: 'migration must be persisted once, not re-guessed each start');
+    });
+
+    test('migration never links a task to itself or to unknown sessions',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final self = LlmTask(
+        id: 'task_3_300',
+        feature: 'teaching',
+        modelId: 'm',
+        startTime: DateTime(2026, 1, 1),
+        sessionId: 'task_3_300',
+      );
+      final lesson = LlmTask(
+        id: 'task_4_400',
+        feature: 'teaching',
+        modelId: 'm',
+        startTime: DateTime(2026, 1, 1),
+        // A teaching session id, not a task id: must not be treated as lineage.
+        sessionId: 'sess_newton_001',
+      );
+      await box.put(self.id, self.toJson());
+      await box.put(lesson.id, lesson.toJson());
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      for (final id in [self.id, lesson.id]) {
+        expect(reloaded.tasks.firstWhere((t) => t.id == id).parentTaskId, isNull);
+      }
+    });
+
     // #2282: a task created while init is in flight (the provider
     // hands the instance out before init completes) must survive the
     // box load — merge, not clear — and must persist for reload.
@@ -1095,9 +1352,9 @@ void main() {
       await racing.persistenceComplete;
       await racing.persistenceComplete;
 
-      final writtenByFirstSave = box.storeAtSecondClear;
+      final writtenByFirstSave = box.storeAtFirstDelete;
       expect(writtenByFirstSave, isNotNull,
-          reason: 'the second save must have started');
+          reason: 'the first save must have finished writing');
       // The task created mid-save is legitimately written by the repair save,
       // not the first one; every task that existed when the first save started
       // and survived its mutation must already be on disk.
@@ -1114,20 +1371,173 @@ void main() {
       }
     });
   });
+
+  group('terminal status guards', () {
+    late LlmTaskManager guardManager;
+
+    setUp(() async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      guardManager = LlmTaskManager();
+      await guardManager.init();
+    });
+
+    test('completeTask on a cancelled task keeps it cancelled', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.cancelTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 500, estimatedCost: 0.01);
+
+      final task = guardManager.tasks.first;
+      // Master's #728 behaviour: the row stays cancelled, but the usage
+      // actually spent is still metered onto it.
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.tokensUsed, 500);
+      expect(task.endTime, isNotNull);
+    });
+
+    test('failTask on a cancelled task keeps it cancelled', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.cancelTask(taskId);
+      guardManager.failTask(taskId, 'late failure');
+
+      final task = guardManager.tasks.first;
+      // Master's #728 behaviour: never flips to failed; the abort reason is
+      // retained for diagnostics.
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.error, 'late failure');
+    });
+
+    test('completeTask on a done task is a no-op', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 100);
+
+      guardManager.completeTask(taskId, tokensUsed: 999);
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.done);
+      expect(task.tokensUsed, 100);
+    });
+
+    test('failTask after a metered completion still marks the stream failed',
+        () {
+      // The streaming catch meters partial usage (which completes the row)
+      // and only then reports the failure; this pins that order.
+      var failedCallbackCount = 0;
+      guardManager.onTaskFailed = (_, _) {
+        failedCallbackCount++;
+      };
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 100);
+
+      guardManager.failTask(taskId, 'late failure');
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'late failure');
+      expect(failedCallbackCount, 1);
+    });
+
+    test('failTask on a failed task keeps the original error', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.failTask(taskId, 'first failure');
+
+      guardManager.failTask(taskId, 'second failure');
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'first failure');
+    });
+
+    test('cancelTask on a failed task keeps it failed', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.failTask(taskId, 'boom');
+
+      guardManager.cancelTask(taskId);
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.failed);
+    });
+
+    test('cancelTask with an already-completed completer still cancels', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      final completer = guardManager.registerCancelCompleter(taskId)!;
+      completer.complete();
+
+      expect(() => guardManager.cancelTask(taskId), returnsNormally);
+      expect(guardManager.tasks.first.status, LlmTaskStatus.cancelled);
+    });
+  });
 }
 
-/// Hand-written fake Hive box for the task-manager save/reconcile tests.
-///
-/// [put] records every write and lets the test run code exactly between two
-/// of the save loop's awaits; [clear] captures the box contents when the
-/// second save starts, so a test can inspect what the first save wrote
-/// before the repair save overwrites it.
+class _GatedFakeBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> storage = {};
+  final List<String> ops = [];
+
+  @override
+  Iterable<dynamic> get keys => storage.keys;
+
+  @override
+  Future<void> delete(dynamic key) async {
+    storage.remove(key);
+  }
+
+
+  bool _gateArmed = false;
+  Completer<void> _putGate = Completer<void>();
+  final Completer<void> putStarted = Completer<void>();
+
+  void armGate() {
+    _gateArmed = true;
+    _putGate = Completer<void>();
+  }
+
+  void releaseGate() {
+    if (!_putGate.isCompleted) _putGate.complete();
+  }
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<dynamic> get values => storage.values;
+
+  @override
+  Future<int> clear() async {
+    ops.add('clear');
+    final count = storage.length;
+    storage.clear();
+    return count;
+  }
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    ops.add('put:$key');
+    if (_gateArmed) {
+      _gateArmed = false;
+      if (!putStarted.isCompleted) putStarted.complete();
+      await _putGate.future;
+    }
+    storage[key] = value;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _RecordingBox implements Box<dynamic> {
   final Map<dynamic, dynamic> store = {};
   void Function(int putNumber)? onPut;
-  Map<dynamic, dynamic>? storeAtSecondClear;
-  int _putsSinceClear = 0;
-  int _clears = 0;
+  /// The box as it was when a save first removed a stale key, which happens
+  /// only after that save wrote every row.
+  Map<dynamic, dynamic>? storeAtFirstDelete;
+  int _puts = 0;
 
   /// When true, reading [values] (as `_loadFromBox` does) throws, simulating
   /// a box whose stored frames cannot be read.
@@ -1168,21 +1578,22 @@ class _RecordingBox implements Box<dynamic> {
 
   @override
   Future<void> put(dynamic key, dynamic value) async {
-    _putsSinceClear++;
+    _puts++;
     store[key] = value;
-    onPut?.call(_putsSinceClear);
+    onPut?.call(_puts);
   }
 
   @override
   Future<int> clear() async {
-    _clears++;
-    if (_clears == 2) {
-      storeAtSecondClear = Map<dynamic, dynamic>.of(store);
-    }
     final removed = store.length;
     store.clear();
-    _putsSinceClear = 0;
     return removed;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    storeAtFirstDelete ??= Map<dynamic, dynamic>.of(store);
+    store.remove(key);
   }
 
   @override

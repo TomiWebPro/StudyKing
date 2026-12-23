@@ -2051,142 +2051,128 @@ void main() {
 
     // ---------------------------------------------------------------------------
     // §3.2 enforcement: verdict-to-issue traceability.
-    // Per vision_next_term.md §3.2: "Every FAIL/PARTIAL maps to one
-    // issues/open/*.md with Status: open." These three lints guard against
-    // stale references that break the traceability contract.
+    // Per vision_next_term.md §3.2: "Every FAIL/PARTIAL maps to one open
+    // GitHub issue." GitHub Issues (TomiWebPro/StudyKing) is authoritative;
+    // the local issues/open/ protocol is retired, so scenarios must cite a
+    // GitHub issue (#NNNN or its issues URL) instead of a local file.
+    // The verdict parser is covered by the §3.2 parser self-tests below.
     // ---------------------------------------------------------------------------
 
-    test('§3.2: no scenario .md references issues/closed/ for a context-audit gap',
-        () {
-      // A `→ File \`issues/closed/...\`` or `→ Tracked by \`issues/closed/...\``
-      // reference in a scenario .md means a gap is attributed to a closed issue.
-      // Per §3.2, FAIL/PARTIAL verdicts must map to issues/open/, not issues/closed/.
-      // If the gap is resolved, the step verdict should be PASS and the reference
-      // removed entirely.
-      final violations = <String>[];
-      final closedRefPattern = RegExp(
-        r'→\s+(?:File|Tracked by)\s+`issues/closed/[-\w]+\.md`',
-      );
+    test(
+      '§3.2: no scenario .md references the retired local issues/ protocol',
+      () {
+        // issues/open/ is retired everywhere: an active gap must be tracked
+        // by a GitHub issue number. issues/closed/ stays on disk as a
+        // pre-migration archive, so only an active-gap attribution to a
+        // closed issue is flagged (a historical "previously filed as ..."
+        // note is fine).
+        final violations = <String>[];
+        final openRefPattern = RegExp(r'issues/open/[-\w]+\.md');
+        final closedActiveRefPattern = RegExp(
+          r'→\s+(?:File|Tracked by)\s+`issues/closed/[-\w]+\.md`',
+        );
 
-      for (final name in scenarios) {
-        final file = File('dry-run-test/$name.md');
-        final content = file.readAsStringSync();
-        final matches = closedRefPattern.allMatches(content);
-        for (final m in matches) {
-          violations.add(
-            '$name.md: stale reference to a CLOSED issue as an active gap '
-            '(${m.group(0)}). Per §3.2, FAIL/PARTIAL gaps must reference '
-            'issues/open/, not issues/closed/.',
-          );
-        }
-      }
-
-      expect(violations, isEmpty, reason: violations.join('\n'));
-    });
-
-    test('§3.2: every issues/open/ reference in scenario .md files resolves to a real open issue', () {
-      // Every `issues/open/<name>.md` reference in a scenario .md must
-      // resolve to an actual file in issues/open/. Broken references create
-      // a false trail for builders.
-      final violations = <String>[];
-      final openRefPattern = RegExp(
-        r'`issues/open/([-\w]+)\.md`',
-      );
-
-      for (final name in scenarios) {
-        final file = File('dry-run-test/$name.md');
-        final content = file.readAsStringSync();
-        final matches = openRefPattern.allMatches(content);
-        for (final m in matches) {
-          final issueFile = File('issues/open/${m.group(1)!}.md');
-          if (!issueFile.existsSync()) {
+        for (final name in scenarios) {
+          final file = File('dry-run-test/$name.md');
+          final content = file.readAsStringSync();
+          for (final m in openRefPattern.allMatches(content)) {
             violations.add(
-              '$name.md: references issues/open/${m.group(1)!}.md but the file '
-              'does not exist.',
+              '$name.md: references the retired issues/open/ protocol '
+              '(${m.group(0)}). Cite the GitHub issue instead: #NNNN or '
+              'https://github.com/TomiWebPro/StudyKing/issues/NNNN.',
+            );
+          }
+          for (final m in closedActiveRefPattern.allMatches(content)) {
+            violations.add(
+              '$name.md: attributes an active gap to a CLOSED issue '
+              '(${m.group(0)}). If the gap is resolved, mark the step PASS '
+              'and drop the reference; otherwise cite the open GitHub issue.',
             );
           }
         }
-      }
 
-      expect(violations, isEmpty, reason: violations.join('\n'));
-    });
+        expect(violations, isEmpty, reason: violations.join('\n'));
+      },
+    );
 
     test(
-        '§3.2: every issues/open/ reference in agentic e2e test comments resolves to a real open issue',
-        () {
-      // Scans all test files in test/integration/agentic_e2e/ for
-      // open-issue references (pattern: issues/open/<name>.md) and verifies
-      // each resolves to an actual file in issues/open/. This prevents builders from following
-      // stale links to issues that were moved to issues/closed/.
-      final violations = <String>[];
-      final openRefPattern = RegExp(
-        r'issues/open/([-\w]+)\.md',
-      );
-      final testDir = Directory('test/integration/agentic_e2e');
-      final testFiles = testDir.listSync()
-          .where((e) => e.path.endsWith('.dart'))
-          .cast<File>();
+      '§3.2: agentic e2e tests do not reference the retired issues/open/ protocol',
+      () {
+        // issues/open/ is retired (GitHub Issues is authoritative) and
+        // issues/closed/ remains on disk only as a pre-migration archive, so
+        // only open/ references are flagged here.
+        final violations = <String>[];
+        final openRefPattern = RegExp(r'issues/open/[-\w]+\.md');
+        final testDir = Directory('test/integration/agentic_e2e');
+        final testFiles = testDir.listSync().whereType<File>().where(
+          (e) => e.path.endsWith('.dart'),
+        );
 
-      for (final testFile in testFiles) {
-        final content = testFile.readAsStringSync();
-        final matches = openRefPattern.allMatches(content);
-        for (final m in matches) {
-          final issueFile = File('issues/open/${m.group(1)!}.md');
-          if (!issueFile.existsSync()) {
+        for (final testFile in testFiles) {
+          final content = testFile.readAsStringSync();
+          for (final m in openRefPattern.allMatches(content)) {
             violations.add(
-              '${testFile.path}: references issues/open/${m.group(1)!}.md '
-              'but the file does not exist in issues/open/.',
+              '${testFile.path}: references the retired issues/open/ protocol '
+              '(${m.group(0)}). Cite the GitHub issue instead.',
             );
           }
         }
-      }
 
-      expect(violations, isEmpty, reason: violations.join('\n'));
-    });
+        expect(violations, isEmpty, reason: violations.join('\n'));
+      },
+    );
 
-    test('§3.2: every FAIL/PARTIAL step verdict maps to an issues/open/ reference', () {
-      // Per vision_next_term.md §3.2: "Every FAIL/PARTIAL maps to one
-      // issues/open/*.md with Status: open." This lint parses the Validation
-      // Results section of each scenario .md, extracts PASS/PARTIAL/FAIL
-      // step verdicts, and asserts that every FAIL/PARTIAL has a
-      // `→ File`, `→ Tracked by`, or inline `→ issues/open/` reference
-      // somewhere in the .md file. Scenarios where all steps are PASS need
-      // no issue reference.
-      final violations = <String>[];
-      final verdictPattern = RegExp(
-        r'^-\s*Step\s*(\d+):\s*(PASS|PARTIAL|FAIL)\s*—',
-      );
+    test(
+      '§3.2: every FAIL/PARTIAL step verdict maps to a GitHub issue reference',
+      () {
+        // Per vision_next_term.md §3.2: "Every FAIL/PARTIAL maps to one open
+        // GitHub issue." This lint parses the Validation Results section of
+        // each scenario .md with [parseStepVerdicts] and asserts that every
+        // FAIL/PARTIAL has a GitHub issue reference (#NNNN or an issues URL)
+        // somewhere in the .md file. Scenarios where all steps are PASS need
+        // no issue reference.
+        //
+        // Pre-existing unmapped verdicts are recorded in
+        // scenario_verdict_baseline.json (shrink-only ratchet): the lint fails
+        // for any NEW unmapped verdict and for stale baseline entries, so the
+        // list can only shrink as the scenarios are re-traced (#3695).
+        final violations = <String>[];
+        final baseline = loadVerdictBaseline();
 
-      for (final name in scenarios) {
-        final file = File('dry-run-test/$name.md');
-        final content = file.readAsStringSync();
-
-        final resultsSection = _extractSection(content, '## Validation Results');
-        if (resultsSection == null) {
-          violations.add('$name.md: missing "## Validation Results" section.');
-          continue;
-        }
-
-        final hasOpenRef = content.contains('→ File `issues/open/') ||
-            content.contains('→ Tracked by `issues/open/') ||
-            content.contains('→ issues/open/');
-
-        var hasFailOrPartial = false;
-        for (final m in verdictPattern.allMatches(resultsSection)) {
-          final verdict = m.group(2)!;
-          if (verdict == 'PASS') continue;
-          hasFailOrPartial = true;
-        }
-
-        if (hasFailOrPartial && !hasOpenRef) {
-          violations.add(
-            '$name.md: has FAIL/PARTIAL step(s) but no issues/open/ reference '
-            'found. Per §3.2, every FAIL/PARTIAL must map to an issues/open/*.md.',
+        for (final name in scenarios) {
+          final file = File('dry-run-test/$name.md');
+          violations.addAll(
+            verdictTraceabilityViolations(
+              name,
+              file.readAsStringSync(),
+              baseline: baseline,
+            ),
           );
         }
-      }
 
-      expect(violations, isEmpty, reason: violations.join('\n'));
+        expect(violations, isEmpty, reason: violations.join('\n'));
+      },
+    );
+
+    test('§3.2: verdict baseline is shrink-only (no stale entries)', () {
+      // Every baselined verdict must still be unmapped. Once a scenario is
+      // re-traced or cites a GitHub issue, its baseline entry must be
+      // deleted in the same change.
+      final baseline = loadVerdictBaseline();
+      final current = <String>{};
+      for (final name in scenarios) {
+        final file = File('dry-run-test/$name.md');
+        current.addAll(unmappedVerdictKeys(name, file.readAsStringSync()));
+      }
+      final stale = baseline.difference(current);
+      expect(
+        stale,
+        isEmpty,
+        reason:
+            'test/integration/agentic_e2e/scenario_verdict_baseline.json '
+            'has stale entries (no longer unmapped): ${stale.join('; ')}. '
+            'Delete them to keep the ratchet shrink-only.',
+      );
     });
 
     test('step verdict freshness: cited code files exist at referenced paths', () {
@@ -2219,6 +2205,91 @@ void main() {
 
       expect(violations, isEmpty, reason: violations.join('\n'));
     });
+  });
+
+  group('§3.2 verdict parser self-tests', () {
+    test('detects a FAIL verdict on a later line (multiLine regression)', () {
+      // Without multiLine, `^` only matched position 0 of the whole section,
+      // so this section yielded no verdict at all (#3763).
+      const section =
+          '\nTraced against code at foo.dart.\n\n- Step 1: PASS — ok\n- Step 2: FAIL — missing nudge\n';
+      final verdicts = parseStepVerdicts(section);
+      expect(verdicts.map((v) => 'Step ${v.step}: ${v.verdict}'), [
+        'Step 1: PASS',
+        'Step 2: FAIL',
+      ]);
+      expect(hasFailOrPartial(section), isTrue);
+    });
+
+    test(
+      'acceptance: "## Validation Results\\n\\n- Step 1: FAIL — x" is detected',
+      () {
+        const content = '## Validation Results\n\n- Step 1: FAIL — x';
+        final section = _extractSection(content, '## Validation Results');
+        expect(section, isNotNull);
+        expect(hasFailOrPartial(section!), isTrue);
+        // The parser also tolerates the heading being passed in directly.
+        expect(hasFailOrPartial(content), isTrue);
+      },
+    );
+
+    test('PASS-only sections have no FAIL/PARTIAL', () {
+      const section = '\n- Step 1: PASS — a\n- Step 2: PASS — b\n';
+      expect(hasFailOrPartial(section), isFalse);
+    });
+
+    test(
+      'GitHub issue references: #NNNN and issues URLs accepted, prose rejected',
+      () {
+        expect(hasGithubIssueReference('→ Tracked by #3763'), isTrue);
+        expect(
+          hasGithubIssueReference(
+            'see https://github.com/TomiWebPro/StudyKing/issues/3695',
+          ),
+          isTrue,
+        );
+        expect(
+          hasGithubIssueReference('→ Tracked by an issue that does not exist'),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'a scenario with a PARTIAL step and no GitHub reference fails the lint',
+      () {
+        const content = '## Validation Results\n\n- Step 1: PARTIAL — gap\n';
+        final violations = verdictTraceabilityViolations(
+          'example',
+          content,
+          baseline: const {},
+        );
+        expect(violations, hasLength(1));
+        expect(violations.single, contains('Step 1: PARTIAL'));
+      },
+    );
+
+    test(
+      'the same scenario passes once it cites a GitHub issue or is baselined',
+      () {
+        const cited =
+            '## Validation Results\n\n- Step 1: PARTIAL — gap (→ Tracked by #3695)\n';
+        expect(
+          verdictTraceabilityViolations('example', cited, baseline: const {}),
+          isEmpty,
+        );
+
+        const noRef = '## Validation Results\n\n- Step 1: PARTIAL — gap\n';
+        expect(
+          verdictTraceabilityViolations(
+            'example',
+            noRef,
+            baseline: const {'example Step 1: PARTIAL'},
+          ),
+          isEmpty,
+        );
+      },
+    );
   });
 
   group('Scenario coverage completeness', () {
@@ -2297,4 +2368,82 @@ String? _extractSection(String content, String heading) {
     buffer.add(line);
   }
   return buffer.join('\n');
+}
+
+/// One step verdict parsed from a scenario's `## Validation Results` section.
+class StepVerdict {
+  const StepVerdict(this.step, this.verdict);
+
+  final int step;
+  final String verdict;
+}
+
+/// Matches `- Step N: PASS|PARTIAL|FAIL — ...` verdict lines.
+///
+/// [multiLine] is essential: the section is a multi-line block, and without
+/// it `^` only matches position 0, so no verdict was ever found (#3763).
+final RegExp _stepVerdictPattern = RegExp(
+  r'^-\s*Step\s*(\d+):\s*(PASS|PARTIAL|FAIL)\s*[—-]',
+  multiLine: true,
+);
+
+/// Parses the step verdicts out of a `## Validation Results` section.
+List<StepVerdict> parseStepVerdicts(String resultsSection) => [
+  for (final m in _stepVerdictPattern.allMatches(resultsSection))
+    StepVerdict(int.parse(m.group(1)!), m.group(2)!),
+];
+
+/// Whether the section has at least one PARTIAL or FAIL step verdict.
+bool hasFailOrPartial(String resultsSection) =>
+    parseStepVerdicts(resultsSection).any((v) => v.verdict != 'PASS');
+
+/// Matches a GitHub issue reference: `#NNNN` or a StudyKing issues URL.
+final RegExp _githubIssueRefPattern = RegExp(
+  r'#\d+\b|https?://github\.com/TomiWebPro/StudyKing/issues/\d+',
+);
+
+/// Whether [content] cites a GitHub issue (`#NNNN` or an issues URL).
+bool hasGithubIssueReference(String content) =>
+    _githubIssueRefPattern.hasMatch(content);
+
+/// Unmapped FAIL/PARTIAL verdicts of one scenario as baseline keys.
+Set<String> unmappedVerdictKeys(String name, String content) {
+  if (hasGithubIssueReference(content)) return {};
+  final section = _extractSection(content, '## Validation Results');
+  if (section == null) return {};
+  return {
+    for (final v in parseStepVerdicts(section))
+      if (v.verdict != 'PASS') '$name Step ${v.step}: ${v.verdict}',
+  };
+}
+
+/// §3.2 traceability violations for one scenario file's [content].
+List<String> verdictTraceabilityViolations(
+  String name,
+  String content, {
+  required Set<String> baseline,
+}) {
+  if (_extractSection(content, '## Validation Results') == null) {
+    return ['$name.md: missing "## Validation Results" section.'];
+  }
+  return [
+    for (final key in unmappedVerdictKeys(name, content))
+      if (!baseline.contains(key))
+        '$name.md: ${key.substring(name.length + 1)} has a FAIL/PARTIAL verdict '
+            'but no GitHub issue reference. Per §3.2, every FAIL/PARTIAL must '
+            'map to an open GitHub issue (#NNNN or its issues URL).',
+  ];
+}
+
+/// Loads the shrink-only baseline of known-unmapped verdicts.
+Set<String> loadVerdictBaseline() {
+  final file = File(
+    'test/integration/agentic_e2e/scenario_verdict_baseline.json',
+  );
+  if (!file.existsSync()) return {};
+  final decoded = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  return {
+    for (final e in (decoded['known'] as List).cast<Map<String, dynamic>>())
+      '${e['scenario']} Step ${e['step']}: ${e['verdict']}',
+  };
 }
