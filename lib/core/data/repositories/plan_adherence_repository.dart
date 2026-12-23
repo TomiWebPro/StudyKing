@@ -161,8 +161,16 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           metricsResult.error ?? 'Failed to read adherence records');
     }
     final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    // Off-plan rows (including legacy 0/0 days, see
+    // [PlanAdherenceModel.countsForAdherenceStats]) carry no adherence: the
+    // plan-scoped average must exclude them exactly like the student-wide
+    // one, or an active plan's average is pulled down/up by days it never
+    // covered (#2629).
     final aggregator = AdherenceDayAggregator(clock: _clock);
-    final days = aggregator.aggregate(sessions: metrics.map(_toSession));
+    final days = aggregator.aggregate(
+        sessions: metrics
+            .where((m) => m.countsForAdherenceStats)
+            .map(_toSession));
     return Result.success(aggregator.averageScore(days));
   }
 
@@ -304,6 +312,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       // are dropped because a rest day is neutral in the walk
       // (#520/#3372).
       final dayScores = meanScoreByDay((metricsResult.data ?? [])
+          .where((m) => m.countsForAdherenceStats)
           .where((m) => !rest.contains(m.date.dateOnly))
           .map((m) => (date: m.date, score: m.adherenceScore)));
       final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),
