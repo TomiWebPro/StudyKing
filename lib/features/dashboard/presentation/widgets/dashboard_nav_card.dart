@@ -23,6 +23,7 @@ class DashboardNavCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final enabled = onTap != null;
     return Align(
       alignment: AlignmentDirectional.centerStart,
       heightFactor: 1,
@@ -30,13 +31,13 @@ class DashboardNavCard extends StatelessWidget {
         width: double.infinity,
         child: Card(
           child: Semantics(
-            button: true,
+            button: enabled,
             label: '$title, $subtitle',
             excludeSemantics: true,
             onTap: onTap,
             child: InkWell(
               onTap: onTap,
-              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderRadius: AppRadius.circularMd,
               child: Padding(
                 padding: ResponsiveUtils.cardPadding(context),
                 child: MergeSemantics(
@@ -62,7 +63,8 @@ class DashboardNavCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                      DirectionalChevron(
+                      RowLeading.navChevron(
+                        enabled: enabled,
                         size: ResponsiveUtils.iconSize(
                           context,
                           AppIconSize.action,

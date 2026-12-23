@@ -62,6 +62,39 @@ class _ToggleMasteryRecorder extends MasteryRecorder {
   }
 }
 
+/// Hand-written fake whose [recordAttempt] only completes when the test
+/// releases [gate], so a test can confirm exit while the mastery write is
+/// still in flight.
+class _GatedMasteryRecorder extends MasteryRecorder {
+  _GatedMasteryRecorder()
+      : super(
+          masteryGraphService: FakeMasteryGraphService(),
+          srEngine: SpacedRepetitionEngine(),
+          attemptRepo: FakeAttemptRepository(),
+          questionRepo: FakeQuestionRepository(Result.success(const [])),
+        );
+
+  final Completer<void> gate = Completer<void>();
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    await gate.future;
+    return Result.success(null);
+  }
+}
+
 Future<void> _openSession(WidgetTester tester) async {
   await tester.tap(find.text('Open Session'));
   await tester.pump();
@@ -199,6 +232,168 @@ void main() {
         expect(find.text('Open Session'), findsOneWidget);
         expect(sessionRepo.saveAttempts, 1);
         expect(sessionRepo.sessions, hasLength(1));
+      },
+    );
+
+    // #1728: two Next taps dispatched before the rebuild (same frame)
+    // must advance exactly once. Invoke the button callback twice
+    // synchronously — no pump between the taps.
+    testWidgets(
+      'double-tap Next on the penultimate question does not skip the last question',
+      (tester) async {
+        final sessionRepo = FakeSessionRepository();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+          question(
+            id: 'q2',
+            text: 'Second question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+          question(
+            id: 'q3',
+            text: 'Third question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'c',
+          ),
+        ];
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: const ['q1', 'q2', 'q3'],
+          sessionRepo: sessionRepo,
+        ));
+        await _openSession(tester);
+
+        await _answerTyped(tester, 'a');
+        await _tapNext(tester);
+        expect(find.text('Second question'), findsOneWidget);
+
+        await _answerTyped(tester, 'b');
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+
+        // Two taps in the same frame: the second must be ignored by the
+        // synchronous re-entry guard, leaving q3 on screen (not completing
+        // the session before the last question is shown).
+        final nextButton =
+            tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, _l10n.next));
+        nextButton.onPressed!();
+        nextButton.onPressed!();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        // Finish the outgoing card's 100ms transition before typing:
+        // during it the previous (disabled) answer field is still mounted.
+        await tester.pumpAndSettle();
+
+        expect(find.text('Third question'), findsOneWidget);
+        expect(find.text(_l10n.practiceComplete), findsNothing);
+        expect(sessionRepo.sessions, isEmpty);
+
+        // Single-tap navigation still completes the session afterwards.
+        await _answerTyped(tester, 'c');
+        await _tapNext(tester);
+        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+        expect(sessionRepo.sessions, hasLength(1));
+      },
+    );
+
+    // #1727: clearing a typed answer emits null, so Submit disables and
+    // Skip reappears instead of recording an empty wrong attempt.
+    testWidgets(
+      'clearing a typed answer disables Submit and re-shows Skip',
+      (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q1',
+              text: 'Only question',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+            ),
+          ]),
+          orderedQuestionIds: const ['q1'],
+        ));
+        await _openSession(tester);
+
+        FilledButton submitButton() => tester.widget<FilledButton>(
+              find.widgetWithText(FilledButton, _l10n.submitAnswer),
+            );
+
+        await tester.enterText(find.byType(TextField).first, 'a');
+        await tester.pump();
+        expect(submitButton().onPressed, isNotNull);
+        expect(find.text(_l10n.skip), findsNothing);
+
+        await tester.enterText(find.byType(TextField).first, '');
+        await tester.pump();
+        expect(submitButton().onPressed, isNull);
+        expect(find.text(_l10n.skip), findsOneWidget);
+
+        // A whitespace-only answer cannot be submitted either.
+        await tester.enterText(find.byType(TextField).first, '   ');
+        await tester.pump();
+        expect(submitButton().onPressed, isNull);
+        expect(find.text(_l10n.skip), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'exit during an in-flight mastery write saves counts that include the attempt',
+      (tester) async {
+        final recorder = _GatedMasteryRecorder();
+        final sessionRepo = FakeSessionRepository();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'Only question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+        ];
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: const ['q1'],
+          sessionRepo: sessionRepo,
+          masteryRecorder: recorder,
+        ));
+        await _openSession(tester);
+
+        await tester.enterText(find.byType(TextField).first, 'a');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+
+        expect(recorder.attempts, 1);
+
+        // Confirm exit while the mastery write is still in flight.
+        await tester.tap(find.byType(BackButton));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.text(_l10n.exit));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // The session must not be persisted before the attempt counts.
+        expect(sessionRepo.sessions, isEmpty);
+
+        recorder.gate.complete();
+        await tester.pumpAndSettle();
+
+        // Saved counts match the recorded attempt instead of missing it.
+        expect(sessionRepo.sessions, hasLength(1));
+        expect(sessionRepo.sessions.first.questionsAnswered, 1);
+        expect(sessionRepo.sessions.first.correctAnswers, 1);
+        // And the confirmed exit still leaves in one action.
+        expect(find.text('Open Session'), findsOneWidget);
       },
     );
 

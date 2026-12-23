@@ -10,6 +10,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
 class FakeLlmTaskManager extends LlmTaskManager {
@@ -18,6 +19,11 @@ class FakeLlmTaskManager extends LlmTaskManager {
     // fake records retries itself through the retryTask override below.
     onRetry = (task) {};
   }
+
+  // This fake re-runs any task, unlike the idle executor the screen wires up,
+  // which only owns prep work (#3845).
+  @override
+  bool canRetryTask(LlmTask task) => canRetry;
 
   final List<LlmTask> _tasks = [];
   int _counter = 0;
@@ -30,7 +36,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   String createTask({
@@ -142,6 +148,36 @@ class FakeLlmTaskManager extends LlmTaskManager {
     );
   }
 
+  /// Marks several tasks failed and notifies once, like a batch mutation:
+  /// the screen can then only announce one failure per notification.
+  void failTasksAtomically(List<String> taskIds) {
+    for (final taskId in taskIds) {
+      final idx = _tasks.indexWhere((t) => t.id == taskId);
+      if (idx == -1) continue;
+      _tasks[idx] = _modifyTask(_tasks[idx],
+        status: LlmTaskStatus.failed,
+        endTime: DateTime.now(),
+        error: 'batch error',
+      );
+    }
+    _notify();
+  }
+
+  /// Adds a failure that happened before the screen existed, then notifies -
+  /// the shape of the persisted history the box load replays (#1040, #3990).
+  void seedHistoricalFailure({required DateTime failedAt}) {
+    _tasks.add(LlmTask(
+      id: 'task_${++_counter}_historic',
+      feature: 'history',
+      modelId: 'gpt-4',
+      status: LlmTaskStatus.failed,
+      startTime: failedAt.subtract(const Duration(minutes: 5)),
+      endTime: failedAt,
+      error: 'old failure',
+    ));
+    _notify();
+  }
+
   void failTaskWithoutError(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
@@ -204,13 +240,34 @@ class FakeLlmTaskManager extends LlmTaskManager {
 TestNavigatorObserver? testNavigatorObserver;
 late FakeLlmTaskManager manager;
 
-Widget _buildTestApp(FakeLlmTaskManager manager, {PrepBudgetService? prepBudgetService}) {
+/// In-memory usage meter: no Hive box is opened and no usage is recorded,
+/// so the portal's prep budget starts empty in every test.
+class _FakeLlmUsageMeter extends LlmUsageMeter {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      const <String, int>{};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      const <String, double>{};
+
+  @override
+  Map<String, int> getTotalTokensPerTaskType() => const <String, int>{};
+}
+
+Widget _buildTestApp(FakeLlmTaskManager manager, {PrepBudgetService? prepBudgetService, LlmUsageMeter? usageMeter}) {
   return ProviderScope(
     overrides: [
       llmTaskManagerProvider.overrideWithValue(manager),
       prepBudgetServiceProvider.overrideWithValue(
-        prepBudgetService ?? PrepBudgetService(meter: LlmUsageMeter()),
+        prepBudgetService ?? PrepBudgetService(meter: _FakeLlmUsageMeter()),
       ),
+      // The portal reads the usage meter for the per-session drill-down
+      // (#2581); override it so tests never touch Hive.
+      llmUsageMeterProvider.overrideWithValue(usageMeter ?? LlmUsageMeter()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -665,7 +722,7 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
-    testWidgets('snackbar appears on init when failed task already exists',
+    testWidgets('no snackbar on init for a task that failed before mount',
         (tester) async {
       final id = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       manager.failTask(id, 'Timeout');
@@ -673,7 +730,21 @@ void main() {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
-      expect(find.text('AI task failed: chat'), findsOneWidget);
+      expect(find.text('AI task failed: chat'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('ignores a historical failure replayed after mount',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      manager.seedHistoricalFailure(
+        failedAt: DateTime.now().subtract(const Duration(days: 2)),
+      );
+      await tester.pump();
+
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     // =====================
@@ -905,9 +976,9 @@ void main() {
     });
 
     // =====================
-    // SINGLE SNACKBAR ON INIT
+    // SINGLE SNACKBAR PER NOTIFICATION
     // =====================
-    testWidgets('break limits to one snackbar on init with multiple failed tasks',
+    testWidgets('no snackbar on init with multiple failed tasks',
         (tester) async {
       final id1 = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final id2 = manager.createTask(feature: 'teach', modelId: 'gpt-4');
@@ -917,6 +988,19 @@ void main() {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('break limits to one snackbar per notification', (tester) async {
+      final id1 = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final id2 = manager.createTask(feature: 'teach', modelId: 'gpt-4');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      manager.failTasksAtomically([id1, id2]);
+      await tester.pump();
+
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
@@ -924,10 +1008,11 @@ void main() {
         (tester) async {
       final id1 = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final id2 = manager.createTask(feature: 'teach', modelId: 'gpt-4');
-      manager.failTask(id1, 'err1');
-      manager.failTask(id2, 'err2');
 
       await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      manager.failTasksAtomically([id1, id2]);
       await tester.pump();
 
       expect(find.byType(SnackBar), findsOneWidget);
@@ -1542,6 +1627,41 @@ void main() {
       expect(find.text('sess_001'), findsWidgets);
     });
 
+    testWidgets(
+        'session filter keeps tasks without a sessionId and hides other sessions',
+        (tester) async {
+      // Regression (issue #900): the documented contract says tasks without
+      // a sessionId are always shown regardless of the selected session
+      // filter; only tasks carrying a different sessionId are hidden.
+      await tester.binding.setSurfaceSize(const Size(1200, 2000));
+      addTearDown(() async => tester.binding.setSurfaceSize(null));
+
+      manager.createTask(feature: 'feature-sess-one', modelId: 'gpt-4', sessionId: 'sess_001');
+      manager.createTask(feature: 'feature-sess-two', modelId: 'gpt-4', sessionId: 'sess_002');
+      manager.createTask(feature: 'feature-no-session', modelId: 'gpt-4');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pumpAndSettle();
+
+      expect(find.text('feature-sess-one'), findsOneWidget);
+      expect(find.text('feature-sess-two'), findsOneWidget);
+      expect(find.text('feature-no-session'), findsOneWidget);
+
+      // Open the session filter dropdown (it is the second DropdownMenu)
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('sess_001').last);
+      await tester.pumpAndSettle();
+
+      // The matching-session task and the session-less task remain; the
+      // task from the other session is hidden.
+      expect(find.text('feature-sess-one'), findsOneWidget);
+      expect(find.text('feature-no-session'), findsOneWidget);
+      expect(find.text('feature-sess-two'), findsNothing);
+      expect(find.byType(Card), findsNWidgets(2));
+    });
+
     testWidgets('clearing session filter shows all tasks again', (tester) async {
       manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_001');
       manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_002');
@@ -1631,6 +1751,72 @@ void main() {
       expect(find.byType(Card), findsOneWidget);
       expect(find.text('Type: tutor'), findsOneWidget);
       expect(find.text('sess_001'), findsWidgets);
+    });
+
+    // =====================
+    // METERED SESSION USAGE DRILL-DOWN (#2581)
+    // =====================
+    testWidgets('shows metered usage for the selected session only',
+        (tester) async {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      meter.recordUsage(
+        id: 'u1',
+        feature: 'teaching',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        sessionId: 'sess_001',
+      );
+      meter.recordUsage(
+        id: 'u2',
+        feature: 'mentor',
+        modelId: 'gpt-4',
+        inputTokens: 70,
+        outputTokens: 30,
+        sessionId: 'sess_002',
+      );
+      manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_001');
+      manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_002');
+
+      await tester.pumpWidget(_buildTestApp(manager, usageMeter: meter));
+      await tester.pumpAndSettle();
+
+      // No session selected: no drill-down.
+      expect(find.text('Session Usage'), findsNothing);
+
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('sess_001').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Session Usage'), findsOneWidget);
+      // 150 metered tokens for sess_001: the total stat plus the single
+      // record row, and none of sess_002's 100.
+      expect(find.text('150'), findsOneWidget);
+      expect(find.text('150 tokens'), findsOneWidget);
+      expect(find.text('100 tokens'), findsNothing);
+    });
+
+    testWidgets('shows empty hint when the selected session has no metered usage',
+        (tester) async {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      manager.createTask(feature: 'teaching', modelId: 'gpt-4', sessionId: 'sess_001');
+
+      await tester.pumpWidget(_buildTestApp(manager, usageMeter: meter));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('sess_001').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Session Usage'), findsOneWidget);
+      expect(
+        find.text('No metered usage recorded for this session yet.'),
+        findsOneWidget,
+      );
     });
 
     // =====================

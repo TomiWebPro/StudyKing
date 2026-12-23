@@ -407,6 +407,158 @@ void main() {
       expect(result['success'], isFalse);
       expect(result['error'], contains('required'));
     });
+
+    group('repository failures surface as explicit errors', () {
+      CreatePracticeSessionTool buildTool({
+        FakeSpacedRepetitionService? sr,
+      }) =>
+          CreatePracticeSessionTool(
+            questionRepo: questionRepo,
+            srService: sr ?? FakeSpacedRepetitionService(const []),
+            masteryService: mastery,
+            scorer: scorer,
+            examSessionService: examSession,
+            studentIdService: studentIdService,
+          );
+
+      void expectError(Map<String, dynamic> result, String errorPart) {
+        expect(result['success'], isFalse);
+        expect(result['error'], contains(errorPart));
+        // A failed read must not look like a verified-empty session.
+        expect(result['message'], isNull);
+      }
+
+      test('spaced_repetition read failure is not an empty success',
+          () async {
+        final tool = buildTool(
+          sr: FakeSpacedRepetitionService(
+            const [],
+            failure: 'Hive read failed',
+          ),
+        );
+
+        final result = await tool.execute({
+          'mode': 'spaced_repetition',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Hive read failed');
+      });
+
+      test('weak_areas mastery read failure is not "no weak areas"',
+          () async {
+        mastery.weakTopicsFailure = 'Mastery read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'weak_areas',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Mastery read failed');
+      });
+
+      test('weak_areas question read failure is not "no questions"',
+          () async {
+        mastery.weakTopics = [
+          MasteryState.initial(
+            studentId: 'student-1',
+            topicId: 't1',
+            subjectId: 's1',
+          ),
+        ];
+        questionRepo.failure = 'Question bank read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'weak_areas',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Question bank read failed');
+      });
+
+      test('topic_focus question read failure is not "no questions"',
+          () async {
+        questionRepo.failure = 'Question bank read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'topic_focus',
+          'subjectId': 's1',
+          'topicId': 't1',
+        });
+
+        expectError(result, 'Question bank read failed');
+      });
+
+      test('at_risk mastery read failure is not "no at-risk questions"',
+          () async {
+        mastery.atRiskFailure = 'Mastery read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({'mode': 'at_risk'});
+
+        expectError(result, 'Mastery read failed');
+      });
+
+      test('at_risk question read failure is not "no matching questions"',
+          () async {
+        mastery.atRisk = [
+          QuestionMasteryState.initial(
+            studentId: 'student-1',
+            questionId: 'qA',
+            now: DateTime.now(),
+          ),
+        ];
+        questionRepo.failure = 'Question bank read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({'mode': 'at_risk'});
+
+        expectError(result, 'Question bank read failed');
+      });
+
+      test('exam question read failure is not "no questions available"',
+          () async {
+        questionRepo.failure = 'Question bank read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'exam',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Question bank read failed');
+      });
+
+      test('student id read failure is not queried with an empty id',
+          () async {
+        studentIdService = FakeStudentIdService('', 'Student id unavailable');
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'weak_areas',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Student id unavailable');
+        expect(mastery.weakTopicsCallCount, isZero);
+      });
+
+      test('an empty student id is not queried', () async {
+        studentIdService = FakeStudentIdService('');
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'weak_areas',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'student id was empty');
+        expect(mastery.weakTopicsCallCount, isZero);
+      });
+    });
   });
 
   // #2058 / #2063: no mode may return a sessionId for a session that was
