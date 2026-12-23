@@ -37,7 +37,7 @@ class DashboardNavCard extends StatelessWidget {
             onTap: onTap,
             child: InkWell(
               onTap: onTap,
-              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderRadius: AppRadius.circularMd,
               child: Padding(
                 padding: ResponsiveUtils.cardPadding(context),
                 child: MergeSemantics(

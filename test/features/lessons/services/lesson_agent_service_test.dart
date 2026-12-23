@@ -25,6 +25,9 @@ class _FakeLlmService extends LlmService {
   /// Captures the most recent `feature` value passed to [chat].
   String lastFeature = 'general';
 
+  /// Captures the most recent `message` passed to [chat] (#939 prompt bound).
+  String lastMessage = '';
+
   /// All feature values received across calls, for multi-call assertions.
   final List<String> featureHistory = [];
 
@@ -46,8 +49,10 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     lastFeature = feature;
+    lastMessage = message;
     featureHistory.add(feature);
     if (shouldThrow) {
       throw Exception('LLM API error');
@@ -84,6 +89,7 @@ class _TaskTrackingFakeLlmService extends _FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     // Per-call child task: no explicit sessionId, so it inherits the
     // service's attribution id from the zone, like the real LlmService.
@@ -320,18 +326,20 @@ void main() {
         expect((await fakeLessonRepo.getAll()).data, isEmpty);
       });
 
-      test('salvages non-JSON text when LLM returns empty-ish data', () async {
+      test('valid scalar JSON is not persisted as a raw-text block (#947)', () async {
         fakeLlm.setResult(Result.success('null'));
 
-        final lesson = (await service.generateLesson(
+        final result = await service.generateLesson(
           subjectId: 'sub-1',
           topicId: 'topic-1',
           topicTitle: 'Physics',
           localeName: 'en',
-        )).data;
+        );
 
-        expect(lesson, isNotNull);
-        expect(lesson!.blocks.length, 1);
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(fakeLessonRepo.lastCreatedId, isNull);
+        expect((await fakeLessonRepo.getAll()).data, isEmpty);
       });
 
       test('propagates repository failure as Result.failure (#2743)', () async {
@@ -915,6 +923,248 @@ void main() {
         expect(lesson!.blocks.length, 1);
         expect(lesson.blocks[0].type, LessonBlockType.quiz);
         expect(lesson.blocks[0].content, 'capital of France?');
+      });
+    });
+    group('#947 prose-wrapped / scalar JSON parsing', () {
+      test('parses prose-wrapped fenced JSON into structured blocks', () async {
+        final json = jsonEncode([
+          {'type': 'text', 'content': 'Wrapped intro', 'order': 0},
+          {'type': 'slide', 'content': 'Wrapped slide', 'order': 1},
+        ]);
+        fakeLlm.setResult(
+          Result.success(
+            'Here are the blocks:\n```json\n$json\n```\nHope this helps!',
+          ),
+        );
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks[0].type, LessonBlockType.text);
+        expect(lesson.blocks[0].content, 'Wrapped intro');
+        expect(lesson.blocks[1].type, LessonBlockType.slide);
+        expect(lesson.blocks[1].content, 'Wrapped slide');
+        expect(
+          lesson.blocks.any((b) => b.content.contains('Here are the blocks')),
+          isFalse,
+          reason: 'prose must not be persisted as a raw-text block',
+        );
+      });
+
+      test('parses prose-wrapped markdown-fenced JSON', () async {
+        final json = jsonEncode([
+          {'type': 'slide', 'content': 'Markdown fenced', 'order': 0},
+        ]);
+        fakeLlm.setResult(
+          Result.success('Sure!\n```markdown\n$json\n```\nDone.'),
+        );
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson!.blocks.length, 1);
+        expect(lesson.blocks[0].content, 'Markdown fenced');
+      });
+
+      test(
+        'parses prose-wrapped unfenced JSON via balanced extraction',
+        () async {
+          final json = jsonEncode([
+            {'type': 'quiz', 'content': 'Unfenced quiz?', 'order': 0},
+          ]);
+          fakeLlm.setResult(Result.success('Here you go: $json Enjoy!'));
+
+          final lesson = (await service.generateLesson(
+            subjectId: 'sub-1',
+            topicId: 'topic-1',
+            topicTitle: 'Topic',
+            localeName: 'en',
+          )).data;
+
+          expect(lesson!.blocks.length, 1);
+          expect(lesson.blocks[0].type, LessonBlockType.quiz);
+          expect(lesson.blocks[0].content, 'Unfenced quiz?');
+        },
+      );
+
+      test('scalar JSON number is not persisted as a raw dump (#947)', () async {
+        fakeLlm.setResult(Result.success('42'));
+
+        final result = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Numbers',
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(fakeLessonRepo.lastCreatedId, isNull);
+        expect((await fakeLessonRepo.getAll()).data, isEmpty);
+      });
+
+      test('fenced scalar JSON is not persisted as a raw dump (#947)', () async {
+        fakeLlm.setResult(Result.success('```json\n42\n```'));
+
+        final result = await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Numbers',
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(fakeLessonRepo.lastCreatedId, isNull);
+      });
+    });
+
+    group('#948 text fallback cleanliness', () {
+      test('fenced, indented response yields clean typed blocks', () async {
+        fakeLlm.setResult(
+          Result.success(
+            '\n\n```\n  #slide: Intro\n#quiz: What is 2+2?\n```\n',
+          ),
+        );
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks.every((b) => b.content.isNotEmpty), isTrue);
+        expect(lesson.blocks[0].type, LessonBlockType.slide);
+        expect(lesson.blocks[0].content, 'Intro');
+        expect(lesson.blocks[1].type, LessonBlockType.quiz);
+        expect(lesson.blocks[1].content, 'What is 2+2?');
+        expect(
+          lesson.blocks.any((b) => b.content.contains('```')),
+          isFalse,
+          reason: 'fence lines must not be glued to block content',
+        );
+      });
+
+      test('indented colon-less markers are stripped from content', () async {
+        fakeLlm.setResult(Result.success('  #slide Intro slide\n#quiz Q?'));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson!.blocks.length, 2);
+        expect(lesson.blocks[0].type, LessonBlockType.slide);
+        expect(lesson.blocks[0].content, 'Intro slide');
+        expect(lesson.blocks[1].type, LessonBlockType.quiz);
+        expect(lesson.blocks[1].content, 'Q?');
+      });
+
+      test('empty marker blocks are skipped', () async {
+        fakeLlm.setResult(Result.success('\n#slide:\n#quiz: Only quiz\n\n'));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Topic',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson!.blocks.length, 1);
+        expect(lesson.blocks.every((b) => b.content.isNotEmpty), isTrue);
+        expect(lesson.blocks[0].type, LessonBlockType.quiz);
+        expect(lesson.blocks[0].content, 'Only quiz');
+        expect(lesson.blocks[0].order, 0);
+      });
+    });
+
+    group('#842 block owner ids', () {
+      test(
+        'generated blocks carry the owning lesson id, not the topic id',
+        () async {
+          final lesson = (await service.generateLesson(
+            subjectId: 'sub-1',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            localeName: 'en',
+          )).data;
+
+          expect(lesson, isNotNull);
+          expect(lesson!.blocks, isNotEmpty);
+          for (final block in lesson.blocks) {
+            expect(block.lessonId, lesson.id);
+            expect(block.lessonId, isNot('topic-1'));
+            expect(block.subjectId, 'sub-1');
+          }
+        },
+      );
+
+      test('source-generated blocks carry the owning lesson id', () async {
+        fakeLlm.setResult(
+          Result.success(
+            jsonEncode([
+              {'type': 'slide', 'content': 'Source slide', 'order': 0},
+            ]),
+          ),
+        );
+
+        final lesson = (await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'From Source',
+          sourceContent: 'Chapter 1',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        for (final block in lesson!.blocks) {
+          expect(block.lessonId, lesson.id);
+          expect(block.subjectId, 'sub-1');
+        }
+      });
+    });
+
+    group('generateLessonFromSource prompt bound (#939)', () {
+      test('bounds oversized source content to the per-call ceiling', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {'type': 'slide', 'content': 'Bounded slide', 'order': 0},
+        ])));
+
+        final lesson = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Huge Source',
+          sourceContent: 'x' * 250000,
+          localeName: 'en',
+        );
+
+        expect(lesson.isSuccess, isTrue);
+        // The prompt must contain at most the ceiling's worth of source
+        // text, never the full 250k-char document.
+        expect(
+          fakeLlm.lastMessage,
+          contains('x' * LessonAgentService.maxSourceCharsPerLessonPrompt),
+        );
+        expect(
+          fakeLlm.lastMessage,
+          isNot(contains(
+              'x' * (LessonAgentService.maxSourceCharsPerLessonPrompt + 1))),
+        );
       });
     });
   });

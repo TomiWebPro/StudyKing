@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
@@ -9,6 +11,30 @@ import '../../../../l10n/generated/app_localizations.dart';
 
 class LessonListItem extends StatelessWidget {
   static const double rowHeight = 72;
+
+  /// Vertical inset ListTile applies around the title column.
+  static const double _tileVerticalPadding = 16;
+
+  /// Height the tile needs for a one-line title and a one-line meta row at
+  /// the current text scale - what the loading skeleton must reserve.
+  ///
+  /// Mirrors the tile's own math ([firstLineHeight] from `titleSmall`, the
+  /// `labelLarge` meta line) so the skeleton never collapses to a fixed
+  /// [rowHeight] when text scales up. Titles or chips that wrap still grow
+  /// the real tile beyond this floor: ListTile treats `minTileHeight` as a
+  /// minimum, and the skeleton has no content to measure.
+  static double estimatedHeight(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final textTheme = Theme.of(context).textTheme;
+    final titleStyle = textTheme.titleSmall!;
+    final metaStyle = textTheme.labelLarge ?? titleStyle;
+    final firstLine =
+        scaler.scale(titleStyle.fontSize!) * (titleStyle.height ?? 1.3);
+    final metaLine =
+        scaler.scale(metaStyle.fontSize!) * (metaStyle.height ?? 1.3);
+    return math.max(rowHeight, firstLine + metaLine + _tileVerticalPadding);
+  }
+
   final Lesson lesson;
   final String topicTitle;
   final String? subjectId;

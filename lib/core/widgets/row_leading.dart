@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -45,6 +47,9 @@ abstract final class RowLeading {
       : const SizedBox.shrink();
 
   static Widget tile(BuildContext context, IconData glyph, Color color) {
+    if (R99Style.maybeOf(context) case final archive?) {
+      return SizedBox(width: 40, child: icon(glyph, color: archive.camel));
+    }
     final size = MediaQuery.sizeOf(context).width >= 768 ? 56.0 : 48.0;
     return Container(
       width: size,
@@ -70,12 +75,17 @@ class DirectionalChevron extends StatelessWidget {
   final Color? color;
   final double? size;
   @override
-  Widget build(BuildContext context) => Icon(
-    Directionality.of(context) == TextDirection.rtl
-        ? Icons.chevron_left
-        : Icons.chevron_right,
-    textDirection: TextDirection.ltr,
-    size: size ?? ResponsiveUtils.iconSize(context, AppIconSize.action),
-    color: color,
-  );
+  Widget build(BuildContext context) {
+    if (R99Style.maybeOf(context) case final archive?) {
+      return R99Chevrons(color: archive.camel);
+    }
+    return Icon(
+      Directionality.of(context) == TextDirection.rtl
+          ? Icons.chevron_left
+          : Icons.chevron_right,
+      textDirection: TextDirection.ltr,
+      size: size ?? ResponsiveUtils.iconSize(context, AppIconSize.action),
+      color: color,
+    );
+  }
 }
