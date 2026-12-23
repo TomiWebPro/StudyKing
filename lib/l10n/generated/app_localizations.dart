@@ -78,7 +78,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +87,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -1768,6 +1771,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Nothing was restored: every selected record was skipped.'**
   String get importNothingRestored;
+
+  /// Lists the backup boxes a restore did not overwrite because some of their records were skipped
+  ///
+  /// In en, this message translates to:
+  /// **'Left untouched because records were skipped: {boxes}'**
+  String importSkippedBoxes(String boxes);
 
   /// Shown when the restore wrote data but the follow-up legacy session migration failed
   ///

@@ -1065,6 +1065,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Nothing was restored: every selected record was skipped.';
 
   @override
+  String importSkippedBoxes(String boxes) {
+    return 'Left untouched because records were skipped: $boxes';
+  }
+
+  @override
   String importRestoredWithMigrationError(String error) {
     return 'Data restored, but legacy sessions could not be migrated: $error. A restart may be needed.';
   }

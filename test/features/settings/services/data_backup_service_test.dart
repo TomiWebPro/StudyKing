@@ -1506,6 +1506,70 @@ void main() {
         expect(sessions.toMap(), {'a': 'va', 'b': 'vb'});
       });
 
+      test(
+        'overwrite restore keeps a box whose only record was skipped '
+        '(#4053)',
+        () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          await sessions.put('keep', 'old');
+
+          final result = await service.applyRestore({
+            HiveBoxNames.sessions: [
+              // Legacy record without a key or identity field: skipped.
+              {'_backupValue': 'keyless'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 0);
+          expect(result.data!.skippedRecords, 1);
+          expect(result.data!.skippedBoxes, [HiveBoxNames.sessions]);
+          // An empty write used to make overwrite mode delete every key.
+          expect(sessions.toMap(), {'keep': 'old'});
+        },
+      );
+
+      test(
+        'overwrite restore does not delete stale keys of a box with skipped '
+        'records (#4053)',
+        () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          await sessions.put('keep', 'old');
+          await sessions.put('other', 'also-old');
+
+          final result = await service.applyRestore({
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'fresh', '_backupValue': 'new'},
+              // Could have replaced either existing key: unknown.
+              {'_backupValue': 'keyless'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 1);
+          expect(result.data!.skippedRecords, 1);
+          expect(result.data!.skippedBoxes, [HiveBoxNames.sessions]);
+          expect(sessions.get('fresh'), 'new');
+          expect(sessions.get('keep'), 'old');
+          expect(sessions.get('other'), 'also-old');
+        },
+      );
+
+      test('overwrite restore still clears a genuinely empty backup box',
+          () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put('stale', 'old');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.sessions: <Map<String, dynamic>>[],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.error, isNull);
+        expect(result.data!.skippedRecords, 0);
+        expect(result.data!.skippedBoxes, isEmpty);
+        expect(sessions.isEmpty, isTrue);
+      });
+
       test('restore re-runs the session migration for legacy rows', () async {
         HiveInitializer.registerAdapters();
         final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
@@ -2201,9 +2265,11 @@ void main() {
           expect(result.error, isNull);
           expect(result.data!.appliedRecords, 1);
           expect(result.data!.skippedRecords, 1);
-          // Overwrite replaces the box; the keyless record is dropped but
-          // reported instead of aborting the restore.
-          expect(sessions.toMap(), {'a': 'va'});
+          expect(result.data!.skippedBoxes, [HiveBoxNames.sessions]);
+          // Overwrite writes the keyed record and keeps the current keys: the
+          // keyless record is dropped but reported, and the entry it could
+          // not replace must not be deleted (#3901, #4053).
+          expect(sessions.toMap(), {'keep': 'old', 'a': 'va'});
         });
 
         test('legacy mastery metric rows restore under a composite key',

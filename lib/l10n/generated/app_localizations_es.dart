@@ -1076,6 +1076,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se restauró nada: todos los registros seleccionados se omitieron.';
 
   @override
+  String importSkippedBoxes(String boxes) {
+    return 'Sin tocar porque se omitieron registros: $boxes';
+  }
+
+  @override
   String importRestoredWithMigrationError(String error) {
     return 'Datos restaurados, pero no se pudieron migrar las sesiones anteriores: $error. Puede que necesite reiniciar.';
   }
