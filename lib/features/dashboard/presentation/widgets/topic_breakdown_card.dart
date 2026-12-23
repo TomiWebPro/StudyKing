@@ -108,6 +108,12 @@ class TopicBreakdownCard extends StatelessWidget {
   Widget _buildTopicRow(BuildContext context, MasteryState state) {
     final l10n = AppLocalizations.of(context)!;
     final color = _getProgressColor(context, state.accuracy);
+    final accuracyPercent = formatPercent(
+      state.accuracy * 100,
+      l10n.localeName,
+      minFractionDigits: 0,
+      maxFractionDigits: 0,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
@@ -121,7 +127,7 @@ class TopicBreakdownCard extends StatelessWidget {
                   onTap: onTopicTap != null
                       ? () => onTopicTap!(state.topicId)
                       : null,
-                  borderRadius: BorderRadius.circular(AppRadius.xs),
+                  borderRadius: AppRadius.circularXs,
                   child: Text(
                     resolveTopicName(state.topicId),
                     style: Theme.of(context).textTheme.bodyMedium,
@@ -130,12 +136,7 @@ class TopicBreakdownCard extends StatelessWidget {
                 ),
               ),
               Text(
-                formatPercent(
-                  state.accuracy * 100,
-                  l10n.localeName,
-                  minFractionDigits: 0,
-                  maxFractionDigits: 0,
-                ),
+                accuracyPercent,
                 style: TextStyle(fontWeight: AppWeight.title, color: color),
               ),
               const SizedBox(width: 4),
@@ -147,8 +148,7 @@ class TopicBreakdownCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Semantics(
-            label:
-                '${formatPercent(state.accuracy * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} ${l10n.masteryOverview}',
+            label: l10n.topicAccuracySemantics(accuracyPercent),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(AppRadius.mark),
               child: LinearProgressIndicator(

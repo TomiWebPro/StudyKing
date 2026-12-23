@@ -43,6 +43,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     callCount++;
     lastFeature = feature;
@@ -591,7 +592,7 @@ void main() {
               {'slideType': 'formula', 'content': 'E=mc^2', 'sectionTitle': 'Sec1', 'sectionOrder': 2},
               {'slideType': 'example', 'content': 'Example', 'sectionTitle': 'Sec2', 'sectionOrder': 3},
               {'slideType': 'summary', 'content': 'Summary', 'sectionTitle': '', 'sectionOrder': 4},
-              {'slideType': 'quiz', 'content': 'Quiz?', 'sectionTitle': '', 'sectionOrder': 5, 'answerKey': 'A'},
+              {'slideType': 'quiz', 'content': 'Quiz?', 'sectionTitle': '', 'sectionOrder': 5, 'answerKey': 'A', 'options': ['A', 'B', 'C']},
             ]));
           }
           return Result.success('');
@@ -619,6 +620,7 @@ void main() {
         expect(chapterLesson.blocks[5].slideType, SlideType.quiz);
         expect(chapterLesson.blocks[5].type, LessonBlockType.quiz);
         expect(chapterLesson.blocks[5].answerKey, 'A');
+        expect(chapterLesson.blocks[5].options, ['A', 'B', 'C']);
       });
 
       test('generates table of contents with chapter listing', () async {
@@ -779,6 +781,7 @@ void main() {
                 'slideType': 'quiz',
                 'content': 'Q',
                 'answerKey': ['A', 'B'],
+                'options': 42,
                 'sectionOrder': 2,
               },
               {
@@ -807,6 +810,7 @@ void main() {
         expect(chapter.blocks[1].content, 'Q');
         expect(chapter.blocks[1].sectionOrder, 2);
         expect(chapter.blocks[1].answerKey, 'A||B');
+        expect(chapter.blocks[1].options, isEmpty);
         expect(chapter.blocks[2].slideType, SlideType.concept);
         expect(chapter.blocks[2].content, '123');
         expect(chapter.blocks[2].sectionTitle, '7');
@@ -1317,6 +1321,97 @@ void main() {
         expect(contents, contains('tail slide'));
         expect(chapter.blocks.map((b) => b.order).toList(), [0, 1],
             reason: 'merged chunk blocks must be renumbered sequentially');
+      });
+    });
+
+    group('#842 block owner ids', () {
+      ChatHandler chapterHandler({bool failChapter = false}) {
+        return ({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(
+              jsonEncode({
+                'chapters': [
+                  {
+                    'title': 'Ch1',
+                    'sections': [],
+                    'startIndex': 0,
+                    'endIndex': 50,
+                  },
+                ],
+              }),
+            );
+          }
+          if (feature == 'slide_deck_chapter') {
+            if (failChapter) return Result.failure('chapter LLM failed');
+            return Result.success(
+              jsonEncode([
+                {
+                  'slideType': 'concept',
+                  'content': 'Concept',
+                  'sectionTitle': '',
+                  'sectionOrder': 0,
+                },
+              ]),
+            );
+          }
+          return Result.success('');
+        };
+      }
+
+      test('every block references its owning lesson and subject', () async {
+        fakeLlm.setHandler(chapterHandler());
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final lessons = result.data!;
+        expect(lessons.length, 2);
+        for (final lesson in lessons) {
+          expect(lesson.blocks, isNotEmpty);
+          for (final block in lesson.blocks) {
+            expect(block.lessonId, lesson.id);
+            expect(block.lessonId, isNot('topic-1'));
+            expect(block.lessonId, isNotEmpty);
+            expect(block.subjectId, 'sub-1');
+          }
+        }
+        // The TOC block references the TOC lesson id specifically.
+        final toc = lessons.first;
+        expect(toc.blocks.single.lessonId, toc.id);
+      });
+
+      test('a failed chapter persists no placeholder slides to mis-own', () async {
+        fakeLlm.setHandler(chapterHandler(failChapter: true));
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        // Master persists no fallback slides (#949), so there is nothing
+        // that could carry a placeholder owner id: a deck whose only chapter
+        // fails is a failure and nothing is stored.
+        expect(result.isFailure, isTrue);
+        expect((await fakeLessonRepo.getAll()).data, isEmpty);
+        expect(fakeLessonRepo.createCallCount, 0);
       });
     });
 

@@ -6,7 +6,9 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/llm_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 
@@ -44,16 +46,36 @@ class OcrExtractor {
   /// neither OOM the app nor inflate ~33% further in base64 for the LLM.
   static const int maxImageBytes = 10 * 1024 * 1024;
 
+  /// Size-ceiling message shared by every oversized input path (file, URL,
+  /// bare base64 and `data:` URL) so callers can never misreport a merely
+  /// too-big image as unreadable.
+  static const String _sizeCeilingMessage =
+      'OCR image exceeds the ${maxImageBytes ~/ (1024 * 1024)}MB size ceiling';
+
+  /// Largest base64 character count that can decode to [maxImageBytes]:
+  /// `4 * ceil(n / 3)`, already a multiple of 4, so a payload of exactly
+  /// this length with `==` padding decodes to exactly the ceiling.
+  static const int _maxBase64Length = 4 * ((maxImageBytes + 2) ~/ 3);
+
   final OcrMode mode;
   final OcrEngine _mlKitEngine;
   final OcrEngine _llmEngine;
   final double _lowConfidenceThreshold;
-  final http.Client _httpClient;
+
+  /// Injected HTTP client (tests / callers that own one). Production leaves
+  /// this `null` so downloads go through [SsrfGuard.guardedGet], which pins
+  /// each connection to the address that passed validation.
+  final http.Client? _httpClient;
   final OcrHostResolver _hostResolver;
 
-  /// Whether [_httpClient] was created internally (and must be closed by
-  /// [dispose]) rather than injected by the caller.
-  final bool _ownsClient;
+  /// Idle gap bound for the image request send and body read; a stalled
+  /// server fails the download instead of holding it open.
+  final Duration _downloadChunkTimeout;
+
+  /// Total wall-clock deadline for the image body read. The per-chunk
+  /// timeout restarts on every chunk, so a slow-drip server needs this
+  /// deadline to be bounded (#3478).
+  final Duration _downloadDeadline;
 
   OcrExtractor({
     this.mode = OcrMode.hybrid,
@@ -65,7 +87,11 @@ class OcrExtractor {
     double lowConfidenceThreshold = 0.6,
     http.Client? httpClient,
     OcrHostResolver? hostResolver,
+    Duration? downloadTimeout,
+    Duration? downloadDeadline,
   }) : _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
+       _downloadChunkTimeout = downloadTimeout ?? Timeouts.apiCall,
+       _downloadDeadline = downloadDeadline ?? Timeouts.fiveMinutes,
        _mlKitEngine = mlKitEngine ?? MlKitOcrEngine(),
        _llmEngine =
            llmEngine ??
@@ -75,8 +101,7 @@ class OcrExtractor {
              localeName: localeName,
            ),
        _lowConfidenceThreshold = lowConfidenceThreshold,
-       _httpClient = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null {
+       _httpClient = httpClient {
     if (modelId.isEmpty && mode != OcrMode.fast) {
       _logger.w(
         'OcrExtractor created with empty modelId - '
@@ -85,11 +110,10 @@ class OcrExtractor {
     }
   }
 
-  /// Closes the internally created HTTP client, if any. Injected clients
-  /// remain owned (and closed) by their caller.
-  void dispose() {
-    if (_ownsClient) _httpClient.close();
-  }
+  /// Guarded downloads create (and close) their HTTP client per request and
+  /// injected clients stay owned by their caller, so there is nothing to
+  /// release here. Kept so callers can dispose the extractor uniformly.
+  void dispose() {}
 
   List<OcrEngine> get _orderedEngines {
     switch (mode) {
@@ -200,7 +224,12 @@ class OcrExtractor {
             'OCR image file exceeds the '
             '${maxImageBytes ~/ (1024 * 1024)}MB download ceiling: $filePath',
           );
-          return const _InputResolution.unreadable();
+          // A merely-too-big image is not unreadable: report the size
+          // ceiling so callers do not tell the student to retake the photo.
+          return const _InputResolution.error(
+            _sizeCeilingMessage,
+            'ocr_input_too_large',
+          );
         }
         final bytes = await file.readAsBytes();
         return _InputResolution.input(
@@ -241,7 +270,10 @@ class OcrExtractor {
           );
           // Reject outright: falling back to URL passthrough would hand the
           // same oversized payload to the LLM (plus ~33% base64 inflation).
-          return const _InputResolution.unreadable();
+          return const _InputResolution.error(
+            _sizeCeilingMessage,
+            'ocr_input_too_large',
+          );
         } on _BlockedDownload {
           _logger.w('Blocked OCR image URL by host guard: $rawContent');
           // Reject outright: falling back to URL passthrough would hand the
@@ -257,57 +289,56 @@ class OcrExtractor {
         );
       }
 
+      // `data:` URLs embed the image inline; enforce the same byte ceiling
+      // (and base64 validity) as every other input before any engine sees it.
+      if (lowerPrefix.startsWith('data:')) {
+        final commaIndex = rawContent.indexOf(',');
+        if (commaIndex < 0) {
+          _logger.w('Malformed OCR data URL: missing comma separator');
+          return const _InputResolution.unreadable();
+        }
+        final metadata = rawContent.substring(5, commaIndex).toLowerCase();
+        final payload = rawContent.substring(commaIndex + 1);
+        if (metadata.endsWith(';base64')) {
+          if (payload.isEmpty) {
+            _logger.w('Empty base64 payload in OCR data URL');
+            return const _InputResolution.unreadable();
+          }
+          return _decodeBase64Image(
+            payload,
+            rawContent: rawContent,
+            sourceUrl: sourceUrl,
+          );
+        }
+        // Percent-encoded data URL: the decoded bytes can never exceed the
+        // payload length, so that length is a safe ceiling proxy.
+        if (payload.length > maxImageBytes) {
+          _logger.w(
+            'OCR data URL exceeds the '
+            '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
+            '(${payload.length} chars)',
+          );
+          return const _InputResolution.error(
+            _sizeCeilingMessage,
+            'ocr_input_too_large',
+          );
+        }
+        return _InputResolution.input(
+          OcrImageInput(rawContent: rawContent, sourceUrl: sourceUrl),
+        );
+      }
+
       // Base64 detection: the first 100 chars look like base64, so this
       // string is an attempted base64 payload (not plain passthrough text).
       final looksLikeBase64 =
           rawContent.length > 100 &&
           RegExp(r'^[A-Za-z0-9+/=]{100}').hasMatch(rawContent);
       if (looksLikeBase64) {
-        // Enforce the same byte ceiling as file/URL inputs BEFORE decoding:
-        // for an n-byte image the base64 form is ~4n/3 chars, so anything
-        // longer than that cannot decode to within the ceiling.
-        final maxBase64Length = maxImageBytes * 4 ~/ 3;
-        if (rawContent.length > maxBase64Length) {
-          _logger.w(
-            'OCR base64 image exceeds the '
-            '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
-            '(${rawContent.length} chars)',
-          );
-          return _InputResolution.error(
-            'OCR image exceeds the '
-                '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling',
-            'ocr_input_too_large',
-          );
-        }
-        // Validate the WHOLE string, not just the first 100 chars, so a
-        // malformed tail is a distinct error rather than a decode throw.
-        if (rawContent.length % 4 != 0 ||
-            !RegExp(r'^[A-Za-z0-9+/]*={0,2}$').hasMatch(rawContent)) {
-          _logger.w(
-            'Malformed base64 OCR image input '
-            '(length ${rawContent.length})',
-          );
-          return const _InputResolution.error(
-            'Invalid base64 image data',
-            'ocr_input_invalid_base64',
-          );
-        }
-        try {
-          final bytes = base64Decode(rawContent);
-          return _InputResolution.input(
-            OcrImageInput(
-              rawContent: rawContent,
-              bytes: bytes,
-              sourceUrl: sourceUrl,
-            ),
-          );
-        } on FormatException catch (e) {
-          _logger.w('Malformed base64 OCR image input: $e');
-          return _InputResolution.error(
-            'Invalid base64 image data: $e',
-            'ocr_input_invalid_base64',
-          );
-        }
+        return _decodeBase64Image(
+          rawContent,
+          rawContent: rawContent,
+          sourceUrl: sourceUrl,
+        );
       }
 
       return _InputResolution.input(
@@ -319,6 +350,75 @@ class OcrExtractor {
     }
   }
 
+  /// Validates [payload] as base64 and enforces [maxImageBytes] on its
+  /// decoded length before materializing it. Shared by bare-base64 and
+  /// `data:` URL inputs so every encoding path honours the same ceiling.
+  /// [rawContent] is preserved verbatim on the resulting input so engines
+  /// that forward the original string keep receiving it unchanged.
+  _InputResolution _decodeBase64Image(
+    String payload, {
+    required String rawContent,
+    String? sourceUrl,
+  }) {
+    if (payload.length > _maxBase64Length) {
+      _logger.w(
+        'OCR base64 image exceeds the '
+        '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
+        '(${payload.length} chars)',
+      );
+      return const _InputResolution.error(
+        _sizeCeilingMessage,
+        'ocr_input_too_large',
+      );
+    }
+    // Validate the WHOLE payload, not just the first 100 chars, so a
+    // malformed tail is a distinct error rather than a decode throw.
+    if (payload.length % 4 != 0 ||
+        !RegExp(r'^[A-Za-z0-9+/]*={0,2}$').hasMatch(payload)) {
+      _logger.w('Malformed base64 OCR image input (length ${payload.length})');
+      return const _InputResolution.error(
+        'Invalid base64 image data',
+        'ocr_input_invalid_base64',
+      );
+    }
+    // The character count alone is ambiguous by up to two bytes because of
+    // padding, so derive the exact decoded length and reject before
+    // materializing anything past the documented ceiling.
+    final padding = payload.endsWith('==')
+        ? 2
+        : payload.endsWith('=')
+        ? 1
+        : 0;
+    final decodedLength = payload.length ~/ 4 * 3 - padding;
+    if (decodedLength > maxImageBytes) {
+      _logger.w(
+        'OCR base64 image decodes past the '
+        '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
+        '($decodedLength bytes)',
+      );
+      return const _InputResolution.error(
+        _sizeCeilingMessage,
+        'ocr_input_too_large',
+      );
+    }
+    try {
+      final bytes = base64Decode(payload);
+      return _InputResolution.input(
+        OcrImageInput(
+          rawContent: rawContent,
+          bytes: bytes,
+          sourceUrl: sourceUrl,
+        ),
+      );
+    } on FormatException catch (e) {
+      _logger.w('Malformed base64 OCR image input: $e');
+      return _InputResolution.error(
+        'Invalid base64 image data: $e',
+        'ocr_input_invalid_base64',
+      );
+    }
+  }
+
   /// Streams the image at [url], aborting as soon as the accumulated bytes
   /// exceed [maxImageBytes]. Returns `null` when the download fails so the
   /// caller can fall back to URL passthrough; throws [_OversizeDownload]
@@ -326,17 +426,24 @@ class OcrExtractor {
   /// of handing the same oversized payload to the LLM, and throws
   /// [_BlockedDownload] when the URL (or any redirect hop) fails the SSRF
   /// host guard. Redirects are followed manually (`followRedirects = false`)
-  /// so every hop is re-validated before a request is sent to it. Mirrors
-  /// the bounded pattern in `WebScraper.fetchPageContent`.
+  /// so every hop is re-validated before a request is sent to it. The request
+  /// itself goes through [SsrfGuard.guardedGet], which pins the connection to
+  /// the validated address instead of re-resolving the host. Mirrors the
+  /// bounded pattern in `WebScraper.fetchPageContent`.
   Future<Uint8List?> _downloadBounded(Uri uri) async {
     var current = uri;
     for (var hop = 0; hop <= 5; hop++) {
-      if (!await _isAllowedPublicHttpsUrl(current)) {
+      final http.StreamedResponse response;
+      try {
+        response = await SsrfGuard.guardedGet(
+          current,
+          allowedSchemes: const {'https'},
+          hostResolver: _hostResolver,
+          client: _httpClient,
+        ).timeout(_downloadChunkTimeout);
+      } on SsrfBlockedException {
         throw _BlockedDownload();
       }
-      final request = http.Request('GET', current);
-      request.followRedirects = false;
-      final response = await _httpClient.send(request);
       // Note: `response.isRedirect` reports whether the client already
       // followed redirects, which is false here because followRedirects is
       // disabled — detect the redirect from the status code instead.
@@ -364,7 +471,11 @@ class OcrExtractor {
         throw _OversizeDownload();
       }
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.stream) {
+      await for (final chunk in boundedBodyStream(
+        response.stream,
+        chunkTimeout: _downloadChunkTimeout,
+        deadline: _downloadDeadline,
+      )) {
         if (bytes.length + chunk.length > maxImageBytes) {
           throw _OversizeDownload();
         }
@@ -375,15 +486,6 @@ class OcrExtractor {
     return null;
   }
 
-  /// SSRF guard for OCR image URLs: only public HTTPS URLs without userinfo
-  /// are fetched, via the shared [SsrfGuard] (see ssrf_guard.dart).
-  Future<bool> _isAllowedPublicHttpsUrl(Uri uri) {
-    return SsrfGuard.isAllowedPublicUrl(
-      uri,
-      allowedSchemes: const {'https'},
-      hostResolver: _hostResolver,
-    );
-  }
 }
 
 /// Sentinel thrown when a bounded download breaches its byte ceiling, so the
