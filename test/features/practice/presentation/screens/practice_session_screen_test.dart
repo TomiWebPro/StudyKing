@@ -1,13 +1,16 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider, questionVariantServiceProvider;
@@ -20,12 +23,17 @@ import 'package:studyking/core/providers/service_providers.dart' show studentIdS
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
+import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
+import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+import '../../../../helpers/fakes.dart' as global_fakes;
 import '../shared_test_helpers.dart';
 
 final _l10n = AppLocalizationsEn();
@@ -40,6 +48,64 @@ class _ControllableQuestionRepository extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) =>
       _completer.future;
+}
+
+class _RecordingQuestionRepository extends QuestionRepository {
+  final Result<List<Question>> result;
+  final List<Question> created = [];
+
+  _RecordingQuestionRepository(this.result);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
+
+  @override
+  Future<Result<List<Question>>> getAll() async => result;
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    created.add(question);
+    return Result.success(null);
+  }
+}
+
+/// Notes what the resumable draft already held when mastery was written.
+class _DraftProbeRecorder extends FakeMasteryRecorder {
+  _DraftProbeRecorder(this.drafts);
+
+  final FakeSessionDraftRepository drafts;
+  final List<int> answersInDraft = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    answersInDraft
+        .add(drafts.drafts.isEmpty ? 0 : drafts.drafts.single.answeredCount);
+    return Result.success(null);
+  }
+}
+
+/// Holds rows that the session subject's read does not return.
+class _OtherSubjectQuestionRepository extends _RecordingQuestionRepository {
+  _OtherSubjectQuestionRepository(this.others) : super(Result.success(const []));
+
+  final List<Question> others;
+
+  @override
+  Future<Result<Question?>> get(String key) async =>
+      Result.success(others.where((q) => q.id == key).firstOrNull);
 }
 
 /// Fails [getBySubject] for its first [failures] calls, then succeeds,
@@ -75,6 +141,57 @@ class _SessionTopics extends FakeTopicRepository {
   }
 }
 
+/// Topic box that refuses to open, so [TopicRepository.init] returns a
+/// [Result.failure] instead of throwing (#2108).
+class _FailingTopicsInit extends FakeTopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('topics box unavailable');
+}
+
+/// Topic read that fails with a [Result.failure] (never throws) (#2108).
+class _FailingTopics extends FakeTopicRepository {
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.failure('topics read failed');
+}
+
+/// Source read that fails with a [Result.failure] (never throws) (#2108).
+class _FailingSources extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async =>
+      Result.failure('sources read failed');
+}
+
+/// Source read with one source for the session subject, so a test can prove a
+/// failing topic repository does not discard the loaded sources (#2108).
+class _SessionSources extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async => Result.success([
+        Source(
+          id: 's1',
+          title: 'Source One',
+          type: SourceType.pdf,
+          subjectId: 'subject-a',
+        ),
+      ]);
+}
+
+/// Returns one reviewable mistake so the mistake-review sheet is shown
+/// on completion (#2565).
+class _OneMistakeReviewService extends FakeMistakeReviewService {
+  _OneMistakeReviewService(this.mistake);
+
+  final MistakeEntry mistake;
+
+  @override
+  Future<Result<List<MistakeEntry>>> getMistakesFromSession({
+    required String studentId,
+    required String subjectId,
+    DateTime? after,
+  }) async =>
+      Result.success([mistake]);
+}
+
 void main() {
   testWidgets('create question only offers unique topics for this session',
       (tester) async {
@@ -106,6 +223,223 @@ void main() {
     await tester.tap(find.text('Topic a').last);
     await tester.pumpAndSettle();
     expect(topic().value, 'a');
+  });
+
+  testWidgets('the draft holds an answer before mastery is written (#3860)',
+      (tester) async {
+    final drafts = FakeSessionDraftRepository();
+    final recorder = _DraftProbeRecorder(drafts);
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ]),
+      masteryRecorder: recorder,
+      draftRepo: drafts,
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('a'));
+    await tester.pump();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+
+    expect(recorder.answersInDraft, [1]);
+  });
+
+  testWidgets('an ordered session loads a question with no subject (#3956)',
+      (tester) async {
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([]),
+      questionRepository: _OtherSubjectQuestionRepository([
+        question(
+          id: 'orphan',
+          text: 'Orphan question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        ),
+      ]),
+      orderedQuestionIds: ['orphan'],
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Orphan question'), findsOneWidget);
+  });
+
+  testWidgets('create multi choice question stores the canonical key',
+      (tester) async {
+    final repo = _RecordingQuestionRepository(Result.success([
+      question(
+        id: 'q1',
+        text: 'Q1',
+        type: QuestionType.singleChoice,
+        markschemeText: 'a',
+        options: ['a', 'b'],
+      ),
+    ]));
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([]),
+      questionRepository: repo,
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(_l10n.createQuestion));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byWidgetPredicate((w) =>
+          w is TextField && w.decoration?.labelText == _l10n.questionText),
+      'Pick the pair',
+    );
+    await tester.pump();
+
+    final typeDropdown = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(DropdownButton<String>),
+    ).first;
+    await tester.ensureVisible(typeDropdown);
+    await tester.tap(typeDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Multiple Select').last);
+    await tester.pumpAndSettle();
+
+    final option1 = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.hintText == '${_l10n.addOption} 1',
+    );
+    final option2 = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.hintText == '${_l10n.addOption} 2',
+    );
+    await tester.enterText(option1, 'A, B');
+    await tester.enterText(option2, 'C');
+    await tester.pump();
+
+    final checkboxes = find.byType(Checkbox);
+    expect(checkboxes, findsNWidgets(2));
+    await tester.tap(checkboxes.at(0));
+    await tester.pump();
+    await tester.tap(checkboxes.at(1));
+    await tester.pump();
+
+    final save = find.widgetWithText(FilledButton, _l10n.save);
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(repo.created, hasLength(1));
+    expect(repo.created.single.markscheme?.correctAnswer,
+        MultiAnswerCodec.encode(['A, B', 'C']));
+  });
+
+  group('create question dialog topics/sources load (#2108)', () {
+    Future<void> openCreateDialog(
+      WidgetTester tester, {
+      FakeTopicRepository? topicRepo,
+      FakeSourceRepository? sourceRepo,
+    }) async {
+      await tester.pumpWidget(sessionAppWithRepo(
+        result: FakeQuestionRepository(Result.success([
+          question(
+            id: 'q1',
+            text: 'Q1',
+            type: QuestionType.singleChoice,
+            markschemeText: 'a',
+            options: ['a', 'b'],
+          ),
+        ])),
+        topicRepo: topicRepo,
+        sourceRepo: sourceRepo,
+      ));
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(_l10n.createQuestion));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('successful loads still populate topics and sources',
+        (tester) async {
+      await openCreateDialog(
+        tester,
+        topicRepo: _SessionTopics(),
+        sourceRepo: _SessionSources(),
+      );
+
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(find.text(_l10n.sources), findsOneWidget);
+      final topicField = find.descendant(
+        of: dialog,
+        matching: find.byType(DropdownButton<String>),
+      ).at(1);
+      expect(
+        tester.widget<DropdownButton<String>>(topicField).items!.map((i) => i.value),
+        contains('a'),
+      );
+    });
+
+    testWidgets('failing reads log and keep the dialog lists unchanged',
+        (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        await openCreateDialog(
+          tester,
+          topicRepo: _FailingTopics(),
+          sourceRepo: _FailingSources(),
+        );
+
+        // The dialog still opens, nothing was overwritten with garbage and
+        // no source section is offered from the failed read.
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text(_l10n.sources), findsNothing);
+        expect(
+          logs.where((l) => l.contains('Failed to load topics for create dialog')),
+          isNotEmpty,
+        );
+        expect(
+          logs.where((l) => l.contains('Failed to load sources for create dialog')),
+          isNotEmpty,
+        );
+      } finally {
+        debugPrint = original;
+      }
+    });
+
+    testWidgets('a failed topic init is logged and does not discard sources',
+        (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        await openCreateDialog(
+          tester,
+          topicRepo: _FailingTopicsInit(),
+          sourceRepo: _SessionSources(),
+        );
+
+        expect(
+          logs.where((l) =>
+              l.contains('Failed to initialize topic repository for create dialog')),
+          isNotEmpty,
+        );
+        // The source read succeeded independently and is still offered.
+        expect(find.text(_l10n.sources), findsOneWidget);
+      } finally {
+        debugPrint = original;
+      }
+    });
   });
 
   group('PracticeSessionScreen', () {
@@ -185,7 +519,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Draw a circle'), findsWidgets);
-        expect(find.text('Diagram'), findsOneWidget);
+        expect(find.text('Canvas'), findsOneWidget);
       });
 
       testWidgets('renders typedAnswer question type', (tester) async {
@@ -240,7 +574,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Draw a graph'), findsWidgets);
-        expect(find.text('Graph'), findsOneWidget);
+        expect(find.text('Graph Drawing'), findsOneWidget);
       });
 
       testWidgets('renders file upload button for fileUpload question type', (tester) async {
@@ -776,8 +1110,16 @@ void main() {
 
         await tester.pumpWidget(sessionApp(result: Result.success(questions)));
         await tester.tap(find.text('Open Session'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+
+        // The scorer decides the presentation order, so capture the first
+        // question instead of assuming which one it is.
+        final firstQuestion = find.text('First question').evaluate().isNotEmpty
+            ? 'First question'
+            : 'Second question';
+        final secondQuestion = firstQuestion == 'First question'
+            ? 'Second question'
+            : 'First question';
 
         await tester.enterText(find.byType(TextField).first, 'a');
         await tester.pump();
@@ -785,18 +1127,17 @@ void main() {
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.submitAnswer));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-
-        await tester.ensureVisible(find.text(_l10n.next));
-
         await tester.pumpAndSettle();
 
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.next));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        // Settle the card cross-fade before typing: the outgoing card (with
+        // its submitted, now disabled field) is still in the tree until the
+        // transition ends, and typing must target the current question.
+        await tester.pumpAndSettle();
 
-        expect(find.text('Second question'), findsOneWidget);
+        expect(find.text(secondQuestion), findsOneWidget);
 
         await tester.enterText(find.byType(TextField).first, 'b');
         await tester.pump();
@@ -804,18 +1145,47 @@ void main() {
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.submitAnswer));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-
-        await tester.ensureVisible(find.text(_l10n.previous));
-
         await tester.pumpAndSettle();
 
+        await tester.ensureVisible(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.previous));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
 
-        expect(find.text('First question'), findsOneWidget);
+        expect(find.text(firstQuestion), findsOneWidget);
+      });
+
+      testWidgets('previous is disabled on question 1 and enabled afterwards (#2568)', (tester) async {
+        final questions = [
+          question(id: 'q1', text: 'First question', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          question(id: 'q2', text: 'Second question', type: QuestionType.typedAnswer, markschemeText: 'b'),
+        ];
+
+        await tester.pumpWidget(sessionApp(result: Result.success(questions)));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        ElevatedButton previousButton() => tester.widget<ElevatedButton>(
+              find.widgetWithText(ElevatedButton, _l10n.previous),
+            );
+        Future<void> answer(String text) async {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+        }
+
+        await answer('a');
+        expect(previousButton().onPressed, isNull);
+
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await answer('b');
+        expect(previousButton().onPressed, isNotNull);
       });
     });
 
@@ -944,6 +1314,134 @@ void main() {
         await tester.pumpAndSettle();
         expect(observer.poppedRoutes.length, greaterThan(0));
         expect(find.text('Open Session'), findsOneWidget);
+      });
+
+      testWidgets('a session with mistakes shows the results screen after the review is dismissed (#2565)', (tester) async {
+        final q1 = question(id: 'q1', text: 'Wrong one', type: QuestionType.typedAnswer, markschemeText: 'a');
+        final q2 = question(id: 'q2', text: 'Right one', type: QuestionType.typedAnswer, markschemeText: 'b');
+        final observer = TestNavigatorObserver();
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([q1, q2]),
+          observer: observer,
+          planOrchestrator: global_fakes.FakePlanAdherenceOrchestrator(),
+          mistakeReviewService: _OneMistakeReviewService(
+            MistakeEntry(question: q1, correctAnswer: 'a'),
+          ),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        Future<void> answer(String text) async {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> next() async {
+          await tester.ensureVisible(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+        }
+
+        // FakeReadinessScorer reverses the order, so the first question
+        // shown is q2 (answer 'b' correct) and the second is q1 (wrong).
+        await answer('b');
+        await next();
+        await answer('wrong');
+        await next();
+
+        // The mistake-review sheet is shown first; dismissing it must
+        // land on the inline results screen instead of popping the route.
+        expect(find.text(_l10n.reviewMistakes), findsOneWidget);
+        await tester.tap(find.text(_l10n.dismiss));
+        await tester.pumpAndSettle();
+
+        // Dismissing the sheet pops only the sheet route; the session
+        // page route must stay and render the inline results.
+        expect(
+          observer.poppedRoutes.whereType<MaterialPageRoute<void>>(),
+          isEmpty,
+        );
+        expect(find.byType(PracticeResultsScreen), findsOneWidget);
+        final results = tester.widget<PracticeResultsScreen>(
+          find.byType(PracticeResultsScreen),
+        );
+        expect(results.totalQuestions, 2);
+        expect(results.correctAnswers, 1);
+      });
+    });
+
+    group('redo after mistake review', () {
+      testWidgets(
+          'a redo saves a new session row and keeps the completed one intact (#3706)',
+          (tester) async {
+        final q1 = question(id: 'q1', text: 'Wrong one', type: QuestionType.typedAnswer, markschemeText: 'a');
+        final q2 = question(id: 'q2', text: 'Right one', type: QuestionType.typedAnswer, markschemeText: 'b');
+        final sessionRepo = FakeSessionRepository();
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([q1, q2]),
+          sessionRepo: sessionRepo,
+          planOrchestrator: global_fakes.FakePlanAdherenceOrchestrator(),
+          mistakeReviewService: _OneMistakeReviewService(
+            MistakeEntry(question: q1, correctAnswer: 'a'),
+          ),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        Future<void> answer(String text) async {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> next() async {
+          await tester.ensureVisible(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+        }
+
+        // FakeReadinessScorer reverses the order: q2 (correct) is shown
+        // first, q1 (wrong) second.
+        await answer('b');
+        await next();
+        await answer('wrong');
+        await next();
+
+        // The first completion persisted the session; the mistake sheet
+        // offers a redo.
+        expect(find.text(_l10n.reviewMistakes), findsOneWidget);
+        final original = sessionRepo.sessions.single;
+        expect(original.questionsAnswered, 2);
+
+        await tester.tap(find.text(_l10n.redoIncorrectQuestions));
+        await tester.pumpAndSettle();
+
+        // The redo re-tests the missed question, now answered correctly,
+        // and completes once more.
+        expect(find.text('Wrong one'), findsOneWidget);
+        await answer('a');
+        await next();
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+
+        // The redo must not reuse the completed session's id: both
+        // sessions stay recorded and the original row is unchanged.
+        expect(sessionRepo.sessions.length, 2);
+        expect(sessionRepo.sessions.map((s) => s.id).toSet().length, 2);
+        final kept = sessionRepo.sessions.firstWhere((s) => s.id == original.id);
+        expect(kept.questionsAnswered, 2);
+        expect(kept.actualDurationMs, original.actualDurationMs);
       });
     });
 
@@ -1522,6 +2020,7 @@ void main() {
 
           await tester.pumpWidget(ProviderScope(
             overrides: [
+              llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
               settingsProvider.overrideWith((ref) => FakeSettingsController()),
               questionRepositoryProvider.overrideWithValue(failingRepo),
             ],
@@ -1575,6 +2074,75 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('SR Q1'), findsOneWidget);
+        });
+
+        testWidgets('lesson-blocks SR practice only contains the lesson topic',
+            (tester) async {
+          final questions = [
+            question(
+              id: 'q1',
+              text: 'Lesson topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+              topicId: 'topic-a',
+            ),
+            question(
+              id: 'q2',
+              text: 'Other topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'b',
+              topicId: 'topic-b',
+            ),
+          ];
+          final srService = _SrServiceWithData(questions);
+
+          await tester.pumpWidget(sessionApp(
+            result: Result.success(questions),
+            isSpacedRepetition: true,
+            topicId: 'topic-a',
+            srService: srService,
+          ));
+          await tester.tap(find.text('Open Session'));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Lesson topic Q'), findsOneWidget);
+          expect(find.text('Other topic Q'), findsNothing);
+        });
+
+        testWidgets(
+            'does not widen the pool when the topic has no due questions; whole-subject is explicit',
+            (tester) async {
+          final questions = [
+            question(
+              id: 'q2',
+              text: 'Other topic Q',
+              type: QuestionType.typedAnswer,
+              markschemeText: 'b',
+              topicId: 'topic-b',
+            ),
+          ];
+          final srService = _SrServiceWithData(questions);
+
+          await tester.pumpWidget(sessionApp(
+            result: Result.success(questions),
+            isSpacedRepetition: true,
+            topicId: 'topic-a',
+            srService: srService,
+          ));
+          await tester.tap(find.text('Open Session'));
+          await tester.pumpAndSettle();
+
+          // Nothing from another topic is served silently: the empty state
+          // names the topic (no topics loaded in this harness, so the id is
+          // the label) and the pool stays scoped.
+          expect(find.text(_l10n.noDueQuestionsForTopic('topic-a')),
+              findsOneWidget);
+          expect(find.text('Other topic Q'), findsNothing);
+
+          // Only the explicit action broadens the scope.
+          await tester.tap(find.text(_l10n.practiceWholeSubject));
+          await tester.pumpAndSettle();
+          expect(find.text('Other topic Q'), findsOneWidget);
         });
 
         testWidgets('shows no questions dialog when SR returns empty', (tester) async {
@@ -1783,6 +2351,75 @@ void main() {
 
           expect(find.byType(AnimatedSwitcher), findsOneWidget);
         });
+      });
+
+      group('question transition live region (#3464)', () {
+        List<SemanticsNode> liveRegionNodes(WidgetTester tester) {
+          final nodes = <SemanticsNode>[];
+          void visit(SemanticsNode node) {
+            if (node.getSemanticsData().flagsCollection.isLiveRegion) nodes.add(node);
+            node.visitChildren((child) {
+              visit(child);
+              return true;
+            });
+          }
+          visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+          return nodes;
+        }
+
+        String subtreeLabel(SemanticsNode node) {
+          final buffer = StringBuffer(node.getSemanticsData().label);
+          node.visitChildren((child) {
+            final text = subtreeLabel(child);
+            if (text.isNotEmpty) buffer.write(' $text');
+            return true;
+          });
+          return buffer.toString();
+        }
+
+        List<String> liveRegionTexts(WidgetTester tester) =>
+            [for (final node in liveRegionNodes(tester)) subtreeLabel(node)];
+
+        Future<void> openTwoQuestionSession(WidgetTester tester, {required bool reduceMotion}) async {
+          final questions = [
+            question(id: 'q1', text: 'ZEBRA first question', type: QuestionType.typedAnswer, markschemeText: 'a'),
+            question(id: 'q2', text: 'GIRAFFE second question', type: QuestionType.typedAnswer, markschemeText: 'b'),
+          ];
+          await tester.pumpWidget(sessionApp(
+            result: Result.success(questions),
+            settingsController: FakeSettingsController(
+              initialSettings: SettingsBox(reduceMotion: reduceMotion),
+            ),
+          ));
+          await tester.tap(find.text('Open Session'));
+          await tester.pumpAndSettle();
+        }
+
+        for (final reduceMotion in [false, true]) {
+          testWidgets('mid-transition announces only the progress label (reduceMotion: $reduceMotion)',
+              (tester) async {
+            final handle = tester.ensureSemantics();
+            await openTwoQuestionSession(tester, reduceMotion: reduceMotion);
+
+            final before = liveRegionTexts(tester);
+            expect(before, hasLength(1), reason: 'only the app-bar progress live region may exist');
+            expect(before.single, contains(_l10n.sessionProgressLabel(1, 2)));
+
+            await tester.tap(find.text(_l10n.skip));
+            await tester.pump(const Duration(milliseconds: 50));
+
+            final during = liveRegionTexts(tester);
+            // During the cross-fade both question columns stay mounted: no
+            // live region may announce text from both the outgoing and the
+            // incoming question.
+            expect(during.where((text) => text.contains('ZEBRA') && text.contains('GIRAFFE')), isEmpty);
+            expect(during, hasLength(1), reason: 'one concise status message, not a second live region');
+            expect(during.single, contains(_l10n.sessionProgressLabel(2, 2)),
+                reason: 'the progress announcement is independent of the motion preference');
+
+            handle.dispose();
+          });
+        }
       });
 
       group('practice again', () {
@@ -2220,6 +2857,37 @@ void main() {
 
         expect(find.text('What is 2+2?'), findsOneWidget);
       });
+
+      // #637: a source-scoped session must only serve questions linked to
+      // the selected source.
+      testWidgets('sourceId limits the session to its source questions',
+          (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q-src1',
+              text: 'From source one',
+              type: QuestionType.typedAnswer,
+              markschemeText: '1',
+              sourceIds: const ['src1'],
+            ),
+            question(
+              id: 'q-src2',
+              text: 'From source two',
+              type: QuestionType.typedAnswer,
+              markschemeText: '2',
+              sourceIds: const ['src2'],
+            ),
+          ]),
+          sourceId: 'src1',
+          readinessScorer: FakeReadinessScorer(),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('From source one'), findsOneWidget);
+        expect(find.text('From source two'), findsNothing);
+      });
     });
   });
 }
@@ -2277,6 +2945,7 @@ class _FailingOrderedRepo extends FakeQuestionRepository {
 
 Widget sessionAppWithRepo({
   FakeTopicRepository? topicRepo,
+  FakeSourceRepository? sourceRepo,
   required QuestionRepository result,
   String? topicId,
   int? questionCount,
@@ -2287,9 +2956,10 @@ Widget sessionAppWithRepo({
 }) {
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       settingsProvider.overrideWith((ref) => FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(result),
-      sourceRepositoryProvider.overrideWithValue(FakeSourceRepository()),
+      sourceRepositoryProvider.overrideWithValue(sourceRepo ?? FakeSourceRepository()),
       topicRepositoryProvider.overrideWithValue(topicRepo ?? FakeTopicRepository()),
       readinessScorerProvider.overrideWithValue(FakeReadinessScorer()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
@@ -2337,6 +3007,7 @@ Widget _orderedSessionApp({
 }) {
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       settingsProvider.overrideWith((ref) => FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(
         _OrderedFakeRepo(questions),

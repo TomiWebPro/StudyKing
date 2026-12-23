@@ -31,6 +31,7 @@ class ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -356,6 +357,21 @@ void main() {
       ).resolve(message: 'schedule a math lesson', candidates: candidates);
       expect(result.isFailure, isTrue);
       expect(llm.callCount, equals(0));
+    });
+
+    test('keyless Ollama resolves without an API key', () async {
+      final llm = ScriptedLlmService(
+        [Result.success('{"intent":"no_match"}')],
+        config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: '',
+        ),
+      );
+      final result = await resolverFor(
+        llm,
+      ).resolve(message: 'hello mentor', candidates: candidates);
+      expect(result.isSuccess, isTrue);
+      expect(llm.callCount, equals(1));
     });
   });
 }

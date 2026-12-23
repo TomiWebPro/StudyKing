@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -466,7 +467,10 @@ Map<String, String> saveGoldenPathBytes(
 
   for (final entry in pathToPngs.entries) {
     try {
-      final outputPath = '$outputDir/${entry.key}';
+      // buildGoldenPath keys already start with test/goldens/.
+      final prefix = outputDir.endsWith('/') ? outputDir : '$outputDir/';
+      final outputPath =
+          entry.key.startsWith(prefix) ? entry.key : '$prefix${entry.key}';
       savePng(entry.value, outputPath);
       saved[entry.key] = outputPath;
     } catch (e) {

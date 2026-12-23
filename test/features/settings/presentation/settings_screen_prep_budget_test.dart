@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
@@ -103,6 +106,53 @@ void main() {
           findsNothing);
     });
 
+    // Issue #1557: the switch must never show a value that was not persisted.
+    testWidgets('failed save reverts the master toggle and shows an error',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+      fakePrepRepo.shouldFail = true;
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue,
+          reason: 'a failed save must revert the optimistic toggle');
+      expect(fakePrepRepo.current.enabled, isTrue);
+      expect(find.byIcon(Icons.error_outline), findsWidgets,
+          reason: 'the failed save must be surfaced to the student');
+    });
+
+    // Issue #1557: no edits may land while the initial load is in flight.
+    testWidgets('master toggle is disabled until the budget load finishes',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository()
+        ..initGate = Completer<void>();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull,
+          reason: 'controls must be disabled while the load is in flight');
+
+      fakePrepRepo.initGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    });
+
     testWidgets('shows category rows with labels and percentages',
         (tester) async {
       await pumpWithSettings(tester);
@@ -115,33 +165,50 @@ void main() {
       expect(find.text('Background tasks'), findsOneWidget);
     });
 
-    testWidgets('shows default 40% for PDF ingestion category', (tester) async {
+    // Issue #1041: the five default caps partition the 500k reference, so
+    // their slider percentages are 36/27/18/9/10 and sum to exactly 100%.
+    testWidgets('shows default 36% for PDF ingestion category', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
-      expect(find.text('40%'), findsWidgets);
+      expect(find.text('36%'), findsWidgets);
     });
 
-    testWidgets('shows default 30% for question variants', (tester) async {
+    testWidgets('shows default 27% for question variants', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Question bank expansion'));
-      expect(find.text('30%'), findsWidgets);
+      expect(find.text('27%'), findsWidgets);
     });
 
-    testWidgets('shows default 20% for lesson prep', (tester) async {
+    testWidgets('shows default 18% for lesson prep', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Lesson preparation'));
-      expect(find.text('20%'), findsWidgets);
+      expect(find.text('18%'), findsWidgets);
     });
 
-    testWidgets('shows default 10% for embeddings and background',
+    testWidgets('shows default 9% for embeddings and 10% for background',
         (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.text('Embeddings'));
+      expect(find.text('9%'), findsWidgets);
       expect(find.text('10%'), findsWidgets);
+    });
+
+    testWidgets('shows total allocated share of the one reference budget',
+        (tester) async {
+      await pumpWithSettings(tester);
+
+      await scrollToWidget(tester, find.text('Background tasks'));
+      expect(
+        find.text('Total allocated: 100% of the preparation budget'),
+        findsOneWidget,
+        reason:
+            'the caps partition one budget (issue #1041), so the total '
+            'share is shown next to the per-category sliders',
+      );
     });
 
     testWidgets('shows sliders for each category', (tester) async {
@@ -185,11 +252,11 @@ void main() {
       );
 
       // The default caps should show token counts
-      // PDF: 200K cap
+      // PDF: 180K cap
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
-      expect(find.textContaining('200K'), findsWidgets);
-      // Question: 150K cap
-      expect(find.textContaining('150K'), findsWidgets);
+      expect(find.textContaining('180K'), findsWidgets);
+      // Question: 135K cap
+      expect(find.textContaining('135K'), findsWidgets);
     });
 
     testWidgets('shows live counters from usage meter', (tester) async {
@@ -227,9 +294,14 @@ void main() {
 
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
 
-      // 200K cap - 50K spent = 150K remaining, rendered next to spent / cap.
+      // PDF cap - 50K spent = remaining, rendered next to spent / cap.
+      final cap = PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!;
       expect(
-        find.text('50K tokens / 200K tokens · 150K remaining'),
+        find.text(
+          '${formatCompactNumber(50000, 'en')} tokens / '
+          '${formatCompactNumber(cap, 'en')} tokens · '
+          '${formatCompactNumber(cap - 50000, 'en')} remaining',
+        ),
         findsOneWidget,
       );
 
@@ -280,6 +352,45 @@ void main() {
           find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
     });
+
+    // Issue #3435: the category header Row is unbounded, so the long es label
+    // overflowed at 1.5x and every label at 2.0x. The label must wrap inside
+    // Expanded while the percentage stays visible and inside the row.
+    for (final (locale, scale, label) in const [
+      (Locale('en'), 2.0, 'Question bank expansion'),
+      (Locale('es'), 2.0, 'Expansión del banco de preguntas'),
+      (Locale('es'), 1.5, 'Expansión del banco de preguntas'),
+    ]) {
+      testWidgets(
+          'category header rows fit a 375dp phone at ${scale}x '
+          '(${locale.languageCode})', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpWithSettings(tester, locale: locale);
+        tester.view.physicalSize = const Size(375, 3700);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pump();
+
+        await scrollToWidget(tester, find.text(label));
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        final row = find
+            .ancestor(of: find.text(label), matching: find.byType(Row))
+            .first;
+        final expectedPercent =
+            '${PrepBudget.defaults.percentFor(PrepCategory.questionVariants)}%';
+        final percent =
+            find.descendant(of: row, matching: find.text(expectedPercent));
+        expect(percent, findsOneWidget,
+            reason: 'the percentage must stay next to its category');
+        final rowRect = tester.getRect(row);
+        final percentRect = tester.getRect(percent);
+        expect(percentRect.right, lessThanOrEqualTo(rowRect.right),
+            reason: 'the percentage must not be clipped outside the row');
+        expect(percentRect.width, greaterThan(0));
+      });
+    }
   });
 
   group('SettingsScreen - Quiet Hours', () {
@@ -350,6 +461,37 @@ void main() {
       // The "Set quiet hours" button should be gone, replaced by "Clear" button.
       expect(find.text('Set quiet hours'), findsNothing);
       expect(find.text('Clear quiet hours'), findsOneWidget);
+    });
+
+    testWidgets('a late hour can be picked on a phone screen (#3367)',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+      await scrollToWidget(tester, find.text('Set quiet hours'));
+      await tester.tap(find.text('Set quiet hours'));
+      await tester.pumpAndSettle();
+
+      for (final hour in ['23:00', '07:00']) {
+        await tester.scrollUntilVisible(
+          find.text(hour),
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byType(BottomSheet),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.tap(find.text(hour));
+        await tester.pumpAndSettle();
+      }
+
+      expect(tester.takeException(), isNull);
+      expect(fakePrepRepo.current.quietHoursStart, 23);
+      expect(fakePrepRepo.current.quietHoursEnd, 7);
     });
 
     testWidgets('clears quiet hours via clear button', (tester) async {
@@ -454,6 +596,37 @@ void main() {
       expect(fakePrepRepo.current.quietHoursStart, 23);
       expect(fakePrepRepo.current.quietHoursEnd, 6);
     });
+
+    // Issue #209: a persisted hour outside 0..23 must be clamped to a real
+    // dropdown item instead of tripping DropdownButton's value assertion.
+    testWidgets(
+      'out-of-range persisted quiet hours are clamped to valid items',
+      (tester) async {
+        final fakePrepRepo = FakePrepBudgetRepository();
+        fakePrepRepo.setQuietHours(24, 8);
+        await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'an out-of-range persisted hour must not assert',
+        );
+
+        await scrollToWidget(tester, find.text('Quiet Hours'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DropdownButton<int>), findsNWidgets(2));
+        // Both dropdowns are backed by real item values: 24 falls back to the
+        // clamped 23, and 8 is already valid.
+        final dropdowns = tester
+            .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
+            .toList();
+        expect(dropdowns.map((d) => d.value), [23, 8]);
+        expect(find.text('23:00'), findsWidgets);
+        expect(find.text('08:00'), findsWidgets);
+      },
+    );
   });
 
   group('SettingsScreen - Per-subject preparation', () {
