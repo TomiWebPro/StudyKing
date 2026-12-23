@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
+import 'dart:async' show Completer;
 import 'dart:io' show Directory, InternetAddress, HttpClient, HttpOverrides;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -12,6 +13,8 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
@@ -197,6 +200,34 @@ class _FakeSlideDeckGenerator extends SlideDeckGenerator {
   }
 }
 
+/// Hand-written fake recording disposal so a provider rebuild can be
+/// verified to dispose the [DocumentExtractor] it replaces (#2537).
+class _RecordingTranscriptionPipeline extends TranscriptionPipeline {
+  int disposeCalls = 0;
+
+  bool get disposed => disposeCalls > 0;
+
+  _RecordingTranscriptionPipeline()
+      : super(
+          extractor: TranscriptionExtractor(
+            llmService: LlmService(
+              config: const LlmConfiguration(
+                provider: LlmProvider.openRouter,
+                apiKey: 'test-key',
+              ),
+            ),
+            modelId: 'test-model',
+            localeName: 'en',
+          ),
+        );
+
+  @override
+  void dispose() {
+    disposeCalls++;
+    super.dispose();
+  }
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box = SettingsBox();
 
@@ -355,6 +386,39 @@ void main() {
 
         final extractor = container.read(documentExtractorProvider);
         expect(extractor.modelId, equals(customModelId));
+      });
+
+      test('behavioral: invalidating the provider does not dispose the shared pipeline (#2537)', () {
+        final fakePipeline = _RecordingTranscriptionPipeline();
+        final container = ProviderContainer(
+          overrides: [
+            llmServiceProvider.overrideWithValue(
+              LlmService(
+                config: const LlmConfiguration(
+                  provider: LlmProvider.openRouter,
+                  apiKey: 'test-key',
+                ),
+              ),
+            ),
+            transcriptionPipelineProvider.overrideWithValue(fakePipeline),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        container.read(documentExtractorProvider);
+        expect(fakePipeline.disposed, isFalse);
+
+        container.invalidate(documentExtractorProvider);
+        container.read(documentExtractorProvider);
+
+        expect(fakePipeline.disposeCalls, 0,
+            reason: 'transcriptionPipelineProvider owns the pipeline and '
+                'keeps serving it after the extractor rebuilds');
+        expect(fakePipeline.disposed, isFalse,
+            reason: 'the replacement extractor must receive a usable '
+                'pipeline, not one disposed by its predecessor');
+        expect(container.read(transcriptionPipelineProvider),
+            same(fakePipeline));
       });
     });
 
@@ -918,11 +982,20 @@ void main() {
     });
 
     group('bulkIngestionServiceProvider', () {
-      ProviderContainer buildContainer() {
+      ProviderContainer buildContainer({
+        List<Override> overrides = const [],
+        Future<Box<dynamic>> Function(String name)? boxOpener,
+      }) {
         final meter = _FakeUsageMeter();
         final repository = _SeededBudgetRepository(PrepBudget.defaults);
         return ProviderContainer(
           overrides: [
+            ...overrides,
+            // Deterministic jobs-box open by default: tests must not depend
+            // on Hive being initialised (or on box-open timing) (#4148).
+            bulkIngestionBoxOpenerProvider.overrideWithValue(
+              boxOpener ?? (name) async => _InMemoryBox(),
+            ),
             llmServiceProvider.overrideWithValue(
               LlmService(
                 config: const LlmConfiguration(
@@ -971,6 +1044,98 @@ void main() {
           reason: 'locale changes must not recreate the bulk ingestion service',
         );
       });
+
+      test(
+          'a failed jobs-box open is exposed on the stable service '
+          '(#4120, #1983)', () async {
+        final container = buildContainer(
+          boxOpener: (name) =>
+              Future<Box<dynamic>>.error(StateError('box unavailable')),
+        );
+        addTearDown(container.dispose);
+
+        final service = container.read(bulkIngestionServiceProvider);
+        // The provider is synchronous and fires init() unawaited; let the
+        // failed open settle before inspecting the exposed state.
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+        expect(
+          service.persistenceInitResult!.error,
+          contains('box unavailable'),
+        );
+        expect(
+          identical(container.read(bulkIngestionServiceProvider), service),
+          isTrue,
+          reason: 'a persistence failure must not recreate the service',
+        );
+      });
+
+      test(
+          'a jobs-box open completing after container dispose does not '
+          'notify the disposed service (#4148)', () async {
+        final boxGate = Completer<Box<dynamic>>();
+        final container = buildContainer(boxOpener: (name) => boxGate.future);
+        final service = container.read(bulkIngestionServiceProvider);
+
+        // The provider fires init() unawaited; tear the owner down while the
+        // box open is still pending, then let it complete.
+        container.dispose();
+        boxGate.complete(_InMemoryBox());
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+      });
+
+      test(
+          'a jobs-box open failing after container dispose does not notify '
+          'the disposed service (#4148)', () async {
+        final boxGate = Completer<Box<dynamic>>();
+        final container = buildContainer(boxOpener: (name) => boxGate.future);
+        final service = container.read(bulkIngestionServiceProvider);
+
+        container.dispose();
+        boxGate.completeError(StateError('late box failure'));
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+        expect(
+          service.persistenceInitResult!.error,
+          contains('late box failure'),
+        );
+      });
     });
   });
+}
+
+/// Minimal in-memory Hive box: [BulkIngestionService] only uses
+/// `isOpen`, `values`, `keys`, `put` and `delete` on the jobs box.
+class _InMemoryBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> _storage = {};
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<dynamic> get keys => _storage.keys;
+
+  @override
+  Iterable<dynamic> get values => _storage.values;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    _storage[key] = value;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    _storage.remove(key);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }

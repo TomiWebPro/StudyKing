@@ -172,7 +172,7 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const LinearProgressIndicator(
+          LinearProgressIndicator(
             minHeight: AppTheme.regularProgressHeight,
             borderRadius: AppTheme.progressRadius,
           ),
@@ -312,7 +312,7 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         ),
         const SizedBox(height: 8),
         ClipRRect(
-          borderRadius: BorderRadius.circular(AppRadius.xs),
+          borderRadius: AppRadius.circularXs,
           child: LinearProgressIndicator(
             value: progress,
             minHeight: AppTheme.regularProgressHeight,

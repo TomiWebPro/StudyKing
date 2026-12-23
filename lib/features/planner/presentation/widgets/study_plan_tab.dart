@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -190,11 +191,14 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         daysValue <= 0 ||
         hoursValue <= 0 ||
         hoursValue > 24) {
+      // The fields say themselves what is wrong with them. Without a subject
+      // there are no fields to say it.
       setState(() => _showValidation = true);
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10nGen.fillAllFieldsCorrectly)));
+      if (subjects.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10nGen.addSubjectFirst)));
+      }
       return;
     }
 
@@ -251,7 +255,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       ResponsiveUtils.formMaxWidth,
     );
     if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isXs) {
-      return Center(
+      // Beside the figure every page begins at the same height.
+      return Align(
+        alignment: R99Style.maybeOf(context) == null
+            ? Alignment.center
+            : Alignment.topCenter,
         child: SingleChildScrollView(
           padding: padding,
           child: _buildPlanHeader(context, state, l10n),
@@ -329,9 +337,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           const MissedLessonsSection(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
-        Text(
-          l10n.createStudyPlan,
-          style: Theme.of(context).textTheme.titleLarge,
+        // Already large: scaling it further than 1.5x only wraps it (#234).
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.5,
+          child: Text(
+            l10n.createStudyPlan,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         Align(
@@ -455,7 +467,12 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             isDense: true,
             style: Theme.of(context).textTheme.bodyLarge,
             initialValue: subjectDropdown.value,
-            decoration: InputDecoration(labelText: l10n.courseSubject),
+            decoration: InputDecoration(
+              labelText: l10n.courseSubject,
+              errorText: _showValidation && effectiveSubjectId == null
+                  ? l10n.requiredField
+                  : null,
+            ),
             hint: Text(l10n.courseHint),
             isExpanded: true,
             items: subjectDropdown.items,
@@ -516,7 +533,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             hintText: l10n.newStudyPlan,
           ),
         ),
-        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        SizedBox(
+          height: R99Style.maybeOf(context) == null
+              ? ResponsiveUtils.verticalSpacing(context)
+              : 20,
+        ),
         SizedBox(
           width: ResponsiveUtils.breakpointOf(context).isXs
               ? double.infinity
@@ -537,7 +558,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             padding: ResponsiveUtils.cardPadding(context),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+              borderRadius: AppRadius.circularSm,
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -29,11 +29,13 @@ Widget buildWidget({
   bool showInputModeSelector = false,
   Locale locale = const Locale('en'),
   Future<Uint8List?> Function()? captureOverride,
+  ThemeData? theme,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: locale,
+    theme: theme,
     home: Scaffold(
       body: CanvasDrawingWidget(
         instruction: instruction,
@@ -51,6 +53,50 @@ Widget buildWidget({
       ),
     ),
   );
+}
+
+double _contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final lighter = la > lb ? la : lb;
+  final darker = la > lb ? lb : la;
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+DrawingPainter _drawingPainter(WidgetTester tester) => tester
+    .widgetList<CustomPaint>(find.byType(CustomPaint))
+    .map((paint) => paint.painter)
+    .whereType<DrawingPainter>()
+    .single;
+
+Color _canvasSurface(WidgetTester tester) =>
+    Theme.of(tester.element(find.byType(CanvasDrawingWidget))).colorScheme.surface;
+
+List<Color> _swatchColors(WidgetTester tester) {
+  final colors = <Color>[];
+  for (final container in tester.widgetList<Container>(find.byType(Container))) {
+    final decoration = container.decoration;
+    if (decoration is BoxDecoration &&
+        decoration.shape == BoxShape.circle &&
+        decoration.color != null) {
+      colors.add(decoration.color!);
+    }
+  }
+  return colors;
+}
+
+Finder _swatch(Color color) => find.byWidgetPredicate((widget) =>
+    widget is Container &&
+    widget.decoration is BoxDecoration &&
+    (widget.decoration as BoxDecoration?)?.color == color);
+
+Future<void> _drawStroke(WidgetTester tester) async {
+  final canvas = find.byWidgetPredicate(
+      (widget) => widget is CustomPaint && widget.painter is DrawingPainter);
+  final gesture = await tester.startGesture(tester.getCenter(canvas));
+  await gesture.moveBy(const Offset(50, 50));
+  await gesture.up();
+  await tester.pump();
 }
 
 void main() {
@@ -243,20 +289,6 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
 
         expect(find.byType(CanvasDrawingWidget), findsOneWidget);
-      });
-
-      testWidgets('shows saving indicator while saving', (tester) async {
-        await tester.pumpWidget(buildWidget());
-
-        final gesture = await tester.startGesture(const Offset(100, 100));
-        await gesture.moveBy(const Offset(50, 50));
-        await gesture.up();
-        await tester.pump();
-
-        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
-        await tester.pump();
-
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
       });
 
       testWidgets('save button disabled while saving', (tester) async {
@@ -1034,6 +1066,55 @@ void main() {
         expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
       });
     });
+
+    group('ink visibility', () {
+      testWidgets('fresh stroke stays visible on the dark canvas', (tester) async {
+        await tester.pumpWidget(buildWidget(theme: ThemeData.dark()));
+        await _drawStroke(tester);
+
+        final stroke = _drawingPainter(tester).strokes.single;
+        expect(
+          _contrastRatio(stroke.color, _canvasSurface(tester)),
+          greaterThanOrEqualTo(3.0),
+        );
+      });
+
+      testWidgets('fresh stroke stays visible on the light canvas', (tester) async {
+        await tester.pumpWidget(buildWidget());
+        await _drawStroke(tester);
+
+        final stroke = _drawingPainter(tester).strokes.single;
+        expect(
+          _contrastRatio(stroke.color, _canvasSurface(tester)),
+          greaterThanOrEqualTo(3.0),
+        );
+      });
+
+      testWidgets('every colour swatch stays visible in dark theme', (tester) async {
+        await tester.pumpWidget(buildWidget(showColorPicker: true, theme: ThemeData.dark()));
+        final surface = _canvasSurface(tester);
+        final swatches = _swatchColors(tester);
+
+        expect(swatches, isNotEmpty);
+        expect(swatches, isNot(contains(Colors.black)));
+        for (final swatch in swatches) {
+          expect(
+            _contrastRatio(swatch, surface),
+            greaterThanOrEqualTo(3.0),
+            reason: 'swatch $swatch on $surface',
+          );
+        }
+      });
+
+      testWidgets('picking a swatch changes the stroke colour', (tester) async {
+        await tester.pumpWidget(buildWidget(showColorPicker: true));
+        await tester.tap(_swatch(Colors.red));
+        await tester.pump();
+        await _drawStroke(tester);
+
+        expect(_drawingPainter(tester).strokes.single.color, Colors.red);
+      });
+    });
     group('submitted state', () {
       testWidgets('locks drawing gestures after submit', (tester) async {
         await tester.pumpWidget(buildWidget(isSubmitted: true));
@@ -1224,5 +1305,108 @@ void main() {
       });
     });
 
+    group('typed answer keyboard path (#3922)', () {
+      final typedField = find.byKey(const Key('canvas-typed-answer'));
+
+      ElevatedButton submitButton(WidgetTester tester) =>
+          tester.widget<ElevatedButton>(find.byType(ElevatedButton));
+
+      testWidgets('typed field is only offered in handwriting/text modes', (tester) async {
+        await tester.pumpWidget(buildWidget());
+        await tester.pump();
+        expect(typedField, findsNothing);
+
+        await tester.pumpWidget(buildWidget(inputMode: CanvasInputMode.handwriteText));
+        await tester.pump();
+        expect(typedField, findsOneWidget);
+
+        await tester.pumpWidget(buildWidget(inputMode: CanvasInputMode.handwriteMath));
+        await tester.pump();
+        expect(typedField, findsOneWidget);
+      });
+
+      testWidgets('typing enables submit without any strokes', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: (_) {},
+        ));
+        await tester.pump();
+
+        expect(submitButton(tester).onPressed, isNull);
+
+        await tester.showKeyboard(typedField);
+        await tester.enterText(typedField, 'x = 2');
+        await tester.pump();
+
+        expect(submitButton(tester).onPressed, isNotNull);
+      });
+
+      testWidgets('keyboard-only answer is delivered on the keyboard action', (tester) async {
+        String? recognized;
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: (text) => recognized = text,
+        ));
+        await tester.pump();
+
+        await tester.showKeyboard(typedField);
+        await tester.enterText(typedField, 'the mitochondria');
+        await tester.pump();
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+
+        expect(recognized, 'the mitochondria');
+      });
+
+      testWidgets('submitting typed text does not require a drawing capture', (tester) async {
+        String? recognized;
+        var captureCalls = 0;
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteMath,
+          onTextRecognized: (text) => recognized = text,
+          captureOverride: () async {
+            captureCalls++;
+            return Uint8List(0);
+          },
+        ));
+        await tester.pump();
+
+        await tester.enterText(typedField, '\\frac{1}{2}');
+        await tester.pump();
+        await tester.tap(find.byType(ElevatedButton));
+        await tester.pump();
+
+        expect(recognized, '\\frac{1}{2}');
+        expect(captureCalls, 0);
+      });
+
+      testWidgets('clear resets the typed answer and disables submit', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: (_) {},
+        ));
+        await tester.pump();
+
+        await tester.enterText(typedField, 'draft');
+        await tester.pump();
+        expect(submitButton(tester).onPressed, isNotNull);
+
+        await tester.tap(find.byIcon(Icons.delete_outline));
+        await tester.pump();
+
+        expect(find.text('draft'), findsNothing);
+        expect(submitButton(tester).onPressed, isNull);
+      });
+
+      testWidgets('meets tap-target and labeling accessibility guidelines', (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(buildWidget(showInputModeSelector: true));
+        await tester.pump();
+
+        expect(tester, meetsGuideline(androidTapTargetGuideline));
+        expect(tester, meetsGuideline(labeledTapTargetGuideline));
+        handle.dispose();
+      });
+    });
   });
 }

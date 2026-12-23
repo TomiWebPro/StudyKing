@@ -519,6 +519,7 @@ void main() {
         width: 375,
       );
 
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expectProgressColor(tester, '33%', progress: 1 / 3);
     });
 
@@ -536,6 +537,7 @@ void main() {
         width: 1200,
       );
 
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expectProgressColor(tester, '33%', progress: 1 / 3);
     });
 
@@ -556,6 +558,7 @@ void main() {
 
       // es percent pattern separates the number and the sign with a
       // non-breaking space.
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expectProgressColor(tester, '33\u00a0%', progress: 1 / 3);
     });
 
@@ -573,6 +576,7 @@ void main() {
           width: 375,
         );
 
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
         expectProgressColor(tester, label, progress: mastered / 10);
       });
     }

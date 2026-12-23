@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/study_chart.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/mermaid_parser.dart';
@@ -129,7 +130,7 @@ class _FlowchartRenderer extends StatelessWidget {
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerHighest,
             border: Border.all(color: theme.colorScheme.outlineVariant),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: AppRadius.circularSm,
           ),
           child: Text(
             node.label,
@@ -188,7 +189,7 @@ class LabelCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.primaryContainer.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppRadius.resolve(6)),
       ),
       child: Text(text, style: theme.textTheme.bodySmall),
     );
@@ -376,8 +377,9 @@ class _BarRenderer extends StatelessWidget {
                   height: d.value * heightScale,
                   decoration: BoxDecoration(
                     color: accent,
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(4)),
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(AppRadius.resolve(AppRadius.xs)),
+                    ),
                   ),
                 ),
               const SizedBox(height: 4),
