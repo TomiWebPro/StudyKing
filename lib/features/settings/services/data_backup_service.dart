@@ -32,7 +32,7 @@ import 'package:studyking/features/dashboard/data/models/badge_model.dart'
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
     show ConceptMap;
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
-    show Flashcard;
+    show Flashcard, FlashcardReviewState;
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart'
     show StudyGuide;
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart'
@@ -669,6 +669,12 @@ class DataBackupService {
         if (storedKey.startsWith(prefix)) {
           return '$currentId${storedKey.substring(previousId.length)}';
         }
+      case HiveBoxNames.flashcardReviewStates:
+        return FlashcardReviewState.remapStudentId(
+          storedKey,
+          previousId: previousId,
+          currentId: currentId,
+        );
     }
     return storedKey;
   }
@@ -1004,6 +1010,8 @@ class DataBackupService {
         return json;
       case HiveBoxNames.flashcards:
         return Flashcard.fromJson(json);
+      case HiveBoxNames.flashcardReviewStates:
+        return FlashcardReviewState.fromBackup(json);
       case HiveBoxNames.studyGuides:
         return StudyGuide.fromJson(json);
       case HiveBoxNames.conceptMaps:
@@ -1191,6 +1199,9 @@ class DataBackupService {
         HiveBoxNames.topics => _BackupBox(Hive.box<Topic>(name)),
         HiveBoxNames.tutorSessions => _BackupBox(Hive.box<TutorSession>(name)),
         HiveBoxNames.flashcards => _BackupBox(Hive.box<Flashcard>(name)),
+        HiveBoxNames.flashcardReviewStates => _BackupBox(
+          Hive.box<FlashcardReviewState>(name),
+        ),
         HiveBoxNames.studyGuides => _BackupBox(Hive.box<StudyGuide>(name)),
         HiveBoxNames.conceptMaps => _BackupBox(Hive.box<ConceptMap>(name)),
         _ => null,

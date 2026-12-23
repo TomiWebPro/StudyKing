@@ -23,14 +23,26 @@ class SessionMigrationService {
     final target = await HiveInitializer.box<Session>(
       HiveBoxNames.sessionsTyped,
     );
+    final retryable = <String>[];
     for (final source in [HiveBoxNames.sessions, HiveBoxNames.focusSessions]) {
       final box = await HiveInitializer.box<String>(source);
-      await _move(box, target, focus: source == HiveBoxNames.focusSessions);
+      retryable.addAll(
+        await _move(box, target, focus: source == HiveBoxNames.focusSessions),
+      );
     }
-    await versions.put(flag, 1);
-    // put() only hands the frame to the OS: flush so a crash cannot bring
-    // back the drained legacy rows while the flag is already on disk (#1384).
-    await versions.flush();
+    // A row kept because it could not be decoded is not migrated: leaving the
+    // flag unset retries it on the next start, so a later, fixed decoder can
+    // still rescue it instead of it being stranded forever (#1645).
+    if (retryable.isEmpty) {
+      await versions.put(flag, 1);
+      // put() only hands the frame to the OS: flush so a crash cannot bring
+      // back the drained legacy rows while the flag is already on disk (#1384).
+      await versions.flush();
+    } else {
+      _logger.w(
+        'Session migration incomplete; retrying on next start: $retryable',
+      );
+    }
   }, context: 'migrate sessions');
 
   /// Moves one legacy [source] box's rows into [target].
@@ -43,16 +55,21 @@ class SessionMigrationService {
     Box<Session> target, {
     bool focus = true,
   }) => Result.capture(
-    () => _move(source, target, focus: focus),
+    () async {
+      await _move(source, target, focus: focus);
+    },
     context: 'move legacy sessions',
   );
 
-  static Future<void> _move(
+  /// Moves every migratable row and returns the source keys kept because
+  /// their row could not be decoded/mapped (retryable on the next start).
+  static Future<List<String>> _move(
     Box<String> source,
     Box<Session> target, {
     required bool focus,
   }) async {
-    var skipped = 0;
+    final retryable = <String>[];
+    final alreadyMigrated = <String>[];
     // Source rows are deleted only after the target box is flushed: Hive's
     // put() just hands the frame to the OS, so deleting first could lose a
     // session permanently if the process dies before writeback (#1384).
@@ -61,6 +78,7 @@ class SessionMigrationService {
     // value to E up front, so one mistyped legacy frame would abort the whole
     // migration before the per-entry guard below could skip it.
     for (final key in source.keys) {
+      final keyLabel = '$key';
       late final Session session;
       late final bool keepDetails;
       try {
@@ -70,7 +88,7 @@ class SessionMigrationService {
             'Skipping legacy session $key with unexpected value type '
             '${raw.runtimeType}',
           );
-          skipped++;
+          retryable.add(keyLabel);
           continue;
         }
         final row = jsonDecode(raw) as Map<String, dynamic>;
@@ -80,7 +98,7 @@ class SessionMigrationService {
             id.trim().isEmpty ||
             start is! String ||
             DateTime.tryParse(start) == null) {
-          skipped++;
+          retryable.add(keyLabel);
           continue;
         }
         // The live focus store also has per-topic statistics that the
@@ -100,12 +118,14 @@ class SessionMigrationService {
             : Session.fromJson(row);
       } catch (e) {
         _logger.w('Skipping invalid legacy session', e);
-        skipped++;
+        retryable.add(keyLabel);
         continue;
       }
       // Never discard an existing ID collision or swallow a storage error.
+      // The session is already in the typed box (the row survived a crash
+      // between `target.put` and `source.delete`), so it is not retryable.
       if (target.containsKey(session.id)) {
-        skipped++;
+        alreadyMigrated.add(keyLabel);
         continue;
       }
       await target.put(session.id, session);
@@ -118,9 +138,16 @@ class SessionMigrationService {
     // Flushed before the one-shot flag is: otherwise a crash could keep the
     // flag and bring the drained rows back for good (#3935).
     await source.flush();
-    if (skipped > 0) {
-      _logger.w('Kept $skipped invalid or duplicate session rows');
+    if (retryable.isNotEmpty) {
+      _logger.w('Kept ${retryable.length} invalid session rows: $retryable');
     }
+    if (alreadyMigrated.isNotEmpty) {
+      _logger.w(
+        'Kept ${alreadyMigrated.length} session rows already present in '
+        '${HiveBoxNames.sessionsTyped}: $alreadyMigrated',
+      );
+    }
+    return retryable;
   }
 
   /// Maps a production focus row (`FocusSession.toJson`) onto a [Session].

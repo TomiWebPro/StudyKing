@@ -87,6 +87,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   FocusSession? _lastFocusSession;
   int _inlinePracticeQuestionCount = 10;
 
+  /// Minimum question count for an all-subjects review run; applied to that
+  /// run only, never written back into [_inlinePracticeQuestionCount].
+  static const int _allSubjectsMinQuestionCount = 50;
+
   bool _subjectsError = false;
   bool _dueCountsError = false;
   bool _statsError = false;
@@ -1456,10 +1460,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _inlinePracticeActive = true;
       _inlinePracticeSubject = null;
       _inlinePracticeStartedAt = DateTime.now();
-      if (_inlinePracticeQuestionCount < 50) {
-        _inlinePracticeQuestionCount = 50;
-      }
     });
+  }
+
+  /// Question count for the current inline practice run. All-subjects review
+  /// asks for at least [_allSubjectsMinQuestionCount] questions, but that is a
+  /// per-run value: the user's chip selection ([_inlinePracticeQuestionCount])
+  /// is never mutated, so the next quick practice keeps their choice (#1624).
+  int get _effectiveInlinePracticeQuestionCount {
+    if (_inlinePracticeSubject != null) return _inlinePracticeQuestionCount;
+    return _inlinePracticeQuestionCount < _allSubjectsMinQuestionCount
+        ? _allSubjectsMinQuestionCount
+        : _inlinePracticeQuestionCount;
   }
 
   Future<void> _onInlinePracticeComplete(int correct, int total, Map<String, TopicAccuracy> perTopic) async {
@@ -1764,7 +1776,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 child: InlinePracticeWidget(
                   subjectId: subject?.id,
                   topicId: topicId,
-                  questionCount: _inlinePracticeQuestionCount,
+                  questionCount: _effectiveInlinePracticeQuestionCount,
                   sessionType: _sessionType,
                   onComplete: _onInlinePracticeComplete,
                 ),

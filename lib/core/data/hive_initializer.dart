@@ -22,7 +22,8 @@ import 'package:studyking/features/dashboard/data/models/badge_model.dart'
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
     show ConceptMap;
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
-    show Flashcard;
+    show Flashcard, FlashcardReviewState;
+import 'package:studyking/features/flashcards/data/repositories/flashcard_review_state_repository.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart'
     show StudyGuide;
 import 'package:studyking/features/lessons/data/models/lesson_model.dart'
@@ -202,6 +203,7 @@ class HiveInitializer {
     visit<PlanAdvisorSuggestionModel>(HiveBoxNames.planAdvisorSuggestions);
     visit<int>(HiveBoxNames.dbVersion);
     visit<Flashcard>(HiveBoxNames.flashcards);
+    visit<FlashcardReviewState>(HiveBoxNames.flashcardReviewStates);
     visit<StudyGuide>(HiveBoxNames.studyGuides);
     visit<ConceptMap>(HiveBoxNames.conceptMaps);
     visit<LearningPreference>(HiveBoxNames.learningPreferences);
@@ -756,6 +758,44 @@ class HiveInitializer {
       _logger.w(
         'Skipping recaps45 rewrite; unavailable box(es): '
         '${[HiveBoxNames.lessonRecaps, HiveBoxNames.dbVersion].where((name) => !healthy(name)).join(', ')}',
+      );
+    }
+    // One-time move of pre-#1666 card-global review state into the
+    // per-student review-state box. Runs whenever legacy state is present
+    // (no marker), so a backup restored later still migrates; a card is
+    // cleared only after its state was stored, and a missing student id
+    // defers the card-global part instead of losing it.
+    if (healthy(HiveBoxNames.flashcards) &&
+        healthy(HiveBoxNames.flashcardReviewStates) &&
+        healthy(HiveBoxNames.studentId)) {
+      final cards = Hive.box<Flashcard>(HiveBoxNames.flashcards);
+      if (cards.values.any((card) => card.hasLegacyReviewState)) {
+        final rawId = Hive.box<dynamic>(HiveBoxNames.studentId).get('id');
+        final studentId = rawId is String ? rawId : '';
+        try {
+          final migrated =
+              await FlashcardReviewStateRepository.migrateLegacyState(
+                cards: cards,
+                states: Hive.box<FlashcardReviewState>(
+                  HiveBoxNames.flashcardReviewStates,
+                ),
+                studentId: studentId,
+              );
+          if (migrated > 0) {
+            _logger.i('Moved legacy review state for $migrated flashcard(s)');
+          }
+        } catch (e, stack) {
+          _logger.w(
+            'Flashcard review-state migration failed; will retry',
+            e,
+            stack,
+          );
+        }
+      }
+    } else {
+      _logger.w(
+        'Skipping flashcard review-state migration; unavailable box(es): '
+        '${[HiveBoxNames.flashcards, HiveBoxNames.flashcardReviewStates, HiveBoxNames.studentId].where((name) => !healthy(name)).join(', ')}',
       );
     }
     if (migrationError != null) {

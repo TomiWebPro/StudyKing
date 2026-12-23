@@ -27,12 +27,14 @@ class FlashcardAdapter extends TypeAdapter<Flashcard> {
       nextReview: fields[9] as DateTime?,
       mastery: (fields[10] as num?)?.toDouble() ?? 0.0,
       srDataJson: fields[11] as String?,
+      reviewStatesByStudent:
+          (fields[12] as Map?)?.map((k, v) => MapEntry('$k', '$v')) ?? const {},
     );
   }
 
   @override
   void write(BinaryWriter writer, Flashcard obj) {
-    writer.writeByte(12);
+    writer.writeByte(13);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -57,6 +59,52 @@ class FlashcardAdapter extends TypeAdapter<Flashcard> {
     writer.write(obj.mastery);
     writer.writeByte(11);
     writer.write(obj.srDataJson);
+    writer.writeByte(12);
+    writer.write(obj.reviewStatesByStudent);
+  }
+}
+
+/// Codec for the dedicated per-student review-state box.
+///
+/// The box key ([FlashcardReviewState.storageKey]) is authoritative; the
+/// adapter still persists both ids inside the record so a backup carries
+/// them and a restore can re-key by student id.
+class FlashcardReviewStateAdapter extends TypeAdapter<FlashcardReviewState> {
+  @override
+  final int typeId = 46;
+
+  @override
+  FlashcardReviewState read(BinaryReader reader) {
+    final numOfFields = reader.readByte();
+    final fields = <int, dynamic>{};
+    for (int i = 0; i < numOfFields; i++) {
+      fields[reader.readByte()] = reader.read();
+    }
+    return FlashcardReviewState(
+      studentId: fields[0] as String,
+      cardId: fields[1] as String,
+      nextReview: fields[2] as DateTime?,
+      mastery: (fields[3] as num?)?.toDouble() ?? 0.0,
+      srDataJson: fields[4] as String?,
+      updatedAt: fields[5] as DateTime,
+    );
+  }
+
+  @override
+  void write(BinaryWriter writer, FlashcardReviewState obj) {
+    writer.writeByte(6);
+    writer.writeByte(0);
+    writer.write(obj.studentId);
+    writer.writeByte(1);
+    writer.write(obj.cardId);
+    writer.writeByte(2);
+    writer.write(obj.nextReview);
+    writer.writeByte(3);
+    writer.write(obj.mastery);
+    writer.writeByte(4);
+    writer.write(obj.srDataJson);
+    writer.writeByte(5);
+    writer.write(obj.updatedAt);
   }
 }
 
@@ -102,8 +150,7 @@ class StudyGuideAdapter extends TypeAdapter<StudyGuide> {
   }
 }
 
-class ConceptMapAdapter extends TypeAdapter<ConceptMap> {
-  @override
+class ConceptMapAdapter extends TypeAdapter<ConceptMap> {  @override
   final int typeId = 40;
 
   @override

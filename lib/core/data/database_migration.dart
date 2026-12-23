@@ -72,7 +72,9 @@ class DatabaseMigration {
     // is killed mid-way, the restore is already committed and `version` stays
     // at [currentVersionNum], so the step loop above never re-runs step 2 and
     // the legacy rows would stay invisible forever (#3456). Re-running here
-    // retries the drain; a completed migration is a no-op.
+    // retries the drain; a completed migration is a no-op. #1645's kept rows
+    // also retry here because the drain leaves the flag unset until every row
+    // is migrated; kept rows are not a failure Result, so they never throw.
     final stranded = await SessionMigrationService.migrateIfNeeded();
     if (stranded.isFailure) {
       throw StateError(stranded.error ?? 'Session migration failed');
