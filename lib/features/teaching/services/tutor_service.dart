@@ -1073,7 +1073,14 @@ class TutorService {
       // TaskReconstructor can rebuild this closure after a restart (closures
       // are not serialised to Hive).
       payload: jsonEncode({'kind': 'adherence_check', 'studentId': studentId}),
-    );
+    ).then((result) {
+      if (result.isFailure) {
+        _logger.w(
+          'Post-lesson adherence prep task could not be persisted: '
+          '${result.error}',
+        );
+      }
+    });
   }
 
   void _enqueueWeakTopicAnalysis(String studentId) {
@@ -1094,7 +1101,14 @@ class TutorService {
       // Vision Next-Term §4.1: payload carries the task kind + studentId so the
       // TaskReconstructor can rebuild this closure after a restart.
       payload: jsonEncode({'kind': 'weak_topic_reanalysis', 'studentId': studentId}),
-    );
+    ).then((result) {
+      if (result.isFailure) {
+        _logger.w(
+          'Weak-topic reanalysis prep task could not be persisted: '
+          '${result.error}',
+        );
+      }
+    });
   }
 
   /// Generates a pre-built lesson as an off-period prep task (Vision
@@ -1357,7 +1371,14 @@ class TutorService {
         'kind': 'next_topic_lesson_prep',
         'studentId': session.studentId,
       }),
-    );
+    ).then((result) {
+      if (result.isFailure) {
+        _logger.w(
+          'Next-topic lesson prep task could not be persisted: '
+          '${result.error}',
+        );
+      }
+    });
   }
 
   void _resetState() {
