@@ -57,15 +57,20 @@ class MasteryProgressCard extends StatelessWidget {
     final filtered = syllabusMastery != null;
     final masteryStates = syllabusMastery ?? const <MasteryState>[];
 
-    final totalTopics = filtered
-        ? (syllabusTotalTopics ?? masteryStates.length)
-        : data.totalTopics;
     bool isMastered(MasteryState m) =>
         m.masteryLevel.index >= MasteryLevel.proficient.index;
     bool isWeak(MasteryState m) => m.accuracy < 0.6;
     final masteredTopics = filtered
         ? masteryStates.where(isMastered).length
         : data.masteredTopics;
+    // The syllabus topic count is the true denominator; the tracked states
+    // only cover topics that already have a saved MasteryState. Never let the
+    // denominator fall below the mastered count (e.g. a deleted topic keeps
+    // its state) so the progress bar stays within 0..1.
+    final syllabusTopics = syllabusTotalTopics ?? masteryStates.length;
+    final totalTopics = filtered
+        ? (syllabusTopics > masteredTopics ? syllabusTopics : masteredTopics)
+        : data.totalTopics;
     final weakTopics = filtered
         ? masteryStates.where(isWeak).length
         : data.weakTopics;

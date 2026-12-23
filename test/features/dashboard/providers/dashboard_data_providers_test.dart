@@ -459,19 +459,23 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
 
 class _FakeSourceRepo extends SourceRepository {
   final bool _throwOnGetByStudent;
+  final bool _failOnGetByStudent;
   final List<Source> _sources;
   bool used = false;
 
   _FakeSourceRepo({
     bool throwOnGetByStudent = false,
+    bool failOnGetByStudent = false,
     List<Source> sources = const [],
-  }) : _throwOnGetByStudent = throwOnGetByStudent,
-       _sources = sources;
+  })  : _throwOnGetByStudent = throwOnGetByStudent,
+        _failOnGetByStudent = failOnGetByStudent,
+        _sources = sources;
 
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     used = true;
     if (_throwOnGetByStudent) throw Exception('getByStudent error');
+    if (_failOnGetByStudent) return Result.failure('sources unavailable');
     return Result.success([..._sources]);
   }
 }
@@ -1444,12 +1448,39 @@ void main() {
   });
 
   group('dashboardSourceCountProvider', () {
-    test('returns 0 when source repository fails', () async {
+    test('surfaces a thrown source read as an error, not an empty library',
+        () async {
       final sourceRepo = _FakeSourceRepo(throwOnGetByStudent: true);
       final container = _createContainer(sourceRepo: sourceRepo);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardSourceCountProvider('s1').future);
+      final provider = dashboardSourceCountProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<Exception>()),
+      );
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
+    });
+
+    test('surfaces a failed source read as an error, not an empty library',
+        () async {
+      final sourceRepo = _FakeSourceRepo(failOnGetByStudent: true);
+      final container = _createContainer(sourceRepo: sourceRepo);
+      addTearDown(container.dispose);
+
+      final provider = dashboardSourceCountProvider('s1');
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
+    });
+
+    test('returns 0 for an empty library', () async {
+      final sourceRepo = _FakeSourceRepo();
+      final container = _createContainer(sourceRepo: sourceRepo);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardSourceCountProvider('s1').future);
       expect(result, 0);
     });
   });

@@ -403,5 +403,70 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.text('5'), findsOneWidget);
     });
+
+    group('syllabus denominator', () {
+      MasteryState syllabusState({
+        required String topicId,
+        MasteryLevel level = MasteryLevel.novice,
+        double accuracy = 0.5,
+      }) {
+        final now = DateTime.now();
+        return MasteryState(
+          studentId: 's1',
+          topicId: topicId,
+          accuracy: accuracy,
+          masteryLevel: level,
+          lastAttempt: now,
+          lastUpdated: now,
+        );
+      }
+
+      testWidgets(
+          'a 10-topic syllabus with 1 proficient tracked topic shows 10%, not 100%',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          MasteryProgressCard(
+            syllabusMastery: [
+              syllabusState(
+                topicId: 't1',
+                level: MasteryLevel.proficient,
+                accuracy: 0.9,
+              ),
+            ],
+            syllabusTotalTopics: 10,
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        final progress = tester.widget<LinearProgressIndicator>(
+          find.byType(LinearProgressIndicator),
+        );
+        expect(progress.value, closeTo(0.1, 0.001));
+        // Total topics comes from the syllabus, not from the tracked states.
+        expect(find.text('10'), findsOneWidget);
+        expect(find.text('9'), findsOneWidget); // in progress = 10 - 1 - 0
+      });
+
+      testWidgets(
+          'no mastery records with a known topic count is 0%, not no-data',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          const MasteryProgressCard(
+            syllabusMastery: [],
+            syllabusTotalTopics: 10,
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('No mastery data for this syllabus yet.'),
+          findsNothing,
+        );
+        final progress = tester.widget<LinearProgressIndicator>(
+          find.byType(LinearProgressIndicator),
+        );
+        expect(progress.value, 0.0);
+      });
+    });
   });
 }

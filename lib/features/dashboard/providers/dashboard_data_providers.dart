@@ -390,13 +390,14 @@ final dashboardSourceCountProvider = FutureProvider.family<int, String>((ref, st
     final repo = ref.watch(sourceRepositoryProvider);
     final sourcesResult = await repo.getByStudent(studentId);
     if (sourcesResult.isFailure) {
-      _dashboardLogger.w('Failed to get source count: ${sourcesResult.error}');
-      return 0;
+      // A failed read is not an empty library: propagate it so the card can
+      // show an error with retry instead of "No sources available".
+      throw StateError(sourcesResult.error ?? 'Failed to get source count');
     }
     return sourcesResult.data?.length ?? 0;
   } catch (e) {
     _dashboardLogger.w('Failed to get source count', e);
-    return 0;
+    rethrow;
   }
 });
 

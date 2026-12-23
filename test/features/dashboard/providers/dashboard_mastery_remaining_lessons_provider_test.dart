@@ -22,13 +22,19 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 class FakeMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> states;
   final List<QuestionMasteryState> dueQuestions;
+  final bool throwOnMastery;
 
-  FakeMasteryGraphService(this.states, this.dueQuestions)
-      : super();
+  FakeMasteryGraphService(
+    this.states,
+    this.dueQuestions, {
+    this.throwOnMastery = false,
+  }) : super();
 
   @override
-  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) =>
-      Future.value(Result.success(states));
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) {
+    if (throwOnMastery) throw Exception('mastery read failed');
+    return Future.value(Result.success(states));
+  }
 
   @override
   Future<Result<List<QuestionMasteryState>>> getQuestionsDueForReview(
@@ -164,6 +170,7 @@ void main() {
             .overrideWith((ref) => FakeSpacedRepetitionService([])),
         topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository(0)),
       ]);
+
 
       final provider = dashboardMasteryRemainingLessonsProvider('s1');
       await expectLater(
