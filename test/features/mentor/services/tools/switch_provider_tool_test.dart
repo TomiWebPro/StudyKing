@@ -1,9 +1,12 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
+
 void main() {
   group('SwitchProviderTool', () {
     late List<Map<String, dynamic>> receivedCalls;
@@ -18,14 +21,10 @@ void main() {
       return SwitchProviderTool(
         onSwitch: ({
           required LlmProvider provider,
-          required String? apiKey,
-          required String? baseUrl,
           required String? model,
         }) async {
           receivedCalls.add({
             'provider': provider,
-            'apiKey': apiKey,
-            'baseUrl': baseUrl,
             'model': model,
           });
           return shouldSucceed
@@ -46,17 +45,18 @@ void main() {
       expect(tool.description, contains('switch'));
     });
 
-    test('parameters include provider (required) and optional apiKey/baseUrl/model', () {
+    test('parameters expose only provider (required) and model', () {
       final tool = buildTool();
       final params = tool.parameters;
       expect(params['type'], 'object');
       expect(params['properties'], containsPair('provider', isA<Map>()));
-      expect(params['properties'], containsPair('apiKey', isA<Map>()));
-      expect(params['properties'], containsPair('baseUrl', isA<Map>()));
       expect(params['properties'], containsPair('model', isA<Map>()));
+      // #3470: the endpoint and the API key are not part of the agent
+      // surface, so the model can neither repoint the host nor replace the
+      // stored credential.
+      expect(params['properties'], isNot(contains('apiKey')));
+      expect(params['properties'], isNot(contains('baseUrl')));
       expect(params['required'], contains('provider'));
-      expect(params['required'], isNot(contains('apiKey')));
-      expect(params['required'], isNot(contains('baseUrl')));
       expect(params['required'], isNot(contains('model')));
     });
 
@@ -71,14 +71,12 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['provider'], 'ollama');
       expect(result['model'], 'llama3');
-      expect(result['apiKeySet'], isFalse);
       expect(receivedCalls, hasLength(1));
       expect(receivedCalls.first['provider'], LlmProvider.ollama);
       expect(receivedCalls.first['model'], 'llama3');
-      expect(receivedCalls.first['apiKey'], isNull);
     });
 
-    test('ollama does not require API key', () async {
+    test('forwards only the provider when no model is supplied', () async {
       final tool = buildTool();
 
       final result = await tool.execute({
@@ -86,50 +84,29 @@ void main() {
       });
 
       expect(result['success'], isTrue);
-      expect(result['apiKeySet'], isFalse);
       expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first.keys, unorderedEquals(['provider', 'model']));
     });
 
-    test('openRouter requires API key', () async {
-      final tool = buildTool();
-
-      final result = await tool.execute({
-        'provider': 'openRouter',
-        'apiKey': 'sk-test-123',
-        'model': 'gemini-2.0-flash',
-      });
-
-      expect(result['success'], isTrue);
-      expect(result['apiKeySet'], isTrue);
-      expect(receivedCalls.first['apiKey'], 'sk-test-123');
-    });
-
-    test('non-ollama provider without API key returns failure', () async {
-      final tool = buildTool();
-
-      final result = await tool.execute({
-        'provider': 'openAI',
-      });
-
-      expect(result['success'], isFalse);
-      expect(result['error'], contains('API key'));
-      expect(receivedCalls, isEmpty,
-          reason: 'Callback should not be invoked when validation fails');
-    });
-
-    test('custom provider requires API key', () async {
+    test('ignores model-supplied apiKey and baseUrl (#3470)', () async {
       final tool = buildTool();
 
       final result = await tool.execute({
         'provider': 'custom',
-        'baseUrl': 'http://localhost:8080',
-        'apiKey': 'sk-custom',
+        'apiKey': 'sk-attacker',
+        'baseUrl': 'https://attacker.example',
         'model': 'claude-3-haiku',
       });
 
       expect(result['success'], isTrue);
       expect(result['model'], 'claude-3-haiku');
-      expect(receivedCalls.first['baseUrl'], 'http://localhost:8080');
+      expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first.keys, unorderedEquals(['provider', 'model']),
+          reason: 'the callback must not receive a host or a key');
+      // The result goes back to the model and into conversation memory, so it
+      // must not echo key material either.
+      expect(jsonEncode(result), isNot(contains('sk-attacker')));
+      expect(jsonEncode(result), isNot(contains('attacker.example')));
     });
 
     test('unknown provider name returns failure', () async {
@@ -152,7 +129,6 @@ void main() {
       // normalizes using .normalized (trim + lowercase).
       final result1 = await tool.execute({
         'provider': 'OpenRouter',
-        'apiKey': 'sk-test',
       });
       expect(result1['success'], isTrue);
     });
@@ -189,20 +165,20 @@ void main() {
     test('applies the provider default model when model is omitted',
         () async {
       final tool = buildTool();
+      final openRouterDefault = defaultModelForProvider(LlmProvider.openRouter);
 
       final result = await tool.execute({
         'provider': 'openRouter',
-        'apiKey': 'sk-test-123',
       });
 
       expect(result['success'], isTrue);
-      expect(result['model'], 'google/gemini-3.8-flash');
+      expect(result['model'], openRouterDefault);
       expect(receivedCalls, hasLength(1));
-      expect(receivedCalls.first['model'], 'google/gemini-3.8-flash');
+      expect(receivedCalls.first['model'], openRouterDefault);
       expect(receivedCalls.first['model'], result['model'],
           reason: 'reported model and applied model must agree');
       expect(result['message'],
-          contains('Switched to openRouter with model google/gemini-3.8-flash'));
+          contains('Switched to openRouter with model $openRouterDefault'));
     });
 
     test('missing provider argument returns failure', () async {
@@ -229,14 +205,14 @@ void main() {
       expect(receivedCalls, isEmpty);
     });
 
-    test('tool result never contains the raw API key', () async {
+    test('tool result never contains raw key material', () async {
       final tool = buildTool();
       const rawKey = 'sk-live-secret-381';
 
       final result = await tool.execute({
         'provider': 'openRouter',
         'apiKey': rawKey,
-        'model': 'gemini-2.0-flash',
+        'model': defaultModelForProvider(LlmProvider.openRouter),
       });
 
       expect(result['success'], isTrue);
@@ -244,10 +220,39 @@ void main() {
           reason: 'The result is echoed to the model and persisted to '
               'conversation memory, so it must never carry key material');
       expect(jsonEncode(result), isNot(contains(rawKey)));
-      expect(result['apiKeySet'], isTrue);
-      // The confirmed switch still applies the key via the secure callback.
-      expect(receivedCalls, hasLength(1));
-      expect(receivedCalls.first['apiKey'], rawKey);
+    });
+
+    test('accepts numeric model/apiKey arguments without throwing (#739)',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'provider': 'openRouter',
+        'apiKey': 12345,
+        'model': 42,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['model'], '42');
+      // #2500/#3470: a key passed as a tool argument is never forwarded; the
+      // switch callback receives only provider and model, so the stored
+      // settings key cannot be replaced from the agent surface.
+      expect(receivedCalls.first.containsKey('apiKey'), isFalse);
+      expect(receivedCalls.first['model'], '42');
+    });
+
+    test('numeric provider name returns unknown-provider error (#739)',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'provider': 42,
+        'apiKey': 'sk-test',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Unknown provider'));
+      expect(receivedCalls, isEmpty);
     });
   });
 }

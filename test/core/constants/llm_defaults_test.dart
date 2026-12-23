@@ -6,6 +6,8 @@ void main() {
   group('defaultModelForProvider', () {
     test('returns a namespaced slug for OpenRouter', () {
       expect(defaultModelForProvider(LlmProvider.openRouter), contains('/'));
+      expect(defaultModelForProvider(LlmProvider.openRouter),
+          equals(openRouterDefaultModel));
     });
 
     test('returns llama3 for Ollama', () {

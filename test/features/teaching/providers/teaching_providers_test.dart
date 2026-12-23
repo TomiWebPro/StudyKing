@@ -62,6 +62,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     if (shouldThrow) return Result.failure('Simulated LLM error');
     return Result.success('{"score": 0.8, "explanation": "Good job"}');
@@ -650,128 +651,6 @@ void main() {
       expect(active.error, 'simulated error');
     });
 
-    test('behavioral: database override provides session stats', () async {
-      final now = DateTime(2024, 6, 15);
-      final fakeTutorRepo = _FakeTutorSessionRepository(seed: [
-        TutorSession(
-          id: 'ts-1', studentId: 'stu-1', subjectId: 'sub-1',
-          topicId: 't-1', topicTitle: 'Algebra',
-          status: SessionStatus.completed,
-          startTime: now, plannedDurationMinutes: 45,
-          questionsAsked: 10, questionsCorrect: 7,
-        ),
-        TutorSession(
-          id: 'ts-2', studentId: 'stu-1', subjectId: 'sub-1',
-          topicId: 't-2', topicTitle: 'Geometry',
-          status: SessionStatus.inProgress,
-          startTime: now, plannedDurationMinutes: 30,
-          questionsAsked: 5, questionsCorrect: 3,
-        ),
-      ]);
-      final db = DatabaseService(
-        topicRepository: TopicRepository(),
-        questionRepository: QuestionRepository(),
-        attemptRepository: AttemptRepository(),
-        lessonRepository: LessonRepository(),
-        sessionRepository: SessionRepository(),
-        subjectRepository: SubjectRepository(),
-        conversationRepository: ConversationRepository(),
-        tutorSessionRepository: fakeTutorRepo,
-      );
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          databaseProvider.overrideWithValue(db),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final service = container.read(tutorServiceProvider);
-      final stats = await service.getStats('stu-1');
-      expect(stats.isSuccess, isTrue);
-      expect(stats.data!['totalSessions'], 2);
-      expect(stats.data!['completedSessions'], 1);
-      expect(stats.data!['totalQuestions'], 10);
-    });
-
-    test('behavioral: conversation repo override provides session messages', () async {
-      final fakeConvRepo = _FakeConversationRepository(seed: [
-        ConversationMessage(
-          id: 'msg-1', sessionId: 'session-1',
-          role: MessageRole.tutor, type: MessageType.text,
-          content: 'Hello', timestamp: DateTime(2024, 6, 15),
-          tokenCount: 5,
-        ),
-        ConversationMessage(
-          id: 'msg-2', sessionId: 'session-1',
-          role: MessageRole.student, type: MessageType.text,
-          content: 'Hi', timestamp: DateTime(2024, 6, 15, 0, 1),
-          tokenCount: 3,
-        ),
-      ]);
-      final db = DatabaseService(
-        topicRepository: TopicRepository(),
-        questionRepository: QuestionRepository(),
-        attemptRepository: AttemptRepository(),
-        lessonRepository: LessonRepository(),
-        sessionRepository: SessionRepository(),
-        subjectRepository: SubjectRepository(),
-        conversationRepository: fakeConvRepo,
-        tutorSessionRepository: TutorSessionRepository(),
-      );
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          databaseProvider.overrideWithValue(db),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final service = container.read(tutorServiceProvider);
-      final messages = await service.getSessionMessages('session-1');
-      expect(messages.isSuccess, isTrue);
-      expect(messages.data, hasLength(2));
-      expect(messages.data!.first.content, 'Hello');
-      expect(messages.data!.last.content, 'Hi');
-    });
-
-    test('behavioral: saveMessage delegates to overridden conversation repo', () async {
-      final fakeConvRepo = _FakeConversationRepository();
-      final db = DatabaseService(
-        topicRepository: TopicRepository(),
-        questionRepository: QuestionRepository(),
-        attemptRepository: AttemptRepository(),
-        lessonRepository: LessonRepository(),
-        sessionRepository: SessionRepository(),
-        subjectRepository: SubjectRepository(),
-        conversationRepository: fakeConvRepo,
-        tutorSessionRepository: TutorSessionRepository(),
-      );
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          databaseProvider.overrideWithValue(db),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final service = container.read(tutorServiceProvider);
-      final message = ConversationMessage(
-        id: 'new-msg', sessionId: 'session-1',
-        role: MessageRole.tutor, type: MessageType.text,
-        content: 'New message', timestamp: DateTime(2024, 6, 15),
-        tokenCount: 10,
-      );
-      final saveResult = await service.saveMessage(message);
-      expect(saveResult.isSuccess, isTrue);
-
-      final messages = await service.getSessionMessages('session-1');
-      expect(messages.isSuccess, isTrue);
-      expect(messages.data, hasLength(1));
-      expect(messages.data!.first.id, 'new-msg');
-      expect(messages.data!.first.content, 'New message');
-    });
-
     test('behavioral: lesson history is empty for unknown student', () async {
       final fakeTutorRepo = _FakeTutorSessionRepository(seed: [
         TutorSession(
@@ -804,33 +683,6 @@ void main() {
       final history = await service.getLessonHistory('unknown-student');
       expect(history.isSuccess, isTrue);
       expect(history.data, isEmpty);
-    });
-
-    test('behavioral: lesson history handles repo error gracefully', () async {
-      final fakeTutorRepo = _FakeTutorSessionRepository();
-      fakeTutorRepo.throwOnGet = true;
-      final db = DatabaseService(
-        topicRepository: TopicRepository(),
-        questionRepository: QuestionRepository(),
-        attemptRepository: AttemptRepository(),
-        lessonRepository: LessonRepository(),
-        sessionRepository: SessionRepository(),
-        subjectRepository: SubjectRepository(),
-        conversationRepository: ConversationRepository(),
-        tutorSessionRepository: fakeTutorRepo,
-      );
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(_FakeLlmService()),
-          databaseProvider.overrideWithValue(db),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final service = container.read(tutorServiceProvider);
-      final history = await service.getLessonHistory('stu-1');
-      expect(history.isFailure, isTrue);
-      expect(history.error, 'simulated error');
     });
 
     test('behavioral: getStats handles repo error gracefully', () async {

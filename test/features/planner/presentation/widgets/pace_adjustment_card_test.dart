@@ -14,6 +14,8 @@ import 'package:studyking/features/planner/presentation/widgets/pace_adjustment_
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+import '../../../../helpers/fakes.dart' show FakePlanAdherenceOrchestrator;
+
 /// True when the local zone observes the 2026-03-08 US
 /// spring-forward (a 23h day), e.g. America/New_York. The
 /// estimated-finish DST regression below can only reproduce the
@@ -31,6 +33,9 @@ class _FakePlannerService extends PlannerService {
           lessonAgentService: null,
           localeName: 'en',
           fixedStudentId: 'student-1',
+          // switchActivePlan reloads plan-scoped data (#3759), which reads
+          // adherence; keep the widget test off the real Hive-backed service.
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
         );
 
   final PersonalLearningPlan? _plan;

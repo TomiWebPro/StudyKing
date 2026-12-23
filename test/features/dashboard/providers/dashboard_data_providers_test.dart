@@ -47,7 +47,7 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 
 class _FakeMasteryGraphService extends MasteryGraphService {
@@ -194,22 +194,66 @@ class _FakeTopicRepo extends TopicRepository {
 class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
   final double _avgAdherence;
   final List<PlanAdherenceModel> _weeklyRecords;
+  final bool failAverage;
+  final bool failWeekly;
+  final List<PlanAdherenceModel> _records;
 
   _FakePlanAdherenceRepo({
     double avgAdherence = 0.0,
     List<PlanAdherenceModel> weeklyRecords = const [],
+    this.failAverage = false,
+    this.failWeekly = false,
+    List<PlanAdherenceModel> records = const [],
   })  : _avgAdherence = avgAdherence,
-        _weeklyRecords = weeklyRecords;
+        _weeklyRecords = weeklyRecords,
+        _records = records;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<double>> getAverageAdherence(String studentId) async => Result.success(_avgAdherence);
+  Future<Result<double>> getAverageAdherence(String studentId) async {
+    if (failAverage) return Result.failure('avg unavailable');
+    return Result.success(_avgAdherence);
+  }
 
   @override
-  Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async =>
-      Result.success(_weeklyRecords);
+  Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async {
+    if (failWeekly) return Result.failure('weekly unavailable');
+    return Result.success(_weeklyRecords);
+  }
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async =>
+      Result.success(_records.where((m) => m.studentId == studentId).toList());
+
+  @override
+  Future<Result<double>> getAverageAdherenceForPlan(
+      String studentId, String planId) async {
+    final metrics = _records
+        .where((m) =>
+            m.studentId == studentId &&
+            PlanAdherenceRepository.matchesPlan(m, planId))
+        .toList();
+    if (metrics.isEmpty) return Result.success(0.0);
+    return Result.success(
+        metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) /
+            metrics.length);
+  }
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getWeeklyForPlan(
+      String studentId, String planId) async {
+    final now = DateTime.now();
+    final weekAgo = now.subtract(const Duration(days: 7));
+    return Result.success(_records
+        .where((m) =>
+            m.studentId == studentId &&
+            PlanAdherenceRepository.matchesPlan(m, planId) &&
+            m.date.isAfter(weekAgo) &&
+            m.date.isBefore(now.add(const Duration(seconds: 1))))
+        .toList());
+  }
 }
 
 class _FakeSessionRepo extends SessionRepository {
@@ -310,8 +354,11 @@ ProviderContainer _createContainer({
         sourceRepositoryProvider.overrideWithValue(sourceRepo),
       if (nudgeRepo != null)
         engagementNudgeRepoProvider.overrideWithValue(nudgeRepo),
-      if (plannerServiceParam != null)
-        plannerServiceProvider.overrideWithValue(plannerServiceParam),
+      // Default to a null-plan stub: dashboardAdherenceDataProvider
+      // resolves the active plan through plannerService, and the real
+      // service would open Hive boxes this unit test never initialised.
+      plannerServiceProvider
+          .overrideWithValue(plannerServiceParam ?? _FakePlannerService()),
       if (learningAnalytics != null)
         learningMethodAnalyticsServiceProvider
             .overrideWithValue(learningAnalytics),
@@ -350,8 +397,9 @@ class _FakeLearningMethodAnalyticsService
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   final Map<String, int> _dueCounts;
+  final bool failDueCount;
 
-  _FakeSpacedRepetitionService(this._dueCounts)
+  _FakeSpacedRepetitionService(this._dueCounts, {this.failDueCount = false})
       : super(
           questionRepo: QuestionRepository(),
           attemptRepo: _FakeAttemptRepo(),
@@ -360,6 +408,7 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
+    if (failDueCount) return Result.failure('due count unavailable');
     return Result.success(_dueCounts[subjectId] ?? 0);
   }
 
@@ -371,9 +420,13 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 class _FakeSubjectRepo extends SubjectRepository {
   final List<Subject> _subjects;
   final bool _throwOnGetAll;
+  final bool failGetAll;
   bool used = false;
 
-  _FakeSubjectRepo({List<Subject> subjects = const [], bool throwOnGetAll = false})
+  _FakeSubjectRepo(
+      {List<Subject> subjects = const [],
+      bool throwOnGetAll = false,
+      this.failGetAll = false})
       : _subjects = subjects,
         _throwOnGetAll = throwOnGetAll;
 
@@ -384,6 +437,7 @@ class _FakeSubjectRepo extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async {
     used = true;
     if (_throwOnGetAll) throw Exception('getAll error');
+    if (failGetAll) return Result.failure('getAll failed');
     return Result.success(_subjects);
   }
 }
@@ -405,16 +459,20 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
 
 class _FakeSourceRepo extends SourceRepository {
   final bool _throwOnGetByStudent;
+  final List<Source> _sources;
   bool used = false;
 
-  _FakeSourceRepo({bool throwOnGetByStudent = false})
-      : _throwOnGetByStudent = throwOnGetByStudent;
+  _FakeSourceRepo({
+    bool throwOnGetByStudent = false,
+    List<Source> sources = const [],
+  }) : _throwOnGetByStudent = throwOnGetByStudent,
+       _sources = sources;
 
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     used = true;
     if (_throwOnGetByStudent) throw Exception('getByStudent error');
-    return Result.success([]);
+    return Result.success([..._sources]);
   }
 }
 
@@ -761,19 +819,8 @@ void main() {
   });
 
   group('dashboardInitProvider', () {
-    test('degrades gracefully when a service init fails', () async {
-      final masteryService = _FakeMasteryGraphService(
-        failInit: true,
-        allMastery: [
-          MasteryState(
-            studentId: 's1',
-            topicId: 't1',
-            accuracy: 0.8,
-            lastAttempt: DateTime.now(),
-            lastUpdated: DateTime.now(),
-          ),
-        ],
-      );
+    test('surfaces a Result.failure init step as an async error', () async {
+      final masteryService = _FakeMasteryGraphService(failInit: true);
       final container = _createContainer(
         masteryService: masteryService,
         nudgeRepo: _FakeNudgeRepo(),
@@ -781,15 +828,36 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      // The dashboard must not crash if one init step fails; the future
-      // should complete and remain usable.
+      // A step that reports Result.failure must not complete silently:
+      // dependents await this future and render their retry widgets.
+      final provider = dashboardInitProvider;
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
+    });
+
+    test('completes without error when all init steps succeed', () async {
+      final container = _createContainer(
+        nudgeRepo: _FakeNudgeRepo(),
+        stubDashboardInit: false,
+      );
+      addTearDown(container.dispose);
+
       await container.read(dashboardInitProvider.future);
       expect(container.read(dashboardInitProvider).hasError, isFalse);
+    });
 
-      // Downstream providers still function using their injected services.
-      final mastery =
-          await container.read(dashboardAllMasteryProvider('s1').future);
-      expect(mastery, isNotEmpty);
+    test('downstream providers surface a failed init as an error', () async {
+      final masteryService = _FakeMasteryGraphService(failInit: true);
+      final container = _createContainer(
+        masteryService: masteryService,
+        nudgeRepo: _FakeNudgeRepo(),
+        stubDashboardInit: false,
+      );
+      addTearDown(container.dispose);
+
+      final provider = dashboardAdherenceDataProvider('s1');
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
     });
   });
 
@@ -878,8 +946,7 @@ void main() {
       expect(result.weeklyAdherence, closeTo(0.8, 0.001));
     });
 
-    test('weeklyAdherence is 0 when no weekly records', () async {
-      final adherenceRepo = _FakePlanAdherenceRepo(
+    test('weeklyAdherence is 0 when no weekly records', () async {      final adherenceRepo = _FakePlanAdherenceRepo(
         avgAdherence: 0.5,
         weeklyRecords: [],
       );
@@ -889,6 +956,64 @@ void main() {
       final result = await container.read(dashboardAdherenceDataProvider('s1').future);
       expect(result.averageAdherence, 0.5);
       expect(result.weeklyAdherence, 0.0);
+    });
+    test('surfaces average adherence failure as a retryable async error',
+        () async {
+      final container = _createContainer(
+        adherenceRepo: _FakePlanAdherenceRepo(failAverage: true),
+      );
+      addTearDown(container.dispose);
+
+      final provider = dashboardAdherenceDataProvider('s1');
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
+    });
+
+    test('surfaces weekly adherence failure as a retryable async error',
+        () async {
+      final container = _createContainer(
+        adherenceRepo: _FakePlanAdherenceRepo(failWeekly: true),
+      );
+      addTearDown(container.dispose);
+
+      final provider = dashboardAdherenceDataProvider('s1');
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
+    });
+
+    test('scopes average and weekly to the active plan (#1800)', () async {
+      final now = DateTime.now();
+      final adherenceRepo = _FakePlanAdherenceRepo(
+        records: [
+          PlanAdherenceModel(
+            id: 'a1', studentId: 's1', planId: 'plan-a', date: now,
+            adherenceScore: 0.9,
+          ),
+          PlanAdherenceModel(
+            id: 'a2', studentId: 's1', planId: 'plan-a', date: now,
+            adherenceScore: 0.7,
+          ),
+          PlanAdherenceModel(
+            id: 'b1', studentId: 's1', planId: 'plan-b', date: now,
+            adherenceScore: 0.1,
+          ),
+          PlanAdherenceModel(
+            id: 'legacy', studentId: 's1', date: now,
+            adherenceScore: 0.5,
+          ),
+        ],
+      );
+      final container = _createContainer(adherenceRepo: adherenceRepo);
+      addTearDown(container.dispose);
+      container.read(activePlanIdProvider.notifier).state = 'plan-a';
+
+      final result =
+          await container.read(dashboardAdherenceDataProvider('s1').future);
+      // plan-a + legacy only: (0.9 + 0.7 + 0.5) / 3.
+      expect(result.averageAdherence, closeTo(0.7, 0.001));
+      expect(result.weeklyAdherence, closeTo(0.7, 0.001));
     });
   });
 
@@ -1043,15 +1168,52 @@ void main() {
       expect(result.subjectBreakdown, isEmpty);
     });
 
-    test('handles service errors gracefully returning null', () async {
+    test('surfaces subject list failure as a retryable async error', () async {
       final container = _createContainer(
         srService: _FakeSpacedRepetitionService({}),
-        subjectRepo: _FakeSubjectRepo(subjects: []),
+        subjectRepo: _FakeSubjectRepo(subjects: [], failGetAll: true),
       );
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardDueReviewsProvider('s1').future);
-      expect(result, isA<DueReviewsData>());
+      final provider = dashboardDueReviewsProvider('s1');
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
+    });
+
+    test('surfaces thrown subject list errors as a retryable async error',
+        () async {
+      final container = _createContainer(
+        srService: _FakeSpacedRepetitionService({}),
+        subjectRepo:
+            _FakeSubjectRepo(subjects: [], throwOnGetAll: true),
+      );
+      addTearDown(container.dispose);
+
+      final provider = dashboardDueReviewsProvider('s1');
+      await expectLater(container.read(provider.future), throwsA(isA<Exception>()));
+      expect(container.read(provider).hasError, isTrue);
+    });
+
+    test('surfaces per-subject due-count failure instead of counting zero',
+        () async {
+      final subjects = [
+        Subject(id: 'subj-1', name: 'Mathematics', code: 'MATH'),
+        Subject(id: 'subj-2', name: 'Physics', code: 'PHY'),
+      ];
+      final container = _createContainer(
+        srService: _FakeSpacedRepetitionService(
+          {'subj-1': 5, 'subj-2': 3},
+          failDueCount: true,
+        ),
+        subjectRepo: _FakeSubjectRepo(subjects: subjects),
+      );
+      addTearDown(container.dispose);
+
+      final provider = dashboardDueReviewsProvider('s1');
+      await expectLater(container.read(provider.future), throwsStateError);
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
     });
 
     test('includes subjects with zero due count', () async {
@@ -1466,6 +1628,35 @@ void main() {
       final result = await container.read(dashboardChecklistProgressProvider('s1').future);
       expect(result, isA<ChecklistProgress>());
       expect(result.isEmpty, isTrue);
+    });
+
+    test('tells material without questions from material with some', () async {
+      final now = DateTime(2026, 12, 23);
+      for (final questions in [
+        <Question>[],
+        [
+          Question(
+            id: 'q1', text: 'Q1', type: QuestionType.singleChoice,
+            subjectId: 'subj1', topicId: 't1',
+            createdAt: now, updatedAt: now,
+          ),
+        ],
+      ]) {
+        final container = _createContainer(
+          subjectRepo: _FakeSubjectRepo(),
+          sourceRepo: _FakeSourceRepo(sources: [
+            Source(id: 'src', title: 'Notes', type: SourceType.values.first),
+          ]),
+          sessionRepo: _FakeSessionRepo(),
+          questionRepo: _FakeQuestionRepository(questions: questions),
+        );
+        addTearDown(container.dispose);
+
+        final result = await container
+            .read(dashboardChecklistProgressProvider('s1').future);
+        expect(result.hasSources, isTrue);
+        expect(result.hasQuestions, questions.isNotEmpty);
+      }
     });
   });
 
