@@ -1883,6 +1883,37 @@ class PlannerService {
         }
       }
 
+      // A reschedule proposal is bound to the session start it was made for.
+      // Once that session moved, completed or was cancelled, every retry is
+      // refused by the same guard in rescheduleLesson, so reverting to
+      // `pending` would keep re-serving a stale time forever (#3834). Reject
+      // it instead - but only for the permanent refusals; a session read
+      // failure stays pending so a genuine retry is still possible.
+      final staleReschedule = await _staleRescheduleReason(action);
+      if (staleReschedule != null) {
+        _logger.w(
+          'Reschedule action $actionId can never succeed unchanged; '
+          'rejecting it instead of reverting to pending: $staleReschedule',
+        );
+        final rejectResult = await pendingActionRepo.markRejected(actionId);
+        if (rejectResult.isFailure) {
+          _logger.w(
+            'Failed to mark stale reschedule action $actionId rejected',
+            rejectResult.error,
+          );
+          // It was claimed above; hand it back rather than leave it stuck
+          // in `executing` when the rejection write fails.
+          final revertResult = await pendingActionRepo.markPending(actionId);
+          if (revertResult.isFailure) {
+            _logger.w(
+              'Failed to revert stale reschedule action $actionId to pending',
+              revertResult.error,
+            );
+          }
+        }
+        return Result.failure(staleReschedule);
+      }
+
       final executedResult = await actionExecutor.execute(
           action.copyWith(status: 'executing'));
       if (executedResult.isFailure) {
@@ -1941,6 +1972,46 @@ class PlannerService {
       return Result.failure(e.toString());
     } finally {
       _acceptingPendingActionIds.remove(actionId);
+    }
+  }
+
+  /// Localized reason a pending reschedule can never succeed unchanged, or
+  /// null when it is still valid, is a legacy action without
+  /// `originalSessionStart`, or the session cannot be read right now.
+  ///
+  /// Mirrors the stale-original guard in [rescheduleLesson] (#363): the
+  /// proposal is bound to the session start it was made for. A read failure
+  /// is deliberately classified as retryable (null) so a transient Hive error
+  /// never discards the student's pending reschedule.
+  Future<String?> _staleRescheduleReason(PendingActionModel action) async {
+    if (action.actionType != PendingActionType.reschedule.name) return null;
+    final originalStr = action.payload['originalSessionStart'] as String?;
+    if (originalStr == null || originalStr.isEmpty) return null;
+    final original = DateTime.tryParse(originalStr);
+    if (original == null) return null;
+    final sessionId =
+        action.sessionId ?? action.payload['sessionId']?.toString();
+    if (sessionId == null || sessionId.isEmpty) return null;
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+    try {
+      await sessionRepo.init();
+      final result = await sessionRepo.get(sessionId);
+      if (result.isFailure) return null;
+      final session = result.data;
+      if (session == null) return l10n.mentorRescheduleNotFound;
+      if (session.completed ||
+          session.status == SessionStatus.completed ||
+          session.status == SessionStatus.cancelled ||
+          !session.startTime.isAtSameMomentAs(original)) {
+        return l10n.rescheduleChangedSinceProposal;
+      }
+      return null;
+    } catch (e) {
+      _logger.w(
+        'Failed to read session $sessionId while classifying pending action ${action.id}',
+        e,
+      );
+      return null;
     }
   }
 
