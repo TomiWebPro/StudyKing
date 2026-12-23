@@ -2908,6 +2908,14 @@
   "@reviewMistakes": {
     "description": "Title for mistake review section"
   },
+  "reviewPendingMistakes": "Review Pending Mistakes",
+  "@reviewPendingMistakes": {
+    "description": "Title for the practice screen entry listing uncorrected mistakes from earlier sessions"
+  },
+  "reviewPendingMistakesDescription": "Re-practice mistakes from earlier sessions",
+  "@reviewPendingMistakesDescription": {
+    "description": "Description for the pending mistake review entry"
+  },
   "reviewMistakesDescription": "Review {count} mistakes from this session",
   "@reviewMistakesDescription": {
     "description": "Description for mistake review",
@@ -4063,6 +4071,14 @@
   "refreshStats": "Refresh stats",
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
+  },
+  "focusStorageUnavailable": "Focus session storage is unavailable",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Your practice results can't be saved right now. Check the device storage and try again.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
   },
   "errorStartingSession": "Error starting session: {error}",
   "@errorStartingSession": {

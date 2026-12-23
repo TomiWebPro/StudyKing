@@ -349,7 +349,17 @@ class BulkIngestionService extends ChangeNotifier {
       _logger.w('Failed to open bulk ingestion jobs box', e);
       _persistenceInitResult =
           Result.failure('Failed to open bulk ingestion jobs box: $e');
-      notifyListeners();
+      if (!_disposed) notifyListeners();
+      return _persistenceInitResult!;
+    }
+    if (_disposed) {
+      // The box open resumed after the service was disposed (container
+      // teardown, locale-driven rebuild, app shutdown). Restoring jobs and
+      // registering executor handlers would touch a disposed owner, and
+      // notifying a disposed ChangeNotifier throws
+      // "Bad state: ... used after being disposed" (#4148).
+      _persistenceInitResult =
+          Result.failure('BulkIngestionService disposed during init');
       return _persistenceInitResult!;
     }
     _loadJobsFromBox();
