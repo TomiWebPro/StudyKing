@@ -49,6 +49,7 @@ class _StubLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.success('{}');
 
@@ -64,6 +65,7 @@ class _StubLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {}
 }
 
@@ -106,7 +108,7 @@ class _FakeLessonRepository extends LessonRepository {
   Future<Result<List<Lesson>>> getAll() async => Result.success(_lessons);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async => Result.success(null);
@@ -1229,6 +1231,14 @@ void main() {
       expect(capturedArgs, isNotNull);
       expect(capturedArgs!.subjectId, 'lesson-subject');
       // #1853: the opened lesson id rides along so the tutor reuses it.
+      expect(capturedArgs!.lessonId, 'l1');
+      expect(capturedArgs!.byCall, isFalse);
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.text('Tutor'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Lesson by call'));
+      await tester.pumpAndSettle();
+      expect(capturedArgs!.byCall, isTrue);
       expect(capturedArgs!.lessonId, 'l1');
     });
     testWidgets('shows unreviewed marker and approve action for AI-generated lesson', (tester) async {

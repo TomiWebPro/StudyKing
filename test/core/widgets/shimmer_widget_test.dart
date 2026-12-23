@@ -6,8 +6,44 @@ import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 void main() {
+  group('loading semantics', () {
+    Widget app(Widget child) => MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: child),
+    );
+
+    Finder semanticsUnderShimmer() => find.descendant(
+      of: find.byType(ShimmerWidget),
+      matching: find.byType(Semantics),
+    );
+
+    testWidgets('a bare shimmer never announces Loading', (tester) async {
+      await tester.pumpWidget(app(const ShimmerWidget(width: 100, height: 20)));
+
+      expect(semanticsUnderShimmer(), findsNothing);
+    });
+
+    testWidgets('announceLoading opts into exactly one live region', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        app(const ShimmerWidget(width: 100, height: 20, announceLoading: true)),
+      );
+
+      expect(semanticsUnderShimmer(), findsOneWidget);
+      final semantics = tester.widget<Semantics>(semanticsUnderShimmer());
+      expect(semantics.properties.liveRegion, isTrue);
+      expect(
+        semantics.properties.label,
+        lookupAppLocalizations(const Locale('en')).loading,
+      );
+    });
+  });
+
   for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
     for (final width in [375.0, 1200.0]) {
       testWidgets(

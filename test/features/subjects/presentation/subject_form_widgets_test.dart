@@ -26,6 +26,29 @@ void main() {
       expect(find.byType(Wrap), findsOneWidget);
     });
 
+    testWidgets('swatches are selectable buttons of touchable size (#3842)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp(
+        SubjectColorSelector(
+          selectedColor: '#4CAF50',
+          onColorSelected: (color) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSemantics(find.text('Green')),
+        isSemantics(label: 'Green', isButton: true, isSelected: true),
+      );
+      final swatch = find.ancestor(
+        of: find.text('Green'),
+        matching: find.byType(InkWell),
+      );
+      expect(tester.getSize(swatch).height, greaterThanOrEqualTo(48));
+      handle.dispose();
+    });
+
     testWidgets('calls onColorSelected when tapping a color chip', (tester) async {
       String? selectedColor;
       await tester.pumpWidget(_buildTestApp(

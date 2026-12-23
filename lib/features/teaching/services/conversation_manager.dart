@@ -9,6 +9,7 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -242,6 +243,22 @@ class ConversationManager {
   String localeName;
   int totalTokensUsed = 0;
 
+  /// Whether any call during this session failed over to the backup
+  /// provider (#1140). Failover is signalled out of band by [LlmService]
+  /// (see [onProviderFailover]); the notice text is never part of the
+  /// assistant replies streamed or persisted by this manager.
+  bool providerFailoverOccurred = false;
+
+  /// Presentation hook invoked when a call in this session fails over to
+  /// the backup provider, so the UI can show a localized banner. Set by
+  /// the presentation layer; invoked at most as a UI signal — it never
+  /// injects text into the conversation buffer.
+  void Function()? onProviderFailover;
+
+  bool _disposed = false;
+  void Function()? _removeTokenUsageListener;
+  void Function()? _removeProviderFailoverListener;
+
   /// Set by [requestStop] while a live turn is streaming. The turn loop checks
   /// it after each chunk (and the cancellable wrapper closes the inner stream
   /// immediately) so the student can interrupt an explanation
@@ -294,26 +311,85 @@ class ConversationManager {
           maxTurns: 30,
           sessionId: sessionId,
           repository: persistenceRepo,
-          summarizer: (messages) => _summarizeMessages(messages, llmService, modelId),
+          summarizer: (messages) => _summarizeMessages(
+            messages,
+            llmService,
+            modelId,
+            sessionId: sessionId,
+          ),
         ) {
-    // Wire the LLM service's token-usage callback so this session's
-    // totalTokensUsed reflects actual API-returned counts (input + output)
-    // rather than the previous chars/4 heuristic. The callback is invoked
-    // from LlmService._recordCompletion on every completed LLM call —
-    // streaming and non-streaming — so removing the per-line
-    // `totalTokensUsed += content.length ~/ 4` increments below is safe.
-    // (Vision Next-Term thesis §0: students must see where tokens go.)
-    _llmService.onTokenUsage = (inputTokens, outputTokens, model) {
-      totalTokensUsed += inputTokens + outputTokens;
-    };
+    // Register session-scoped listeners on the shared LLM service so this
+    // session's totalTokensUsed reflects actual API-returned counts
+    // (input + output) for *this session's calls only* (#888) rather than
+    // the previous chars/4 heuristic — and rather than every call made
+    // through the app-wide service. The callbacks are invoked from
+    // LlmService._recordCompletion with the call's session id, so removing
+    // the per-line `totalTokensUsed += content.length ~/ 4` increments
+    // below is safe. (Vision Next-Term thesis §0: students must see where
+    // tokens go.) Both registrations are removed by [dispose].
+    _removeTokenUsageListener = _llmService.addTokenUsageListener(
+      (inputTokens, outputTokens, model) {
+        if (_disposed) return;
+        totalTokensUsed += inputTokens + outputTokens;
+      },
+      sessionId: sessionId,
+    );
+    // Out-of-band failover signal (#1140): flips [providerFailoverOccurred]
+    // and notifies the presentation layer so it can render a localized
+    // banner. No notice text enters the streamed/persisted reply.
+    _removeProviderFailoverListener = _llmService.addProviderFailoverListener(
+      (_) => _handleProviderFailover(),
+      sessionId: sessionId,
+    );
+  }
+
+  /// Unregisters this manager's token-usage and failover listeners from the
+  /// shared [LlmService] (#888). Idempotent; a disposed manager no longer
+  /// receives token callbacks or failover signals.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _removeTokenUsageListener?.call();
+    _removeTokenUsageListener = null;
+    _removeProviderFailoverListener?.call();
+    _removeProviderFailoverListener = null;
+  }
+
+  void _handleProviderFailover() {
+    if (_disposed) return;
+    providerFailoverOccurred = true;
+    onProviderFailover?.call();
+  }
+
+  /// Strips the legacy in-stream failover marker from a streamed chunk
+  /// (#1140) and reports the failover out of band. The production
+  /// [LlmService] no longer yields the marker, but hand-written fakes and
+  /// the AgentLoop path may still surface it; either way it must never
+  /// reach the buffer that is yielded to the UI as answer content or
+  /// persisted into conversation history.
+  String _stripFailoverMarker(String chunk) {
+    if (!chunk.contains(llmProviderFailoverMarker)) return chunk;
+    _handleProviderFailover();
+    return chunk.replaceAll(llmProviderFailoverMarker, '');
   }
 
   List<ConversationMessage> get messages => _memory.getHistory();
+
+  /// Import spoken turns without triggering another inference or grading.
+  Future<Result<void>> recordCall(Iterable<({bool student, String text})> turns) async {
+    for (final turn in turns) {
+      final result = turn.student
+          ? await _memory.addUserMessage(turn.text)
+          : await _memory.addAssistantMessage(turn.text);
+      if (result.isFailure) return result;
+    }
+    return Result.success(null);
+  }
   String get capturedExerciseQuestion => _lastExerciseQuestion;
 
   static final Logger _logger = const Logger('ConversationManager');
 
-  static const double _masteryThreshold = 0.7;
+  static const double _masteryThreshold = MasteryThresholds.defaultThreshold;
   static const double _struggleThreshold = 0.3;
   static const double _paceIncrement = 0.15;
 
@@ -639,7 +715,9 @@ class ConversationManager {
     _cancelActiveTurn = iterator.cancel;
     try {
       while (await iterator.moveNext()) {
-        final chunk = iterator.current;
+        // Keep any legacy failover marker out of the streamed/persisted
+        // reply (#1140); failover is reported via _handleProviderFailover.
+        final chunk = _stripFailoverMarker(iterator.current);
         buffer.write(chunk);
         final streamed = buffer.toString();
         if (streamed.length > emittedLength) {
@@ -659,6 +737,7 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Tutor turn failed; partial content preserved', e);
       // #1446: a failed exercise-request turn never captured its question, so
       // return to the phase the turn started from instead of leaving the
       // tutor in exercise phase to grade the next chat message.
@@ -803,14 +882,16 @@ class ConversationManager {
       // spend (Vision Next-Term §0 thesis: students steer where tokens go).
       // 'teaching_image_analysis' maps to LlmTaskType.tutor via
       // LlmTaskType.fromFeature('teaching'), instead of leaking into 'unknown'.
-      await for (final chunk in _cancellableTurn(_turnStream(
+      await for (final rawChunk in _cancellableTurn(_turnStream(
         userMessage: message,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
         imageDataUrl: imageData,
       ))) {
+        // Keep any legacy failover marker out of the persisted reply (#1140).
+        final chunk = _stripFailoverMarker(rawChunk);
         buffer.write(chunk);
-        if (buffer.length > 0) {
+        if (chunk.isNotEmpty) {
           yield chunk;
         }
         if (_stopRequested) break;
@@ -822,6 +903,9 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Image analysis turn failed; partial content preserved', e);
+      // Partial content is already persisted above; the failure itself must
+      // still surface (never complete a failed turn as plain success).
       rethrow;
     }
 
@@ -1147,6 +1231,7 @@ class ConversationManager {
     String studentAnswer,
     EvaluationResult result, {
     bool evaluable = true,
+    String? questionText,
   }) {
     final now = _clock.now();
     final intervalStart = _exerciseIntervalStart;
@@ -1157,7 +1242,7 @@ class ConversationManager {
         intervalStart == null ? null : now.difference(intervalStart).inMilliseconds;
     _exerciseIntervalStart = now;
     _evaluatedExercises.add(EvaluatedExercise(
-      questionText: _lastExerciseQuestion,
+      questionText: questionText ?? _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
       evaluatedAt: now,
@@ -1375,6 +1460,45 @@ class ConversationManager {
     adaptivePace = max(adaptivePace - _paceIncrement, _minPace);
   }
 
+  /// Records an answer submitted from the slides deck as an in-lesson
+  /// exercise.
+  ///
+  /// The slides deck renders the same lesson blocks as the chat, but its
+  /// submissions bypassed the evaluation pipeline: the card showed a verdict
+  /// while no attempt, mastery or session outcome was written (#3775). The
+  /// answer key is local, so the grade is deterministic. [isCorrect] null
+  /// means the answer could not be graded; it is recorded as a non-evaluable
+  /// exercise, exactly like a failed LLM evaluation, so it counts as an
+  /// answer for pacing but never reaches the mastery pipeline.
+  void recordSlideAnswer({
+    required String questionText,
+    required String studentAnswer,
+    required bool? isCorrect,
+  }) {
+    final l10n = lookupAppLocalizations(Locale(localeName));
+    final result = isCorrect == null
+        ? EvaluationResult(score: 0.5, explanation: l10n.slideAnswerUngraded)
+        : EvaluationResult(
+            score: isCorrect ? 1.0 : 0.0,
+            explanation: isCorrect
+                ? l10n.slideAnswerCorrect
+                : l10n.slideAnswerIncorrect,
+          );
+    _recordEvaluatedExercise(
+      studentAnswer,
+      result,
+      evaluable: isCorrect != null,
+      questionText: questionText,
+    );
+    if (isCorrect == null) {
+      exerciseCount++;
+    } else if (isCorrect) {
+      recordCorrectAnswer();
+    } else {
+      recordIncorrectAnswer();
+    }
+  }
+
   double get confidenceRating {
     if (exerciseCount == 0) return _defaultConfidence;
     final raw = correctCount / exerciseCount;
@@ -1460,8 +1584,9 @@ class ConversationManager {
   static Future<String?> _summarizeMessages(
     List<ConversationMessage> messages,
     LlmService llmService,
-    String modelId,
-  ) async {
+    String modelId, {
+    String? sessionId,
+  }) async {
     final convMaps = ConversationMemory.fromConversationMessages(messages);
     if (convMaps.isEmpty) return null;
 
@@ -1477,6 +1602,7 @@ class ConversationManager {
       systemPrompt: 'You compress conversation history into a short summary '
           'that preserves context for an AI tutor. Output 1-3 sentences.',
       feature: 'conversation_memory_compression',
+      sessionId: sessionId,
     );
 
     if (result.isFailure) return null;

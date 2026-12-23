@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/features/flashcards/data/adapters/adapters.dart';
 
 late String _hivePath;
@@ -28,4 +29,15 @@ void main() {
     expect(Hive.isAdapterRegistered(41), isTrue);
     expect(Hive.isAdapterRegistered(42), isTrue);
   });
+
+  test(
+    'registerFlashcardAdapters after HiveInitializer.registerAdapters '
+    'does not throw',
+    () {
+      HiveInitializer.registerAdapters();
+      expect(() => registerFlashcardAdapters(), returnsNormally);
+      expect(Hive.isAdapterRegistered(38), isTrue);
+      expect(Hive.isAdapterRegistered(42), isTrue);
+    },
+  );
 }

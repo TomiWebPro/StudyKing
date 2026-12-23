@@ -88,6 +88,15 @@ void main() {
       );
     });
 
+    test('a failed active-plan read is a failure, not "no plan" (#3925)',
+        () async {
+      contextRepo.failOnGetActive = true;
+
+      final result = await service.getActivePlanId();
+
+      expect(result.isFailure, isTrue);
+    });
+
     test('getPlans returns all plans for the student', () async {
       await planRepo.savePlan(_samplePlan(
         studentId: 'test-student',
@@ -272,6 +281,85 @@ void main() {
       // Previous active selection is untouched.
       expect((await contextRepo.getActivePlanId('test-student')).data,
           'plan-a');
+    });
+
+    // Regression #3928: a saved plan whose active-pointer write failed used
+    // to stay orphaned. The pending action was reverted, so the retry
+    // generated and saved a second plan and the student saw a duplicate.
+    test('a retry after an active-pointer failure yields no second plan',
+        () async {
+      contextRepo.failOnSetActive = true;
+
+      final first = await service.generatePlan(
+        course: 'Math',
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(first.isFailure, isTrue);
+      // The saved plan was compensated, not left behind for the retry.
+      expect((await service.getPlans()).data, isEmpty);
+
+      contextRepo.failOnSetActive = false;
+      final retry = await service.generatePlan(
+        course: 'Math',
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(retry.isSuccess, isTrue);
+      final plans = (await service.getPlans()).data!;
+      expect(plans, hasLength(1));
+      expect(plans.single.planId, retry.data!.planId);
+      expect((await service.getActivePlanId()).data, retry.data!.planId);
+    });
+
+    test('active-pointer failure with a failed compensation reports the '
+        'orphan plan id', () async {
+      planRepo.failOnDelete = true;
+      contextRepo.failOnSetActive = true;
+
+      final result = await service.generatePlan(
+        course: 'Math',
+        daysValue: 30,
+        hoursValue: 2,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('set active plan failed'));
+      expect(result.error, contains('delete plan write failed'));
+      final plans = (await service.getPlans()).data!;
+      // Cannot be deleted: the orphan is surfaced, never hidden.
+      expect(plans, hasLength(1));
+      expect(result.error, contains(plans.single.planId));
+    });
+
+    test('generatePlan fails without saving when the plan repository '
+        'cannot initialize', () async {
+      planRepo.failOnInit = true;
+
+      final result = await service.generatePlan(
+        course: 'Math',
+        daysValue: 30,
+        hoursValue: 2,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('plan init failed'));
+      expect((await service.getPlans()).data, isEmpty);
+    });
+
+    test('generatePlan fails without saving when the plan context '
+        'repository cannot initialize', () async {
+      contextRepo.failOnInit = true;
+
+      final result = await service.generatePlan(
+        course: 'Math',
+        daysValue: 30,
+        hoursValue: 2,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('plan context init failed'));
+      expect((await service.getPlans()).data, isEmpty);
     });
 
     test('generatePlanFromSyllabus returns failure when saving the plan '

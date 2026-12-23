@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
@@ -46,7 +47,7 @@ class MultiSyllabusInput extends ConsumerStatefulWidget {
 }
 
 class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
-  static final _logger = Logger('MultiSyllabusInput');
+  static final Logger _logger = const Logger('MultiSyllabusInput');
 
   // Cache futures per subject so the repository (and its box open) is only
   // initialized once per subject, not on every rebuild of the row.
@@ -90,6 +91,15 @@ class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
         ...widget.entries.asMap().entries.map((entry) {
           final index = entry.key;
           final e = entry.value;
+          final entryDropdown = safeDropdown<String>(
+            items: widget.allSubjects.map(
+              (s) => DropdownMenuItem(
+                value: s.id,
+                child: Text(s.name, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+            current: e.selectedSubjectId,
+          );
           return Card(
             margin: EdgeInsets.only(
               bottom: ResponsiveUtils.verticalSpacing(context),
@@ -102,7 +112,7 @@ class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
-                          initialValue: e.selectedSubjectId,
+                          initialValue: entryDropdown.value,
                           decoration: InputDecoration(
                             labelText: '${l10n.courseSubject} ${index + 1}',
                             border: const OutlineInputBorder(),
@@ -110,12 +120,7 @@ class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
                           ),
                           hint: Text(l10n.courseHint),
                           isExpanded: true,
-                          items: [
-                            ...widget.allSubjects.map((s) => DropdownMenuItem(
-                              value: s.id,
-                              child: Text(s.name, overflow: TextOverflow.ellipsis),
-                            )),
-                          ],
+                          items: entryDropdown.items,
                           onChanged: (v) => widget.onSubjectChanged(index, v),
                         ),
                       ),
