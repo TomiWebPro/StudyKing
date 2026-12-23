@@ -193,6 +193,7 @@ void main() {
             subjectId: 's1',
             initialPrompt: 'I am stuck on this question',
             contextQuestionId: 'q42',
+            lessonId: 'l9',
           ),
         ),
       ) as PageRouteBuilder;
@@ -216,8 +217,49 @@ void main() {
       expect(captured, isNotNull);
       expect(captured!.contextQuestionId, 'q42');
       expect(captured!.initialPrompt, 'I am stuck on this question');
+      expect(captured!.lessonId, 'l9');
       expect(captured!.topicId, 't1');
     });
+  });
+
+  group('malformed string arguments fall back to NotFoundScreen (#1552)', () {
+    final routes = <String>[
+      AppRoutes.contentLibrary,
+      AppRoutes.sourceDetail,
+      AppRoutes.questionBank,
+      AppRoutes.flashcards,
+    ];
+    final malformed = <Object>[
+      42,
+      <String, dynamic>{'id': 'x'},
+    ];
+
+    for (final routeName in routes) {
+      for (final argument in malformed) {
+        testWidgets("$routeName with ${argument.runtimeType}", (tester) async {
+          final route = onGenerateRoute(RouteSettings(
+            name: routeName,
+            arguments: argument,
+          )) as PageRouteBuilder;
+
+          await tester.pumpWidget(
+            MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Builder(
+                builder: (context) {
+                  final animation = AnimationController(vsync: tester);
+                  addTearDown(animation.dispose);
+                  return route.pageBuilder(context, animation, animation);
+                },
+              ),
+            ),
+          );
+
+          expect(find.byType(NotFoundScreen), findsOneWidget);
+        });
+      }
+    }
   });
 }
 

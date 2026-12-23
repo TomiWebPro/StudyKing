@@ -1,18 +1,19 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
-import 'package:studyking/features/subjects/data/adapters.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -44,6 +45,12 @@ class _FakeSubjectRepository extends SubjectRepository {
     await _box.put(subject.id, subject);
     return Result.success(null);
   }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    _box._storage.remove(key);
+    return Result.success(null);
+  }
 }
 
 /// The save flow gates the upload prompt on a configured API key
@@ -52,6 +59,17 @@ class _FakeSubjectRepository extends SubjectRepository {
 class _FakeSecureApiKeyService extends SecureApiKeyService {
   @override
   Future<Result<String>> getApiKey() async => Result.success('test-api-key');
+}
+
+class _NoApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<String>> getApiKey() async => Result.success('');
+}
+
+class _FakeSessionRepository extends SessionRepository {
+  @override
+  Future<Result<List<Session>>> getBySubject(String subjectId) async =>
+      Result.success(const []);
 }
 
 class _FailingSubjectRepository extends SubjectRepository {
@@ -150,12 +168,45 @@ class _TestNotifier extends SubjectsRepositoryNotifier {
   Future<SubjectRepository> build() async => repo;
 }
 
-Widget _buildTestApp(SubjectRepository repo, {TestNavigatorObserver? navigatorObserver}) {
+/// In-memory stand-in for the Hive-backed [TopicRepository] so the seed
+/// flow can run in a widget test without opening any box.
+class _FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> _topics = {};
+
+  List<Topic> get savedTopics => _topics.values.toList();
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(Topic topic) async {
+    _topics[topic.id] = topic;
+    return Result.success(null);
+  }
+
+  // The seed flow writes through the atomic batch; keep it in memory so
+  // the widget test exercises the screen flow without a Hive box.
+  @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    for (final topic in topics) {
+      _topics[topic.id] = topic;
+    }
+    return Result.success(null);
+  }
+}
+
+Widget _buildTestApp(
+  SubjectRepository repo, {
+  TestNavigatorObserver? navigatorObserver,
+  List<Override> extraOverrides = const [],
+  Widget below = const SubjectSelectionScreen(),
+}) {
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
       secureApiKeyServiceProvider
           .overrideWith((ref) => _FakeSecureApiKeyService()),
+      ...extraOverrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -176,7 +227,7 @@ Widget _buildTestApp(SubjectRepository repo, {TestNavigatorObserver? navigatorOb
         }
         return null;
       },
-      home: const SubjectSelectionScreen(),
+      home: below,
     ),
   );
 }
@@ -228,6 +279,32 @@ void main() {
       expect(subjects.data, hasLength(1));
     });
 
+    testWidgets('saving a suggestion without a seed states no curriculum topics',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'SAT Math');
+      await tester.pump();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The student is told why the subject has no topics instead of
+      // silently getting an empty subject (#2601).
+      expect(
+        find.text(
+            'No curriculum topics found for "SAT Math". You can add topics manually.'),
+        findsOneWidget,
+      );
+      final subjects = await repo.getAll();
+      expect(subjects.data, hasLength(1));
+    });
+
     testWidgets('shows validation error when name is empty on save', (tester) async {
       final box = _FakeSubjectBox();
       final repo = _FakeSubjectRepository(box);
@@ -240,6 +317,44 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       expect(find.text('Please enter a subject name'), findsOneWidget);
+
+      // The answer takes the question away.
+      await tester.enterText(find.byType(TextFormField).first, 'M');
+      await tester.pump();
+      expect(find.text('Please enter a subject name'), findsNothing);
+    });
+
+    testWidgets('without an API key saving asks nothing and offers the upload',
+        (tester) async {
+      final repo = _FakeSubjectRepository(_FakeSubjectBox());
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        extraOverrides: [
+          secureApiKeyServiceProvider.overrideWith((ref) => _NoApiKeyService()),
+        ],
+        below: const Scaffold(body: Text('Before')),
+      ));
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const SubjectSelectionScreen(),
+      ));
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SubjectSelectionScreen)),
+      );
+
+      await tester.enterText(find.byType(TextFormField).first, 'SAT Math');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Before'), findsOneWidget);
+      expect(find.textContaining('No curriculum topics found'), findsOneWidget);
+      expect(container.read(subjectsRevisionProvider), 1);
+
+      await tester.tap(find.byType(SnackBarAction));
+      await tester.pumpAndSettle();
+      expect(find.text('Upload Mock'), findsOneWidget);
     });
 
     testWidgets('color selector is interactive', (tester) async {
@@ -518,6 +633,44 @@ void main() {
       expect(find.text('No thanks'), findsOneWidget);
     });
 
+    testWidgets('saving a subject invalidates cached list and session counts (#2352)',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        extraOverrides: [
+          sessionRepositoryProvider.overrideWith((ref) => _FakeSessionRepository()),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SubjectSelectionScreen)),
+      );
+      // Prime the caches exactly as the subject list screen does before
+      // the user opens the Add Subject form.
+      expect(await container.read(subjectListProvider.future), isEmpty);
+      expect(await container.read(subjectSessionCountsProvider.future), isEmpty);
+
+      await tester.enterText(find.byType(TextFormField).first, 'Biology');
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('No thanks'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final savedId = box._storage.keys.single;
+      final subjects = await container.read(subjectListProvider.future);
+      expect(subjects.map((s) => s.id), contains(savedId));
+      final counts = await container.read(subjectSessionCountsProvider.future);
+      expect(counts[savedId], 0,
+          reason: 'the new subject needs a count entry, not a missing one');
+    });
+
     testWidgets('upload prompt dialog navigates to upload on Upload Study Material', (tester) async {
       final box = _FakeSubjectBox();
       final repo = _FakeSubjectRepository(box);
@@ -641,6 +794,52 @@ void main() {
       expect(updated.data!.name, 'New Name');
     });
 
+    testWidgets('editing a subject preserves examDate and iconName', (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+      final existingSubject = Subject(
+        id: 'edit-id-4',
+        name: 'Biology',
+        color: '#4CAF50',
+        topicIds: const ['topic-a'],
+        createdAt: DateTime(2024, 1, 1),
+        examDate: DateTime(2025, 6, 1),
+        iconName: 'Icons.science',
+      );
+      box.addSubject('edit-id-4', existingSubject);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: SubjectSelectionScreen(editingSubject: existingSubject),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'Biology II');
+      await tester.pump();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final updated = await repo.get('edit-id-4');
+      expect(updated.data, isNotNull);
+      expect(updated.data!.name, 'Biology II');
+      // The form does not expose these fields, so an edit must carry them
+      // over instead of silently nulling them (#507, #1325).
+      expect(updated.data!.examDate, DateTime(2025, 6, 1));
+      expect(updated.data!.iconName, 'Icons.science');
+      expect(updated.data!.color, '#4CAF50');
+      expect(updated.data!.topicIds, const ['topic-a']);
+    });
+
     testWidgets('navigator pushes upload route on Upload Study Material tap', (tester) async {
       final observer = TestNavigatorObserver();
       final box = _FakeSubjectBox();
@@ -677,11 +876,15 @@ void main() {
     });
 
     group('seed topic creation', () {
-      setUpAll(() async {
-        Hive.init(Directory.systemTemp.createTempSync('subject_selection_').path);
-        registerSubjectsAdapters();
-        await TopicRepository().init();
+      late _FakeTopicRepository topicRepo;
+
+      setUp(() {
+        topicRepo = _FakeTopicRepository();
       });
+
+      List<Override> topicOverrides() => [
+            topicRepositoryProvider.overrideWithValue(topicRepo),
+          ];
 
       int seedRecordCount(CurriculumSeedEntry entry) => entry.topics
           .fold(0, (sum, topic) => sum + 1 + topic.subtopics.length);
@@ -694,7 +897,7 @@ void main() {
         // next subject's screen builds its form fields.
         await tester.pumpWidget(KeyedSubtree(
           key: ValueKey('seed-$name'),
-          child: _buildTestApp(repo),
+          child: _buildTestApp(repo, extraOverrides: topicOverrides()),
         ));
         await tester.pumpAndSettle();
 
@@ -703,10 +906,8 @@ void main() {
 
         await tester.tap(find.text('Save'));
         await tester.pump();
-        // The seed flow performs many sequential Hive writes. Real
-        // I/O futures only complete while the real event loop runs
-        // (tester.runAsync), and dialogs only render on pumped
-        // frames, so interleave both until the dialog appears.
+        // The seed flow awaits repository writes and only renders the
+        // dialog on pumped frames, so interleave pumps until it appears.
         for (var i = 0; i < 300; i++) {
           if (find.text('Topics Created').evaluate().isNotEmpty) break;
           await tester.pump(const Duration(milliseconds: 10));
@@ -736,13 +937,12 @@ void main() {
         // Seed two subjects back-to-back; their topic/subtopic
         // IDs must not collide with each other or within a
         // single seed.
-        await tester.runAsync(() => Hive.box<Topic>(HiveBoxNames.topics).clear());
         await saveSeededSubject(tester, repo, 'IB Chemistry');
         await saveSeededSubject(tester, repo, 'IB Physics');
 
         // Every seeded topic/subtopic was persisted exactly once
         // (no ID overwrites in the topics box).
-        final savedTopics = Hive.box<Topic>(HiveBoxNames.topics).values.toList();
+        final savedTopics = topicRepo.savedTopics;
         expect(savedTopics, hasLength(chemistryCount + physicsCount));
 
         final ids = savedTopics.map((t) => t.id).toList();
@@ -773,16 +973,19 @@ void main() {
         // dialog lands on the detail screen and stays there — the
         // still-running save flow must not pop it afterwards, nor
         // show the upload prompt on top of it. Done in this same
-        // testWidgets because the real-Hive seed flow does not
+        // testWidgets because the seed flow does not
         // reliably complete across a testWidgets boundary.
         final observer = TestNavigatorObserver();
         await tester.pumpWidget(KeyedSubtree(
           key: const ValueKey('seed-review'),
-          child: _buildTestApp(repo, navigatorObserver: observer),
+          child: _buildTestApp(repo,
+              navigatorObserver: observer, extraOverrides: topicOverrides()),
         ));
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextFormField).first, 'IB Chemistry');
         await tester.pump();
+        await tester.tap(find.text('Green'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Save'));
         await tester.pump();
         for (var i = 0; i < 300; i++) {
@@ -806,11 +1009,15 @@ void main() {
         expect(find.text('Subject Detail Mock'), findsOneWidget);
         expect(find.text('Subject created successfully'), findsNothing);
         expect(find.text('Topics Created'), findsNothing);
-        expect(
-          observer.pushedRoutes
-              .any((r) => r.settings.name == AppRoutes.subjectDetail),
-          isTrue,
-        );
+        final detailRoute = observer.pushedRoutes
+            .firstWhere((r) => r.settings.name == AppRoutes.subjectDetail);
+        // The detail route receives the real saved subject, not a
+        // name-only stub with default color / empty topicIds (#1323).
+        expect(detailRoute.settings.arguments, isA<Subject>());
+        final pushedSubject = detailRoute.settings.arguments as Subject;
+        expect(pushedSubject.name, 'IB Chemistry');
+        expect(pushedSubject.color, '#4CAF50');
+        expect(pushedSubject.topicIds, isNotEmpty);
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
         expect(find.text('Subject Detail Mock'), findsOneWidget);
