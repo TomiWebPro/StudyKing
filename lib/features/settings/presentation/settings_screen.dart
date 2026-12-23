@@ -44,12 +44,7 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
-import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
-import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
-import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
-import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
 import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
@@ -2069,14 +2064,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // the service clears the one-shot flag and re-runs it exactly once.
       final restored = restore.data!;
       if (mounted) {
-        ref.invalidate(settingsProvider);
-        ref.invalidate(databaseProvider);
-        ref.invalidate(subjectListProvider);
-        ref.read(subjectsRevisionProvider.notifier).state++;
-        ref.invalidate(masteryGraphServiceProvider);
-        ref.invalidate(studyProgressTrackerProvider);
-        ref.invalidate(mentorServiceProvider(currentStudentId));
-        ref.invalidate(engagementSchedulerProvider);
+        // One shared account-scoped invalidation list: the same providers are
+        // dropped on sign-out and delete-account (see llm_config_reset.dart).
+        invalidateAccountScopedProviders(ref, currentStudentId);
         if (restored.allSkipped) {
           // Nothing was written (an all-skipped merge): reporting the
           // backup counts as a success would hide the dropped records.
@@ -2401,7 +2391,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       return;
     }
-    resetLlmConfig(ref);
+    resetAccountScopedState(
+      ref,
+      currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+    );
 
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
@@ -2414,7 +2407,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return;
       }
     }
-
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
