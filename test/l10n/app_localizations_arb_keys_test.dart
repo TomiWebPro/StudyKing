@@ -48,7 +48,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Create your first subject to organize your study material'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Add a subject first to start practicing'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Add subjects and questions to start practicing'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Add subjects in Settings to track focus by subject.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Add a subject to track focus by subject.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Add subjects from the Subjects tab'));
     test('addTopic', () => expect(l10n.addTopic, 'Add Topic'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Add Topic'));
@@ -110,6 +110,8 @@ void main() {
     test('appTitle', () => expect(l10n.appTitle, 'StudyKing'));
     test('appearance', () => expect(l10n.appearance, 'Appearance'));
     test('approve', () => expect(l10n.approve, 'Approve'));
+    test('archiveCoverTitle', () => expect(l10n.archiveCoverTitle, 'Before the rain stops'));
+    test('archiveRewindCaption', () => expect(l10n.archiveRewindCaption, 'The rain is going back up'));
     test('askAnything', () => expect(l10n.askAnything, 'Ask anything...'));
     test('askMentorAnything', () => expect(l10n.askMentorAnything, 'Ask your mentor anything...'));
     test('askTutorHelp', () => expect(l10n.askTutorHelp, 'Ask Tutor for Help'));
@@ -252,6 +254,7 @@ void main() {
     test('change', () => expect(l10n.change, 'Change'));
     test('chartData', () => expect(l10n.chartData, 'View data'));
     test('chat', () => expect(l10n.chat, 'Chat'));
+    test('checkAgain', () => expect(l10n.checkAgain, 'Check again'));
     test('checkApiSettingsHint', () => expect(l10n.checkApiSettingsHint, 'Check your API configuration in Settings and try again.'));
     test('checkNudgesNow', () => expect(l10n.checkNudgesNow, 'Check Nudges Now'));
     test('checkpointPracticeCompleted', () => expect(l10n.checkpointPracticeCompleted, 'Practice completed'));
@@ -339,6 +342,7 @@ void main() {
     test('createPlanActionDetail', () => expect(l10n.createPlanActionDetail('test_course', 3), isNotEmpty));
     test('createPlanActionTitle', () => expect(l10n.createPlanActionTitle, 'Create study plan'));
     test('createQuestion', () => expect(l10n.createQuestion, 'Create Question'));
+    test('createQuestionsFirst', () => expect(l10n.createQuestionsFirst, 'No questions yet. Create some first.'));
     test('createRoadmap', () => expect(l10n.createRoadmap, 'Create Roadmap'));
     test('createStudyPlan', () => expect(l10n.createStudyPlan, 'Create Study Plan'));
     test('createSubject', () => expect(l10n.createSubject, 'Create Subject'));
@@ -541,6 +545,8 @@ void main() {
     test('exerciseKeywords', () => expect(l10n.exerciseKeywords, 'exercise,practice,question,quiz,problem,test me,challenge,example'));
     test('exit', () => expect(l10n.exit, 'Exit'));
     test('exitFullScreenTooltip', () => expect(l10n.exitFullScreenTooltip, 'Exit full screen'));
+    test('experimentalMode', () => expect(l10n.experimentalMode, 'Experimental Mode'));
+    test('experimentalModeDescription', () => expect(l10n.experimentalModeDescription, 'Try interface ideas that are still in progress. Your study data is not affected.'));
     test('explanation', () => expect(l10n.explanation, 'Explanation'));
     test('exportAction', () => expect(l10n.exportAction, 'Export'));
     test('exportAllDataDescription', () => expect(l10n.exportAllDataDescription, 'Export all your study data'));
@@ -586,6 +592,7 @@ void main() {
     test('failedToGetQuestionsForTopics', () => expect(l10n.failedToGetQuestionsForTopics('test_error'), isNotEmpty));
     test('failedToLoadLesson', () => expect(l10n.failedToLoadLesson, 'Failed to load lesson. Please check your connection and try again.'));
     test('failedToLoadPlan', () => expect(l10n.failedToLoadPlan('test_error'), isNotEmpty));
+    test('failedToLoadQuestions', () => expect(l10n.failedToLoadQuestions, 'Could not load questions.'));
     test('failedToLoadSubjects', () => expect(l10n.failedToLoadSubjects, 'Failed to load subjects'));
     test('failedToLoadTopics', () => expect(l10n.failedToLoadTopics, 'Failed to load topics'));
     test('failedToRedistributeWorkload', () => expect(l10n.failedToRedistributeWorkload, 'Failed to redistribute workload'));
@@ -655,6 +662,8 @@ void main() {
     test('focusLabel', () => expect(l10n.focusLabel('test_areas'), isNotEmpty));
     test('focusMode', () => expect(l10n.focusMode, 'Study'));
     test('focusOnMistakes', () => expect(l10n.focusOnMistakes, 'Focus on mistakes'));
+    test('focusStorageUnavailable', () => expect(l10n.focusStorageUnavailable, 'Focus session storage is unavailable'));
+    test('focusStorageUnavailableBody', () => expect(l10n.focusStorageUnavailableBody, 'Your practice results can\'t be saved right now. Check the device storage and try again.'));
     test('focusTab', () => expect(l10n.focusTab, 'Focus'));
     test('focusTime', () => expect(l10n.focusTime, 'Focus Time'));
     test('focusTimerDescription', () => expect(l10n.focusTimerDescription, 'Start a focused study session'));
@@ -769,6 +778,13 @@ void main() {
     test('instrumentationPlanAdherence', () => expect(l10n.instrumentationPlanAdherence, '--- Plan Adherence ---'));
     test('insufficientAttemptsForWeakAreas', () => expect(l10n.insufficientAttemptsForWeakAreas('test_subjectName', 3), isNotEmpty));
     test('interactiveConversationalLessons', () => expect(l10n.interactiveConversationalLessons, 'Interactive conversational lessons'));
+    test('interfaceStyle', () => expect(l10n.interfaceStyle, 'Interface Style'));
+    test('interfaceStyle1999', () => expect(l10n.interfaceStyle1999, '1999'));
+    test('interfaceStyle1999Description', () => expect(l10n.interfaceStyle1999Description, 'Rain, film grain and a clock tower'));
+    test('interfaceStyleHighContrastNote', () => expect(l10n.interfaceStyleHighContrastNote, 'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.'));
+    test('interfaceStyleReplay', () => expect(l10n.interfaceStyleReplay, 'Replay the opening'));
+    test('interfaceStyleStandard', () => expect(l10n.interfaceStyleStandard, 'Standard'));
+    test('interfaceStyleStandardDescription', () => expect(l10n.interfaceStyleStandardDescription, 'The regular StudyKing look'));
     test('interpretingImage', () => expect(l10n.interpretingImage, 'Interpreting image…'));
     test('invalidBackupFile', () => expect(l10n.invalidBackupFile, 'Invalid backup file'));
     test('invalidBackupFileWithError', () => expect(l10n.invalidBackupFileWithError('test_error'), isNotEmpty));
@@ -1081,6 +1097,7 @@ void main() {
     test('noActivity', () => expect(l10n.noActivity, 'No activity — you were away this week.'));
     test('noActivityShort', () => expect(l10n.noActivityShort, '—'));
     test('noAnswerProvided', () => expect(l10n.noAnswerProvided, 'No answer provided'));
+    test('noAnswersForWeakAreas', () => expect(l10n.noAnswersForWeakAreas, 'Answer a few questions first, then your weak areas can be found.'));
     test('noAtRiskTopics', () => expect(l10n.noAtRiskTopics, 'No at-risk topics. Keep up the good work!'));
     test('noBackgroundJobs', () => expect(l10n.noBackgroundJobs, 'No background jobs in progress'));
     test('noBadgesYet', () => expect(l10n.noBadgesYet, 'No achievements yet. Keep studying!'));
@@ -1538,6 +1555,7 @@ void main() {
     test('requiredTopic', () => expect(l10n.requiredTopic, 'Required Topic'));
     test('requiredTopicOff', () => expect(l10n.requiredTopicOff, 'Optional topic — can be skipped'));
     test('requiredTopicOn', () => expect(l10n.requiredTopicOn, 'Student must master this topic'));
+    test('rescheduleChangedSinceProposal', () => expect(l10n.rescheduleChangedSinceProposal, 'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.'));
     test('rescheduleLesson', () => expect(l10n.rescheduleLesson, 'Reschedule lesson'));
     test('resetLocalData', () => expect(l10n.resetLocalData, 'Reset local data'));
     test('resetLocalDataBody', () => expect(l10n.resetLocalDataBody, 'This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.'));
@@ -1560,6 +1578,8 @@ void main() {
     test('reviewDueQuestions', () => expect(l10n.reviewDueQuestions, 'Review due questions'));
     test('reviewMistakes', () => expect(l10n.reviewMistakes, 'Review Mistakes'));
     test('reviewMistakesDescription', () => expect(l10n.reviewMistakesDescription(3), isNotEmpty));
+    test('reviewPendingMistakes', () => expect(l10n.reviewPendingMistakes, 'Review Pending Mistakes'));
+    test('reviewPendingMistakesDescription', () => expect(l10n.reviewPendingMistakesDescription, 'Re-practice mistakes from earlier sessions'));
     test('reviewTopics', () => expect(l10n.reviewTopics, 'review'));
     test('reviewUrgency', () => expect(l10n.reviewUrgency, 'Review Urgency'));
     test('reviewsDueCount', () => expect(l10n.reviewsDueCount(3), isNotEmpty));
@@ -1661,6 +1681,8 @@ void main() {
     test('sessionTypeManual', () => expect(l10n.sessionTypeManual, 'Manual'));
     test('sessionTypePractice', () => expect(l10n.sessionTypePractice, 'Practice'));
     test('sessionTypeTutoring', () => expect(l10n.sessionTypeTutoring, 'Tutoring'));
+    test('sessionUsageEmpty', () => expect(l10n.sessionUsageEmpty, 'No metered usage recorded for this session yet.'));
+    test('sessionUsageTitle', () => expect(l10n.sessionUsageTitle, 'Session Usage'));
     test('sessionsByDayOfWeek', () => expect(l10n.sessionsByDayOfWeek, 'Sessions by Day of Week'));
     test('sessionsCount', () => expect(l10n.sessionsCount(3), isNotEmpty));
     test('sessionsLabel', () => expect(l10n.sessionsLabel, 'Sessions'));
@@ -1773,6 +1795,7 @@ void main() {
     test('studySessionTracker', () => expect(l10n.studySessionTracker, 'Study Session Tracker'));
     test('studyTime', () => expect(l10n.studyTime, 'Study Time'));
     test('studyTimeBySubject', () => expect(l10n.studyTimeBySubject, 'Study Time by Subject'));
+    test('studyTimeSaved', () => expect(l10n.studyTimeSaved('test_time'), isNotEmpty));
     test('subject', () => expect(l10n.subject, 'Subject'));
     test('subjectAddedToPlan', () => expect(l10n.subjectAddedToPlan, 'Subject added to plan'));
     test('subjectAlreadyInPlan', () => expect(l10n.subjectAlreadyInPlan, 'Subject already in plan'));
@@ -1923,6 +1946,7 @@ void main() {
     test('topicsLabel', () => expect(l10n.topicsLabel, 'Topics'));
     test('topicsLoadFailed', () => expect(l10n.topicsLoadFailed, 'Could not load topics.'));
     test('topicsNeedAttention', () => expect(l10n.topicsNeedAttention(3), isNotEmpty));
+    test('topicsStudied', () => expect(l10n.topicsStudied, 'Topics studied'));
     test('total', () => expect(l10n.total, 'Total'));
     test('totalAttempts', () => expect(l10n.totalAttempts, 'Total Attempts'));
     test('totalCost', () => expect(l10n.totalCost, 'Total Cost'));
@@ -2115,7 +2139,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Cree su primera materia para organizar su material de estudio'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Agregue una materia primero para empezar a practicar'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Agregue materias y preguntas para comenzar a practicar'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue una materia para realizar un seguimiento del enfoque por materia.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Agregue materias desde la pestaña Materias'));
     test('addTopic', () => expect(l10n.addTopic, 'Agregar tema'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Agregar tema'));
@@ -2177,6 +2201,8 @@ void main() {
     test('appTitle', () => expect(l10n.appTitle, 'StudyKing'));
     test('appearance', () => expect(l10n.appearance, 'Apariencia'));
     test('approve', () => expect(l10n.approve, 'Aprobar'));
+    test('archiveCoverTitle', () => expect(l10n.archiveCoverTitle, 'Antes de que cese la lluvia'));
+    test('archiveRewindCaption', () => expect(l10n.archiveRewindCaption, 'La lluvia vuelve a subir'));
     test('askAnything', () => expect(l10n.askAnything, 'Pregunte lo que sea...'));
     test('askMentorAnything', () => expect(l10n.askMentorAnything, 'Pregúntele a su mentor...'));
     test('askTutorHelp', () => expect(l10n.askTutorHelp, 'Pedir ayuda al tutor'));
@@ -2319,6 +2345,7 @@ void main() {
     test('change', () => expect(l10n.change, 'Cambiar'));
     test('chartData', () => expect(l10n.chartData, 'Ver datos'));
     test('chat', () => expect(l10n.chat, 'Chat'));
+    test('checkAgain', () => expect(l10n.checkAgain, 'Buscar de nuevo'));
     test('checkApiSettingsHint', () => expect(l10n.checkApiSettingsHint, 'Revisa la configuración de la API en Ajustes e inténtalo de nuevo.'));
     test('checkNudgesNow', () => expect(l10n.checkNudgesNow, 'Revisar avisos ahora'));
     test('checkpointPracticeCompleted', () => expect(l10n.checkpointPracticeCompleted, 'Práctica completada'));
@@ -2406,6 +2433,7 @@ void main() {
     test('createPlanActionDetail', () => expect(l10n.createPlanActionDetail('test_course', 3), isNotEmpty));
     test('createPlanActionTitle', () => expect(l10n.createPlanActionTitle, 'Crear plan de estudio'));
     test('createQuestion', () => expect(l10n.createQuestion, 'Crear pregunta'));
+    test('createQuestionsFirst', () => expect(l10n.createQuestionsFirst, 'Aún no hay preguntas. Crea algunas primero.'));
     test('createRoadmap', () => expect(l10n.createRoadmap, 'Crear ruta de aprendizaje'));
     test('createStudyPlan', () => expect(l10n.createStudyPlan, 'Crear plan de estudio'));
     test('createSubject', () => expect(l10n.createSubject, 'Crear materia'));
@@ -2608,6 +2636,8 @@ void main() {
     test('exerciseKeywords', () => expect(l10n.exerciseKeywords, 'ejercicio,práctica,pregunta,examen,problema,prueba,reto,ejemplo'));
     test('exit', () => expect(l10n.exit, 'Salir'));
     test('exitFullScreenTooltip', () => expect(l10n.exitFullScreenTooltip, 'Salir de pantalla completa'));
+    test('experimentalMode', () => expect(l10n.experimentalMode, 'Modo experimental'));
+    test('experimentalModeDescription', () => expect(l10n.experimentalModeDescription, 'Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.'));
     test('explanation', () => expect(l10n.explanation, 'Explicación'));
     test('exportAction', () => expect(l10n.exportAction, 'Exportar'));
     test('exportAllDataDescription', () => expect(l10n.exportAllDataDescription, 'Exportar todos tus datos de estudio'));
@@ -2653,6 +2683,7 @@ void main() {
     test('failedToGetQuestionsForTopics', () => expect(l10n.failedToGetQuestionsForTopics('test_error'), isNotEmpty));
     test('failedToLoadLesson', () => expect(l10n.failedToLoadLesson, 'Error al cargar la lección. Verifica tu conexión e intenta de nuevo.'));
     test('failedToLoadPlan', () => expect(l10n.failedToLoadPlan('test_error'), isNotEmpty));
+    test('failedToLoadQuestions', () => expect(l10n.failedToLoadQuestions, 'No se pudieron cargar las preguntas.'));
     test('failedToLoadSubjects', () => expect(l10n.failedToLoadSubjects, 'Error al cargar las materias'));
     test('failedToLoadTopics', () => expect(l10n.failedToLoadTopics, 'No se pudieron cargar los temas'));
     test('failedToRedistributeWorkload', () => expect(l10n.failedToRedistributeWorkload, 'Error al redistribuir el trabajo pendiente'));
@@ -2722,6 +2753,8 @@ void main() {
     test('focusLabel', () => expect(l10n.focusLabel('test_areas'), isNotEmpty));
     test('focusMode', () => expect(l10n.focusMode, 'Estudio'));
     test('focusOnMistakes', () => expect(l10n.focusOnMistakes, 'Concéntrese en sus errores'));
+    test('focusStorageUnavailable', () => expect(l10n.focusStorageUnavailable, 'El almacenamiento de las sesiones de enfoque no está disponible'));
+    test('focusStorageUnavailableBody', () => expect(l10n.focusStorageUnavailableBody, 'Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.'));
     test('focusTab', () => expect(l10n.focusTab, 'Estudio'));
     test('focusTime', () => expect(l10n.focusTime, 'Tiempo de enfoque'));
     test('focusTimerDescription', () => expect(l10n.focusTimerDescription, 'Inicie una sesión de estudio enfocada'));
@@ -2836,6 +2869,13 @@ void main() {
     test('instrumentationPlanAdherence', () => expect(l10n.instrumentationPlanAdherence, '--- Cumplimiento del Plan ---'));
     test('insufficientAttemptsForWeakAreas', () => expect(l10n.insufficientAttemptsForWeakAreas('test_subjectName', 3), isNotEmpty));
     test('interactiveConversationalLessons', () => expect(l10n.interactiveConversationalLessons, 'Lecciones conversacionales interactivas'));
+    test('interfaceStyle', () => expect(l10n.interfaceStyle, 'Estilo de interfaz'));
+    test('interfaceStyle1999', () => expect(l10n.interfaceStyle1999, '1999'));
+    test('interfaceStyle1999Description', () => expect(l10n.interfaceStyle1999Description, 'Lluvia, grano de película y una torre del reloj'));
+    test('interfaceStyleHighContrastNote', () => expect(l10n.interfaceStyleHighContrastNote, 'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.'));
+    test('interfaceStyleReplay', () => expect(l10n.interfaceStyleReplay, 'Repetir la apertura'));
+    test('interfaceStyleStandard', () => expect(l10n.interfaceStyleStandard, 'Estándar'));
+    test('interfaceStyleStandardDescription', () => expect(l10n.interfaceStyleStandardDescription, 'El aspecto habitual de StudyKing'));
     test('interpretingImage', () => expect(l10n.interpretingImage, 'Interpretando imagen…'));
     test('invalidBackupFile', () => expect(l10n.invalidBackupFile, 'Archivo de copia no válido'));
     test('invalidBackupFileWithError', () => expect(l10n.invalidBackupFileWithError('test_error'), isNotEmpty));
@@ -3148,6 +3188,7 @@ void main() {
     test('noActivity', () => expect(l10n.noActivity, 'Sin actividad — estuvo ausente esta semana.'));
     test('noActivityShort', () => expect(l10n.noActivityShort, '—'));
     test('noAnswerProvided', () => expect(l10n.noAnswerProvided, 'No se proporcionó respuesta'));
+    test('noAnswersForWeakAreas', () => expect(l10n.noAnswersForWeakAreas, 'Responde primero algunas preguntas para poder encontrar tus puntos débiles.'));
     test('noAtRiskTopics', () => expect(l10n.noAtRiskTopics, 'No hay temas en riesgo. ¡Siga así!'));
     test('noBackgroundJobs', () => expect(l10n.noBackgroundJobs, 'No hay trabajos en segundo plano en progreso'));
     test('noBadgesYet', () => expect(l10n.noBadgesYet, 'Aún no hay logros. ¡Sigue estudiando!'));
@@ -3605,6 +3646,7 @@ void main() {
     test('requiredTopic', () => expect(l10n.requiredTopic, 'Tema requerido'));
     test('requiredTopicOff', () => expect(l10n.requiredTopicOff, 'Tema opcional — puede omitirse'));
     test('requiredTopicOn', () => expect(l10n.requiredTopicOn, 'El estudiante debe dominar este tema'));
+    test('rescheduleChangedSinceProposal', () => expect(l10n.rescheduleChangedSinceProposal, 'La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.'));
     test('rescheduleLesson', () => expect(l10n.rescheduleLesson, 'Reprogramar lección'));
     test('resetLocalData', () => expect(l10n.resetLocalData, 'Restablecer datos locales'));
     test('resetLocalDataBody', () => expect(l10n.resetLocalDataBody, 'Esto elimina permanentemente la clave de almacenamiento local y todos los datos de estudio locales de este dispositivo. No se puede deshacer. Si tiene una copia de seguridad, téngala lista para restaurarla después.'));
@@ -3627,6 +3669,8 @@ void main() {
     test('reviewDueQuestions', () => expect(l10n.reviewDueQuestions, 'Repasar preguntas pendientes'));
     test('reviewMistakes', () => expect(l10n.reviewMistakes, 'Revisar errores'));
     test('reviewMistakesDescription', () => expect(l10n.reviewMistakesDescription(3), isNotEmpty));
+    test('reviewPendingMistakes', () => expect(l10n.reviewPendingMistakes, 'Revisar errores pendientes'));
+    test('reviewPendingMistakesDescription', () => expect(l10n.reviewPendingMistakesDescription, 'Repractica errores de sesiones anteriores'));
     test('reviewTopics', () => expect(l10n.reviewTopics, 'revisión'));
     test('reviewUrgency', () => expect(l10n.reviewUrgency, 'Urgencia de repaso'));
     test('reviewsDueCount', () => expect(l10n.reviewsDueCount(3), isNotEmpty));
@@ -3728,6 +3772,8 @@ void main() {
     test('sessionTypeManual', () => expect(l10n.sessionTypeManual, 'Manual'));
     test('sessionTypePractice', () => expect(l10n.sessionTypePractice, 'Práctica'));
     test('sessionTypeTutoring', () => expect(l10n.sessionTypeTutoring, 'Tutoría'));
+    test('sessionUsageEmpty', () => expect(l10n.sessionUsageEmpty, 'Todavía no hay uso medido registrado para esta sesión.'));
+    test('sessionUsageTitle', () => expect(l10n.sessionUsageTitle, 'Uso de la sesión'));
     test('sessionsByDayOfWeek', () => expect(l10n.sessionsByDayOfWeek, 'Sesiones por día de la semana'));
     test('sessionsCount', () => expect(l10n.sessionsCount(3), isNotEmpty));
     test('sessionsLabel', () => expect(l10n.sessionsLabel, 'Sesiones'));
@@ -3840,6 +3886,7 @@ void main() {
     test('studySessionTracker', () => expect(l10n.studySessionTracker, 'Seguimiento de sesiones de estudio'));
     test('studyTime', () => expect(l10n.studyTime, 'Tiempo de estudio'));
     test('studyTimeBySubject', () => expect(l10n.studyTimeBySubject, 'Tiempo de estudio por materia'));
+    test('studyTimeSaved', () => expect(l10n.studyTimeSaved('test_time'), isNotEmpty));
     test('subject', () => expect(l10n.subject, 'Materia'));
     test('subjectAddedToPlan', () => expect(l10n.subjectAddedToPlan, 'Materia añadida al plan'));
     test('subjectAlreadyInPlan', () => expect(l10n.subjectAlreadyInPlan, 'La materia ya está en el plan'));
@@ -3990,6 +4037,7 @@ void main() {
     test('topicsLabel', () => expect(l10n.topicsLabel, 'Temas'));
     test('topicsLoadFailed', () => expect(l10n.topicsLoadFailed, 'No se pudieron cargar los temas.'));
     test('topicsNeedAttention', () => expect(l10n.topicsNeedAttention(3), isNotEmpty));
+    test('topicsStudied', () => expect(l10n.topicsStudied, 'Temas estudiados'));
     test('total', () => expect(l10n.total, 'Total'));
     test('totalAttempts', () => expect(l10n.totalAttempts, 'Intentos totales'));
     test('totalCost', () => expect(l10n.totalCost, 'Costo total'));

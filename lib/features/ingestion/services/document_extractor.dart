@@ -2181,6 +2181,12 @@ class DocumentExtractor {
     }
   }
 
+  /// Per-row ceiling on DOCX table padding columns (#3954). `w:gridSpan`
+  /// is a file-supplied count used directly as a loop bound; a crafted
+  /// document could otherwise demand billions of empty cells from a few
+  /// bytes. Real tables stay far below this.
+  static const int _maxDocxPaddingColumns = 1024;
+
   String _extractDocxTable(
     XmlElement table,
     Archive archive,
@@ -2190,6 +2196,8 @@ class DocumentExtractor {
     final rows = <List<String>>[];
     for (final row in table.findAllElements('w:tr')) {
       final cells = <String>[];
+      var paddingColumns = 0;
+      var warnedSpan = false;
       for (final cell in row.findAllElements('w:tc')) {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('w:p')) {
@@ -2208,8 +2216,27 @@ class DocumentExtractor {
             ) ??
             1;
         cells.add(cellText.toString());
-        for (var i = 1; i < (gridSpan > 0 ? gridSpan : 1); i++) {
-          cells.add('');
+        // #3954: `w:gridSpan` is a file-supplied loop bound. Real tables
+        // stay far below the budget; a crafted span is capped (logged
+        // once per row) instead of allocating its empty cells.
+        final wanted = gridSpan > 1 ? gridSpan - 1 : 0;
+        if (wanted > 0) {
+          final remaining = _maxDocxPaddingColumns - paddingColumns;
+          final allowed = wanted <= remaining
+              ? wanted
+              : (remaining > 0 ? remaining : 0);
+          if (allowed < wanted && !warnedSpan) {
+            warnedSpan = true;
+            _logger.w(
+              'DOCX w:gridSpan="$gridSpan" exceeds the '
+              '$_maxDocxPaddingColumns-column per-row padding budget; '
+              'extra empty cells dropped',
+            );
+          }
+          for (var i = 0; i < allowed; i++) {
+            cells.add('');
+          }
+          paddingColumns += allowed;
         }
       }
       rows.add(cells);
@@ -2605,11 +2632,21 @@ class DocumentExtractor {
     return a.name.compareTo(b.name);
   }
 
+  /// The XLSX format's column ceiling: XFD (16384 columns) is the last
+  /// addressable column (#3954). References past it are malformed and are
+  /// rejected before they can size a row allocation.
+  static const int _xlsxMaxColumns = 16384;
+
   /// Converts the column letters of an XLSX cell reference (`A1`, `Z3`,
-  /// `AA7`) to a 0-based column index (#2329). Returns null when the
-  /// reference carries no leading column letters.
-  static int? _xlsxColumnIndex(String? cellRef) {
-    if (cellRef == null) return null;
+  /// `AA7`) to a 0-based column index (#2329).
+  ///
+  /// Returns `(null, false)` when the reference carries no leading column
+  /// letters, and `(null, true)` when it names a column beyond the XLSX
+  /// format maximum (#3954): the caller places the cell in sequence and
+  /// logs the malformed reference once per row instead of sizing a row
+  /// allocation from it.
+  static (int?, bool) _xlsxColumnIndex(String? cellRef) {
+    if (cellRef == null) return (null, false);
     var column = 0;
     var seenLetter = false;
     for (var i = 0; i < cellRef.length; i++) {
@@ -2620,8 +2657,9 @@ class DocumentExtractor {
       seenLetter = true;
       final letter = (isUpper ? code - 0x41 : code - 0x61) + 1;
       column = column * 26 + letter;
+      if (column > _xlsxMaxColumns) return (null, true);
     }
-    return seenLetter ? column - 1 : null;
+    return (seenLetter ? column - 1 : null, false);
   }
 
   /// The number at the end of an OOXML part name
@@ -2743,8 +2781,19 @@ class DocumentExtractor {
           final cellsByColumn = <int, String>{};
           var maxColumn = -1;
           var nextColumn = 0;
+          var warnedOutOfRangeRef = false;
           for (final cell in row.findAllElements('c')) {
-            final column = _xlsxColumnIndex(cell.getAttribute('r')) ?? nextColumn;
+            final ref = cell.getAttribute('r');
+            final (refColumn, refOutOfRange) = _xlsxColumnIndex(ref);
+            if (refOutOfRange && !warnedOutOfRangeRef) {
+              warnedOutOfRangeRef = true;
+              _logger.w(
+                'XLSX cell reference "$ref" is beyond the '
+                '$_xlsxMaxColumns-column format limit; placing this cell in '
+                'sequence',
+              );
+            }
+            final column = refColumn ?? nextColumn;
             nextColumn = column + 1;
             if (column > maxColumn) maxColumn = column;
 
@@ -3390,7 +3439,11 @@ class DocumentExtractor {
   void dispose() {
     _ocrExtractor.dispose();
     _transcriptionExtractor.dispose();
-    _transcriptionPipeline?.dispose();
+    // The transcription pipeline is injected and owned by
+    // transcriptionPipelineProvider, which registers its own onDispose.
+    // Disposing it here would close the shared http client and leave the
+    // provider handing the same dead instance to the replacement extractor
+    // on the next rebuild (#2537).
   }
 
   String _detectMimeType(String filePath) {
