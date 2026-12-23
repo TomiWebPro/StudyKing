@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 import 'package:r99_plates/film.dart';
+import 'package:r99_plates/jpeg.dart';
 import 'package:r99_plates/scenes.dart';
 import 'package:r99_plates/tracer.dart';
 
@@ -55,8 +56,7 @@ List<Float32List> _frame(bool day, int f, int spp) {
       seen[i * 10 + k] = first[k] / n;
     }
   }
-  denoise(out, seen, w, h);
-  return out;
+  return denoise(Exposure(out, seen, w, h));
 }
 
 Future<void> main(List<String> args) async {
@@ -94,7 +94,7 @@ Future<void> main(List<String> args) async {
     bytes = img.encodeJpg(sheet, quality: 88);
   } else {
     bytes = bindFilm([
-      for (final f in todo) img.encodeJpg(pictures[f]!, quality: 86),
+      for (final f in todo) JpegPicture(pictures[f]!).encode(86),
     ]);
   }
   File(args[2]).writeAsBytesSync(bytes);

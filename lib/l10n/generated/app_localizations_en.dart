@@ -1975,6 +1975,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get studentIdUnavailable =>
+      'Could not load your student profile. Please try again.';
+
+  @override
   String selectedFilesCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -3220,6 +3224,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get markschemeSteps => 'Marking steps';
+
+  @override
   String allStepsFormat(int count) {
     return 'All $count steps identified correctly!';
   }
@@ -4091,6 +4098,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get failedToRedistributeWorkload => 'Failed to redistribute workload';
+
+  @override
+  String get nothingToRedistribute => 'Nothing to redistribute';
 
   @override
   String get studyPace => 'Study pace';
@@ -7329,6 +7339,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String pipelineErrorDuplicateTitle(String title) {
     return 'This content was already uploaded as \"$title\". It was not uploaded again.';
   }
+
+  @override
+  String get pipelineErrorUnexpected =>
+      'Something went wrong while processing this upload. Please try again.';
 
   @override
   String get pipelineErrorCancelled => 'Processing was cancelled.';

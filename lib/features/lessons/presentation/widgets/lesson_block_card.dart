@@ -558,7 +558,9 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                 onChanged: (v) => setState(() => _exerciseAnswer = v),
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
                 children: [
                   if (_grading)
                     Semantics(
