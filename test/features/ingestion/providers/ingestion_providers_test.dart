@@ -918,11 +918,12 @@ void main() {
     });
 
     group('bulkIngestionServiceProvider', () {
-      ProviderContainer buildContainer() {
+      ProviderContainer buildContainer({List<Override> overrides = const []}) {
         final meter = _FakeUsageMeter();
         final repository = _SeededBudgetRepository(PrepBudget.defaults);
         return ProviderContainer(
           overrides: [
+            ...overrides,
             llmServiceProvider.overrideWithValue(
               LlmService(
                 config: const LlmConfiguration(
@@ -969,6 +970,34 @@ void main() {
           ),
           isTrue,
           reason: 'locale changes must not recreate the bulk ingestion service',
+        );
+      });
+
+      test(
+          'a failed jobs-box open is exposed on the stable service '
+          '(#4120, #1983)', () async {
+        final container = buildContainer(overrides: [
+          bulkIngestionBoxOpenerProvider.overrideWithValue(
+            (name) => Future<Box<dynamic>>.error(StateError('box unavailable')),
+          ),
+        ]);
+        addTearDown(container.dispose);
+
+        final service = container.read(bulkIngestionServiceProvider);
+        // The provider is synchronous and fires init() unawaited; let the
+        // failed open settle before inspecting the exposed state.
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+        expect(
+          service.persistenceInitResult!.error,
+          contains('box unavailable'),
+        );
+        expect(
+          identical(container.read(bulkIngestionServiceProvider), service),
+          isTrue,
+          reason: 'a persistence failure must not recreate the service',
         );
       });
     });
