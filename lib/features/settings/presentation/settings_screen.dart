@@ -62,7 +62,6 @@ import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/settings/presentation/about_version_resolver.dart';
 
