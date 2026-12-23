@@ -2438,6 +2438,134 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
       });
+
+      test('counts a calendar day once when two plan rows share it', () async {
+        // #2132: two DailyPlan rows on the same past date double-counted the
+        // day's shortfall because the window was a List. The day counts once.
+        final adherenceRepo = _FakeAdherenceRepo();
+        final now = DateTime(2026, 5, 10, 22, 45);
+        final today = DateTime(now.year, now.month, now.day);
+        DailyPlan row(int hour) => DailyPlan(
+              date: DateTime(today.year, today.month, today.day - 1, hour),
+              dayNumber: 1,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            );
+        final plan = PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [row(8), row(18)],
+          summary: PlanSummary(
+            totalQuestions: 20,
+            totalMinutes: 120,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+        );
+
+        final localService = _createService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          planService: fakePlanService,
+          adherenceRepo: adherenceRepo,
+        );
+        final container = _createContainer(
+          service: localService,
+          extraOverrides: [clockProvider.overrideWithValue(_FixedClock(now))],
+        );
+        final containerNotifier = container.read(plannerProvider.notifier);
+        containerNotifier.currentState =
+            containerNotifier.currentState.copyWith(plan: plan);
+
+        final result = await containerNotifier.computeMissedMinutes();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 60); // one day x 60, not two rows x 60
+      });
+
+      test(
+          'skips a completed day without a record but keeps recorded '
+          'shortfalls', () async {
+        // #2132: isCompleted is derived from adherenceScore >= 0.5 on load, so
+        // it only adds information for recordless days (a flag carried by
+        // _mergeDailyPlanState). Such a day was marked done and is not
+        // missed; a completed day WITH a record keeps its real shortfall.
+        final adherenceRepo = _FakeAdherenceRepo();
+        final now = DateTime(2026, 5, 10, 22, 45);
+        final today = DateTime(now.year, now.month, now.day);
+        DailyPlan row(int offset, {required bool isCompleted}) => DailyPlan(
+              date: DateTime(today.year, today.month, today.day + offset),
+              dayNumber: offset + 3,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+              isCompleted: isCompleted,
+            );
+        final plan = PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [
+            row(-2, isCompleted: true), // completed, no record -> not missed
+            row(-1, isCompleted: true), // completed but only 10 of 60 done
+          ],
+          summary: PlanSummary(
+            totalQuestions: 20,
+            totalMinutes: 120,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+        );
+        adherenceRepo.addRecord(PlanAdherenceModel(
+          id: 'a1',
+          studentId: 'test-student',
+          date: DateTime(today.year, today.month, today.day - 1, 10),
+          plannedMinutes: 60,
+          actualMinutes: 10,
+          adherenceScore: 0.2,
+        ));
+
+        final localService = _createService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          planService: fakePlanService,
+          adherenceRepo: adherenceRepo,
+        );
+        final container = _createContainer(
+          service: localService,
+          extraOverrides: [clockProvider.overrideWithValue(_FixedClock(now))],
+        );
+        final containerNotifier = container.read(plannerProvider.notifier);
+        containerNotifier.currentState =
+            containerNotifier.currentState.copyWith(plan: plan);
+
+        final result = await containerNotifier.computeMissedMinutes();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 50); // (60 - 10) for the recorded day only
+      });
     });
 
     group('catchUpWithStrategy', () {

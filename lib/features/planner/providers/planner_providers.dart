@@ -844,13 +844,28 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     // days never count, rest days are neutral. The shared calculator owns the
     // per-day shortfall formula (same one the adherence orchestrator uses).
     final inputs = MissedMinutesCalculator.collapse(records);
-    final pastDays = <DateTime>[
+    // A Set: several DailyPlan rows can share one calendar day (e.g. two
+    // sessions planned on the same date) and the day's shortfall must be
+    // counted once per day, not once per row (#2132).
+    final pastDays = <DateTime>{
       for (final day in plan.dailyPlans)
         if (day.date.dateOnly.isBefore(today) && !day.isRestDay)
           day.date.dateOnly,
-    ];
+    };
+    // loadExistingPlan derives isCompleted from a >= 0.5 adherence score, so
+    // the flag only adds information for a day with NO adherence record
+    // (a completion carried by _mergeDailyPlanState): such a day was marked
+    // done and has no measured shortfall. Days with a record keep their real
+    // shortfall even when marked completed (#2132).
+    final completedWithoutRecord = <DateTime>{
+      for (final day in plan.dailyPlans)
+        if (day.isCompleted &&
+            !day.isRestDay &&
+            !inputs.actualByDay.containsKey(day.date.dateOnly))
+          day.date.dateOnly,
+    };
     return MissedMinutesCalculator.sum(
-      pastDays,
+      pastDays.difference(completedWithoutRecord),
       inputs: inputs,
       planTargetByDay: {
         for (final day in plan.dailyPlans)
