@@ -41,11 +41,7 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
-import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
-import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
-import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
 import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
@@ -99,7 +95,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final backupService = ref.read(dataBackupServiceProvider);
       // The settings box is part of the backup (preferences + prep budget);
       // collectAutoBackupBoxData strips only credential material and
-      // bookkeeping (#1568, #2077).
+      // bookkeeping and leaves the profile PII box out (#1568, #2077, #2262).
       final snapshot = backupService.collectAutoBackupBoxData();
       if (snapshot.isFailure) {
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
@@ -325,6 +321,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
+                  direction:
+                      ResponsiveUtils.breakpointOf(context).isXs ||
+                              MediaQuery.textScalerOf(context).scale(14) > 21
+                          ? Axis.vertical
+                          : Axis.horizontal,
                   selected: {ref.watch(ocrModeProvider)},
                   onSelectionChanged: (selected) async {
                     if (selected.isEmpty) return;
@@ -1426,7 +1427,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var snapshot = _collectAllBoxData();
+      var snapshot = _collectAllBoxData(excludeSensitive: includeSensitive == true);
       if (snapshot.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1441,12 +1442,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       var boxData = snapshot.data!.boxData;
 
-      // If user chose to exclude sensitive data, strip only credential
-      // material: dropping the whole settings box also lost theme, font,
-      // accessibility and prep-budget preferences on restore (#2077).
-      if (includeSensitive == true) {
-        DataBackupService.stripSensitiveSettings(boxData);
-      } else {
+      // Excluding sensitive data is handled by the service: the profile PII
+      // box is dropped and credential material is stripped from the settings
+      // box, whose preferences (theme, font, accessibility, prep budget)
+      // stay restorable (#2262, #2077).
+      if (includeSensitive != true) {
         final proceed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -1870,10 +1870,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       if (result.isFailure) {
         if (mounted) {
+          final error = result.error;
+          final message = error == DataBackupService.invalidBackupFormat
+              ? l10n.invalidBackupFile
+              : l10n.invalidBackupFileWithError(
+                  error ?? l10n.somethingWentWrong);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(l10n.invalidBackupFileWithError(
-                    result.error ?? l10n.somethingWentWrong))),
+            SnackBar(content: Text(message)),
           );
         }
         return;
@@ -2043,13 +2046,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // the service clears the one-shot flag and re-runs it exactly once.
       final restored = restore.data!;
       if (mounted) {
-        ref.invalidate(settingsProvider);
-        ref.invalidate(databaseProvider);
-        ref.invalidate(subjectListProvider);
-        ref.invalidate(masteryGraphServiceProvider);
-        ref.invalidate(studyProgressTrackerProvider);
-        ref.invalidate(mentorServiceProvider(currentStudentId));
-        ref.invalidate(engagementSchedulerProvider);
+        // One shared account-scoped invalidation list: the same providers are
+        // dropped on sign-out and delete-account (see llm_config_reset.dart).
+        invalidateAccountScopedProviders(ref, currentStudentId);
         if (restored.allSkipped) {
           // Nothing was written (an all-skipped merge): reporting the
           // backup counts as a success would hide the dropped records.
@@ -2179,9 +2178,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Result<BackupSnapshot> _collectAllBoxData() {
+  Result<BackupSnapshot> _collectAllBoxData({bool excludeSensitive = false}) {
     final service = ref.read(dataBackupServiceProvider);
-    return service.collectAllBoxData();
+    return service.collectAllBoxData(excludeSensitive: excludeSensitive);
   }
 
   void _showTokenUsageDetails() {
@@ -2374,7 +2373,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       return;
     }
-    resetLlmConfig(ref);
+    resetAccountScopedState(
+      ref,
+      currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+    );
 
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
@@ -2387,7 +2389,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return;
       }
     }
-
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
@@ -2399,7 +2400,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     // silently clear a completion the student already earned and
     // re-show onboarding on the next launch (#424). The dialog's own
     // Skip/Get Started actions re-record the flags when used.
-    await showDialog<void>(
+    // Onboarding pops with `true` on completion, returning here to
+    // Settings instead of pushing a Dashboard route.
+    await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const OnboardingDialog(),

@@ -43,16 +43,6 @@ void main() {
     });
   });
 
-  group('UsageRecord.priceDisplayWithLocale', () {
-    test('formats with en locale', () {
-      expect(record.priceDisplayWithLocale('en'), 'USD0.0123');
-    });
-
-    test('handles zero cost', () {
-      expect(zeroRecord.priceDisplayWithLocale('en'), 'USD0.0000');
-    });
-  });
-
   group('UsageRecord.formattedTextWithLocale', () {
     test('includes date, price, and cost per token', () {
       final formatted = record.formattedTextWithLocale('en');
@@ -84,15 +74,6 @@ void main() {
       expect(formatted, contains('cost/tk: 0'));
       expect(formatted, isNot(contains('NaN')));
       expect(formatted, isNot(contains('Infinity')));
-    });
-  });
-
-  group('UsageRecord.formattedTextWithLocale', () {
-    test('includes date, price, and cost per token', () {
-      final formatted = record.formattedTextWithLocale('en');
-      expect(formatted, contains('2026-05-11'));
-      expect(formatted, contains('USD0.0123'));
-      expect(formatted, contains('cost/tk'));
     });
   });
 

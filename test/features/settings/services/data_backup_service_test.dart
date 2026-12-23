@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:encrypt/encrypt.dart' as encrypt;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -2424,6 +2425,72 @@ void main() {
       });
     });
 
+    group('collectAllBoxData sensitive-box exclusion', () {
+      test('excluded export omits profile PII and settings credentials but keeps preferences', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('fontSize', 18.0);
+        await settings.put('apiKey', 'sk-secret');
+        final profile = await Hive.openBox(HiveBoxNames.profile);
+        await profile.put('current_profile', 'p1');
+        await profile.put('p1', {
+          'id': 'p1',
+          'name': 'Ada Lovelace',
+          'studentId': 'student-1',
+          'learningGoal': 'Master analysis',
+        });
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put(1, '{"id":"session-1"}');
+
+        final full = service.collectAllBoxData().data!.boxData;
+        expect(full[HiveBoxNames.settings], isNotEmpty);
+        expect(full[HiveBoxNames.profile], isNotEmpty);
+        expect(full[HiveBoxNames.sessions], hasLength(1));
+
+        final redacted = service
+            .collectAllBoxData(excludeSensitive: true)
+            .data!
+            .boxData;
+        expect(redacted.containsKey(HiveBoxNames.profile), isFalse);
+        // The settings box survives with its preferences: dropping it reset
+        // theme, font, accessibility and prep budget on restore (#2077).
+        final settingsRecords = redacted[HiveBoxNames.settings]!;
+        expect(
+          settingsRecords.any((record) => record['_backupKey'] == 'fontSize'),
+          isTrue,
+        );
+        expect(
+          settingsRecords.any((record) => record['_backupKey'] == 'apiKey'),
+          isFalse,
+        );
+        // Non-sensitive study data is still backed up.
+        expect(redacted[HiveBoxNames.sessions], hasLength(1));
+
+        // The exported archive itself contains no profile field values and
+        // no credential material.
+        final exported = await service.exportAllData(
+          boxData: redacted,
+          compress: false,
+        );
+        final payload = File(exported.data!).readAsStringSync();
+        expect(payload.contains('Ada Lovelace'), isFalse);
+        expect(payload.contains('student-1'), isFalse);
+        expect(payload.contains('Master analysis'), isFalse);
+        expect(payload.contains('sk-secret'), isFalse);
+      });
+
+      test('automatic backup leaves the profile PII box out', () async {
+        final profile = await Hive.openBox(HiveBoxNames.profile);
+        await profile.put('current_profile', 'p1');
+        await profile.put('p1', {'id': 'p1', 'name': 'Ada Lovelace'});
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('fontSize', 18.0);
+
+        final automatic = service.collectAutoBackupBoxData().data!;
+        expect(automatic.boxData.containsKey(HiveBoxNames.profile), isFalse);
+        expect(automatic.boxData[HiveBoxNames.settings], isNotEmpty);
+      });
+    });
+
     group('settings and mastery-improvement backup round trip', () {
       void ensureBackupAdapters() {
         if (!Hive.isAdapterRegistered(4)) {
@@ -3338,6 +3405,89 @@ void main() {
         final oldLatest = await repository.getLatest('old-student');
         expect(oldLatest.data!.data, isNull);
       });
+    });
+  });
+
+  group('restore error redaction (#4078)', () {
+    late DataBackupService service;
+
+    setUp(() {
+      service = DataBackupService();
+    });
+
+    /// Captures everything [Logger] prints during the test.
+    List<String> captureLogs() {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = original);
+      return logs;
+    }
+
+    File writeFile(String name, String contents) {
+      final file = File(path.join(tempDir.path, name));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      return file..writeAsStringSync(contents);
+    }
+
+    const leakyJson =
+        '{"boxes": {"attempts": [{"id": "a1", "apiKey": "sk-live-SENTINEL"';
+
+    test('a truncated .json backup returns the format sentinel and never '
+        'logs the backup line', () async {
+      final logs = captureLogs();
+      final file = writeFile('truncated.json', leakyJson);
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
+    });
+
+    test('a gzip backup whose payload is not JSON never logs the backup line',
+        () async {
+      final logs = captureLogs();
+      final file = File(path.join(tempDir.path, 'truncated.skbak'));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      await file.writeAsBytes(GZipEncoder().encode(utf8.encode(leakyJson))!);
+
+      final result = await service.restoreData(file.path);
+
+      // Not a backup envelope: the legacy password path is taken, as before.
+      expect(result.error, DataBackupService.passwordRequired);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
+    });
+
+    test('a non-object .json payload returns the format sentinel', () async {
+      final file = writeFile('list.json', '[1, 2, 3]');
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+    });
+
+    test('invalid UTF-8 in a .json backup returns the format sentinel and '
+        'never logs the backup bytes', () async {
+      final logs = captureLogs();
+      final file = File(path.join(tempDir.path, 'invalid_utf8.json'));
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+      await file.writeAsBytes([
+        ...utf8.encode('{"boxes": {}, "apiKey": "sk-live-SENTINEL"}'),
+        0xFF,
+      ]);
+
+      final result = await service.restoreData(file.path);
+
+      expect(result.error, DataBackupService.invalidBackupFormat);
+      expect(logs.join('\n'), isNot(contains('sk-live-SENTINEL')));
     });
   });
 }
