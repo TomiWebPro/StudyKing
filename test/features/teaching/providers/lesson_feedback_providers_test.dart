@@ -53,7 +53,7 @@ class _FailingRepo extends LessonFeedbackRepository {
   @override
   Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
       String studentId) async {
-    return Result.failure('boom');
+    return Result.failure('boom', errorKind: ResultErrorKind.timeout);
   }
 }
 
