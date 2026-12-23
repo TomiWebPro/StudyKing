@@ -433,6 +433,7 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+      expect(result.error, contains('API key is empty'));
       expect(client.callCount, 0);
     });
 
@@ -838,8 +839,8 @@ void main() {
           final messages = body['messages'] as List;
           expect(messages.length, 3);
           expect(messages[0]['role'], 'system');
-          expect(messages[1]['role'], 'user');
-          expect(messages[1]['content'], 'User msg');
+          expect(messages[1]['role'], 'assistant');
+          expect(messages[1]['content'], 'Earlier reply');
           expect(messages[2]['role'], 'user');
           return http.Response(
             jsonEncode({
@@ -860,9 +861,83 @@ void main() {
         final result = await service.chat(
           message: 'User msg',
           modelId: 'm',
-          history: [{'role': 'user', 'content': 'User msg'}],
+          history: [{'role': 'assistant', 'content': 'Earlier reply'}],
         );
         expect(result.data, 'From history');
+      });
+
+      // #385: callers persist the user turn before building history and then
+      // pass the same text as `message`; the request must carry it once.
+      test('memory already ending with the current turn sends it once',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final messages = body['messages'] as List;
+          final currentTurn = messages
+              .where((m) => m['role'] == 'user' && m['content'] == 'Hello')
+              .toList();
+          expect(currentTurn, hasLength(1));
+          // system + previous question + previous answer + one Hello
+          expect(messages.length, 4);
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'Once'}}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final memory = ConversationMemory(maxTurns: 5);
+        await memory.addMessage('user', 'Previous question');
+        await memory.addMessage('assistant', 'Previous answer');
+        await memory.addMessage('user', 'Hello');
+        final service = LlmService(config: config, httpClient: client);
+        final result = await service.chat(
+          message: 'Hello',
+          modelId: 'm',
+          memory: memory,
+        );
+        expect(result.data, 'Once');
+      });
+
+      test('history already ending with the current turn sends it once',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final messages = body['messages'] as List;
+          expect(messages.length, 2); // system + one user turn
+          expect(messages.where((m) => m['role'] == 'user'), hasLength(1));
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'Deduped'}}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(config: config, httpClient: client);
+        final result = await service.chat(
+          message: 'Hello',
+          modelId: 'm',
+          history: [{'role': 'user', 'content': 'Hello'}],
+        );
+        expect(result.data, 'Deduped');
       });
 
       test('uses custom system prompt', () async {
