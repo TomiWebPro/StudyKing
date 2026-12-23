@@ -18,6 +18,7 @@ import 'package:studyking/features/planner/services/personal_learning_plan_servi
 
 import 'mastery_graph_service.dart';
 import 'mastery_thresholds.dart';
+import 'missed_minutes_calculator.dart';
 import 'student_id_service.dart';
 
 class AdherenceDeviation {
@@ -201,10 +202,7 @@ class PlanAdherenceOrchestrator {
           planResult.error,
         );
       }
-      final restDays = <DateTime>{
-        for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
-          if (day.isRestDay) day.date.dateOnly,
-      };
+      final restDays = plan?.restDays ?? const <DateTime>{};
 
       final planId = await _resolveActivePlanId(studentId);
       final lowDaysResult = await _lowDaysForPlan(
@@ -329,60 +327,37 @@ class PlanAdherenceOrchestrator {
       final records = recordsResult.data ?? [];
       if (records.isEmpty) return Result.success(0);
 
+      final inputs = MissedMinutesCalculator.collapse(records);
       final planTargetByDay = <DateTime, int>{
         for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
           day.date.dateOnly: day.targetMinutes,
       };
 
-      // Collapse per-session records to one entry per calendar day:
-      // actuals sum across sessions, planned is the day target (max, not
-      // sum — legacy rows each stored the whole-day target), and the day
-      // score is the mean adherenceScore (mirrors the repository streak).
-      final plannedByDay = <DateTime, int>{};
-      final actualByDay = <DateTime, int>{};
-      final dayScores = PlanAdherenceRepository.meanAdherenceByDay(records);
-      for (final record in records) {
-        final day = record.date.dateOnly;
-        final planned = plannedByDay[day] ?? 0;
-        if (record.plannedMinutes > planned) {
-          plannedByDay[day] = record.plannedMinutes;
-        }
-        actualByDay[day] = (actualByDay[day] ?? 0) + record.actualMinutes;
-      }
-
       // Canonical streak semantics (#351): the low-adherence streak
       // days (today-or-yesterday anchor) come from study_streak.dart;
       // at most [lowDays] of them are summed (mirrors the repository
       // streak in PlanAdherenceRepository). Day scores come from the
-      // canonical per-day mean above, so no raw-row re-aggregation.
-      final lowDaySet = dayScores.entries
+      // canonical per-day mean, so no raw-row re-aggregation.
+      final lowDaySet = inputs.dayScores.entries
           .where((e) => e.value < lowAdherenceThreshold)
           .map((e) => e.key)
           .toSet();
       final streakDays = currentStreakDays(
         lowDaySet,
         DateTime.now(),
-        evaluatedDays: dayScores.keys.toSet(),
+        evaluatedDays: inputs.dayScores.keys.toSet(),
         restDays: restDays,
       ).take(lowDays);
 
-      var missed = 0;
-      for (final expected in streakDays) {
-        final dayScore = dayScores[expected]!;
-
-        final recordedPlanned = plannedByDay[expected] ?? 0;
-        final dayPlanned = recordedPlanned > 0
-            ? recordedPlanned
-            : planTargetByDay[expected];
-        if (dayPlanned != null) {
-          final shortfall = dayPlanned - (actualByDay[expected] ?? 0);
-          if (shortfall > 0) missed += shortfall;
-        } else if (plan != null) {
-          missed += ((1 - dayScore.clamp(0.0, 1.0)) * plan.targetMinutesPerDay)
-              .round();
-        }
-      }
-      return Result.success(missed);
+      // Window: the low-adherence streak. Planned minutes come from the
+      // records or the plan's per-day target; the global daily target is
+      // only the score-based fallback for days with no planned data.
+      return MissedMinutesCalculator.sum(
+        streakDays,
+        inputs: inputs,
+        planTargetByDay: planTargetByDay,
+        fallbackTargetMinutesPerDay: plan?.targetMinutesPerDay ?? 0,
+      );
     } catch (e) {
       _logger.w('_computeMissedMinutes failed for $studentId', e);
       return Result.failure(e.toString());

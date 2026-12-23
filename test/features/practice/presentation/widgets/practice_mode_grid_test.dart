@@ -89,7 +89,8 @@ void main() {
       expect(find.text('Weak Areas'), findsOneWidget);
     });
 
-    testWidgets('shows loading text when isLoadingDueCounts', (tester) async {
+    testWidgets('shows loading placeholder, not coming soon, while isLoadingDueCounts',
+        (tester) async {
       await tester.pumpWidget(_buildTestApp(
         PracticeModeGrid(
           isLoadingDueCounts: true,
@@ -104,7 +105,32 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Coming soon'), findsOneWidget);
+      expect(find.text('Loading...'), findsOneWidget);
+      expect(find.text('Coming soon'), findsNothing);
+      expect(find.text('No reviews scheduled.'), findsNothing);
+    });
+
+    testWidgets('does not show the disabled dialog while due counts load',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        PracticeModeGrid(
+          isLoadingDueCounts: true,
+          dueCounts: {},
+          hasSubjects: true,
+          onQuickPractice: () {},
+          onSpacedRepetition: () {},
+          onTopicFocus: () {},
+          onWeakAreas: () {},
+          onMyQuestions: () {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Spaced Repetition'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('No reviews scheduled.'), findsNothing);
     });
 
     testWidgets('uses equal-height rows', (tester) async {

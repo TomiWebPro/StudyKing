@@ -1,6 +1,8 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +14,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, planOrchestratorProvider, badgeServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart' show ShellTab, shellTabProvider, settingsProvider, planOrchestratorProvider, badgeServiceProvider;
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -22,9 +24,10 @@ import 'package:studyking/features/focus_mode/presentation/widgets/inline_practi
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
-import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show FocusSessionRepositoryInitException, focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
@@ -67,7 +70,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   int _breakDuration = 300;
   Timer? _breakTimer;
   String _selectedSubjectId = '';
-  bool _studyMode = true;
+
+  /// What the student picked, or null for what the page opens with.
+  bool? _pickedStudyMode;
+
+  /// Practice instead of the timer. In 1999 the page opens with the timer,
+  /// which is what the hourglass beside it promises, unless a lesson sent the
+  /// student here to practice.
+  bool get _studyMode =>
+      _pickedStudyMode ??
+      (R99Style.maybeOf(context) == null || widget.preselectedTopicId != null);
+
   FocusSessionType _sessionType = FocusSessionType.spacedRepetition;
   Map<String, double> _masteryBeforeValues = {};
 
@@ -87,9 +100,14 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   FocusSession? _lastFocusSession;
   int _inlinePracticeQuestionCount = 10;
 
+  /// Subjects that have a question, or null as long as that is not known.
+  Set<String>? _withQuestions;
+
   bool _subjectsError = false;
   bool _dueCountsError = false;
   bool _statsError = false;
+  bool _focusStorageError = false;
+  bool _focusStorageRetrying = false;
 
   int _lastMidSessionCapCheckMs = 0;
   bool _starting = false;
@@ -143,28 +161,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _service.addOnSessionComplete(_onSessionComplete);
       _service.addOnTick(_onTick);
       await _loadStats();
+      if (!mounted) return;
 
-      try {
-        final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
-        final studentId = await ref.requireStudentId();
-        final lastSessionResult = await focusSessionRepo.getLatest(studentId);
-        if (lastSessionResult.isSuccess) {
-          final latest = lastSessionResult.data!;
-          if (latest.isPartial) {
-            // Some stored sessions could not be decoded, so resuming the
-            // latest readable one may skip the true latest (#2622).
-            _logger.w(
-              'Some focus sessions could not be decoded; the resumed session '
-              'may not be the latest: ${latest.failedKeys.join(', ')}',
-            );
-          }
-          _lastFocusSession = latest.data;
-        }
-      } catch (e) {
-        _logger.w('Failed to load persisted focus session', e);
-      }
+      await _loadLastFocusSession();
+      if (!mounted) return;
 
       await ref.read(settingsProvider.notifier).loadSettings();
+      if (!mounted) return;
       final settings = ref.read(settingsProvider);
       _breakDuration = settings.breakDurationSeconds;
       if (widget.defaultDurationMinutes == null && settings.sessionDurationMinutes > 0) {
@@ -205,6 +208,55 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         setState(() => _initialized = true);
       }
     }
+  }
+
+  /// Loads the last persisted focus session. Every `ref` use after an await
+  /// is guarded by [mounted] (#2652): the route can be popped while a
+  /// dependency future is still resolving, and Riverpod throws on a
+  /// disposed ref. A failed repository init surfaces as a dedicated error
+  /// state with retry instead of a dead repository (#2701).
+  Future<void> _loadLastFocusSession() async {
+    try {
+      final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
+      if (!mounted) return;
+      final studentId = await ref.requireStudentId();
+      if (!mounted) return;
+      final lastSessionResult = await focusSessionRepo.getLatest(studentId);
+      if (lastSessionResult.isFailure) {
+        _logger.w('Failed to load latest focus session', lastSessionResult.error);
+      } else {
+        final latest = lastSessionResult.data!;
+        if (latest.isPartial) {
+          // Some stored sessions could not be decoded, so resuming the
+          // latest readable one may skip the true latest (#2622).
+          _logger.w(
+            'Some focus sessions could not be decoded; the resumed session '
+            'may not be the latest: ${latest.failedKeys.join(', ')}',
+          );
+        }
+        _lastFocusSession = latest.data;
+      }
+      if (mounted) {
+        setState(() => _focusStorageError = false);
+      }
+    } on FocusSessionRepositoryInitException catch (e) {
+      _logger.w('Focus session storage unavailable', e);
+      if (mounted) {
+        setState(() => _focusStorageError = true);
+      }
+    } catch (e) {
+      _logger.w('Failed to load persisted focus session', e);
+    }
+  }
+
+  Future<void> _retryFocusStorage() async {
+    if (_focusStorageRetrying) return;
+    setState(() => _focusStorageRetrying = true);
+    // Rebuild the provider so init() runs again against the now-available box.
+    ref.invalidate(focusSessionRepositoryProvider);
+    await _loadLastFocusSession();
+    if (!mounted) return;
+    setState(() => _focusStorageRetrying = false);
   }
 
   Future<void> _loadInitialData() async {
@@ -273,6 +325,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           _dueCountsError = false;
         });
       }
+      // Nothing due can also mean that there is nothing at all.
+      final questions = await ref.read(questionRepositoryProvider).getAll();
+      if (mounted && questions.isSuccess) {
+        setState(() {
+          _withQuestions = {
+            for (final question in questions.data ?? const <Question>[])
+              question.subjectId,
+          };
+        });
+      }
     } catch (e) {
       _logger.w('Failed to load due counts', e);
       if (mounted) {
@@ -291,8 +353,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _startBreakTimer();
     });
     unawaited(_loadStats());
-    _recordAdherence(session);
-    _checkBadges(session);
+    // Both log their own failures; neither holds up the screen.
+    unawaited(_recordAdherence(session));
+    unawaited(_checkBadges(session));
   }
 
   Future<void> _checkBadges(Session session) async {
@@ -345,7 +408,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         // A failed cap read is not "no cap": the daily limit is a safety
         // limit, so the failure is surfaced and the student decides to
         // retry or end the session instead of silently continuing past it
-        // (#1288).
+        // (#1288, #2637).
         _logger.w(
           'Failed to check mid-session daily cap; failing closed',
           exceededResult.error,
@@ -505,6 +568,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // non-focus ones (#3395).
       final recentResult =
           await _service.getRecentSessions(type: SessionType.focus);
+      if (statsResult.isFailure || weeklyResult.isFailure || recentResult.isFailure) {
+        _logger.w(
+          'Failed to load stats',
+          statsResult.error ?? weeklyResult.error ?? recentResult.error,
+        );
+        if (mounted) {
+          setState(() => _statsError = true);
+        }
+        return;
+      }
       final stats = statsResult.data ?? <String, dynamic>{};
       final weekly = weeklyResult.data ?? 0;
       final recent = recentResult.data ?? [];
@@ -513,8 +586,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           _todayStats = stats;
           _weeklyMs = weekly;
           _recentSessions = recent;
-          // A failed recent read is an error, not an empty list.
-          _statsError = recentResult.isFailure;
+          // A failed read is an error, not zero minutes or an empty list.
+          _statsError = statsResult.isFailure ||
+              weeklyResult.isFailure ||
+              recentResult.isFailure;
         });
       }
     } catch (e) {
@@ -685,11 +760,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _captureMasteryBefore() async {
+    // A failed capture must leave no baseline behind: a stale map from an
+    // earlier session would be consumed as if it were this session's
+    // pre-practice values (#2645).
+    _masteryBeforeValues = {};
     try {
       final studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isSuccess && weakResult.data != null) {
+      if (weakResult.isFailure) {
+        _logger.w('Failed to capture mastery before values', weakResult.error);
+        return;
+      }
+      if (weakResult.data != null) {
         final beforeValues = <String, double>{};
         for (final topic in weakResult.data!) {
           beforeValues[topic.topicId] = topic.accuracy;
@@ -708,6 +791,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     _loadDueCounts();
   }
 
+  /// A hub launcher whose read failed: say so, rather than claiming there is
+  /// nothing to study.
+  void _showLaunchError(AppLocalizations l10n, String what, Object? error) {
+    _logger.w(what, error);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.somethingWentWrong)),
+    );
+  }
+
   Future<void> _startWeakAreasPractice() async {
     if (_hubLaunching || _subjects.isEmpty) return;
     // Synchronous latch: both hub launchers await mastery/question reads
@@ -721,10 +814,22 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isFailure || weakResult.data == null || weakResult.data!.isEmpty) {
+      if (weakResult.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start weak-areas practice', weakResult.error);
+        return;
+      }
+      if (weakResult.data == null || weakResult.data!.isEmpty) {
+        // Praise needs a reason: without an answer nothing is known yet.
+        final states = await masteryService.getAllTopicMastery(studentId);
+        final unknown = states.data?.isEmpty ?? false;
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.noWeakAreasFound)),
+            SnackBar(
+              content: Text(
+                unknown ? l10n.noAnswersForWeakAreas : l10n.noWeakAreasFound,
+              ),
+            ),
           );
         }
         return;
@@ -732,6 +837,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final weakTopicIds = weakResult.data!.map((s) => s.topicId).toSet();
       final questionRepo = ref.read(questionRepositoryProvider);
       final allResult = await questionRepo.getAll();
+      if (allResult.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start weak-areas practice', allResult.error);
+        return;
+      }
       final allQuestions = allResult.data ?? [];
       final weakQuestions = allQuestions.where((q) => weakTopicIds.contains(q.topicId)).toList();
       if (weakQuestions.isEmpty) {
@@ -764,12 +874,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _loadDueCounts();
       }
     } catch (e) {
-      _logger.w('Failed to start weak-areas practice', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.noWeakAreasFound)),
-        );
-      }
+      _showLaunchError(l10n, 'Failed to start weak-areas practice', e);
     } finally {
       _hubLaunching = false;
       if (mounted) setState(() {});
@@ -784,7 +889,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final srService = ref.read(spacedRepetitionServiceProvider);
     try {
       final result = await srService.getPracticeQuestions(subject.id);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start spaced repetition', result.error);
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.noReviewsScheduled)),
@@ -887,6 +997,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context)!;
+    ref.listen(subjectsRevisionProvider, (_, _) => _loadInitialData());
+    ref.listen(shellTabProvider, (_, tab) {
+      if (tab == ShellTab.focus && _withQuestions != null) _loadDueCounts();
+    });
     // Chip label (#857): show the topic title, never the raw topic id;
     // fall back to the plain label when no title was carried along.
     final rawTopicTitle = widget.preselectedTopicTitle;
@@ -902,6 +1016,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       );
     }
 
+    final archive = R99Style.maybeOf(context);
+
     return PopScope(
       // An in-flight start must not be popped: startSession would keep
       // ticking with no UI behind the route (#2377).
@@ -916,7 +1032,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       },
       child: Scaffold(
       appBar: AppBar(
-        title: Text(l10n.focusMode),
+        titleSpacing: archive == null
+            ? null
+            : ResponsiveUtils.screenPadding(context).left,
+        // The page goes by the name its tab has.
+        title: Text(archive == null ? l10n.focusMode : l10n.focusTab),
         actions: [
           IconButton(
             icon: const Icon(Icons.help_outline),
@@ -954,7 +1074,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               _buildOnboardingCard(l10n),
               const SizedBox(height: 12),
             ],
-            _buildModeToggle(cs, l10n),
+            if (archive == null)
+              _buildModeToggle(cs, l10n)
+            else
+              _buildModeTabs(l10n),
             if (widget.preselectedTopicId != null || widget.preselectedSubjectId != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -984,16 +1107,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 ),
               ),
             const SizedBox(height: 12),
-            if (_inBreak && _completedSession != null)
-              _buildBreakView(theme, cs, l10n)
-            else if (_service.hasActiveSession)
-              _buildActiveSessionView(theme, l10n)
-            else if (_inlinePracticeActive)
-              _buildInlinePracticeView(theme, cs, l10n)
-            else if (!_studyMode)
-              _buildSetupView(theme, l10n)
-            else
-              _buildStudyHubView(theme, cs, l10n),
+            _changing(
+              archive != null,
+              _inBreak && _completedSession != null
+                  ? ('break', _buildBreakView(theme, cs, l10n))
+                  : _service.hasActiveSession
+                  ? ('session', _buildActiveSessionView(theme, l10n))
+                  : _inlinePracticeActive
+                  ? ('practice', _buildInlinePracticeView(theme, cs, l10n))
+                  : !_studyMode
+                  ? ('setup', _buildSetupView(theme, l10n))
+                  : ('hub', _buildStudyHubView(theme, cs, l10n)),
+            ),
             const SizedBox(height: 24),
             if (_statsError)
               _buildStatsError(theme, cs, l10n)
@@ -1006,12 +1131,58 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 topicTitles:
                     ref.watch(topicTitlesProvider).valueOrNull ?? const {},
               ),
+            if (_focusStorageError) ...[
+              const SizedBox(height: 12),
+              _buildFocusStorageError(theme, cs, l10n),
+            ],
           ],
             ),
           ),
         ),
       ),
     ),
+    );
+  }
+
+  /// Lets the old panel go before the new one comes, and what lies below
+  /// moves to its new place. Only the 1999 interface does so.
+  Widget _changing(bool moves, (String, Widget) panel) {
+    final (name, child) = panel;
+    if (!moves || MediaQuery.disableAnimationsOf(context)) return child;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOutCubic,
+      alignment: Alignment.topCenter,
+      clipBehavior: Clip.none,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 320),
+        reverseDuration: const Duration(milliseconds: 120),
+        switchInCurve: const Interval(0.38, 1, curve: Curves.easeOut),
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          fit: StackFit.passthrough,
+          clipBehavior: Clip.none,
+          children: [
+            // The one that goes takes no space any more. It is wrapped like
+            // the one that comes, so that it stays the same widget.
+            for (final (layer, gone) in [
+              for (final old in previous) (old, true),
+              if (current != null) (current, false),
+            ])
+              Positioned(
+                key: layer.key,
+                left: gone ? 0 : null,
+                right: gone ? 0 : null,
+                top: gone ? 0 : null,
+                child: IgnorePointer(
+                  ignoring: gone,
+                  child: ExcludeSemantics(excluding: gone, child: layer),
+                ),
+              ),
+          ],
+        ),
+        child: KeyedSubtree(key: ValueKey(name), child: child),
+      ),
     );
   }
 
@@ -1061,6 +1232,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  bool get _modeLocked =>
+      _service.hasActiveSession || _inBreak || _inlinePracticeActive;
+
+  /// Both modes by name, the timer first.
+  Widget _buildModeTabs(AppLocalizations l10n) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: SegmentedButton<bool>(
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(value: false, label: Text(l10n.focus)),
+        ButtonSegment(value: true, label: Text(l10n.practice)),
+      ],
+      selected: {_studyMode},
+      onSelectionChanged: _modeLocked
+          ? null
+          : (picked) => setState(() => _pickedStudyMode = picked.single),
+    ),
+  );
+
   Widget _buildModeToggle(ColorScheme cs, AppLocalizations l10n) {
     return Card(
       margin: EdgeInsets.zero,
@@ -1093,11 +1283,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     // Inline practice wins over both body branches, so
                     // flipping the toggle while it is active would change
                     // nothing visible (#2160).
-                    onChanged: (_service.hasActiveSession ||
-                            _inBreak ||
-                            _inlinePracticeActive)
+                    onChanged: _modeLocked
                         ? null
-                        : (v) => setState(() => _studyMode = v),
+                        : (v) => setState(() => _pickedStudyMode = v),
                   ),
                 ),
               ],
@@ -1177,11 +1365,33 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
 
     final totalDue = _dueCounts.values.fold(0, (a, b) => a + b);
+    final archive = R99Style.maybeOf(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Card(
+        if (archive != null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 24,
+            children: [
+              for (final (value, label) in [
+                ('$totalDue', l10n.dueForReview),
+                ('${_subjects.length}', l10n.subjects),
+              ])
+                Expanded(
+                  child: MergeSemantics(
+                    child: R99Figure(
+                      style: archive,
+                      value: value,
+                      label: label,
+                    ),
+                  ),
+                ),
+            ],
+          )
+        else
+          Card(
           margin: EdgeInsets.zero,
           child: Padding(
             padding: ResponsiveUtils.cardPadding(context),
@@ -1224,7 +1434,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         const SizedBox(height: 8),
         Text(l10n.yourSubjects, style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis)),
         const SizedBox(height: 8),
-        ..._subjects.map((subject) => _buildSubjectPracticeCard(theme, cs, l10n, subject)),
+        if (archive != null)
+          for (final (index, subject) in _subjects.indexed)
+            _buildSubjectEntry(archive, l10n, index + 1, subject)
+        else
+          ..._subjects.map((subject) => _buildSubjectPracticeCard(theme, cs, l10n, subject)),
         const SizedBox(height: 12),
         Row(
           children: [
@@ -1259,6 +1473,34 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           ),
         ],
       ],
+    );
+  }
+
+  /// Specific, retryable error for an unavailable focus-session storage box
+  /// (#2701) — distinct from a generic save failure.
+  Widget _buildFocusStorageError(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            Icon(Icons.save_outlined, size: 32, color: cs.error),
+            const SizedBox(height: 8),
+            Text(l10n.focusStorageUnavailable, style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(l10n.focusStorageUnavailableBody,
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: _focusStorageRetrying ? null : _retryFocusStorage,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: Text(l10n.retry),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1316,6 +1558,45 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  Widget _buildSubjectEntry(
+    R99Style style,
+    AppLocalizations l10n,
+    int order,
+    Subject subject,
+  ) {
+    final due = _dueCounts[subject.id] ?? 0;
+    return Semantics(
+      button: true,
+      child: R99LedgerRow(
+        style: style,
+        order: order,
+        cloth: ColorUtils.stringToColor(subject.color),
+        title: subject.name,
+        subtitle: Text(
+          _practiceState(l10n, subject),
+        ),
+        trailing: due == 0
+            ? null
+            : Text(
+                '$due',
+                style: R99Figure.valueStyle(
+                  context,
+                  style,
+                ).apply(color: style.accentText, fontSizeFactor: 0.76),
+              ),
+        onTap: () => _showPracticeOptions(subject),
+      ),
+    );
+  }
+
+  String _practiceState(AppLocalizations l10n, Subject subject) {
+    final due = _dueCounts[subject.id] ?? 0;
+    if (due > 0) return l10n.dueQuestionsCount(due);
+    return _withQuestions?.contains(subject.id) ?? true
+        ? l10n.readyForPractice
+        : l10n.noQuestions;
+  }
+
   Widget _buildSubjectPracticeCard(ThemeData theme, ColorScheme cs, AppLocalizations l10n, Subject subject) {
     final due = _dueCounts[subject.id] ?? 0;
     return Card(
@@ -1323,7 +1604,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       child: Semantics(
         button: true,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppRadius.circularMd,
           onTap: () => _showPracticeOptions(subject),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -1344,9 +1625,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                       Text(subject.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title)),
                       const SizedBox(height: 2),
                       Text(
-                        due > 0
-                            ? l10n.dueQuestionsCount(due)
-                            : l10n.readyForPractice,
+                        _practiceState(l10n, subject),
                         style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ],
@@ -1358,7 +1637,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: cs.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: AppRadius.circularMd,
                     ),
                     child: Text(
                       '$due',
@@ -1379,9 +1658,31 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
-  void _showPracticeOptions(Subject subject) {
+  bool _lacksQuestions(Subject subject) =>
+      _withQuestions?.contains(subject.id) == false;
+
+  Future<void> _showPracticeOptions(Subject subject) async {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
+    final archive = R99Style.maybeOf(context);
+    // Some may have been made elsewhere since the last look.
+    if (archive != null && _lacksQuestions(subject)) await _loadDueCounts();
+    if (!mounted) return;
+    if (archive != null && _lacksQuestions(subject)) {
+      // Every way from here would end on an empty page.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.noQuestionsAvailable),
+          action: SnackBarAction(
+            label: l10n.uploadMaterials,
+            onPressed: () {
+              if (mounted) Navigator.pushNamed(context, AppRoutes.upload);
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -1393,7 +1694,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             ),
             ListTile(
               leading: const Icon(Icons.quickreply),
-              title: Text(l10n.quickPractice),
+              // The kind that is chosen above is the one that starts.
+              title: Text(
+                archive == null
+                    ? l10n.quickPractice
+                    : _labelForSessionType(_sessionType, l10n),
+              ),
               subtitle: Text(l10n.inlinePracticeSubtitle),
               onTap: () {
                 Navigator.pop(ctx);
@@ -1487,13 +1793,28 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         topicBreakdown[topicId] = topicPerformance;
       }
 
-      final currentWeakTopics = await masteryService.getWeakTopics(studentId);
-      if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
-        for (final topic in currentWeakTopics.data!) {
-          final tid = topic.topicId;
-          final beforeValue = masteryBefore[tid] ?? 0.0;
-          final afterValue = topic.accuracy;
-          masteryChanges[tid] = afterValue - beforeValue;
+      if (masteryBefore.isEmpty) {
+        // Baseline capture failed (or there was nothing weak before):
+        // there is no honest delta to report, so report none.
+        _logger.w('Mastery baseline unavailable; skipping mastery delta');
+      } else {
+        // Read every topic state, not just the still-weak list: a topic
+        // that improved out of the weak list would otherwise be dropped,
+        // and a topic without a baseline must not be reported as a
+        // full-accuracy delta from an invented 0.0 (#2645).
+        final allMastery = await masteryService.getAllTopicMastery(studentId);
+        if (allMastery.isFailure || allMastery.data == null) {
+          _logger.w('Failed to read mastery states for delta', allMastery.error);
+        } else {
+          final afterValues = <String, double>{
+            for (final topic in allMastery.data!) topic.topicId: topic.accuracy,
+          };
+          for (final entry in masteryBefore.entries) {
+            final afterValue = afterValues[entry.key];
+            // Only report a delta when both readings are real.
+            if (afterValue == null) continue;
+            masteryChanges[entry.key] = afterValue - entry.value;
+          }
         }
       }
     } catch (e) {
@@ -1537,6 +1858,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       } else {
         saved = true;
+      }
+    } on FocusSessionRepositoryInitException catch (e) {
+      // Distinguish an unopened storage box from a real write error,
+      // and offer the retry card instead of a generic save failure.
+      _logger.w('Focus session storage unavailable', e);
+      if (mounted) {
+        setState(() => _focusStorageError = true);
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.focusStorageUnavailable)),
+        );
       }
     } catch (e) {
       _logger.w('Failed to persist focus session', e);
@@ -1666,6 +1998,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                       // flight (#2012).
                       if (_cancelling) return;
                       setState(() => _cancelling = true);
+                      final spent = Duration(
+                        milliseconds: _service.elapsedMs,
+                      );
                       try {
                         final result = await _service.cancelSession();
                         if (!mounted) return;
@@ -1681,6 +2016,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                         _resetMidSessionCapCheck();
                         setState(() {});
                         _loadStats();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                l10n.studyTimeSaved(
+                                  formatDurationFromContext(context, spent),
+                                ),
+                              ),
+                            ),
+                          );
+                        }
                       } finally {
                         _cancelling = false;
                         if (mounted) setState(() {});
@@ -1757,6 +2103,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Widget _buildSetupView(ThemeData theme, AppLocalizations l10n) {
     final presets = [10, 15, 25, 30, 45, 60];
+    final archive = R99Style.maybeOf(context);
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -1789,25 +2136,57 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               ),
             ),
             const SizedBox(height: 12),
+            if (archive != null)
+              // The slider and the button say it to assistive technology.
+              ExcludeSemantics(
+                child: Text(
+                  l10n.durationMinutes(_selectedMinutes),
+                  style: R99Figure.valueStyle(
+                    context,
+                    archive,
+                  ).apply(fontSizeFactor: 1.8),
+                ),
+              ),
             FocusTraversalGroup(
-              child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: presets.map((m) {
-                final selected = _selectedMinutes == m;
-                return Semantics(
-                  button: true,
-                  selected: selected,
-                  label: l10n.minutesSemantics(m),
-                  child: ChoiceChip(
-                    label: Text(l10n.durationMinutes(m)),
-                    selected: selected,
-                    onSelected: (v) => setState(() => _selectedMinutes = m),
-                    visualDensity: VisualDensity.adaptivePlatformDensity,
-                  ),
-                );
-              }).toList(),
-            ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Two even rows on a phone, so that no chip is left over.
+                  final width = archive != null && constraints.maxWidth < 440
+                      ? (constraints.maxWidth - 16) / 3
+                      : null;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final m in presets)
+                        SizedBox(
+                          width: width,
+                          child: Semantics(
+                            button: true,
+                            selected: _selectedMinutes == m,
+                            label: l10n.minutesSemantics(m),
+                            child: ChoiceChip(
+                              label: width == null
+                                  ? Text(l10n.durationMinutes(m))
+                                  : SizedBox(
+                                      width: double.infinity,
+                                      child: Text(
+                                        l10n.durationMinutes(m),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                              selected: _selectedMinutes == m,
+                              onSelected: (v) =>
+                                  setState(() => _selectedMinutes = m),
+                              visualDensity:
+                                  VisualDensity.adaptivePlatformDensity,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
             const SizedBox(height: 8),
             Slider(
@@ -1905,7 +2284,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   label: Text('$n'),
                   selected: selected,
                   onSelected: (_) => setState(() => _inlinePracticeQuestionCount = n),
-                  visualDensity: VisualDensity.compact,
+                  visualDensity: VisualDensity.adaptivePlatformDensity,
                 );
               }).toList(),
             ),
@@ -1970,7 +2349,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     await _loadSubjects();
                     await _loadDueCounts();
                   },
-                  child: Text(l10n.settings),
+                  child: Text(l10n.addSubject),
                 ),
               ],
             ),

@@ -1,8 +1,7 @@
-import 'dart:convert';
-
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -63,20 +62,27 @@ class QuestionVariantDecoder {
   /// a mixed array keeps its object entries and drops the rest with a warning.
   Result<List<Map<String, dynamic>>> decodeContainer(String response) {
     try {
-      final arrayMatch = RegExp(r'\[.*\]', dotAll: true).firstMatch(response);
-      final raw = arrayMatch != null ? arrayMatch.group(0)! : response.trim();
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) {
+      // One shared decoder for untrusted LLM JSON: it tries the whole text,
+      // fences and balanced spans in priority order and only accepts a list
+      // candidate, so a metadata object before the array (or a trailing prose
+      // bracket `option [B] is ...`) can never mask the real variant payload.
+      final decoded = LlmJson.decodeList(
+        response,
+        context: 'QuestionVariantDecoder',
+      );
+      if (decoded.isFailure) {
         return Result.failure(
           _error(
             QuestionVariantField.container,
-            'expected a JSON array, got ${decoded.runtimeType}',
+            'invalid JSON (${decoded.error})',
           ),
         );
       }
+      // decodeList guarantees a non-null list on success.
+      final value = decoded.data!;
       final entries = <Map<String, dynamic>>[];
-      for (var i = 0; i < decoded.length; i++) {
-        final entry = decoded[i];
+      for (var i = 0; i < value.length; i++) {
+        final entry = value[i];
         if (entry is Map) {
           entries.add(Map<String, dynamic>.from(entry));
         } else {

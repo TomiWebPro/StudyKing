@@ -143,7 +143,16 @@ class _SecretRedactor {
     ),
     _SecretPattern(
       RegExp(
-        r'\b(authorization\s*:\s*bearer|bearer|api[_\- ]?key\s*[:=])\s*[^\s&,;]+',
+        r'\b(authorization\s*:\s*bearer|api[_\- ]?key\s*[:=])\s*[^\s&,;]+',
+        caseSensitive: false,
+      ),
+      (m) => '${m[1]} $redactedApiKeyValue',
+    ),
+    // Without that label, 'bearer' is also an ordinary word: require a value
+    // long enough and with a digit in it (#4042).
+    _SecretPattern(
+      RegExp(
+        r'\b(bearer)\s+(?=[A-Za-z._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{6,}',
         caseSensitive: false,
       ),
       (m) => '${m[1]} $redactedApiKeyValue',

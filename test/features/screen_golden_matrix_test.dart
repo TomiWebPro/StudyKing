@@ -61,7 +61,6 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -139,7 +138,7 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import '../helpers/screen_golden_registry.dart';
-import '../helpers/visual_goldens.dart' show loadScreenshotFonts;
+import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
 import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_helpers;
 import 'package:studyking/core/utils/study_utils.dart';
@@ -151,7 +150,7 @@ import 'package:studyking/core/utils/study_utils.dart';
 /// Wraps a screen in the app theme for the current matrix cell. Locale,
 /// text scale and direction are supplied by the shared runner's MaterialApp.
 Widget _themed(ThemeMode theme, Widget screen) => Theme(
-  data: theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme(),
+  data: goldenTheme(theme),
   child: screen,
 );
 
@@ -645,9 +644,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ScreenGoldenEntry(
     name: 'subject_list_screen',
     directionSensitive: true,
-    // Pre-existing layout limit: the subject card's title Row
-    // (subject_list_screen.dart:218) overflows by ~1.3px at 2.0x text scale.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -717,10 +713,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'session_tracker_screen',
-    // Pre-existing layout limit: the tracker's header rows overflow at
-    // 1.5x/2.0x text scale on a 375px surface. The golden captures the
-    // overflow stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
@@ -959,7 +951,7 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
       theme,
       ProviderScope(
         overrides: [
-          localeProvider.overrideWith((ref) => const Locale('en')),
+          localeProvider.overrideWith((ref) => Locale(locale.languageCode)),
           settingsRepositoryProvider.overrideWithValue(
             _FakeSettingsRepository(),
           ),
@@ -976,10 +968,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'topic_detail_screen',
-    // Pre-existing layout limit: the topic header row overflows at 2.0x text
-    // scale in es on a 375px surface. The golden captures the overflow
-    // stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(

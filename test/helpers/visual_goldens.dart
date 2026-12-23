@@ -21,14 +21,30 @@ const landscape = Size(800, 375);
 const desktop = Size(1200, 800);
 const visualLocales = [Locale('en'), Locale('es')];
 
+typedef GoldenTheme = ThemeData Function(
+  ThemeMode mode, {
+  bool largeTouchTargets,
+});
+
+ThemeData regularGoldenTheme(
+  ThemeMode mode, {
+  bool largeTouchTargets = false,
+}) => mode == ThemeMode.dark
+    ? AppTheme.darkTheme(largeTouchTargets: largeTouchTargets)
+    : AppTheme.lightTheme(largeTouchTargets: largeTouchTargets);
+
+/// The theme every golden builder uses. A test of another interface style may
+/// replace it for its own run and must put it back.
+GoldenTheme goldenTheme = regularGoldenTheme;
+
 Widget visualApp(Widget child, Locale locale, ThemeMode mode, double scale) {
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
-    theme: AppTheme.lightTheme(),
-    darkTheme: AppTheme.darkTheme(),
+    theme: goldenTheme(ThemeMode.light),
+    darkTheme: goldenTheme(ThemeMode.dark),
     themeMode: mode,
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(
@@ -64,9 +80,7 @@ Widget screenGoldenApp(
   Map<String, WidgetBuilder> routes = const <String, WidgetBuilder>{},
   String? initialRoute,
 }) {
-  final resolvedTheme =
-      themeData ??
-      (theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme());
+  final resolvedTheme = themeData ?? goldenTheme(theme);
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,
@@ -209,6 +223,37 @@ void visualMatrix(
   }
 }
 
+/// The contrast guideline takes the most common dark and light pixels around a
+/// text as its two colours. The Windows rasteriser leaves so many partly
+/// covered pixels on small text that an edge blend can outnumber the real text
+/// colour, failing text that passes comfortably. Painting larger makes the
+/// solid colour dominate again.
+final double _contrastSupersampling = Platform.isWindows ? 3 : 1;
+
+/// Lays [app] out at [size] but paints it [_contrastSupersampling] times
+/// larger. Font sizes, and so the guideline's thresholds, stay the same.
+Future<void> _pumpSupersampled(
+  WidgetTester tester,
+  Widget app,
+  Size size,
+) async {
+  tester.view.physicalSize = size * _contrastSupersampling;
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pumpWidget(
+    FittedBox(
+      alignment: Alignment.topLeft,
+      child: SizedBox.fromSize(
+        size: size,
+        child: MediaQuery(
+          data: MediaQueryData.fromView(tester.view).copyWith(size: size),
+          child: app,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 void _accessibilityMatrix(
   String name,
   Widget Function(Locale, ThemeMode, double) build,
@@ -232,10 +277,15 @@ void _accessibilityMatrix(
             androidTapTargetGuideline,
             iOSTapTargetGuideline,
             labeledTapTargetGuideline,
-            if (checkContrast) contrastGuideline,
           ]) {
             await expectLater(tester, meetsGuideline(guideline));
           }
+          if (!checkContrast) return;
+          if (_contrastSupersampling > 1) {
+            // Only for contrast: tap targets must be measured unscaled.
+            await _pumpSupersampled(tester, build(locale, mode, scale), size);
+          }
+          await expectLater(tester, meetsGuideline(contrastGuideline));
         });
       }
     }

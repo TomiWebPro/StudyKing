@@ -23,8 +23,22 @@ import '../../../../helpers/locale_switch_harness.dart';
 class _FakePlannerService extends PlannerService {
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
 
+  int generateCalls = 0;
   int generatePlanCalls = 0;
   int? lastDaysValue;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlan({
+    required String course,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+  }) async {
+    generateCalls++;
+    generatePlanCalls++;
+    lastDaysValue = daysValue;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
@@ -61,17 +75,6 @@ class _FakePlannerService extends PlannerService {
     return Result.success([]);
   }
 
-  @override
-  Future<Result<PersonalLearningPlan?>> generatePlan({
-    required String course,
-    required int daysValue,
-    required int hoursValue,
-    String? name,
-  }) async {
-    generatePlanCalls++;
-    lastDaysValue = daysValue;
-    return Result.success(null);
-  }
 }
 
 class _TopicList extends TopicRepository {
@@ -169,6 +172,25 @@ final _biology = Subject(
   topicIds: [],
   createdAt: DateTime(2026),
 );
+
+/// Scripted topic reads: returns [results] in order (repeating the last one)
+/// and counts calls, so a test can prove a failed read is retried.
+class _ScriptedTopicRepository extends TopicRepository {
+  _ScriptedTopicRepository(this.results);
+
+  final List<Result<List<Topic>>> results;
+  int calls = 0;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    final result = results[calls.clamp(0, results.length - 1)];
+    calls++;
+    return result;
+  }
+}
 
 void main() {
   testWidgets('subject selector stacks at double text on desktop', (
@@ -424,6 +446,89 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('StudyPlanTab topic reads (#2130)', () {
+    Future<void> fillFormAndGenerate(WidgetTester tester) async {
+      final fields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      await tester.enterText(fields.first, '7');
+      await tester.enterText(fields.last, '2');
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a failed topic read shows an error with retry, not no-topics',
+        (tester) async {
+      final topics =
+          _ScriptedTopicRepository([Result.failure('hive read interrupted')]);
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(),
+            subjects: () async => [_algebra], topics: topics),
+      );
+      await tester.pumpAndSettle();
+
+      await fillFormAndGenerate(tester);
+
+      expect(find.text('Failed to load topics'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // A failed read must never be presented as an empty subject.
+      expect(find.textContaining('has no topics'), findsNothing);
+      expect(find.text('Add Topic'), findsNothing);
+    });
+
+    testWidgets('a successful empty read still shows the no-topics flow',
+        (tester) async {
+      final topics = _ScriptedTopicRepository([Result.success(<Topic>[])]);
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(),
+            subjects: () async => [_algebra], topics: topics),
+      );
+      await tester.pumpAndSettle();
+
+      await fillFormAndGenerate(tester);
+
+      expect(find.textContaining('Algebra has no topics'), findsOneWidget);
+      expect(find.text('Add Topic'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsNothing);
+    });
+
+    testWidgets('retry after a failed read re-reads topics and generates',
+        (tester) async {
+      final planner = _FakePlannerService();
+      final topics = _ScriptedTopicRepository([
+        Result.failure('hive read interrupted'),
+        Result.success([
+          Topic(
+            id: 't1',
+            subjectId: 's',
+            title: 'Linear equations',
+            description: '',
+            syllabusText: '',
+          ),
+        ]),
+      ]);
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra],
+          topics: topics,
+          plannerService: planner,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await fillFormAndGenerate(tester);
+      expect(find.text('Failed to load topics'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(topics.calls, 2);
+      expect(planner.generateCalls, 1);
+      expect(find.text('Failed to load topics'), findsNothing);
     });
   });
 

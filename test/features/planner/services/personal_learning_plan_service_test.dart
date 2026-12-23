@@ -845,6 +845,70 @@ void main() {
         expect(hasRestDay, isTrue);
       });
 
+      test('rest days do not advance the topic rotation (#3308)', () async {
+        // Regression (#3308): the empty-mastery loop indexed the topic by
+        // calendar day, so every rest day burned a rotation slot. With 7
+        // topics, 14 days and a rest day every 7th day, topic 7 was never
+        // taught at all.
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final subjectRepo = FakeSubjectRepository([
+          Subject(id: 'subj1', name: 'Chemistry'),
+        ]);
+        final topicRepo = FakeTopicRepository();
+        for (var i = 1; i <= 7; i++) {
+          topicRepo.addTopic(
+            Topic(
+              id: 'topic$i',
+              subjectId: 'subj1',
+              title: 'Topic $i',
+              description: '',
+              syllabusText: '',
+            ),
+          );
+        }
+        final rotationService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          planRepository: genPlanRepo,
+          topicRepository: topicRepo,
+          subjectRepository: subjectRepo,
+          config: PlanGenerationConfig(
+            planDurationDays: 14,
+            includeRestDays: true,
+            restDayFrequency: 7,
+          ),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await rotationService.generatePlan(
+          'student1',
+          courseName: 'Chemistry',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final plan = result.data!;
+        // Both rest days stay empty.
+        final restDays = plan.dailyPlans.where((d) => d.isRestDay).toList();
+        expect(restDays.map((d) => d.dayNumber), [7, 14]);
+        for (final day in restDays) {
+          expect(day.priorityTopics, isEmpty);
+          expect(day.reviewQuestionIds, isEmpty);
+          expect(day.stretchGoalQuestionIds, isEmpty);
+          expect(day.targetQuestions, 0);
+          expect(day.targetMinutes, 0);
+        }
+        // Day eight teaches topic seven...
+        final day8 = plan.dailyPlans.firstWhere((d) => d.dayNumber == 8);
+        expect(day8.priorityTopics.single.topicTitle, 'Topic 7');
+        // ...and all seven topics appear before any repetition.
+        final taught = plan.dailyPlans
+            .where((d) => !d.isRestDay)
+            .map((d) => d.priorityTopics.single.topicId)
+            .toList();
+        expect(taught.take(7).toSet(), hasLength(7));
+        expect(taught[7], taught[0]);
+      });
+
       test('summary folds the day targets when rest days are enabled', () async {
         // Regression (#2852): the empty-mastery plan multiplied the daily
         // config by the plan length, counting zero-target rest days as full
@@ -3388,6 +3452,162 @@ void main() {
           expect(saved.summary.estimatedCoverage, 0.5);
           expect(saved.summary.focusAreas, ['focus-a']);
           expect(saved.summary.workloadDistribution, {'mon': 60});
+        });
+
+        test('places only the window capacity and logs the unplaced remainder',
+            () async {
+          // Issue #516: 120 missed minutes over three 30-minute days.
+          // Each day's cap is ceil(30 * 0.5) = 15, so the window
+          // capacity is 45: every day takes 15 and the other 75
+          // minutes stay unplaced, with a trace so a later retry can
+          // be reasoned about.
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = original);
+
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (var i = 1; i <= 3; i++)
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 90,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 120, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          // 45 placed = min(120 missed, 45 capacity), 15 per day.
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [45, 45, 45]);
+          expect(
+            saved.summary.totalMinutes,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetMinutes),
+          );
+          expect(saved.summary.totalMinutes, 135);
+          expect(
+            logs.where((l) => l.contains(
+                'placed 45 of 120 missed minutes; 75 remain unplaced')),
+            isNotEmpty,
+          );
+        });
+
+        test('spreads the missed minutes exactly instead of ceil per day',
+            () async {
+          // Issue #516: 5 missed minutes over three 30-minute days must be
+          // 2+2+1 = 5, not ceil(5/3)=2 for every day (6, one minute
+          // invented out of nowhere).
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (var i = 1; i <= 3; i++)
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 90,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 5, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [32, 32, 31]);
+          expect(
+            saved.summary.totalMinutes,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetMinutes),
+          );
+        });
+
+        test('respects each day cap and spills the rest to spare capacity',
+            () async {
+          // Issue #516: the first day absorbs at most ceil(30*0.5)=15 extra
+          // minutes, so the 100 missed minutes fill it to its cap and spill
+          // onto the second day (cap ceil(300*0.5)=150).
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now.add(const Duration(days: 1)),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 30,
+                focus: 'Study',
+              ),
+              DailyPlan(
+                date: now.add(const Duration(days: 2)),
+                dayNumber: 2,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 150,
+                targetMinutes: 300,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 165, totalMinutes: 330,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 100, plan,
+            strategy: 'days:2',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [45, 385]);
         });
 
         test("'all' spreads over remaining days only, not past plan days", () async {
