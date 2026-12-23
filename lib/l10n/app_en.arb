@@ -9481,6 +9481,22 @@
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
   },
+  "prepBudgetBarDetail": "{cost} · {remaining} tokens remaining",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Over budget",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
+  },
   "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
   "@prepBudgetTotalShare": {
     "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",

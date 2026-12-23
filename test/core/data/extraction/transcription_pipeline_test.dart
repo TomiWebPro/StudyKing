@@ -166,6 +166,26 @@ Uint8List _buildSyntheticMp3(int numFrames) {
   return bytes;
 }
 
+/// Builds an MP3 stream preceded by an ID3v2 tag with a [tagBodySize]-byte
+/// body (synchsafe size in the 10-byte header), so the first frame sits at
+/// offset `10 + tagBodySize`.
+Uint8List _buildMp3WithId3Tag(int numFrames, int tagBodySize) {
+  final header = Uint8List(10);
+  header[0] = 0x49; // 'I'
+  header[1] = 0x44; // 'D'
+  header[2] = 0x33; // '3'
+  header[3] = 0x03; // version 2.3
+  header[6] = (tagBodySize >> 21) & 0x7F;
+  header[7] = (tagBodySize >> 14) & 0x7F;
+  header[8] = (tagBodySize >> 7) & 0x7F;
+  header[9] = tagBodySize & 0x7F;
+  final builder = BytesBuilder()
+    ..add(header)
+    ..add(Uint8List(tagBodySize))
+    ..add(_buildSyntheticMp3(numFrames));
+  return builder.toBytes();
+}
+
 /// Records whether [close] was called, so ownership tests can assert that a
 /// consumer never closes an injected client.
 class _TrackingHttpClient extends http.BaseClient {
@@ -232,6 +252,43 @@ void main() {
 
       expect(result.text, '');
       expect(result.extractionMethod, 'youtube_no_transcript');
+      pipeline.dispose();
+    });
+
+    // #1101: with a configured ASR engine the caption-less YouTube outcome is
+    // distinct from the generic no-captions failure, and the engine is never
+    // invoked on a YouTube URL (its audio stream is not fetched here).
+    test('caption-less YouTube with a configured ASR engine is distinct',
+        () async {
+      final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+      var asrCalls = 0;
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: 'should not run',
+              extractionMethod: 'whisper_api',
+            );
+          },
+        ),
+      );
+
+      final result = await _ok(pipeline.transcribe(
+        rawContent: 'https://youtube.com/watch?v=abc123',
+      ));
+
+      expect(result.text, '');
+      expect(result.extractionMethod, 'youtube_captions_required');
+      expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
+      expect(asrCalls, 0);
       pipeline.dispose();
     });
 
@@ -2381,6 +2438,97 @@ void main() {
       expect(client.requestCount, 1);
       expect(asrCalls, 0);
       expect(result.text, '');
+      pipeline.dispose();
+    });
+
+    // #934: an oversized unsupported file is rejected from its 64KB header
+    // prefix — the chunked path sniffs the container before any full read,
+    // so ASR is never invoked on it.
+    test('rejects oversized unsupported audio from its header without ASR',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_sniff_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/huge.mp4');
+      final garbage = Uint8List(2 * 1024 * 1024)
+        ..fillRange(0, 2 * 1024 * 1024, 0xAB);
+      await largeFile.writeAsBytes(garbage);
+
+      var asrCalls = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async {
+          asrCalls++;
+          return const TranscriptionResult(
+            text: 'should not be transcribed',
+            extractionMethod: 'whisper_api',
+          );
+        },
+      );
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = (await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      )).data!;
+
+      expect(asrCalls, 0);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'asr_unsupported_format');
+      expect(result.failure?.code, TranscriptionErrorCode.audioChunkFailed);
+      expect(
+        result.failure?.params['chunkerCode'],
+        AudioChunkErrorCode.unsupportedFormat,
+      );
+      pipeline.dispose();
+    });
+
+    // #934: an MP3 whose ID3v2 tag pushes the first frame beyond the 64KB
+    // sniff prefix must not be falsely rejected as unsupported — the
+    // header-derived frame offset is sniffed instead.
+    test('sniffs MP3 frames past a large ID3 tag and still chunks', () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_id3_sniff_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/tagged.mp3');
+      await largeFile.writeAsBytes(_buildMp3WithId3Tag(1200, 70000));
+
+      var callCount = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async {
+          callCount++;
+          return TranscriptionResult(
+            text: 'chunk $callCount',
+            extractionMethod: 'whisper_api',
+            confidence: 0.90,
+          );
+        },
+      );
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = (await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      )).data!;
+
+      expect(result.extractionMethod, 'chunked_asr');
+      expect(result.text, isNotEmpty);
+      expect(callCount, greaterThan(0));
       pipeline.dispose();
     });
   });
