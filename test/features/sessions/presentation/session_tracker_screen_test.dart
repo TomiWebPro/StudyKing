@@ -16,6 +16,7 @@ import 'package:studyking/features/planner/data/repositories/plan_repository.dar
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show engagementAdherenceRepoProvider, settingsProvider, SettingsController;
@@ -1816,9 +1817,20 @@ void main() {
         bool logged(String text) =>
             logs.any((l) => l.contains('[W]') && l.contains(text));
         expect(logged('Failed to initialize plan repository'), isTrue);
-        expect(logged('Failed to load plan for test-student'), isTrue);
+        expect(
+          logged(
+            'Failed to load plan for ${redactIdentifier('test-student')}',
+          ),
+          isTrue,
+        );
         expect(logged('Failed to initialize mastery service'), isTrue);
-        expect(logged('Failed to load weak topics for test-student'), isTrue);
+        expect(
+          logged(
+            'Failed to load weak topics for '
+            '${redactIdentifier('test-student')}',
+          ),
+          isTrue,
+        );
       } finally {
         debugPrint = original;
       }

@@ -21,6 +21,7 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -434,7 +435,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       }
       final planResult = await planRepo.loadPlan(studentId);
       if (planResult.isFailure) {
-        _logger.w('Failed to load plan for $studentId', planResult.error);
+        _logger.w(
+          'Failed to load plan for ${redactIdentifier(studentId)}',
+          planResult.error,
+        );
       }
       final plan = planResult.data;
       if (plan != null) {
@@ -489,12 +493,17 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
               await instrumentation.trackMasteryImprovement(studentId, state.topicId);
           if (trackResult.isFailure) {
             _logger.w(
-                'Failed to track mastery improvement for $studentId/${state.topicId}',
-                trackResult.error);
+              'Failed to track mastery improvement for '
+              '${redactIdentifier(studentId)}/${state.topicId}',
+              trackResult.error,
+            );
           }
         }
       } else {
-        _logger.w('Failed to load weak topics for $studentId', weakResult.error);
+        _logger.w(
+          'Failed to load weak topics for ${redactIdentifier(studentId)}',
+          weakResult.error,
+        );
       }
     } catch (e) {
       _logger.w('Failed to track mastery improvement after session', e);
