@@ -533,7 +533,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             hintText: l10n.newStudyPlan,
           ),
         ),
-        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        SizedBox(
+          height: R99Style.maybeOf(context) == null
+              ? ResponsiveUtils.verticalSpacing(context)
+              : 20,
+        ),
         SizedBox(
           width: ResponsiveUtils.breakpointOf(context).isXs
               ? double.infinity

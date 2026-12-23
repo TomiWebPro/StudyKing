@@ -459,6 +459,14 @@
   "@topicSelectionComingSoon": {
     "description": "Snackbar message for unavailable topic selection"
   },
+  "createQuestionsFirst": "No questions yet. Create some first.",
+  "@createQuestionsFirst": {
+    "description": "What is missing before practice can start: there is material, but no question"
+  },
+  "topicsStudied": "Topics studied",
+  "@topicsStudied": {
+    "description": "Label of the number of topics that were studied"
+  },
   "noAnswersForWeakAreas": "Answer a few questions first, then your weak areas can be found.",
   "@noAnswersForWeakAreas": {
     "description": "Shown instead of weak areas while no question has been answered yet"

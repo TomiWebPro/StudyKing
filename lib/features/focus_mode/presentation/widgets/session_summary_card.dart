@@ -87,7 +87,11 @@ class SessionSummaryCard extends StatelessWidget {
                   MetricCard(
                     icon: Icons.check_circle,
                     valueScale: scale,
-                    value: '${formatDecimal(completed.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}',
+                    // Beside the time that was saved, "0/11" would read as if
+                    // nothing had counted.
+                    value: archive != null
+                        ? formatDecimal(total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)
+                        : '${formatDecimal(completed.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}',
                     label: l10n.sessionsLabel,
                     accent: cs.primary,
                   ),

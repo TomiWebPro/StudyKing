@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/countdown.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/r99/r99_conductor.dart';
 import 'package:studyking/core/widgets/r99/r99_dial.dart';
+import 'package:studyking/core/widgets/r99/r99_lamplight.dart';
 import 'package:studyking/core/widgets/r99/r99_morph.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/widgets/r99/r99_rain.dart';
@@ -89,6 +91,14 @@ class R99Room extends StatefulWidget {
   /// objects stand on, and the height an object needs with some air above it.
   static const double _side = 0.585, _foot = 0.625, _reach = 0.47;
 
+  /// Where the window begins. No sheet ends beyond it, or a pale line of the
+  /// window would stand beside the page.
+  static const double _window = 0.596;
+
+  /// The widest page whose text starts at its edge: the measure of a form and
+  /// the margins around it. The strip gets what a page of this width leaves.
+  static const double _page = ResponsiveUtils.formMaxWidth + 48;
+
   /// Whether the room fills the screen. Otherwise it is a band at the top and
   /// the text stands below it.
   static bool fills(Size size) =>
@@ -99,7 +109,7 @@ class R99Room extends StatefulWidget {
   static double asideIn(Size size, double railWidth) =>
       size.width < 1240 || size.height < 560
       ? 0
-      : (size.width * 0.27).clamp(320.0, 460.0);
+      : (size.width - railWidth - _page).clamp(320.0, 460.0);
 
   /// Height of the band that shows the figure above a page of [size] where
   /// there is no strip. Zero when the page needs that space itself, as it does
@@ -336,6 +346,13 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
                                 plate == R99Plate.focus && _standing == plate,
                             brightness: style.brightness,
                           ),
+                        // Above the sand, which lies in the same light.
+                        R99Lamplight(
+                          lit:
+                              style.isDark &&
+                              _hung &&
+                              (cover || aside > 0 || band > 0),
+                        ),
                         // Beside a sheet the window is out of the picture.
                         TickerMode(
                           enabled: seen,
@@ -380,7 +397,11 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
                           : _SheetPainter(
                               ground: style.background,
                               rest: aside > 0
-                                  ? railWidth + aside
+                                  ? math.min(
+                                      railWidth + aside,
+                                      close.left +
+                                          close.width * R99Room._window,
+                                    )
                                   : inset + band,
                               object: aside > 0
                                   ? wide.left + wide.width * R99Room._side

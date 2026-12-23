@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -131,7 +132,8 @@ class ExportSection extends ConsumerWidget {
                     fontSize: Theme.of(context).textTheme.labelMedium?.fontSize),
               ),
             ),
-            TextButton.icon(
+            // The browser version has no backup, as Settings says.
+            if (!kIsWeb) TextButton.icon(
               onPressed: () =>
                   _exportBackupDirect(context, ref),
               icon: Icon(Icons.backup, size: AppIconSize.small,
@@ -145,13 +147,15 @@ class ExportSection extends ConsumerWidget {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          l10n.backupRestoreHint,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+        if (!kIsWeb) ...[
+          const SizedBox(height: 8),
+          Text(
+            l10n.backupRestoreHint,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
       ],
     );
   }

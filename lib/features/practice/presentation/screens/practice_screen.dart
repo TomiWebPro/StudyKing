@@ -18,6 +18,12 @@ import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        ShellTab,
+        ShellTabRequest,
+        shellTabRequestProvider,
+        shellTabReselectedProvider;
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -884,7 +890,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     final l10n = AppLocalizations.of(context)!;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(l10n.noQuestionsPracticeHint),
+        // The page of the 1999 interface says the rest already.
+        content: Text(
+          R99Style.maybeOf(context) == null
+              ? l10n.noQuestionsPracticeHint
+              : l10n.noQuestionsAvailable,
+        ),
         action: SnackBarAction(
           label: l10n.uploadMaterials,
           onPressed: () {
@@ -1403,6 +1414,14 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
+  /// "Start practice" means the start of the page, and so does its own tab.
+  void _showTop(ShellTabRequest? previous, ShellTabRequest? request) {
+    final page = PrimaryScrollController.maybeOf(context);
+    if (request?.tab == ShellTab.practice && (page?.hasClients ?? false)) {
+      page!.jumpTo(0);
+    }
+  }
+
   bool get _useLargePhoneLayout =>
       ResponsiveUtils.breakpointOf(context).isXs &&
       MediaQuery.textScalerOf(context).scale(16) > 20;
@@ -1412,6 +1431,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
     ref.listen(subjectsRevisionProvider, (_, _) => _loadSubjects());
+    ref
+      ..listen(shellTabRequestProvider, _showTop)
+      ..listen(shellTabReselectedProvider, _showTop);
     final button = _buildFloatingActionButton();
     return Scaffold(
       appBar: ScreenAppBar(toolbarHeight: ScreenAppBar.heightFor(context),title: Text(l10n.practice), actions: const []),
@@ -1858,6 +1880,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return RefreshIndicator(
       onRefresh: _loadSubjects,
       child: SingleChildScrollView(
+        primary: true,
         padding: ResponsiveUtils.centeredPadding(
           context,
           ResponsiveUtils.listPadding(context) + EdgeInsets.only(bottom: foot),

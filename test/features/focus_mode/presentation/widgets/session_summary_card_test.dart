@@ -443,6 +443,9 @@ void main() {
         {for (final name in names) tester.getRect(find.text(name)).top.round()},
         hasLength(1),
       );
+      // Eight sessions with time in them are no zero out of eight.
+      expect(find.text('8'), findsOneWidget);
+      expect(find.text('0/8'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

@@ -83,7 +83,9 @@ class _R99LedgerRowState extends State<R99LedgerRow> {
 
   @override
   Widget build(BuildContext context) {
-    final style = widget.style;
+    // A lazy list does not build its entries again when the light changes, so
+    // the entry looks for itself.
+    final style = R99Style.maybeOf(context) ?? widget.style;
     final text = Theme.of(context).textTheme;
     final lit = _hovered || _focused;
     final still = MediaQuery.disableAnimationsOf(context);

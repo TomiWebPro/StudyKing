@@ -161,7 +161,7 @@ class _RailItemState extends State<_RailItem> {
     style: R99Type.voice(
       widget.selected || left != null
           ? widget.style.accentText
-          : widget.style.textMuted,
+          : widget.style.finePrint,
       size: left == null ? 13 : 14,
     ),
   );

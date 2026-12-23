@@ -843,10 +843,23 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         expect(find.byType(ArchiveCover), findsOneWidget);
 
-        await tester.tap(find.text('Start Practice'));
         final container = ProviderScope.containerOf(
           tester.element(find.byType(DashboardScreen)),
         );
+        // Its tab brings the page back to the cover.
+        final page = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byType(RefreshIndicator),
+            matching: find.byType(Scrollable),
+          ).first,
+        ).position;
+        page.jumpTo(400);
+        container.read(shellTabReselectedProvider.notifier).state =
+            ShellTabRequest(ShellTab.home);
+        await tester.pump();
+        expect(page.pixels, 0);
+
+        await tester.tap(find.text('Start Practice'));
         expect(
           container.read(shellTabRequestProvider)?.tab,
           ShellTab.practice,

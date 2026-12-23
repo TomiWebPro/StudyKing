@@ -468,6 +468,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get topicSelectionComingSoon => '¡Selección de temas próximamente!';
 
   @override
+  String get createQuestionsFirst =>
+      'Aún no hay preguntas. Crea algunas primero.';
+
+  @override
+  String get topicsStudied => 'Temas estudiados';
+
+  @override
   String get noAnswersForWeakAreas =>
       'Responde primero algunas preguntas para poder encontrar tus puntos débiles.';
 

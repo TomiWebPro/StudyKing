@@ -92,6 +92,10 @@ class R99Style extends ThemeExtension<R99Style> {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// Quiet print too thin for [textMuted]. By day a hairline loses more of its
+  /// colour to the plaster than it does to the dark at night.
+  Color get finePrint => isDark ? textMuted : text;
+
   /// Lamps low: charcoal with a trace of umber, ivory type.
   static const R99Style night = R99Style(
     brightness: Brightness.dark,

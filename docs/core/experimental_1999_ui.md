@@ -51,7 +51,7 @@ Everything starts on one beat. `R99Conductor` waits up to 150 ms for the film an
 - Going back during a change runs the film backwards. A third tab lets the change finish quickly first. Tapping is never blocked.
 - If the film cannot be read, the plates cross-fade.
 
-The pictures are computed by the program in `tool/r99_plates`; its README says how to render them again. Three things in the room are alive: the tower outside tells the real time, the rain in the window rises instead of falling, and sand falls through the hourglass as long as a focus session runs. What is left of that session stands beside the Focus tab. Both follow one `Countdown`, which also tells when the clock rests.
+The pictures are computed by the program in `tool/r99_plates`; its README says how to render them again. Four things in the room are alive: the tower outside tells the real time, the rain in the window rises instead of falling, sand falls through the hourglass as long as a focus session runs, and at night the lamp on the object breathes (`R99Lamplight`): it gives up to a tenth less in the middle of its pool and a quarter at the rim, once in seven or eight seconds. What is left of that session stands beside the Focus tab. Both follow one `Countdown`, which also tells when the clock rests.
 
 The sand is true: `R99Sand` shows as much of it above the neck as there is time left, from 25 pictures of the glass between full and empty (`bin/glass.dart`), and draws the falling grains over them. In a pause nothing falls. The glass on the plate itself is about a third full, so the sand first rises when a session starts and goes back when it ends. All of it rests while it is out of the picture, and with reduced motion.
 

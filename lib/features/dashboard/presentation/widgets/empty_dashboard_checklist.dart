@@ -132,7 +132,12 @@ class _EmptyDashboardChecklistState
         icon: Icons.quiz_outlined,
         title: l10n.startPracticing,
         subtitle: l10n.takePracticeQuizDesc,
-        hint: l10n.uploadMaterial,
+        // The step before this one is no condition any more once it is done.
+        hint: !widget.progress.hasSources
+            ? l10n.uploadMaterial
+            : !widget.progress.hasQuestions
+            ? l10n.createQuestionsFirst
+            : null,
         stepNumber: 3,
         onTap: () => ref.read(shellTabRequestProvider.notifier).state =
             ShellTabRequest(ShellTab.practice),

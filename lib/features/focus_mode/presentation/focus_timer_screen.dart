@@ -14,7 +14,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, planOrchestratorProvider, badgeServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart' show ShellTab, shellTabProvider, settingsProvider, planOrchestratorProvider, badgeServiceProvider;
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -940,6 +940,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context)!;
     ref.listen(subjectsRevisionProvider, (_, _) => _loadInitialData());
+    ref.listen(shellTabProvider, (_, tab) {
+      if (tab == ShellTab.focus && _withQuestions != null) _loadDueCounts();
+    });
     // Chip label (#857): show the topic title, never the raw topic id;
     // fall back to the plain label when no title was carried along.
     final rawTopicTitle = widget.preselectedTopicTitle;
@@ -1565,9 +1568,31 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
-  void _showPracticeOptions(Subject subject) {
+  bool _lacksQuestions(Subject subject) =>
+      _withQuestions?.contains(subject.id) == false;
+
+  Future<void> _showPracticeOptions(Subject subject) async {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
+    final archive = R99Style.maybeOf(context);
+    // Some may have been made elsewhere since the last look.
+    if (archive != null && _lacksQuestions(subject)) await _loadDueCounts();
+    if (!mounted) return;
+    if (archive != null && _lacksQuestions(subject)) {
+      // Every way from here would end on an empty page.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.noQuestionsAvailable),
+          action: SnackBarAction(
+            label: l10n.uploadMaterials,
+            onPressed: () {
+              if (mounted) Navigator.pushNamed(context, AppRoutes.upload);
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -1579,7 +1604,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             ),
             ListTile(
               leading: const Icon(Icons.quickreply),
-              title: Text(l10n.quickPractice),
+              // The kind that is chosen above is the one that starts.
+              title: Text(
+                archive == null
+                    ? l10n.quickPractice
+                    : _labelForSessionType(_sessionType, l10n),
+              ),
               subtitle: Text(l10n.inlinePracticeSubtitle),
               onTap: () {
                 Navigator.pop(ctx);

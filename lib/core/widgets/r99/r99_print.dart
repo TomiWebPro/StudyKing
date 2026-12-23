@@ -797,7 +797,7 @@ class R99WeekRuler extends StatelessWidget {
       ? style.accentText
       : index < today
       ? style.text
-      : style.textMuted;
+      : style.finePrint;
 }
 
 class _RulerPainter extends CustomPainter {

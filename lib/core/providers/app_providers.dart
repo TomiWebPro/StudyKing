@@ -45,6 +45,12 @@ class ShellTabRequest {
 
 final shellTabRequestProvider = StateProvider<ShellTabRequest?>((ref) => null);
 
+/// Tells the first page of a tab that its tab was chosen again while the page
+/// was open, so that it can go back to its top.
+final shellTabReselectedProvider = StateProvider<ShellTabRequest?>(
+  (ref) => null,
+);
+
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
 final fontSizeProvider = StateProvider<double>((ref) => 16.0);

@@ -755,6 +755,18 @@ abstract class AppLocalizations {
   /// **'Topic selection coming soon!'**
   String get topicSelectionComingSoon;
 
+  /// What is missing before practice can start: there is material, but no question
+  ///
+  /// In en, this message translates to:
+  /// **'No questions yet. Create some first.'**
+  String get createQuestionsFirst;
+
+  /// Label of the number of topics that were studied
+  ///
+  /// In en, this message translates to:
+  /// **'Topics studied'**
+  String get topicsStudied;
+
   /// Shown instead of weak areas while no question has been answered yet
   ///
   /// In en, this message translates to:

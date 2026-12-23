@@ -1791,7 +1791,14 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   void _openFirstPage(ShellTab tab) {
     final navigator = _navigatorKeys[tab.index].currentState;
     if (ref.read(shellTabProvider) == tab) {
-      if (navigator != null) unawaited(_popToFirst(navigator));
+      if (navigator == null) return;
+      if (_topOf(navigator)?.isFirst ?? false) {
+        ref.read(shellTabReselectedProvider.notifier).state = ShellTabRequest(
+          tab,
+        );
+      } else {
+        unawaited(_popToFirst(navigator));
+      }
       return;
     }
     // Nobody sees the hidden tab, so its pages just go. One that asks before
@@ -2183,6 +2190,9 @@ class StudyKingShell extends StatelessWidget {
         return Badge(
           backgroundColor: style.accent,
           textColor: style.onAccent,
+          // Beside the icon, which stays whole.
+          alignment: AlignmentDirectional.topEnd,
+          offset: const Offset(16, -5),
           label: Text(
             AppLocalizations.of(
               context,

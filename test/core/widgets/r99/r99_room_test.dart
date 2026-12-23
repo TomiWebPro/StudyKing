@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 
 void main() {
@@ -79,6 +80,17 @@ void main() {
         expect(plinth(frame), closeTo(rail + aside / 2, 1), reason: '$size');
         expect(frame.bottom, size.height, reason: '$size');
       }
+    });
+
+    test('leaves a page the measure of a form as long as it can', () {
+      const rail = 132.0;
+      double page(double width) =>
+          width - rail - R99Room.asideIn(Size(width, 900), rail);
+      for (final width in [1340.0, 1366.0, 1440.0, 1480.0]) {
+        expect(page(width), ResponsiveUtils.formMaxWidth + 48, reason: '$width');
+      }
+      expect(page(1240), lessThan(ResponsiveUtils.formMaxWidth));
+      expect(page(1920), greaterThan(ResponsiveUtils.formMaxWidth));
     });
 
     test('steps back until the figure stands above a sheet', () {

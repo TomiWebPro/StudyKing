@@ -11,7 +11,8 @@ import 'package:studyking/core/providers/app_providers.dart'
         ShellTab,
         ShellTabRequest,
         shellTabProvider,
-        shellTabRequestProvider;
+        shellTabRequestProvider,
+        shellTabReselectedProvider;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -127,6 +128,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final l10n = AppLocalizations.of(context)!;
     final studentId = widget.studentId;
+
+    ref.listen(shellTabReselectedProvider, (_, request) {
+      if (request?.tab != ShellTab.home || !_scrollController.hasClients) return;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scrollController.jumpTo(0);
+      } else {
+        unawaited(
+          _scrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeInOutCubic,
+          ),
+        );
+      }
+    });
 
     // What was done on the other tabs is part of these numbers. Every one of
     // them is read again, and the old one stays until then.
@@ -495,7 +511,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             ),
           ),
         ],
-        if (!quiet || workloadData != null || !workloadAsync.hasValue) ...[
+        // Without questions there is no work to count.
+        if (!quiet ||
+            (workloadData?.totalQuestions ?? 0) > 0 ||
+            !workloadAsync.hasValue) ...[
           SizedBox(height: vs),
           DashboardCard(
             key: const ValueKey('dashboard-workload'),
