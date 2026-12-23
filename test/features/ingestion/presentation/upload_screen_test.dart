@@ -515,7 +515,7 @@ class _PendingFetchPipeline extends _FakeContentPipeline {
 /// real delays.
 class _SyncIdleExecutor extends IdleExecutor {
   @override
-  Future<void> enqueue(
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
@@ -523,6 +523,24 @@ class _SyncIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     await task();
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) async {
+    await task();
+    return Result.success(null);
   }
 }
 
@@ -909,8 +927,12 @@ void main() {
 
         await enterTextAndSubmit(tester);
 
-        expect(
-            find.text('Please fill in all required fields.'), findsOneWidget);
+        // Title and content are both empty, and both say so.
+        expect(find.text('Required field'), findsNWidgets(2));
+
+        await tester.enterText(find.byType(TextField).first, 'Notes');
+        await tester.pump();
+        expect(find.text('Required field'), findsOneWidget);
       });
 
       testWidgets('shows error when content is empty on submit',
@@ -920,8 +942,7 @@ void main() {
 
         await enterTextAndSubmit(tester, title: 'Test Title');
 
-        expect(
-            find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
       });
     });
 
@@ -1873,7 +1894,7 @@ void main() {
         await tester.tap(uploadButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
         expect(service.started, isFalse);
         expect(service.enqueueCallCount, 0);
         expect(service.jobs, isEmpty);
@@ -1905,7 +1926,7 @@ void main() {
         await tester.tap(uploadButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Please fill in all required fields.'), findsOneWidget);
+        expect(find.text('Required field'), findsOneWidget);
         expect(service.enqueueCallCount, 0);
       });
 
@@ -2589,16 +2610,13 @@ void main() {
       await tester.tap(uploadButton);
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all required fields.'), findsOneWidget);
+      expect(find.text('Required field'), findsNWidgets(2));
 
       harnessKey.currentState!.switchLocale(const Locale('es'));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Por favor complete todos los campos requeridos.'),
-        findsOneWidget,
-      );
-      expect(find.text('Please fill in all required fields.'), findsNothing);
+      expect(find.text('Campo obligatorio'), findsNWidgets(2));
+      expect(find.text('Required field'), findsNothing);
     });
   });
 }
