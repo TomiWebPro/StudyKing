@@ -3267,6 +3267,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get markschemeSteps => 'Pasos de calificación';
+
+  @override
   String allStepsFormat(int count) {
     return '¡Los $count pasos se han identificado correctamente!';
   }
@@ -4146,6 +4149,9 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get failedToRedistributeWorkload =>
       'Error al redistribuir el trabajo pendiente';
+
+  @override
+  String get nothingToRedistribute => 'Nada que redistribuir';
 
   @override
   String get studyPace => 'Ritmo de estudio';
