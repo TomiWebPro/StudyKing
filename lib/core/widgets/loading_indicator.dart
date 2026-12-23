@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -9,19 +11,34 @@ class LoadingIndicator extends StatelessWidget {
   final Color? color;
   final String? semanticsLabel;
 
+  /// Explicit square size for the spinner. When null the legacy sizing
+  /// applies (12dp for hairline strokes, breakpoint size otherwise).
+  final double? size;
+
+  /// Whether this spinner announces itself as a live-region "Loading" node.
+  ///
+  /// On by default. Set to false when the surrounding loading state already
+  /// announces once (e.g. a dashboard skeleton): the label stays readable by
+  /// screen reader exploration, but it is not queued as a second
+  /// announcement.
+  final bool announce;
+
   const LoadingIndicator({
     super.key,
     this.message,
     this.strokeWidth = 4,
     this.color,
     this.semanticsLabel,
+    this.size,
+    this.announce = true,
   });
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final archive = R99Style.maybeOf(context);
     return Semantics(
-      liveRegion: true,
+      liveRegion: announce,
       excludeSemantics: true,
       label: semanticsLabel ?? message ?? l10n?.loading ?? 'Loading',
       child: Center(
@@ -31,13 +48,22 @@ class LoadingIndicator extends StatelessWidget {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: SizedBox.square(
-                dimension: strokeWidth <= 2
-                    ? 12
-                    : ResponsiveUtils.loadingSize(context),
-                child: CircularProgressIndicator(
-                  strokeWidth: strokeWidth,
-                  color: color,
-                ),
+                dimension:
+                    size ??
+                    (strokeWidth <= 2
+                        ? 12
+                        : ResponsiveUtils.loadingSize(context)),
+                child: archive != null
+                    ? Center(
+                        child: R99Pulse(
+                          color: color ?? archive.accentText,
+                          size: strokeWidth <= 2 ? 14 : 30,
+                        ),
+                      )
+                    : CircularProgressIndicator(
+                        strokeWidth: strokeWidth,
+                        color: color,
+                      ),
               ),
             ),
             if (message != null) ...[

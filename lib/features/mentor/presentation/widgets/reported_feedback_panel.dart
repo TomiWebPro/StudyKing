@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
@@ -30,7 +31,7 @@ class ReportedFeedbackPanel extends ConsumerWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: ResponsiveUtils.cardPadding(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -62,7 +63,7 @@ class ReportedFeedbackPanel extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             reportedAsync.when(
-              loading: () => const LinearProgressIndicator(
+              loading: () => LinearProgressIndicator(
                 minHeight: AppTheme.thinProgressHeight,
                 borderRadius: AppTheme.progressRadius,
               ),

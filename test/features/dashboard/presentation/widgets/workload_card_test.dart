@@ -238,6 +238,42 @@ void main() {
       expect(find.textContaining('~0 lessons'), findsNothing);
     });
 
+    testWidgets('shows the lessons range and the assumed-pace label', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        WorkloadCard(
+          workload: SubjectWorkload(
+            subjectId: 's1',
+            subjectTitle: 'Subject 1',
+            totalQuestions: 50,
+            masteredQuestions: 0,
+            atRiskQuestions: 50,
+            unattemptedQuestions: 0,
+            overallMasteryLevel: 0.3,
+            estimatedLessonsRemaining: 5.0,
+            estimatedLessonsMin: 3,
+            estimatedLessonsMax: 5,
+            paceIsAssumed: true,
+            topicWorkloads: [
+              _topicWorkload(topicId: 't1', masteryLevel: 0.2, estimatedLessonsRemaining: 2.5),
+            ],
+          ),
+          resolveTopicName: (id) => id,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().contains('~3-5 lessons'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Assuming a typical pace'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('shows mastery label for different levels', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         WorkloadCard(

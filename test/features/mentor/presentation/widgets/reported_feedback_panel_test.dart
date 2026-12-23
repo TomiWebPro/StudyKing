@@ -5,6 +5,7 @@ import 'package:studyking/features/mentor/presentation/widgets/reported_feedback
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -23,6 +24,27 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
     return Result.success(
         _store.where((f) => f.reportedIncorrect).toList());
+  }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
+      String studentId) async {
+    return Result.success(_store
+        .where((f) => f.reportedIncorrect && f.studentId == studentId)
+        .toList());
+  }
+}
+
+class FailingLessonFeedbackRepository extends LessonFeedbackRepository {
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getReported() async {
+    return Result.failure('reported read failed');
+  }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
+      String studentId) async {
+    return Result.failure('reported read failed');
   }
 }
 
@@ -57,6 +79,7 @@ void main() {
         overrides: [
           lessonFeedbackRepositoryProvider
               .overrideWithValue(FakeLessonFeedbackRepository([])),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
         child: const MaterialApp(
           locale: Locale('en'),
@@ -82,6 +105,7 @@ void main() {
         overrides: [
           lessonFeedbackRepositoryProvider
               .overrideWithValue(FakeLessonFeedbackRepository([item])),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
         child: const MaterialApp(
           locale: Locale('en'),
@@ -111,6 +135,7 @@ void main() {
         overrides: [
           lessonFeedbackRepositoryProvider
               .overrideWithValue(FakeLessonFeedbackRepository(items)),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
         child: const MaterialApp(
           locale: Locale('en'),
@@ -137,5 +162,28 @@ void main() {
       tester.widget<Icon>(find.byIcon(Icons.remove_outlined)).color,
       colorScheme.onSurfaceVariant,
     );
+  });
+
+  testWidgets('shows the error state, not the empty state, when the read fails',
+      (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          lessonFeedbackRepositoryProvider
+              .overrideWithValue(FailingLessonFeedbackRepository()),
+          studentIdValueProvider.overrideWithValue('s1'),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ReportedFeedbackPanel()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+    expect(find.text('No reported content yet.'), findsNothing);
   });
 }
