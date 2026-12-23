@@ -2751,6 +2751,10 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
+  "remainingTopics": "Pendientes",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
+  },
   "inProgress": "En progreso",
   "@inProgress": {
     "description": "Status label for in-progress items"
@@ -3765,6 +3769,13 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Vence {deadline}",
+  "toggleSlideControls": "Mostrar u ocultar los controles de las diapositivas",
+  "noQuestionsMatchFilters": "Ninguna pregunta coincide con los filtros",
+  "weakTopicAlerts": "Recordatorios de temas débiles",
+  "weakTopicAlertsDescription": "Avisos sobre los temas que menos dominas.",
+  "voiceListeningFailed": "No se pudo empezar a escuchar",
+  "milestoneStatusOverdue": "Atrasado",
+  "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {
@@ -6823,6 +6834,14 @@
   "@allSessions": {
     "description": "Filter label showing all sessions"
   },
+  "sessionUsageTitle": "Uso de la sesión",
+  "@sessionUsageTitle": {
+    "description": "Header for the actual metered token/cost usage of the selected teaching session in the LLM task manager"
+  },
+  "sessionUsageEmpty": "Todavía no hay uso medido registrado para esta sesión.",
+  "@sessionUsageEmpty": {
+    "description": "Shown when the selected teaching session has no metered LLM usage records"
+  },
   "allSources": "Todas las fuentes",
   "@allSources": {
     "description": "Filter label showing all sources"
@@ -9449,6 +9468,10 @@
   "backgroundQueue": "Cola de segundo plano",
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
+  },
+  "bulkQueuePersistenceWarning": "Los trabajos en segundo plano no se pueden guardar ahora. Los trabajos en cola no sobrevivirán a un reinicio.",
+  "@bulkQueuePersistenceWarning": {
+    "description": "Warning shown when the durable background job list could not be opened; retry action follows"
   },
   "noBackgroundJobs": "No hay trabajos en segundo plano en progreso",
   "@noBackgroundJobs": {

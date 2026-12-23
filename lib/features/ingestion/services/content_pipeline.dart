@@ -41,11 +41,15 @@ typedef ProcessingProgressCallback = void Function(ProcessingStatus status, Stri
 class _QuestionValidationOutcome {
   final int validatedCount;
   final int needsReviewCount;
+
+  /// Questions that passed or failed but whose status could not be saved.
+  final int unsavedCount;
   final List<String> warnings;
 
   const _QuestionValidationOutcome({
     required this.validatedCount,
     required this.needsReviewCount,
+    this.unsavedCount = 0,
     required this.warnings,
   });
 
@@ -231,18 +235,21 @@ class ContentPipeline {
   }) async {
     try {
       final contentHash = await _computeContentHash(content);
-      final duplicateResult = await _findDuplicateByHash(contentHash, studentId);
-      if (duplicateResult.isFailure) {
+      final duplicatesResult =
+          await _findDuplicatesByHash(contentHash, studentId);
+      if (duplicatesResult.isFailure) {
         _logger.w(
           'Failed to check for duplicate content',
-          duplicateResult.error,
+          duplicatesResult.error,
         );
-        return Result.failure(duplicateResult.error);
+        return Result.failure(duplicatesResult.error);
       }
-      final duplicate = duplicateResult.data;
-      if (duplicate != null) {
+      // Only a completed source blocks re-upload (#343): a failed or
+      // pending attempt with the same hash is retryable, not a duplicate.
+      final completedDuplicate = duplicatesResult.data!.completed;
+      if (completedDuplicate != null) {
         return Result.failure(
-          'DUPLICATE:${duplicate.id}:${duplicate.title}',
+          'DUPLICATE:${completedDuplicate.id}:${completedDuplicate.title}',
         );
       }
       final source = Source(
@@ -297,26 +304,33 @@ class ContentPipeline {
     return sha256.convert(utf8.encode(content)).toString();
   }
 
-  /// Finds a source with the same content hash for the same student (#1313).
+  /// Finds sources with the same content hash for the same student (#1313),
+  /// split by processing status (#343).
   ///
-  /// The student scope matters: every student shares one Hive box, so an
-  /// unscoped match rejected student B's upload as a duplicate of student
-  /// A's source and leaked A's title in the error. A failed read propagates
-  /// instead of being treated as "no duplicate".
-  Future<Result<Source?>> _findDuplicateByHash(
-    String hash,
-    String studentId,
-  ) async {
+  /// Only a completed source is a true duplicate: a failed or pending source
+  /// with the same hash is a retryable attempt and must not permanently lock
+  /// the file out. The student scope matters: every student shares one Hive
+  /// box, so an unscoped match rejected student B's upload as a duplicate of
+  /// student A's source and leaked A's title in the error. A failed read
+  /// propagates instead of being treated as "no duplicates" (fail closed).
+  Future<Result<({Source? completed, Source? retryable})>>
+      _findDuplicatesByHash(String hash, String studentId) async {
     final allResult = await _sourceRepository.getAll();
     if (allResult.isFailure) {
       return Result.failure(allResult.error ?? 'Failed to load sources');
     }
+    Source? completed;
+    Source? retryable;
     for (final s in allResult.data ?? <Source>[]) {
       if (s.contentHash != hash) continue;
       if (s.studentId != studentId) continue;
-      return Result.success(s);
+      if (s.processingStatus == ProcessingStatus.completed.name) {
+        completed ??= s;
+      } else {
+        retryable ??= s;
+      }
     }
-    return Result.success(null);
+    return Result.success((completed: completed, retryable: retryable));
   }
 
   /// Classifies a raw failure before localization (#1099). The returned
@@ -364,6 +378,10 @@ class ContentPipeline {
         return l10n.pipelineErrorEncryptedFile;
       case ResultErrorKind.noTextFound:
         return l10n.pipelineErrorNoTextFound;
+      // An oversized provider body is unusable input, like a malformed one;
+      // the raw technical detail stays in the logs.
+      case ResultErrorKind.responseTooLarge:
+        return l10n.pipelineErrorMalformedResponse;
       case ResultErrorKind.network:
       case ResultErrorKind.unknown:
         return msg;
@@ -484,7 +502,7 @@ class ContentPipeline {
       _logger.d('Pipeline run cancelled before starting');
       return Result.failure(_l10n.pipelineErrorCancelled);
     }
-    final sourceId = existingSourceId ?? IdGenerator.generate('src');
+    var sourceId = existingSourceId ?? IdGenerator.generate('src');
     // Register the source this run owns before any await (#2602): a delete
     // arriving mid-run must find and cancel exactly this token.
     _runSourceIds[runToken] = sourceId;
@@ -492,20 +510,35 @@ class ContentPipeline {
     try {
       final contentHash = await _computeContentHash(content);
       if (existingSourceId == null) {
-        final duplicateResult =
-            await _findDuplicateByHash(contentHash, studentId);
-        if (duplicateResult.isFailure) {
+        final duplicatesResult =
+            await _findDuplicatesByHash(contentHash, studentId);
+        if (duplicatesResult.isFailure) {
           _logger.w(
             'Failed to check for duplicate content',
-            duplicateResult.error,
+            duplicatesResult.error,
           );
-          return Result.failure(duplicateResult.error);
+          return Result.failure(duplicatesResult.error);
         }
-        final duplicate = duplicateResult.data;
-        if (duplicate != null && duplicate.id != sourceId) {
+        final duplicates = duplicatesResult.data!;
+        // Only a completed source blocks re-ingestion. A failed/pending
+        // source with the same hash is reused so a bulk retry (which
+        // carries no existingSourceId) updates the same record instead of
+        // being rejected as DUPLICATE (#343).
+        final completedDuplicate = duplicates.completed;
+        if (completedDuplicate != null && completedDuplicate.id != sourceId) {
           return Result.failure(
-            'DUPLICATE:${duplicate.id}:${duplicate.title}',
+            'DUPLICATE:${completedDuplicate.id}:${completedDuplicate.title}',
           );
+        }
+        final retryable = duplicates.retryable;
+        if (retryable != null) {
+          _logger.i(
+            'Reusing failed/pending source ${retryable.id} for retry '
+            'instead of creating a duplicate record',
+          );
+          sourceId = retryable.id;
+          // The run now owns the reused source id, not the generated one.
+          _runSourceIds[runToken] = sourceId;
         }
       }
       // #1898: a reprocess must start from the stored source so topic /
@@ -661,8 +694,10 @@ class ContentPipeline {
           chunks: updated.chunks,
           // #1898: a failed reprocess must not wipe figures from the
           // stored source; they are only replaced when a run regenerates
-          // them (fresh sources have '' here anyway).
-          figuresJson: updated.figuresJson,
+          // them, as a figures-only file does (#3712, #3926).
+          figuresJson: extractionResult.figures.isNotEmpty
+              ? extractionResult.figuresToJson()
+              : updated.figuresJson,
           extractionMeta: jsonEncode(extractionResult.toMetaJson()),
           errorMessage: extractionResult.errorMessage ?? 'Extraction failed',
         );
@@ -1120,6 +1155,19 @@ class ContentPipeline {
           }
           updated = recorded.data!;
         }
+        if (validation.unsavedCount > 0) {
+          final recorded = await _recordStageProblem(
+            updated,
+            'questionValidationUnsavedCount',
+            validation.unsavedCount,
+            '${validation.unsavedCount} generated question(s) could not have '
+                'their validation status saved.',
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
+        }
         updated = _updateStatus(updated, ProcessingStatus.completed);
 
         if (updated.topicId.isEmpty && questionIds.isNotEmpty) {
@@ -1501,6 +1549,7 @@ class ContentPipeline {
 
     var validatedCount = 0;
     var needsReviewCount = 0;
+    var unsavedCount = 0;
     final seenNormalizedTexts = <String>{};
 
     for (final questionId in questionIds) {
@@ -1526,12 +1575,15 @@ class ContentPipeline {
       }
       final targetStatus = _questionValidator.statusForReasons(reasons);
 
+      var saved = true;
       if (question.validationStatus != targetStatus) {
         final updateResult = await _questionRepository.setValidationStatus(
           questionId,
           targetStatus,
         );
         if (updateResult.isFailure) {
+          saved = false;
+          unsavedCount++;
           _logger.w(
             'Failed to transition question $questionId to '
             '${targetStatus.name}',
@@ -1544,7 +1596,7 @@ class ContentPipeline {
       }
 
       if (reasons.isEmpty) {
-        validatedCount++;
+        if (saved) validatedCount++;
       } else {
         needsReviewCount++;
         warnings.add(
@@ -1556,6 +1608,7 @@ class ContentPipeline {
     return _QuestionValidationOutcome(
       validatedCount: validatedCount,
       needsReviewCount: needsReviewCount,
+      unsavedCount: unsavedCount,
       warnings: warnings,
     );
   }
@@ -1948,22 +2001,24 @@ class ContentPipeline {
         }
       }
     } catch (e) {
-      _logger.w('Chunked question generation failed, falling back to single-call', e);
+      _logger.w('Chunked question generation failed, falling back to per-chunk calls', e);
       // Merge instead of replace (#936): ids already persisted stay linked
-      // to the source, and the fallback dedupes against their texts so it
-      // cannot recreate them.
-      final fallbackIds = await _generateQuestions(
-        chunks.map((c) => c.text).join('\n\n'),
-        subjectId,
-        topicId,
-        sourceId,
-        studentId,
-        generationModelId,
-        validator: validator,
-        allowedTypes: allowedTypes,
-        existingNormalizedTexts: seenTexts,
-      );
-      return <String>{...questionIds, ...fallbackIds}.toList();
+      // to the source, and [seenTexts] stops the fallback recreating them.
+      // One call per chunk, so no prompt outgrows the model's context.
+      for (final chunk in chunks) {
+        questionIds.addAll(await _generateQuestions(
+          chunk.text,
+          subjectId,
+          topicId,
+          sourceId,
+          studentId,
+          generationModelId,
+          validator: validator,
+          allowedTypes: allowedTypes,
+          seenNormalizedTexts: seenTexts,
+        ));
+      }
+      return questionIds;
     }
     return questionIds;
   }
@@ -2245,12 +2300,12 @@ class ContentPipeline {
     String generationModelId, {
     QuestionDataValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
-    Set<String>? existingNormalizedTexts,
+    Set<String>? seenNormalizedTexts,
   }) async {
     final questionIds = <String>[];
-    // Dedupe against texts the chunked pass already persisted (#936), so a
-    // fallback can never recreate a saved question.
-    final seenTexts = <String>{...?existingNormalizedTexts};
+    // Shared with the caller and added to, so neither the chunked pass nor an
+    // earlier fallback call can have its questions saved twice (#936).
+    final seenTexts = seenNormalizedTexts ?? <String>{};
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
       final prompt = l10n.generateQuestionUserPrompt(content);

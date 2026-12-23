@@ -1073,6 +1073,24 @@ class DocumentExtractor {
                     'The PDF is password-protected and cannot be read.',
               );
             }
+            if (pdfErrorKind == ResultErrorKind.noTextFound) {
+              final figures = figuresFromPdfImages(
+                  _pdfExtractor.extractImages(bytes));
+              if (figures.isNotEmpty) {
+                // As for office files (#3712): not a successful extraction,
+                // but the page images are kept (#3926).
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: 'pdf_figures_only',
+                  errorKind: pdfErrorKind,
+                  figures: figures,
+                  errorMessage: 'No readable text could be extracted from '
+                      'this pdf file. It may be a scanned or image-only '
+                      'document. Its page images were kept. Try a text-based '
+                      'file or paste the text directly.',
+                );
+              }
+            }
           }
 
           // Structured extraction (PDF text layer) yielded nothing. Never
@@ -2147,6 +2165,8 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     for (final blip in paragraph.findAllElements('a:blip')) {
+      // Nothing more can be kept, so do not inflate more (#4026).
+      if (figures.length >= maxFiguresPerSource) return;
       final rId = blip.getAttribute('r:embed') ?? '';
       if (rId.isEmpty) continue;
       final imagePath = _resolveDocxImagePath(archive, rId);
@@ -2157,9 +2177,7 @@ class DocumentExtractor {
         imagePath,
         caption: 'Figure (DOCX)',
       );
-      if (figure != null) {
-        figures.add(figure);
-      }
+      _addFigureWithinBudget(figures, figure);
     }
   }
 
@@ -2487,27 +2505,6 @@ class DocumentExtractor {
       // `image/*` media type, spine order first where resolvable,
       // then remaining manifest images in manifest order. Deduped by
       // resolved archive path (and, via the budget helper, by content).
-      String resolveArchivePath(String href) {
-        var path = href;
-        final fragment = path.indexOf('#');
-        if (fragment >= 0) path = path.substring(0, fragment);
-        try {
-          path = Uri.decodeComponent(path);
-        } catch (e) {
-          _logger.w('EPUB: undecodable image href "$href"; using raw href', e);
-        }
-        final segments = <String>[];
-        for (final segment in '$opfDir$path'.split('/')) {
-          if (segment.isEmpty || segment == '.') continue;
-          if (segment == '..') {
-            if (segments.isNotEmpty) segments.removeLast();
-          } else {
-            segments.add(segment);
-          }
-        }
-        return segments.join('/');
-      }
-
       final imageIdsByManifestOrder = manifestItems.keys
           .where(
             (id) =>
@@ -2526,7 +2523,7 @@ class DocumentExtractor {
       for (final id in orderedImageIds) {
         final href = manifestItems[id];
         if (href == null) continue;
-        final resolvedPath = resolveArchivePath(href);
+        final resolvedPath = _resolveEpubHref(opfDir, href);
         if (resolvedPath.isEmpty || !seenImagePaths.add(resolvedPath)) {
           continue;
         }
@@ -3393,7 +3390,11 @@ class DocumentExtractor {
   void dispose() {
     _ocrExtractor.dispose();
     _transcriptionExtractor.dispose();
-    _transcriptionPipeline?.dispose();
+    // The transcription pipeline is injected and owned by
+    // transcriptionPipelineProvider, which registers its own onDispose.
+    // Disposing it here would close the shared http client and leave the
+    // provider handing the same dead instance to the replacement extractor
+    // on the next rebuild (#2537).
   }
 
   String _detectMimeType(String filePath) {

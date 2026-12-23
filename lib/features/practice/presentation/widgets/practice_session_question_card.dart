@@ -337,7 +337,6 @@ class _FreeTextAnswerState extends State<_FreeTextAnswer> {
     final l10n = AppLocalizations.of(context)!;
     final charCount = _controller.text.length;
     return Semantics(
-      textField: true,
       label: widget.isEssay ? '${l10n.yourAnswer}, $charCount' : l10n.yourAnswer,
       child: TextField(
         controller: _controller,
@@ -443,7 +442,6 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
         MathInputToolbar(controller: _controller, enabled: !widget.isSubmitted),
         const SizedBox(height: 8),
         Semantics(
-          textField: true,
           label: l10n.yourAnswer,
           child: TextField(
             controller: _controller,

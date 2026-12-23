@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -224,6 +225,10 @@ class LlmRetryConfig {
   /// Default multiplier for exponential backoff.
   static const double defaultMultiplier = 2.0;
 
+  /// Longest server-provided `Retry-After` that is waited out. A provider may
+  /// ask for hours, which would stall the turn with no way to stop it.
+  static const Duration defaultMaxRetryAfter = Duration(seconds: 60);
+
   /// Maximum number of retry attempts on transient errors.
   final int maxAttempts;
 
@@ -233,10 +238,14 @@ class LlmRetryConfig {
   /// Multiplier applied to the delay after each retry.
   final double multiplier;
 
+  /// Cap on a server-provided `Retry-After`.
+  final Duration maxRetryAfter;
+
   const LlmRetryConfig({
     this.maxAttempts = defaultMaxAttempts,
     this.initialDelay = defaultInitialDelay,
     this.multiplier = defaultMultiplier,
+    this.maxRetryAfter = defaultMaxRetryAfter,
   });
 }
 
@@ -618,7 +627,7 @@ class LlmService {
     Duration rateLimitRefill = _defaultBucketRefill,
     Duration imageBodyChunkTimeout = Timeouts.apiCall,
     Duration imageBodyDeadline = Timeouts.fiveMinutes,
-  }) : _httpClient = httpClient ?? http.Client(),
+  }) : _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
        _taskManager = taskManager,
        _usageMeter = usageMeter,
        _cache = cache,
@@ -938,9 +947,13 @@ class LlmService {
   }
 
   /// Retry delay for a failed attempt: the server's `Retry-After` when it
-  /// provided one, otherwise exponential backoff (#1412).
-  Duration _retryDelay(int retryIndex, Duration? retryAfter) =>
-      retryAfter ?? _computeBackoffDelay(retryIndex);
+  /// provided one (capped at [LlmRetryConfig.maxRetryAfter]), otherwise
+  /// exponential backoff (#1412).
+  Duration _retryDelay(int retryIndex, Duration? retryAfter) {
+    if (retryAfter == null) return _computeBackoffDelay(retryIndex);
+    final cap = _retryConfig.maxRetryAfter;
+    return retryAfter > cap ? cap : retryAfter;
+  }
 
   /// Computes the exponential backoff delay for the [retryIndex]-th retry
   /// (0-based). With defaults [LlmRetryConfig.defaultInitialDelay] of 1s and
@@ -1126,7 +1139,7 @@ class LlmService {
       // Non-cacheable turns must not reach the shared Hive box through the
       // backup either: the backup is a full LlmService with its own cache
       // logic, so it gets neither the cache nor a cacheable turn (#2749).
-      cache: cacheable ? _cache : null,
+      cache: _cacheFor(feature, cacheable),
       retryConfig: _retryConfig,
     );
     // Propagate the listener registries so fallback calls are attributed
@@ -1287,7 +1300,7 @@ class LlmService {
             // Same #2749 boundary as _streamBackup: a non-cacheable turn
             // never gets a cache on the backup service, so both chat and
             // chatWithImage failover paths stay out of the Hive box.
-            cache: cacheable ? _cache : null,
+            cache: _cacheFor(feature, cacheable),
             retryConfig: _retryConfig,
           );
           // Propagate the listener registries for the fallback call.
@@ -1447,11 +1460,7 @@ class LlmService {
     // cache cannot tell a usable verdict from a review-only response.
     // Agent turns are never cached either: the reply may execute tools, so
     // neither a stored reply nor a replayed legacy entry is safe (#2749).
-    final cache = !cacheable ||
-            feature == 'evaluation' ||
-            feature == 'teaching_evaluation'
-        ? null
-        : _cache;
+    final cache = _cacheFor(feature, cacheable);
     final cached = cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit for feature=$feature, model=$modelId');
@@ -1610,7 +1619,7 @@ class LlmService {
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
     // Same #2749 boundary as chat(): an agent turn may execute tools, so it
     // neither reads nor writes the transport cache.
-    final cache = cacheable ? _cache : null;
+    final cache = _cacheFor(feature, cacheable);
     final cached = cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
@@ -2200,6 +2209,23 @@ class LlmService {
     }
   }
 
+  /// Byte ceiling for a non-streaming provider response body (#3764).
+  static const int _maxResponseBodyBytes = defaultMaxResponseBodyBytes;
+
+  /// Reads a non-streaming provider response under [_maxResponseBodyBytes]
+  /// and the request time bounds, so `response.body` can never buffer an
+  /// unbounded payload.
+  Future<Result<String>> _readResponseBody(
+    http.StreamedResponse response,
+  ) {
+    return readBoundedBody(
+      response,
+      maxBytes: _maxResponseBodyBytes,
+      chunkTimeout: _requestTimeout,
+      deadline: _requestTimeout * 2,
+    );
+  }
+
   void _completeTask(
     String taskId, {
     int tokensUsed = 0,
@@ -2300,11 +2326,11 @@ class LlmService {
     List<Map<String, dynamic>>? messages,
   }) {
     final inputTokens =
-        (usage?['prompt_tokens'] as int?) ??
+        _tokenCount(usage?['prompt_tokens']) ??
         promptEvalCount ??
         _estimateInputTokens(message, systemPrompt, messages: messages);
     final outputTokens =
-        (usage?['completion_tokens'] as int?) ??
+        _tokenCount(usage?['completion_tokens']) ??
         evalCount ??
         partialContent.length ~/ 4;
     _recordCompletion(
@@ -2335,10 +2361,10 @@ class LlmService {
     String? sessionId,
   }) {
     final inputTokens =
-        (usage?['prompt_tokens'] as int?) ??
+        _tokenCount(usage?['prompt_tokens']) ??
         _estimateInputTokens(message, systemPrompt);
     final outputTokens =
-        (usage?['completion_tokens'] as int?) ?? partialContent.length ~/ 4;
+        _tokenCount(usage?['completion_tokens']) ?? partialContent.length ~/ 4;
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
@@ -2446,25 +2472,33 @@ class LlmService {
           mediaPart,
         ];
       }
-      final response = await _withCancellation(
-        _httpClient
-            .post(
-              Uri.parse('$url/chat/completions'),
-              headers: {
-                'Content-Type': 'application/json',
-                if (config.apiKey.isNotEmpty)
-        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-                'HTTP-Referer': BuildConfig.appName,
-              },
-              body: jsonEncode({'model': modelId, 'messages': messages}),
-            )
-            .timeout(_requestTimeout),
+      final request = http.Request(
+        'POST',
+        Uri.parse('$url/chat/completions'),
+      )
+        ..headers.addAll({
+          'Content-Type': 'application/json',
+          if (config.apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+          'HTTP-Referer': BuildConfig.appName,
+        })
+        ..body = jsonEncode({'model': modelId, 'messages': messages});
+      final response = await _sendWithCancellation(
+        request,
         cancelCompleter,
         taskId,
       );
+      final bodyResult = await _readResponseBody(response);
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (bodyResult.isFailure) {
+          _failTask(taskId, bodyResult.error!);
+          return Result.failure(
+            bodyResult.error,
+            errorKind: bodyResult.errorKind,
+          );
+        }
+        final data = jsonDecode(bodyResult.data!) as Map<String, dynamic>;
         // A billed 200 can still carry no completion: providers return
         // `content: null` for refusals/content-filtered replies and may send
         // an empty `choices` list. Meter the call first, then report the
@@ -2813,24 +2847,32 @@ class LlmService {
       }
       ollamaMessages.add(userMessage);
 
-      final response = await _withCancellation(
-        _httpClient
-            .post(
-              Uri.parse('$baseUrl/api/chat'),
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({
-                'model': modelId,
-                'messages': ollamaMessages,
-                'stream': false,
-              }),
-            )
-            .timeout(_requestTimeout),
+      final request = http.Request(
+        'POST',
+        Uri.parse('$baseUrl/api/chat'),
+      )
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode({
+          'model': modelId,
+          'messages': ollamaMessages,
+          'stream': false,
+        });
+      final response = await _sendWithCancellation(
+        request,
         cancelCompleter,
         taskId,
       );
+      final bodyResult = await _readResponseBody(response);
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (bodyResult.isFailure) {
+          _failTask(taskId, bodyResult.error!);
+          return Result.failure(
+            bodyResult.error,
+            errorKind: bodyResult.errorKind,
+          );
+        }
+        final data = jsonDecode(bodyResult.data!) as Map<String, dynamic>;
         // Same metering-first contract as _callOpenRouter (#1834): a 200
         // with null content is a billed call, not a successful answer.
         final responseMessage = data['message'];
@@ -2838,10 +2880,10 @@ class LlmService {
             responseMessage is Map ? responseMessage['content'] : null;
         final content = rawContent is String ? rawContent : null;
         final inputTokens =
-            data['prompt_eval_count'] as int? ??
+            _tokenCount(data['prompt_eval_count']) ??
             _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         final outputTokens =
-            data['eval_count'] as int? ?? (content?.length ?? 0) ~/ 4;
+            _tokenCount(data['eval_count']) ?? (content?.length ?? 0) ~/ 4;
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -3005,8 +3047,8 @@ class LlmService {
             if (doneReason != null) finishReason = doneReason;
             if (done) {
               sawTerminator = true;
-              promptEvalCount = data['prompt_eval_count'] as int?;
-              evalCount = data['eval_count'] as int?;
+              promptEvalCount = _tokenCount(data['prompt_eval_count']);
+              evalCount = _tokenCount(data['eval_count']);
             }
             final content = data['message']?['content'] as String?;
             if (content != null && content.isNotEmpty) {
@@ -3168,27 +3210,34 @@ class LlmService {
         history: history,
         image: imageResult.data,
       );
-      final response = await _withCancellation(
-        _httpClient
-            .post(
-              Uri.parse('$baseUrl/chat/completions'),
-              headers: {
-                'Content-Type': 'application/json',
-                // Keyless local custom endpoints need no Authorization
-                // header (#1030); cloud providers always carry a key here.
-                if (config.apiKey.isNotEmpty)
-                  if (config.apiKey.isNotEmpty)
-        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-              },
-              body: jsonEncode({'model': modelId, 'messages': messages}),
-            )
-            .timeout(_requestTimeout),
+      final request = http.Request(
+        'POST',
+        Uri.parse('$baseUrl/chat/completions'),
+      )
+        ..headers.addAll({
+          'Content-Type': 'application/json',
+          // Keyless local custom endpoints need no Authorization header
+          // (#1030); cloud providers always carry a key here.
+          if (config.apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+        })
+        ..body = jsonEncode({'model': modelId, 'messages': messages});
+      final response = await _sendWithCancellation(
+        request,
         cancelCompleter,
         taskId,
       );
+      final bodyResult = await _readResponseBody(response);
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (bodyResult.isFailure) {
+          _failTask(taskId, bodyResult.error!);
+          return Result.failure(
+            bodyResult.error,
+            errorKind: bodyResult.errorKind,
+          );
+        }
+        final data = jsonDecode(bodyResult.data!) as Map<String, dynamic>;
         // Same metering-first contract as the OpenRouter path (#1834).
         Object? rawContent;
         final choices = data['choices'];
@@ -3529,6 +3578,20 @@ class LlmService {
   /// provider-specific count or the local estimate, the same way the failure
   /// path in [_recordStreamFailure] already does. A `null` map behaves like
   /// an absent one.
+  /// A provider-reported token count, or null when it is not a usable one:
+  /// some send decimals, and a negative count would raise the remaining
+  /// preparation budget (#3865).
+  static int? _tokenCount(Object? raw) =>
+      raw is num && raw.isFinite && raw >= 0 ? raw.toInt() : null;
+
+  /// The transport cache for a call, or null. Agent turns may execute tools
+  /// (#2749), and the cache cannot tell a usable grade from a review-only
+  /// reply, so evaluations always ask again (#3937).
+  LlmResponseCache? _cacheFor(String feature, bool cacheable) =>
+      !cacheable || feature == 'evaluation' || feature == 'teaching_evaluation'
+          ? null
+          : _cache;
+
   (int, int) _usageTokens(
     Map<String, dynamic>? usage, {
     required int estimatedInput,
@@ -3537,8 +3600,8 @@ class LlmService {
     int? evalCount,
   }) {
     final inputTokens =
-        (usage?['prompt_tokens'] as int?) ?? promptEvalCount ?? estimatedInput;
-    final outputTokens = (usage?['completion_tokens'] as int?) ??
+        _tokenCount(usage?['prompt_tokens']) ?? promptEvalCount ?? estimatedInput;
+    final outputTokens = _tokenCount(usage?['completion_tokens']) ??
         evalCount ??
         estimatedOutput;
     return (inputTokens, outputTokens);

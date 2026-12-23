@@ -181,6 +181,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     }
   }
 
+  void _clearFilters() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _subjectFilter = '';
+      _typeFilter = '';
+      _sourceFilter = '';
+      _modelFilter = null;
+    });
+  }
+
   List<Question> get _filteredQuestions {
     final query = _searchQuery.searchFold;
     return _allQuestions.where((q) {
@@ -2242,9 +2253,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                               ),
                               const SizedBox(height: 16),
                               Text(
-                                l10n.noQuestionsAvailable,
+                                _allQuestions.isEmpty
+                                    ? l10n.noQuestionsAvailable
+                                    : l10n.noQuestionsMatchFilters,
                                 style: theme.textTheme.bodyLarge,
+                                textAlign: TextAlign.center,
                               ),
+                              if (_allQuestions.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                TextButton(
+                                  onPressed: _clearFilters,
+                                  child: Text(l10n.clearFilters),
+                                ),
+                              ],
                             ],
                           ),
                         )

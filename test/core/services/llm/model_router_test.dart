@@ -114,8 +114,36 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      // Not multimodal -> fall back to main model.
-      expect(router.resolve(LlmTaskType.transcription), equals('main-model'));
+      // The main model is text-only too, so it cannot take over (#390).
+      expect(router.resolve(LlmTaskType.transcription),
+          equals('google/gemini-2.0-flash-001'));
+    });
+
+    test('transcription falls back to a multimodal selected model', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: 'openai/gpt-4o',
+        provider: LlmProvider.openRouter,
+      );
+      expect(router.resolve(LlmTaskType.transcription), 'openai/gpt-4o');
+    });
+
+    test('current vision model ids are recognised (#1671)', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'main-model',
+        provider: LlmProvider.openRouter,
+      );
+      for (final id in [
+        'qwen/qwen3-vl-8b-instruct',
+        'qwen2.5vl:7b',
+        'meta-llama/llama-4-maverick',
+        'openai/gpt-5',
+      ]) {
+        expect(router.resolveMultimodal(preferredModelId: id), id);
+      }
+      expect(router.resolveMultimodal(preferredModelId: 'google/gemma-2-2b-it'),
+          isNot('google/gemma-2-2b-it'));
     });
 
     test('transcription keeps a multimodal-configured model', () {
