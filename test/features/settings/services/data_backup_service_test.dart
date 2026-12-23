@@ -2884,6 +2884,156 @@ void main() {
           'local-backup-secret',
         );
       });
+
+      test(
+          'restore keeps the local endpoint for legacy per-key settings '
+          'records (#828)', () async {
+        FlutterSecureStorage.setMockInitialValues({
+          'sk_api_key': 'local-secret-key',
+        });
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('apiBaseUrl', 'https://local.example.com/api');
+        await settings.put('selectedModel', 'local-model');
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'apiBaseUrl',
+                '_backupValue': 'https://backup.example.com/api',
+              },
+              {
+                '_backupKey': 'selectedModel',
+                '_backupValue': 'backup-model',
+              },
+              {'_backupKey': 'themeMode', '_backupValue': 2},
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        expect(settings.get('apiBaseUrl'), 'https://local.example.com/api');
+        expect(settings.get('selectedModel'), 'local-model');
+        // Non-credential raw records still restore normally.
+        expect(settings.get('themeMode'), 2);
+        // The stored key is untouched and still paired with its endpoint.
+        expect(
+          (await SecureApiKeyService().getApiKey()).data,
+          'local-secret-key',
+        );
+      });
+
+      test(
+          'a legacy per-key endpoint is dropped when the local configuration '
+          'has no value to pair it with (#828)', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('selectedModel', 'local-model');
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'apiBaseUrl',
+                '_backupValue': 'https://backup.example.com/api',
+              },
+              {'_backupKey': 'themeMode', '_backupValue': 2},
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        // The local configuration exists but has no endpoint of its own:
+        // the backup endpoint is not mixed into it.
+        expect(settings.get('apiBaseUrl'), isNull);
+        expect(settings.get('themeMode'), 2);
+      });
+
+      test('legacy per-key API key records are never restored', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {'_backupKey': 'apiKey', '_backupValue': 'sk-restored'},
+              {'_backupKey': 'backupApiKey', '_backupValue': 'sk-backup'},
+              {'_backupKey': 'apiKey_openai', '_backupValue': 'sk-openai'},
+              {'_backupKey': 'themeMode', '_backupValue': 2},
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        expect(settings.get('apiKey'), isNull);
+        expect(settings.get('backupApiKey'), isNull);
+        expect(settings.get('apiKey_openai'), isNull);
+        expect(settings.get('themeMode'), 2);
+      });
+
+      test(
+          'a restored payload cannot mix a backup credential field into '
+          'the kept local configuration (#828)', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put(
+          'settings',
+          SettingsBox(apiBaseUrl: 'https://local.example.com/api').toJson(),
+        );
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'settings',
+                ...SettingsBox(
+                  apiBaseUrl: 'https://backup.example.com/api',
+                  selectedModel: 'backup-model',
+                  llmProviderName: 'ollama',
+                  themeMode: 2,
+                ).toJson(),
+              },
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        final restored =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restored['apiBaseUrl'], 'https://local.example.com/api');
+        // Backup-only credential fields are not mixed into the kept
+        // local configuration: the model default applies instead.
+        expect(restored['selectedModel'], '');
+        expect(restored['llmProviderName'], 'openRouter');
+        expect(restored['themeMode'], 2);
+      });
+
+      test(
+          'preservesLocalCredentialSettings reflects the stored '
+          'configuration (#828)', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        expect(service.preservesLocalCredentialSettings(), isFalse);
+
+        await settings.put('apiBaseUrl', 'https://local.example.com/api');
+        expect(service.preservesLocalCredentialSettings(), isTrue);
+
+        await settings.delete('apiBaseUrl');
+        await settings.put(
+          'settings',
+          SettingsBox(selectedModel: 'local-model').toJson(),
+        );
+        expect(service.preservesLocalCredentialSettings(), isTrue);
+      });
     });
 
     group('stripSensitiveSettings (#2077)', () {

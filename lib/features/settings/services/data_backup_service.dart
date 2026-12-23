@@ -435,8 +435,15 @@ class DataBackupService {
           if (entry.key == HiveBoxNames.badges && studentIdRemap != null) {
             _reconcileBadgeRecord(record, studentIdRemap);
           }
-          if (entry.key == HiveBoxNames.settings) {
-            _reconcileSettingsRecord(record, target);
+          if (entry.key == HiveBoxNames.settings &&
+              !_reconcileSettingsRecord(
+                record,
+                target,
+                storedKey: storedKey,
+              )) {
+            // Credential material, or an endpoint that would be re-paired
+            // with the preserved local key (#828): never restore it.
+            continue;
           }
           Object? key = switch ((
             entry.key,
@@ -740,25 +747,66 @@ class DataBackupService {
   /// a record might carry is dropped: keys only ever live in secure
   /// storage, never in a backup.
   ///
-  /// Only records that [decodeSettingsRecord] treats as a [SettingsBox]
-  /// payload are reconciled: raw settings-box records (`prepBudgetCaps`,
-  /// quiet hours, legacy per-key values) must not gain credential-bound
-  /// fields, or they would start looking like a settings payload and be
-  /// replaced by one on restore.
-  static void _reconcileSettingsRecord(
+  /// Returns false when the record must not be restored at all: a legacy
+  /// per-key record holding credential material, or a credential field the
+  /// local configuration does not carry (a backup endpoint must never be
+  /// mixed into the kept local configuration).
+  ///
+  /// [SettingsBox] payloads and legacy per-key records are reconciled field
+  /// by field when a local configuration exists: local values are kept and
+  /// fields the local record does not carry are removed so a restored
+  /// payload cannot combine a backup value with the local key. Without a
+  /// local configuration the backup's values are restored unchanged (an
+  /// imported legacy key then wins together with its endpoint). Other raw
+  /// records (`prepBudgetCaps`, quiet hours) are left untouched so they do
+  /// not start looking like a settings payload.
+  static bool _reconcileSettingsRecord(
     Map<String, dynamic> record,
-    RestoreTarget target,
-  ) {
+    RestoreTarget target, {
+    Object? storedKey,
+  }) {
     record.remove('apiKey');
     record.remove('backupApiKey');
+    final local = _localSettingsFields(target);
+    if (storedKey is String && record.containsKey('_backupValue')) {
+      if (_isSensitiveSettingsKey(storedKey)) return false;
+      if (SettingsBox.credentialBoundJsonFields.contains(storedKey)) {
+        if (local != null && !local.containsKey(storedKey)) return false;
+        if (local != null) record['_backupValue'] = local[storedKey];
+      }
+      return true;
+    }
     final tag = record[backupRecordTypeKey];
     final isSettingsPayload = tag == settingsBoxRecordType ||
         (tag == null && _isSettingsBoxPayload(record));
-    if (!isSettingsPayload) return;
-    final local = _localSettingsFields(target);
-    if (local == null) return;
-    for (final field in SettingsBox.credentialBoundJsonFields) {
-      if (local.containsKey(field)) record[field] = local[field];
+    if (!isSettingsPayload) return true;
+    if (local != null) {
+      for (final field in SettingsBox.credentialBoundJsonFields) {
+        if (local.containsKey(field)) {
+          record[field] = local[field];
+        } else {
+          record.remove(field);
+        }
+      }
+    }
+    return true;
+  }
+
+  /// Whether a settings restore would keep the local credential-bound
+  /// configuration ([SettingsBox.credentialBoundJsonFields]) instead of the
+  /// backup's. The restore dialog promises this (#828), so a caller that
+  /// would import plaintext legacy keys from the backup must check it first:
+  /// an imported key would not belong to the kept endpoint.
+  bool preservesLocalCredentialSettings() {
+    try {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
+      return _localSettingsFields(
+            _HiveRestoreTarget(_openBackupBox(HiveBoxNames.settings)),
+          ) !=
+          null;
+    } catch (e, stackTrace) {
+      _logger.w('Could not read local settings before restore', e, stackTrace);
+      return false;
     }
   }
 

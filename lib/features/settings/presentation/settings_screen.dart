@@ -2040,10 +2040,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // builds persisted them in the settings JSON. Move them into secure
       // storage before the restore rewrites the record without them, so a
       // backup restore cannot silently discard the keys (#1371).
+      //
+      // Not when the restore keeps the local endpoint/provider/model
+      // (#828): the imported key would then be sent to an endpoint it was
+      // never entered for. The local key stays in secure storage instead.
       final legacyCredentials = DataBackupService.extractLegacyCredentials(
         filteredData[HiveBoxNames.settings] ?? const [],
       );
-      if (legacyCredentials.isNotEmpty) {
+      if (legacyCredentials.isNotEmpty &&
+          backupService.preservesLocalCredentialSettings()) {
+        _logger.w(
+          'Skipped legacy API key import during restore: the local '
+          'endpoint and provider are kept, so the backup key does not '
+          'belong to them',
+        );
+      } else if (legacyCredentials.isNotEmpty) {
         final secure = ref.read(secureApiKeyServiceProvider);
         for (final entry in legacyCredentials.entries) {
           final saved = entry.key == 'apiKey'
