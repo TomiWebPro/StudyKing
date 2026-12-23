@@ -5,7 +5,8 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
-import 'package:studyking/core/utils/http_body_decoding.dart';
+import 'package:studyking/core/errors/result.dart' show ResultErrorKind;
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'transcription_extractor.dart';
 
@@ -34,6 +35,10 @@ class WhisperApiAsrEngine implements AsrEngine {
   /// [dispose]) rather than injected by the caller.
   final bool _ownsClient;
   static final Logger _logger = const Logger('WhisperApiAsrEngine');
+
+  /// Sends may wait on server-side transcription of long audio; the body
+  /// read is separately bounded by [readBoundedBody].
+  static const Duration _sendTimeout = Timeouts.fiveMinutes;
 
   WhisperApiAsrEngine({
     String? apiKey,
@@ -113,39 +118,54 @@ class WhisperApiAsrEngine implements AsrEngine {
 
       final streamedResponse =
           await _httpClient.send(request).timeout(_requestTimeout);
-      final response = await http.Response.fromStream(streamedResponse)
-          .timeout(_requestTimeout);
-
-      if (response.statusCode != 200) {
-        _logger.w(
-          'Whisper API returned status ${response.statusCode}: '
-          '${decodeHttpResponseBody(response)}',
+      // Bound the body (#3764): a self-hosted Whisper server must not be
+      // able to buffer an unbounded response. A stalled body is the #1851
+      // hang, so its timeout is surfaced as a whisper_timeout below.
+      final bodyResult = await readBoundedBody(
+        streamedResponse,
+        chunkTimeout: Timeouts.apiCall,
+        deadline: _sendTimeout,
+      );
+      if (bodyResult.isFailure) {
+        if (bodyResult.errorKind == ResultErrorKind.timeout) {
+          return _timeoutResult(
+            'Whisper response body timed out: ${bodyResult.error}',
+          );
+        }
+        _logger.w('Whisper API response rejected: ${bodyResult.error}');
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrException,
+            technicalDetail: bodyResult.error,
+          ),
         );
+      }
+      final responseBody = bodyResult.data!;
+
+      if (streamedResponse.statusCode != 200) {
+        _logger.w('Whisper API returned status ${streamedResponse.statusCode}: $responseBody');
         return TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
           failure: TranscriptionFailure(
             TranscriptionErrorCode.asrHttpError,
-            params: {'statusCode': response.statusCode},
-            technicalDetail: response.body,
+            params: {'statusCode': streamedResponse.statusCode},
+            technicalDetail: responseBody,
           ),
         );
       }
 
-      return _parseWhisperResponse(decodeHttpResponseBody(response));
+      return _parseWhisperResponse(responseBody);
     } on TimeoutException catch (e) {
       _logger.w(
         'Whisper API request timed out after ${_requestTimeout.inSeconds}s',
         e,
       );
-      return TranscriptionResult(
-        text: '',
-        extractionMethod: 'whisper_timeout',
-        failure: TranscriptionFailure(
-          TranscriptionErrorCode.asrException,
-          technicalDetail: 'Whisper transcription timed out after '
-              '${_requestTimeout.inSeconds}s without a response',
-        ),
+      return _timeoutResult(
+        'Whisper transcription timed out after '
+        '${_requestTimeout.inSeconds}s without a response',
       );
     } catch (e) {
       _logger.w('Whisper API transcription failed', e);
@@ -158,6 +178,19 @@ class WhisperApiAsrEngine implements AsrEngine {
         ),
       );
     }
+  }
+
+  /// The #1851 failure shape: a bounded HTTP phase that ran out of time is
+  /// reported as an explicit timeout instead of a generic error or a hang.
+  TranscriptionResult _timeoutResult(String detail) {
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'whisper_timeout',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.asrException,
+        technicalDetail: detail,
+      ),
+    );
   }
 
   TranscriptionResult _parseWhisperResponse(String body) {
