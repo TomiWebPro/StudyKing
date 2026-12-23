@@ -756,6 +756,7 @@ void main() {
           correctAnswer: correctAnswer,
           selectedAnswer: selectedAnswer,
           isSubmitted: true,
+          isCorrect: correctAnswer == selectedAnswer,
           isFeedbackVisible: true,
           reduceMotion: true,
           locale: locale,
