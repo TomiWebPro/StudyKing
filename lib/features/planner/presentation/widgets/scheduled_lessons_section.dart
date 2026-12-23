@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/section_header.dart';
@@ -55,11 +56,9 @@ class ScheduledLessonsSection extends ConsumerWidget {
                   ),
                 ),
                 subtitle: Text(
-                  l10n.lessonTimeStatus(
-                    lesson.topicId ?? '',
-                    l10n.lessonDateTime(date, time),
-                    isCompleted ? ', ${l10n.completed}' : '',
-                  ),
+                  // The title already names the lesson; no internal id (#242).
+                  '${l10n.lessonDateTime(date, time)}'
+                  '${isCompleted ? ', ${l10n.completed}' : ''}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 trailing: isCompleted
@@ -181,7 +180,7 @@ class ScheduledLessonsSection extends ConsumerWidget {
         initialDuration: lesson.plannedDurationMinutes ?? 30,
         excludeSessionId: lesson.id,
         onSchedule: (scheduledTime, durationMinutes) async {
-          await ref
+          return ref
               .read(plannerProvider.notifier)
               .rescheduleLesson(
                 sessionId: lesson.id,

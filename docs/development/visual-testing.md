@@ -43,6 +43,36 @@ accepted criteria.
 | `LessonListScreen` | `test/features/lessons/presentation/lesson_list_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `PracticeScreen` | `test/features/practice/presentation/screens/practice_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `TutorScreen` | `test/features/teaching/presentation/tutor_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
+| 21 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale (+ RTL for direction-sensitive screens) |
+
+The registry matrix covers every top-level screen that previously had no
+golden: `practice_results_screen`, `topic_list_screen`, `subject_list_screen`,
+`flashcard_review_screen`, `question_bank_screen`, `session_tracker_screen`,
+`session_history_screen`, `subject_selection_screen`, `subject_detail_screen`,
+`llm_task_manager_screen`, `content_library_screen`, `quick_guide_screen`,
+`practice_session_screen`, `profile_screen`, `topic_detail_screen`,
+`exam_session_screen`, `source_detail_screen`, `upload_screen`,
+`lesson_detail_screen`, `api_config_screen` and `focus_timer_screen`.
+
+### Registry-driven matrix
+
+Instead of one hand-written golden file per screen, every screen is one
+`ScreenGoldenEntry` in `test/features/screen_golden_matrix_test.dart`:
+a name, a builder `(locale, theme, textScale) => Widget` that returns the
+fully wrapped screen (`ProviderScope` overrides + fakes, per AGENTS.md), and
+an optional `directionSensitive` flag.
+
+`runScreenGoldenRegistry` (in `test/helpers/screen_golden_registry.dart`)
+renders each entry across the full matrix and **asserts the variants differ**:
+a render that is byte-identical across text scales, locales, widths or themes
+fails the test instead of passing vacuously. It also re-renders one cell and
+asserts byte-identical output (determinism) and, for direction-sensitive
+screens, asserts RTL differs from LTR.
+
+Entries that hit a pre-existing layout overflow at large text scales set
+`tolerateLayoutOverflow: true` with a documented reason: the overflow is
+printed and captured in the golden (yellow/black stripes) but does not fail
+the test. Every other exception still fails.
 
 ---
 
@@ -616,6 +646,15 @@ Run with `--update-goldens` first.
 CI runs golden tests **without** `--update-goldens`. A failure means a visual
 regression was detected — the diff image is saved to the CI artifacts for
 review.
+
+Because golden PNGs are untracked, `matchesGoldenFile`-style comparison is a
+no-op on a clean CI checkout. The registry matrix therefore also has a
+deterministic render/compare gate (`.github/workflows/screen-goldens.yml` +
+`scripts/check_screen_goldens.sh`): the matrix is rendered twice and both runs
+must be byte-identical, and the rendered PNGs are uploaded as artifacts for
+review. The variant-distinctness and determinism assertions inside the test
+run in the normal `flutter test` job as well, so the suite can fail in CI even
+without committed baselines.
 
 ---
 

@@ -11,7 +11,7 @@ The Dashboard is the home screen of the app, providing a comprehensive overview 
 | Repositories | `BadgeRepository` |
 | Models | `MasterySnapshot`, `OverallStats`, `WeeklyTrendEntry`, `FocusTodayStats`, `AdherenceData`, `BadgeDisplay`, `SubjectDueCount`, `DueReviewsData`, `ChecklistProgress`, `BadgeModel`, `BadgeDefinition` |
 | Screens | `DashboardScreen`, `TopicDetailScreen` |
-| Widgets | `DashboardHeader`, `NextUpCard`, `EmptyDashboardChecklist`, `SummaryRow`, `WeeklyChart`, `PlanAdherenceCard`, `MasteryProgressCard`, `WorkloadCard`, `DueReviewsCard`, `WeakAreasCard`, `TopicBreakdownCard`, `BadgesCard`, `AbsenceBanner`, `DashboardNavCard`, `DashboardCard`, `ExportSection` |
+| Widgets | `DashboardHeader`, `NextUpCard`, `EmptyDashboardChecklist`, `SummaryRow`, `PlanAdherenceCard`, `MasteryProgressCard`, `WorkloadCard`, `DueReviewsCard`, `WeakAreasCard`, `TopicBreakdownCard`, `BadgesCard`, `AbsenceBanner`, `DashboardNavCard`, `DashboardCard`, `ExportSection` |
 | Providers | `dashboardInitProvider`, `dashboardAllMasteryProvider`, `dashboardMasterySnapshotProvider`, `dashboardOverallStatsProvider`, `dashboardWeeklyTrendProvider`, `dashboardFocusStatsProvider`, `dashboardAdherenceDataProvider`, `dashboardTopicNamesProvider`, `dashboardBadgesProvider`, `dashboardWorkloadProvider`, `dashboardDueReviewsProvider`, `dashboardSourceCountProvider`, `dashboardSyllabusProgressProvider`, `dashboardChecklistProgressProvider`, `dashboardLastFocusSessionProvider`, `dashboardStudyProgressTrackerProvider`, `dashboardInstrumentationServiceProvider`, `dashboardExportServiceProvider` |
 
 ## Key Models
@@ -34,7 +34,6 @@ The Dashboard is the home screen of the app, providing a comprehensive overview 
 - **NextUpCard** — Shows upcoming lessons, due reviews, and weak topic count with quick-action tiles
 - **EmptyDashboardChecklist** — Onboarding checklist guiding new users through adding subjects, uploading materials, practicing, and scheduling lessons
 - **SummaryRow** — Displays key metrics (accuracy, study hours, weekly activity, topics, total questions) in a responsive grid
-- **WeeklyChart** — Bar chart showing weekly attempt trends with gap indicators for inactive weeks
 - **PlanAdherenceCard** — Shows overall and weekly adherence scores with color-coded severity
 - **MasteryProgressCard** — Overview of mastered vs in-progress topics, accuracy, and readiness
 - **WorkloadCard** — Estimated remaining lessons based on topic mastery levels

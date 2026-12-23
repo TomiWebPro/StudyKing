@@ -136,6 +136,21 @@ class _ClosedBoxQuestionRepository extends QuestionRepository {
       );
 }
 
+/// Repository whose reads fail like a closed or corrupt Hive box:
+/// `Result.failure` with null data, the shape #2466 confused with notFound.
+class _FailingReadQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<Question?>> get(String key) async {
+    return Result.failure('questions box read failed');
+  }
+
+  @override
+  Box<Question> get box => _FakeBox<Question>();
+
+  @override
+  bool get isOpen => true;
+}
+
 class FakeAttemptRepository extends AttemptRepository {
   final _FakeBox<StudentAttempt> _box = _FakeBox<StudentAttempt>();
 
@@ -158,6 +173,16 @@ class FakeAttemptRepository extends AttemptRepository {
   }
 
   Map<dynamic, StudentAttempt> get _storage => _box._storage;
+}
+
+/// Attempt repository whose reads always fail (closed box / storage error),
+/// used to assert that a read failure is propagated instead of being
+/// reported as `notFound`.
+class _FailingReadAttemptRepository extends AttemptRepository {
+  @override
+  Future<Result<List<StudentAttempt>>> getByQuestion(String questionId) async {
+    return Result.failure('attempts box not available');
+  }
 }
 
 /// Spy engine that records whether the service delegated to it.
@@ -244,6 +269,20 @@ void main() {
       final result = await service.updateNextReviewDate('missing', 0.9);
       expect(result.isFailure, isTrue);
       expect(result.error, contains('notFound'));
+    });
+
+    test('propagates a storage read failure instead of reporting notFound',
+        () async {
+      final failingService = SpacedRepetitionService(
+        questionRepo: _FailingReadQuestionRepository(),
+        attemptRepo: attemptRepo,
+      );
+
+      final result = await failingService.updateNextReviewDate('q1', 0.9);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'questions box read failed');
+      expect(result.error, isNot(contains('notFound')));
     });
   });
 
@@ -393,6 +432,45 @@ void main() {
             reason: 'queue and single check disagree on ${entry.id}');
       }
     });
+
+    test('isDue boundary: exactly now and past are due, future is not',
+        () {
+      final now = DateTime(2026, 6, 1, 12);
+      expect(SpacedRepetitionService.isDue(now, now), isTrue,
+          reason: 'scheduled time reached');
+      expect(
+          SpacedRepetitionService.isDue(
+              now.subtract(const Duration(hours: 1)), now),
+          isTrue,
+          reason: 'one hour overdue');
+      expect(
+          SpacedRepetitionService.isDue(
+              now.add(const Duration(minutes: 1)), now),
+          isFalse,
+          reason: 'one minute in the future');
+      expect(SpacedRepetitionService.isDue(null, now), isTrue,
+          reason: 'never practiced');
+    });
+
+    test(
+        'a question 30 minutes overdue is counted by the badge and served by the session',
+        () async {
+      final now = DateTime.now();
+      questionRepo._storage['soon'] = _makeQuestion('soon',
+          nextReview: now.subtract(const Duration(minutes: 30)));
+      questionRepo._storage['future'] = _makeQuestion('future',
+          nextReview: now.add(const Duration(days: 1)));
+      questionRepo._storage['new'] = _makeQuestion('new');
+
+      final badge = await service.getSubjectDueCount('math');
+      final session = await service.getPracticeQuestions('math');
+      final counts = await service.getPracticeCountsBySubject(['math']);
+
+      expect(badge.data, 2,
+          reason: '30-minute-overdue + never practiced');
+      expect(session.data!.map((q) => q.id).toSet(), {'soon', 'new'});
+      expect(counts.data!['math'], 2);
+    });
   });
 
   group('SpacedRepetitionService.removeDueQuestions', () {
@@ -498,9 +576,11 @@ void main() {
     });
 
     test('returns the attempt due time when the attempt exists', () async {
-      // Attempts are persisted under their attempt id, not the question id.
-      attemptRepo._storage['q1_1735689600000'] = StudentAttempt(
-        id: 'q1_1735689600000',
+      // Attempts are persisted under their attempt id (a v4 uuid in
+      // production), not under the question id.
+      const attemptId = '3f2b8c1e-9d4a-4c7b-8e2f-1a5d6c9b0e3f';
+      attemptRepo._storage[attemptId] = StudentAttempt(
+        id: attemptId,
         studentId: 's1',
         questionId: 'q1',
         subjectId: 'math',
@@ -554,6 +634,21 @@ void main() {
     test('returns a failure when no attempt exists', () async {
       final result = await service.getQuestionDueTimes('q1');
       expect(result.isFailure, isTrue);
+      expect(result.error, contains('notFound'));
+    });
+
+    test('propagates a failed attempt read instead of reporting notFound',
+        () async {
+      final failingService = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: _FailingReadAttemptRepository(),
+      );
+
+      final result = await failingService.getQuestionDueTimes('q1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('attempts box not available'));
+      expect(result.error, isNot(contains('notFound')));
     });
   });
 
