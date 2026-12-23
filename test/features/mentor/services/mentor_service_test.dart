@@ -165,6 +165,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     searchMessage = message;
     return Result.success('{"queries":["aldol condensation"]}');
@@ -182,6 +183,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -733,9 +735,39 @@ void main() {
           contains(l10n.mentorSystemPromptScheduling),
         );
       });
+      // #2500: a key pasted into mentor chat must not be persisted verbatim
+      // in conversation memory nor reach the LLM prompt.
+      test('key-shaped chat text is scrubbed from memory and prompt',
+          () async {
+        await service
+            .chat('switch to openAI, my key is sk-live-secret-381')
+            .toList();
+
+        final history = service.memory.getHistory();
+        expect(history.first.content,
+            isNot(contains('sk-live-secret-381')));
+        expect(history.first.content, contains('[REDACTED]'));
+        expect(llmService.capturedMessage,
+            isNot(contains('sk-live-secret-381')));
+      });
     });
 
     group('chat - agent streaming path', () {
+      test('a retried turn is stored once (#3674)', () async {
+        final agent = _FakeStreamingAgent([], streamError: Exception('offline'));
+        final service = createMentorService(agent: agent);
+
+        await expectLater(service.chat('Hello').toList(), throwsException);
+        await expectLater(service.chat('Hello').toList(), throwsException);
+
+        expect(
+          service.memory
+              .getHistory()
+              .where((m) => m.role == MessageRole.student),
+          hasLength(1),
+        );
+      });
+
       test('streams multiple chunks progressively when agent is set', () async {
         final agent = _FakeStreamingAgent(['Hello ', 'student ', 'how ', 'can ', 'I ', 'help']);
         final service = createMentorService(agent: agent);
@@ -759,6 +791,23 @@ void main() {
         expect(history[0].content, equals('Hello'));
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Response chunk two'));
+      });
+
+      // #2500: the agent path receives the scrubbed message, so the key
+      // never reaches the (previous) provider that drives the agent loop.
+      test('agent receives scrubbed message when chat contains a key',
+          () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+
+        await service.chat('use Bearer abcdef123456 for openAI').toList();
+
+        expect(agent.capturedMessages.single,
+            isNot(contains('abcdef123456')));
+        expect(
+          service.memory.getHistory().first.content,
+          isNot(contains('abcdef123456')),
+        );
       });
 
       test('a stream failure is never persisted as an assistant reply (#2169)',

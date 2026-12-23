@@ -31,6 +31,7 @@ class ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;

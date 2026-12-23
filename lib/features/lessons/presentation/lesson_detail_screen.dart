@@ -322,15 +322,17 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                OverflowBar(
+                  alignment: MainAxisAlignment.center,
+                  overflowAlignment: OverflowBarAlignment.center,
+                  spacing: 12,
+                  overflowSpacing: 8,
                   children: [
                     OutlinedButton.icon(
                       onPressed: () => Navigator.pop(context),
                       icon: Icon(Icons.arrow_back),
                       label: Text(l10n.goBack),
                     ),
-                    const SizedBox(width: 12),
                     FilledButton.icon(
                       onPressed: _retryLoadLesson,
                       icon: const Icon(Icons.refresh),

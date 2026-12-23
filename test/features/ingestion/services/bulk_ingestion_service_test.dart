@@ -180,6 +180,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('llm-response');
   }
@@ -593,6 +594,34 @@ void main() {
         expect(service.jobs.first.retryCount, 0);
         expect(service.failedCount, 1);
         expect(service.jobs.first.error, contains('Invalid API key'));
+      });
+
+      test('does not retry a completed-source DUPLICATE error', () async {
+        // Only a completed source produces DUPLICATE (content_pipeline
+        // reuses failed/pending sources for retry instead): it is a
+        // permanent outcome, never a transient one worth retrying.
+        pipeline.failCount = 100; // always fails
+        pipeline.failureError = 'DUPLICATE:src_old:Old Title';
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/duplicate.pdf',
+              fileName: 'duplicate.pdf',
+              title: 'Duplicate',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.isFailed, isTrue);
+        expect(service.jobs.first.retryCount, 0);
+        expect(service.failedCount, 1);
+        expect(service.jobs.first.error, contains('DUPLICATE'));
       });
     });
 
@@ -1587,6 +1616,92 @@ void main() {
 
       // The merged list was persisted after load, so the live job (whose
       // enqueue-time persist was a no-op) reached the box too.
+      expect(box.containsKey(liveJob.id), isTrue);
+      expect(box.containsKey(persistedJob.id), isTrue);
+
+      service.dispose();
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'a failed jobs-box open keeps the queue usable and a retry persists '
+        'live + restored jobs (#4120)', () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+
+      // One job persisted by a previous process.
+      final persistedJob = BulkIngestionJob(
+        id: 'bulk_persisted_4120',
+        fileName: 'persisted.pdf',
+        title: 'Persisted',
+        filePath: '/test/persisted.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+        createdAt: DateTime(2024, 1, 1, 9, 0, 0),
+      );
+      await box.put(persistedJob.id, persistedJob.toPersistJson());
+
+      final pipeline = FakeContentPipeline();
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      var failOpen = true;
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+        boxOpener: (name) async {
+          expect(name, HiveBoxNames.bulkIngestionJobs);
+          if (failOpen) throw StateError('box unavailable');
+          return box;
+        },
+      );
+
+      final initResult = await service.init();
+      expect(initResult.isFailure, isTrue);
+      expect(service.persistenceInitResult, isNotNull);
+      expect(service.persistenceInitResult!.isFailure, isTrue);
+      expect(service.persistenceInitResult!.error, contains('box unavailable'));
+
+      // The in-memory queue stays usable while persistence is down.
+      final created = await service.enqueueBulk(
+        files: [
+          BulkUploadFile(
+            filePath: '/test/live.pdf',
+            fileName: 'live.pdf',
+            title: 'Live',
+            sourceType: SourceType.pdf,
+            subjectId: 'math',
+          ),
+        ],
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      final liveJob = created.first;
+      await service.persistenceComplete;
+      expect(service.jobs.map((j) => j.id), contains(liveJob.id));
+      // Nothing was written while the box was unavailable.
+      expect(box.containsKey(liveJob.id), isFalse);
+
+      // Retry with a working opener: the merge restores the persisted job
+      // and the live job queued while the box was down reaches disk too.
+      failOpen = false;
+      final retryResult = await service.retryPersistenceInit();
+      expect(retryResult.isSuccess, isTrue);
+      expect(service.persistenceInitResult!.isSuccess, isTrue);
+      await service.persistenceComplete;
+
+      final ids = service.jobs.map((j) => j.id).toList();
+      expect(ids, contains(persistedJob.id));
+      expect(ids, contains(liveJob.id));
+      expect(ids.toSet().length, ids.length,
+          reason: 'Restored persisted jobs must not be duplicated');
       expect(box.containsKey(liveJob.id), isTrue);
       expect(box.containsKey(persistedJob.id), isTrue);
 
