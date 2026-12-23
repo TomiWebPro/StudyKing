@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'planner_screen_test_helpers.dart';
@@ -11,6 +13,14 @@ class _FixedClock implements Clock {
   _FixedClock(this._now);
   @override
   DateTime now() => _now;
+}
+
+/// Subject repository whose read always fails, to exercise the roadmap
+/// dialog's error state (#1344).
+class _FailingSubjectRepository extends FakeSubjectRepository {
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.failure('Simulated subject read failure');
 }
 
 void main() {
@@ -129,6 +139,48 @@ void main() {
       expect(find.text('Days'), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
       expect(find.text('Generate Roadmap'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Create Roadmap dialog shows an error state when the subject read fails (#1344)',
+        (tester) async {
+      // A failed subject read used to render as an empty picker (only
+      // "None"), indistinguishable from "no subjects".
+      await tester.pumpWidget(buildPlannerTestApp(
+        roadmapRepository: FakeRoadmapRepository(),
+        subjectRepository: _FailingSubjectRepository(),
+        fixedStudentId: 'test-student',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Roadmaps'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Create Roadmap'));
+      await tester.pumpAndSettle();
+
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.text('Failed to load subjects'),
+        ),
+        findsOneWidget,
+        reason: 'the dialog must say the read failed',
+      );
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.byType(DropdownButtonFormField<String>),
+        ),
+        findsNothing,
+        reason: 'an empty picker must not stand in for a failed read',
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text('Retry')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('cancelling roadmap dialog does not create a roadmap', (tester) async {

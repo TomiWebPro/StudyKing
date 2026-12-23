@@ -1,3 +1,4 @@
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart'
     show PrepDeferralReason;
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -5,6 +6,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
@@ -63,10 +65,22 @@ class PreGenerateLessonTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 8000;
-
-  @override
-  int get estimatedOutputTokens => 3000;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) {
+    // Subject/topic/title describe the lesson request; the agent service
+    // fetches the syllabus material itself, and the completion is priced by
+    // the shared answer-shape rule (see TokenEstimator.estimateCall).
+    return TokenEstimator.estimateCall(
+      input: {
+        'tool': name,
+        'description': description,
+        'schema': parameters,
+        'arguments': args,
+      },
+    );
+  }
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -112,8 +126,9 @@ class PreGenerateLessonTool extends PrepTool {
     // Atomic check-and-reserve (issue #1933): the estimate is held while the
     // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
+    final estimate = estimateTokens(args);
     final budgetReservation =
-        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+        budget?.tryReserve(prepCategory, estimate.total);
     if (budget != null && budgetReservation == null) {
       _logger.w(
         'Lesson pre-generation denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
@@ -126,39 +141,40 @@ class PreGenerateLessonTool extends PrepTool {
       };
     }
 
-    final taskId = _taskManager?.createTask(
-          feature: 'lesson_prep',
-          modelId: 'lesson_generation',
-          taskType: prepCategory.taskTypeKey,
-        ) ??
-        '';
-    if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
-
     try {
-      final lessonResult = await _lessonAgentService.generateLesson(
-        subjectId: subjectId,
-        topicId: topicId,
-        topicTitle: topicTitle,
-        localeName: localeName,
-        // Vision §4.1/§4.3 + §0 token principle: when this tool runs as an
-        // off-period prep task, the underlying LLM call must record its tokens
-        // under the 'lesson_prep' feature so LlmTaskType.fromFeature maps it
-        // to a prep-category task type ('background') instead of the live
-        // 'generation' bucket. Without this, actual lesson-prep tokens leak
-        // into totalLiveTokens() and corrupt the prep-vs-live ratio.
-        feature: PrepCategory.lessonPrep.taskTypeKey,
-        taskType: PrepCategory.lessonPrep.taskTypeKey,
+      // #405: one shared completion contract - failure fails the task and is
+      // never announced as ready (#2743); success settles it with the actual
+      // per-call usage instead of the pre-run estimate.
+      final lessonResult = await runPrepTask(
+        taskManager: _taskManager,
+        feature: 'lesson_prep',
+        modelId: 'lesson_generation',
+        body: () async {
+          final generated = await _lessonAgentService.generateLesson(
+            subjectId: subjectId,
+            topicId: topicId,
+            topicTitle: topicTitle,
+            localeName: localeName,
+            // Vision §4.1/§4.3 + §0 token principle: when this tool runs as
+            // an off-period prep task, the underlying LLM call must record
+            // its tokens under the 'lesson_prep' feature so
+            // LlmTaskType.fromFeature maps it to a prep-category task type
+            // ('background') instead of the live 'generation' bucket. Without
+            // this, actual lesson-prep tokens leak into totalLiveTokens() and
+            // corrupt the prep-vs-live ratio.
+            feature: PrepCategory.lessonPrep.taskTypeKey,
+            taskType: PrepCategory.lessonPrep.taskTypeKey,
+          );
+          if (generated.isFailure || generated.data == null) {
+            return Result.failure(
+              generated.error ?? 'Failed to generate lesson',
+            );
+          }
+          return generated;
+        },
       );
 
-      if (lessonResult.isFailure || lessonResult.data == null) {
-        // #2743: a failed generation is never announced as ready — no
-        // completion bookkeeping and no lesson-ready notification.
-        if (taskId.isNotEmpty) {
-          _taskManager?.failTask(
-            taskId,
-            lessonResult.error ?? 'Failed to generate lesson',
-          );
-        }
+      if (lessonResult.isFailure) {
         return {
           'success': false,
           'message': 'Failed to generate lesson',
@@ -166,13 +182,6 @@ class PreGenerateLessonTool extends PrepTool {
         };
       }
       final lesson = lessonResult.data!;
-
-      if (taskId.isNotEmpty) {
-        _taskManager?.completeTask(
-          taskId,
-          tokensUsed: estimatedInputTokens + estimatedOutputTokens,
-        );
-      }
 
       // Vision Next-Term §4.1/§4.3 + agent_must_read.md:98 ("lesson
       // notifications"): when a pre-built lesson becomes available,
@@ -201,7 +210,6 @@ class PreGenerateLessonTool extends PrepTool {
       };
     } catch (e) {
       _logger.w('Lesson pre-generation failed: $e', e);
-      if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
     } finally {
       budgetReservation?.release();
