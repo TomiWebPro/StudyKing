@@ -988,12 +988,29 @@ void main() {
       expect(find.widgetWithText(ListTile, l10n.fullPracticeSubtitle), findsOneWidget);
     });
 
+    testWidgets('weak areas button asks for answers before it praises', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([]),
+      ));
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(find.text(l10n.noAnswersForWeakAreas), findsOneWidget);
+      expect(find.text(l10n.noWeakAreasFound), findsNothing);
+    });
+
     testWidgets('weak areas button shows no areas snackbar when empty', (tester) async {
       final subjects = [Subject(id: 's1', name: 'Math')];
       await pumpScreen(tester, _buildApp(
         child: const FocusTimerScreen(),
         subjectRepo: _FakeSubjectRepository(subjects),
-        masteryGraphService: _FakeMasteryGraphService([]),
+        masteryGraphService: _MutableMasteryGraphService([])
+          ..allTopics = [_makeWeakState(topicId: 'known')],
       ));
 
       await tester.tap(find.widgetWithText(OutlinedButton, 'Weak Areas'));
