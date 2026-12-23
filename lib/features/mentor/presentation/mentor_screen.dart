@@ -420,7 +420,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       setState(() {
         _messages[replyIndex] = ChatMessageData(
           message: _messages[replyIndex].message.copyWith(
-            content: '${l10n.mentorApiKeyMissing} ${l10n.goToSettings}',
+            content: l10n.mentorApiKeyMissing,
             isStreaming: false,
           ),
           isComplete: true,
@@ -1594,22 +1594,41 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               _AnimatedMessageItem(
                 key: ValueKey(chatMsg.message.id),
                 reduceMotion: reduceMotion,
-                child: ChatBubble(
-                  message: chatMsg.message,
-                  bubble: true,
-                  reduceMotion: reduceMotion,
-                  onSpeak:
-                      chatMsg.message.role == MessageRole.mentor &&
-                          _voiceOutputEnabled &&
-                          !chatMsg.message.isStreaming &&
-                          chatMsg.message.content.isNotEmpty
-                      ? () => ref
-                            .read(voiceServiceProvider)
-                            .speak(
-                              chatMsg.message.content,
-                              localeName: l10n.localeName,
-                            )
-                      : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ChatBubble(
+                      message: chatMsg.message,
+                      bubble: true,
+                      reduceMotion: reduceMotion,
+                      onSpeak:
+                          chatMsg.message.role == MessageRole.mentor &&
+                              _voiceOutputEnabled &&
+                              !chatMsg.message.isStreaming &&
+                              chatMsg.message.content.isNotEmpty
+                          ? () => ref
+                                .read(voiceServiceProvider)
+                                .speak(
+                                  chatMsg.message.content,
+                                  localeName: l10n.localeName,
+                                )
+                          : null,
+                    ),
+                    if (chatMsg.isComplete &&
+                        chatMsg.message.role == MessageRole.mentor &&
+                        chatMsg.message.content == l10n.mentorApiKeyMissing)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          onPressed: () => Navigator.pushNamed(
+                            context,
+                            AppRoutes.apiConfig,
+                          ),
+                          icon: const Icon(Icons.settings),
+                          label: Text(l10n.goToSettings),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (isFailed)
@@ -1717,7 +1736,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                       )
                     else ...[
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.xs),
+                        borderRadius: AppRadius.circularXs,
                         child: LinearProgressIndicator(
                           value: (report.accuracy / 100).clamp(0.0, 1.0),
                           minHeight: AppTheme.regularProgressHeight,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../../../../core/constants/app_runtime_config.dart';
 
@@ -14,6 +15,7 @@ class SettingsBox {
   static const int defaultBreakDurationSeconds = 300;
   static const int defaultDailyReminderHour = 9;
   static const String defaultOcrMode = 'hybrid';
+  static const String defaultUiStyle = 'standard';
 
   late String apiKey;
 
@@ -116,6 +118,15 @@ class SettingsBox {
   @HiveField(33)
   late bool weakTopicsEnabled;
 
+  /// Unlocks the interface styles that are still being tried out.
+  @HiveField(34)
+  late bool experimentalModeEnabled;
+
+  /// Storage key of the chosen [AppUiStyle]. Kept while experimental mode is
+  /// off, so turning it on again restores the student's choice.
+  @HiveField(35)
+  late String uiStyle;
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -151,6 +162,8 @@ class SettingsBox {
     this.weeklyDigestEnabled = true,
     this.ocrMode = defaultOcrMode,
     this.weakTopicsEnabled = true,
+    this.experimentalModeEnabled = false,
+    this.uiStyle = defaultUiStyle,
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -207,6 +220,12 @@ class SettingsBox {
     };
   }
 
+  AppUiStyle get uiStyleEnum => AppUiStyle.fromStorage(uiStyle);
+
+  /// The style to render: experimental styles need experimental mode.
+  AppUiStyle get effectiveUiStyle =>
+      experimentalModeEnabled ? uiStyleEnum : AppUiStyle.standard;
+
   Map<String, dynamic> toJson() {
     return {
       'apiBaseUrl': apiBaseUrl,
@@ -241,6 +260,8 @@ class SettingsBox {
       'weeklyDigestEnabled': weeklyDigestEnabled,
       'ocrMode': ocrMode,
       'weakTopicsEnabled': weakTopicsEnabled,
+      'experimentalModeEnabled': experimentalModeEnabled,
+      'uiStyle': uiStyle,
     };
   }
 
@@ -324,6 +345,10 @@ class SettingsBox {
       weakTopicsEnabled: json['weakTopicsEnabled'] is bool
           ? json['weakTopicsEnabled'] as bool
           : true,
+      experimentalModeEnabled: json['experimentalModeEnabled'] is bool
+          ? json['experimentalModeEnabled'] as bool
+          : false,
+      uiStyle: AppUiStyle.fromStorage(json['uiStyle']).storageKey,
     );
   }
 
@@ -362,6 +387,8 @@ class SettingsBox {
     bool? weeklyDigestEnabled,
     String? ocrMode,
     bool? weakTopicsEnabled,
+    bool? experimentalModeEnabled,
+    String? uiStyle,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -398,6 +425,9 @@ class SettingsBox {
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
       ocrMode: ocrMode ?? this.ocrMode,
       weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
+      experimentalModeEnabled:
+          experimentalModeEnabled ?? this.experimentalModeEnabled,
+      uiStyle: uiStyle ?? this.uiStyle,
     );
   }
 
