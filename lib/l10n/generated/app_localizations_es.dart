@@ -1998,6 +1998,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get studentIdUnavailable =>
+      'No se pudo cargar su perfil de estudiante. Intente de nuevo.';
+
+  @override
   String selectedFilesCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -3263,6 +3267,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get markschemeSteps => 'Pasos de calificación';
+
+  @override
   String allStepsFormat(int count) {
     return '¡Los $count pasos se han identificado correctamente!';
   }
@@ -3625,6 +3632,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get planChangedSinceProposal =>
       'El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.';
+
+  @override
+  String get rescheduleChangedSinceProposal =>
+      'La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.';
 
   @override
   String get actionNeeded => 'Acción necesaria';
@@ -4138,6 +4149,9 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get failedToRedistributeWorkload =>
       'Error al redistribuir el trabajo pendiente';
+
+  @override
+  String get nothingToRedistribute => 'Nada que redistribuir';
 
   @override
   String get studyPace => 'Ritmo de estudio';
@@ -7413,6 +7427,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get pipelineErrorUnexpected =>
+      'Algo salió mal al procesar esta carga. Intente de nuevo.';
+
+  @override
   String get pipelineErrorCancelled => 'El procesamiento fue cancelado.';
 
   @override
@@ -7512,6 +7530,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas';
+
+  @override
+  String prepBudgetBarDetail(String cost, String remaining) {
+    return '$cost · quedan $remaining tokens';
+  }
+
+  @override
+  String get prepBudgetOverBudget => 'Presupuesto excedido';
 
   @override
   String prepBudgetTotalShare(int percent) {

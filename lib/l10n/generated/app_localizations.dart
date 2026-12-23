@@ -3385,6 +3385,12 @@ abstract class AppLocalizations {
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
 
+  /// Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load your student profile. Please try again.'**
+  String get studentIdUnavailable;
+
   /// Number of files picked for upload
   ///
   /// In en, this message translates to:
@@ -5377,6 +5383,12 @@ abstract class AppLocalizations {
   /// **'The correct answer is: {answer}'**
   String correctAnswerIs(String answer);
 
+  /// Expandable header for the detailed markscheme steps in answer feedback
+  ///
+  /// In en, this message translates to:
+  /// **'Marking steps'**
+  String get markschemeSteps;
+
   /// Feedback when all required steps are identified
   ///
   /// In en, this message translates to:
@@ -6000,6 +6012,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
   String get planChangedSinceProposal;
+
+  /// Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal
+  ///
+  /// In en, this message translates to:
+  /// **'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.'**
+  String get rescheduleChangedSinceProposal;
 
   /// Fallback action title
   ///
@@ -6840,6 +6858,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to redistribute workload'**
   String get failedToRedistributeWorkload;
+
+  /// Message when the redistribute action finds no missed minutes
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to redistribute'**
+  String get nothingToRedistribute;
 
   /// Heading for the study pace adjustment controls
   ///
@@ -11834,6 +11858,12 @@ abstract class AppLocalizations {
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
 
+  /// Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong while processing this upload. Please try again.'**
+  String get pipelineErrorUnexpected;
+
   /// Content pipeline error: the student cancelled the run
   ///
   /// In en, this message translates to:
@@ -12001,6 +12031,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
+
+  /// Per-category estimated cost and remaining tokens shown under a preparation budget bar
+  ///
+  /// In en, this message translates to:
+  /// **'{cost} · {remaining} tokens remaining'**
+  String prepBudgetBarDetail(String cost, String remaining);
+
+  /// Warning shown when a preparation budget category has reached or exceeded its token cap
+  ///
+  /// In en, this message translates to:
+  /// **'Over budget'**
+  String get prepBudgetOverBudget;
 
   /// Total share of the preparation budget allocated across all category caps, which partition one reference budget
   ///

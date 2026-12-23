@@ -1975,6 +1975,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get studentIdUnavailable =>
+      'Could not load your student profile. Please try again.';
+
+  @override
   String selectedFilesCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -3220,6 +3224,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get markschemeSteps => 'Marking steps';
+
+  @override
   String allStepsFormat(int count) {
     return 'All $count steps identified correctly!';
   }
@@ -3581,6 +3588,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get planChangedSinceProposal =>
       'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.';
+
+  @override
+  String get rescheduleChangedSinceProposal =>
+      'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.';
 
   @override
   String get actionNeeded => 'Action needed';
@@ -4087,6 +4098,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get failedToRedistributeWorkload => 'Failed to redistribute workload';
+
+  @override
+  String get nothingToRedistribute => 'Nothing to redistribute';
 
   @override
   String get studyPace => 'Study pace';
@@ -7327,6 +7341,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get pipelineErrorUnexpected =>
+      'Something went wrong while processing this upload. Please try again.';
+
+  @override
   String get pipelineErrorCancelled => 'Processing was cancelled.';
 
   @override
@@ -7425,6 +7443,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'Preparation budget is off — prep tasks are paused';
+
+  @override
+  String prepBudgetBarDetail(String cost, String remaining) {
+    return '$cost · $remaining tokens remaining';
+  }
+
+  @override
+  String get prepBudgetOverBudget => 'Over budget';
 
   @override
   String prepBudgetTotalShare(int percent) {

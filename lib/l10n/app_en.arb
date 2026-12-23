@@ -2446,6 +2446,10 @@
       }
     }
   },
+  "studentIdUnavailable": "Could not load your student profile. Please try again.",
+  "@studentIdUnavailable": {
+    "description": "Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id"
+  },
   "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
   "@selectedFilesCount": {
     "description": "Number of files picked for upload",
@@ -4046,6 +4050,10 @@
       }
     }
   },
+  "markschemeSteps": "Marking steps",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
+  },
   "allStepsFormat": "All {count} steps identified correctly!",
   "@allStepsFormat": {
     "description": "Feedback when all required steps are identified",
@@ -4544,6 +4552,10 @@
   "planChangedSinceProposal": "The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.",
   "@planChangedSinceProposal": {
     "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
+  "rescheduleChangedSinceProposal": "The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.",
+  "@rescheduleChangedSinceProposal": {
+    "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
   },
   "actionNeeded": "Action needed",
   "@actionNeeded": {
@@ -5241,6 +5253,10 @@
   "failedToRedistributeWorkload": "Failed to redistribute workload",
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
+  },
+  "nothingToRedistribute": "Nothing to redistribute",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
   },
   "studyPace": "Study pace",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
@@ -9355,6 +9371,10 @@
       }
     }
   },
+  "pipelineErrorUnexpected": "Something went wrong while processing this upload. Please try again.",
+  "@pipelineErrorUnexpected": {
+    "description": "Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text"
+  },
   "pipelineErrorCancelled": "Processing was cancelled.",
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
@@ -9476,6 +9496,22 @@
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetBarDetail": "{cost} · {remaining} tokens remaining",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Over budget",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
   },
   "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
   "@prepBudgetTotalShare": {
