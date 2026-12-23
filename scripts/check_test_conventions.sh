@@ -215,6 +215,18 @@ else
   EXIT_CODE=1
 fi
 
+# ---- 6. l10n key test coverage (#1463) ----
+# Every ARB key must be referenced by test/l10n/ and the generated per-key
+# test must match the ARB. Runs here (not as a separate workflow step) so the
+# gate is enforced by the same CI step that already owns the test gates.
+echo "--- 6. Checking l10n key test coverage ---"
+if python3 scripts/l10n_test_coverage.py --check; then
+  :
+else
+  echo "  FAIL: l10n key test coverage drift (see above)."
+  EXIT_CODE=1
+fi
+
 # ---- Summary ----
 echo ""
 if [ "$EXIT_CODE" -eq 0 ]; then

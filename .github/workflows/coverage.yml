@@ -35,15 +35,8 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      # Cheap text-only gates (no Flutter needed). check_test_conventions.sh
-      # includes the zero-expect gate (#1462); the l10n gate (#1463) checks
-      # that every ARB key is covered by a generated test. Both exit non-zero
-      # on drift.
       - name: Check test conventions
         run: bash scripts/check_test_conventions.sh
-
-      - name: Check l10n test coverage
-        run: python3 scripts/l10n_test_coverage.py --check
 
       - name: Install JUnit report converter
         run: dart pub global activate junitreport
