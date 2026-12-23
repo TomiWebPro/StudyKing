@@ -2,7 +2,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -346,25 +345,15 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     final fixed = widget.fixedStudentId;
     if (fixed != null && fixed.isNotEmpty) return fixed;
     final result = ref.read(studentIdServiceProvider).getStudentId();
+    // No UI here: this runs from initState too (via _loadSessions).
+    // _readStudentId surfaces the failure for user-initiated actions.
     if (result.isFailure) {
-      _logger.w('Failed to read student id for session completion',
-          result.error);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
-      }
+      _logger.w('Failed to read the student id', result.error);
       return null;
     }
     final id = result.requireData();
     if (id.isEmpty) {
-      _logger.w('Failed to read student id for session completion',
-          'empty student id');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
-      }
+      _logger.w('Failed to read the student id', 'empty student id');
       return null;
     }
     return id;

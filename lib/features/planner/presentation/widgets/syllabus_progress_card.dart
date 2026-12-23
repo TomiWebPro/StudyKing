@@ -1,3 +1,4 @@
+import 'package:studyking/core/errors/result.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -117,7 +118,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         'Failed to load topics for syllabus progress: '
         '${topicsResult.error ?? 'unknown error'}',
       );
-      throw StateError(topicsResult.error ?? 'Failed to load topics');
+      throw ResultReadError(topicsResult.error ?? 'Failed to load topics',
+          errorKind: topicsResult.errorKind);
     }
     final allTopics = topicsResult.data ?? [];
     final totalTopics = allTopics.length;
@@ -132,7 +134,8 @@ class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
         'Failed to load mastery for syllabus progress: '
         '${masteryResult.error ?? 'unknown error'}',
       );
-      throw StateError(masteryResult.error ?? 'Failed to load mastery');
+      throw ResultReadError(masteryResult.error ?? 'Failed to load mastery',
+          errorKind: masteryResult.errorKind);
     }
     // Scope the mastery states to this subject's topics (mirrors the pattern
     // in dashboard_data_providers.dart): getAllMasteryStates returns states

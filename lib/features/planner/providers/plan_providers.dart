@@ -1,3 +1,4 @@
+import 'package:studyking/core/errors/result.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -67,7 +68,8 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
       'Failed to load plan for progress: '
       '${planResult.error ?? 'unknown error'}',
     );
-    throw StateError(planResult.error ?? 'Failed to load plan');
+    throw ResultReadError(planResult.error ?? 'Failed to load plan',
+        errorKind: planResult.errorKind);
   }
   final plan = planResult.data;
   if (plan == null) return const PlanProgressData();

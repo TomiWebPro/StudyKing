@@ -1,3 +1,4 @@
+import 'package:studyking/core/errors/result.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -174,7 +175,8 @@ final syllabusProgressForCardsProvider =
         'Failed to load plan for syllabus progress for cards: '
         '${planResult.error ?? 'unknown error'}',
       );
-      throw StateError(planResult.error ?? 'Failed to load plan');
+      throw ResultReadError(planResult.error ?? 'Failed to load plan',
+          errorKind: planResult.errorKind);
     }
     final plan = planResult.data;
     if (plan == null || plan.syllabusGoals.isEmpty) return {};
@@ -189,7 +191,8 @@ final syllabusProgressForCardsProvider =
         'Failed to load mastery for syllabus progress for cards: '
         '${masteryResult.error ?? 'unknown error'}',
       );
-      throw StateError(masteryResult.error ?? 'Failed to load mastery');
+      throw ResultReadError(masteryResult.error ?? 'Failed to load mastery',
+          errorKind: masteryResult.errorKind);
     }
     final allMastery = masteryResult.data ?? <MasteryState>[];
 
@@ -200,7 +203,8 @@ final syllabusProgressForCardsProvider =
         'Failed to load topics for syllabus progress for cards: '
         '${topicsResult.error ?? 'unknown error'}',
       );
-      throw StateError(topicsResult.error ?? 'Failed to load topics');
+      throw ResultReadError(topicsResult.error ?? 'Failed to load topics',
+          errorKind: topicsResult.errorKind);
     }
     final allTopics = topicsResult.data ?? <Topic>[];
 

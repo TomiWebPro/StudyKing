@@ -36,7 +36,10 @@ final dashboardInitProvider = FutureProvider<void>((ref) async {
   ) async {
     final result = await step();
     if (result.isFailure) {
-      throw StateError('Dashboard init step $name failed: ${result.error}');
+      throw ResultReadError(
+        'Dashboard init step $name failed: ${result.error}',
+        errorKind: result.errorKind,
+      );
     }
   }
 
@@ -211,8 +214,9 @@ final dashboardAdherenceDataProvider =
         ? await adherenceRepo.getAverageAdherenceForPlan(studentId, planId)
         : await adherenceRepo.getAverageAdherence(studentId);
     if (avgResult.isFailure) {
-      throw StateError(
+      throw ResultReadError(
         'Failed to load average adherence: ${avgResult.error}',
+        errorKind: avgResult.errorKind,
       );
     }
     final averageAdherence = avgResult.data ?? 0.0;
@@ -220,8 +224,9 @@ final dashboardAdherenceDataProvider =
         ? await adherenceRepo.getWeeklyForPlan(studentId, planId)
         : await adherenceRepo.getWeekly(studentId);
     if (weeklyResult.isFailure) {
-      throw StateError(
+      throw ResultReadError(
         'Failed to load weekly adherence: ${weeklyResult.error}',
+        errorKind: weeklyResult.errorKind,
       );
     }
     // Weight each calendar day once (shared rule
@@ -350,8 +355,9 @@ final dashboardDueReviewsProvider =
     final srService = ref.watch(spacedRepetitionServiceProvider);
     final subjectsResult = await subjectRepo.getAll();
     if (subjectsResult.isFailure) {
-      throw StateError(
+      throw ResultReadError(
         'Failed to load subjects for due reviews: ${subjectsResult.error}',
+        errorKind: subjectsResult.errorKind,
       );
     }
     final subjects = subjectsResult.data ?? [];
@@ -362,8 +368,9 @@ final dashboardDueReviewsProvider =
     for (final subject in subjects) {
       final result = await srService.getSubjectDueCount(subject.id);
       if (result.isFailure) {
-        throw StateError(
+        throw ResultReadError(
           'Failed to load due count for subject ${subject.id}: ${result.error}',
+          errorKind: result.errorKind,
         );
       }
       dueCounts[subject.id] = result.data ?? 0;

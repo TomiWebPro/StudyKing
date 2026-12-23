@@ -831,7 +831,8 @@ class ContentPipeline {
           classificationModelId,
         );
         if (runToken.isCancelled) return await _cancelledRunResult(updated);
-        final proposed = suggestion.data ?? const <String>[];
+        final proposed =
+          suggestion.isSuccess ? suggestion.requireData() : const <String>[];
         if (suggestion.isFailure || proposed.isEmpty) {
           _logger.w(
             'Topic suggestion for source ${updated.id} produced no usable '
@@ -1810,6 +1811,13 @@ class ContentPipeline {
   ) async {
     try {
       final topicsResult = await _topicRepository.getAll();
+      if (topicsResult.isFailure) {
+        _logger.w(
+          'Failed to read topics while resolving "$topicTitle"; '
+          'matching against none',
+          topicsResult.error,
+        );
+      }
       final topicMatch = _bestMatchingTopic(
         topicTitle,
         topicsResult.data ?? [],

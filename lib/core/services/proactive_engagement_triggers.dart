@@ -167,7 +167,7 @@ class ProactiveEngagementTriggers {
           );
         }
       }
-      final qualifyingDays = qualifyingStudyDays(sessionsResult.data ?? []);
+      final qualifyingDays = qualifyingStudyDays(sessionsResult.requireData());
       final studiedToday = qualifyingDays.contains(now.dateOnly);
       final consecutiveDays =
           currentStreakLength(qualifyingDays, now, restDays: restDays);
