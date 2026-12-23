@@ -526,6 +526,7 @@ class IdleExecutor with InitGate {
       await rewriteBox(box, {
         for (final task in snapshot) task.id: task.toPersistJson(),
       });
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to persist idle tasks to box', e);
       return Result.failure('Failed to persist idle tasks: $e');
@@ -553,7 +554,7 @@ class IdleExecutor with InitGate {
   /// they re-own before re-enqueuing fresh ones after a restart.
   void removeTasksWhere(bool Function(IdleTask task) test) {
     _queue.removeWhere(test);
-    _persist();
+    unawaited(_persist());
     _notify();
   }
 
@@ -593,7 +594,7 @@ class IdleExecutor with InitGate {
     // Remove by identity instead of the stale index: a handler may have
     // mutated the queue, and IdleTask has no equality override.
     _queue.remove(task);
-    _persist();
+    unawaited(_persist());
     _notify();
     return true;
   }
@@ -642,7 +643,7 @@ class IdleExecutor with InitGate {
       ..error = null
       ..deferredReason = null;
     _logger.d('Re-queued idle task "$sourceId" after portal retry');
-    _persist();
+    unawaited(_persist());
     _notify();
     await _tryExecuteNext();
   }
@@ -652,7 +653,7 @@ class IdleExecutor with InitGate {
   void _markDeferred(IdleTask task, PrepDeferralReason reason) {
     if (task.deferredReason == reason) return;
     task.deferredReason = reason;
-    _persist();
+    unawaited(_persist());
     _notify();
   }
 
@@ -707,12 +708,20 @@ class IdleExecutor with InitGate {
     bool requiresHeavy = false,
     String? jobId,
     String? payload,
-  }) async {
+  }) {
     // If the fire-and-forget init() is still opening the box, wait for the
     // restore before touching the queue so this task cannot be wiped (or
     // overtaken) by it (issue #894). No-op when init was never called or
     // has already finished.
-    if (initStarted && !_initDone) await ready;
+    if (initStarted && !_initDone) {
+      return ready.then((_) => _enqueueTask(
+            description,
+            task,
+            requiresHeavy: requiresHeavy,
+            jobId: jobId,
+            payload: payload,
+          ));
+    }
     return _enqueueTask(
       description,
       task,
@@ -758,10 +767,23 @@ class IdleExecutor with InitGate {
     int estimatedOutputTokens = 0,
     String? jobId,
     String? payload,
-  }) async {
+  }) {
     // Same init-pending guard as [enqueue] (issue #894): never touch the
     // queue while the restore is still in flight.
-    if (initStarted && !_initDone) await ready;
+    if (initStarted && !_initDone) {
+      return ready.then((_) => _enqueuePrepTool(
+            description,
+            task,
+            requiresHeavy: requiresHeavy,
+            feature: feature,
+            taskType: taskType,
+            subjectId: subjectId,
+            estimatedInputTokens: estimatedInputTokens,
+            estimatedOutputTokens: estimatedOutputTokens,
+            jobId: jobId,
+            payload: payload,
+          ));
+    }
     return _enqueuePrepTool(
       description,
       task,
@@ -1064,7 +1086,7 @@ class IdleExecutor with InitGate {
     // Every gate passed: the task is no longer deferred, so the portal must
     // stop showing a pause reason for it (Vision Next-Term §4.2).
     next.deferredReason = null;
-    _persist();
+    unawaited(_persist());
 
     final manager = _llmTaskManager;
     var taskId = '';
@@ -1112,7 +1134,7 @@ class IdleExecutor with InitGate {
           if (taskId.isNotEmpty) {
             manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
           }
-          _persist();
+          unawaited(_persist());
           return;
         }
         next.error = reason;
@@ -1122,7 +1144,7 @@ class IdleExecutor with InitGate {
         next.isCompleted = true;
         if (taskId.isNotEmpty) manager?.failTask(taskId, reason);
         _logger.w('Idle task failed: ${next.description}', reason);
-        _persist();
+        unawaited(_persist());
         return;
       }
       next.error = null;
@@ -1198,7 +1220,7 @@ class IdleExecutor with InitGate {
           }
         }
       }
-      _persist();
+      unawaited(_persist());
     } catch (e) {
       next.error = e.toString();
       // Terminal, like the Result.failure path above: an exception must not
@@ -1206,7 +1228,7 @@ class IdleExecutor with InitGate {
       next.isCompleted = true;
       if (taskId.isNotEmpty) manager?.failTask(taskId, e.toString());
       _logger.w('Idle task failed: ${next.description}', e);
-      _persist();
+      unawaited(_persist());
     } finally {
       // The task finished (success, failure or deferral): return the budget
       // reservation so later prep can spend the tokens (issue #1933).
@@ -1214,7 +1236,7 @@ class IdleExecutor with InitGate {
       next.isRunning = false;
       _isExecuting = false;
       _notify();
-      _persist();
+      unawaited(_persist());
     }
   }
 
@@ -1238,7 +1260,7 @@ class IdleExecutor with InitGate {
     // Schedules on the ordered save chain mirroring LlmTaskManager (which
     // persists on each mutation).
     _disposed = true;
-    _persist();
+    unawaited(_persist());
     stopIdleMonitoring();
     _listeners.clear();
   }

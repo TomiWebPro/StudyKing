@@ -774,6 +774,9 @@ void main() {
         feature: 'background',
         taskType: 'background',
       );
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the LlmTask it produced.
+      await pumpEventQueue();
 
       final failed = manager.tasks.single;
       expect(failed.status, LlmTaskStatus.failed);
@@ -2921,6 +2924,9 @@ void main() {
         taskType: 'pdf_ingestion',
         subjectId: 'biology',
       );
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the queue's completed flags.
+      await pumpEventQueue();
 
       expect(blockedRan, isFalse,
           reason: 'disabled-subject head must not run');
@@ -3038,6 +3044,9 @@ void main() {
       await executor.enqueue('light cleanup', () async {
         lightRan = true;
       });
+      // enqueue reports persistence only; let the started run finish before
+      // inspecting the queue's completed flags.
+      await pumpEventQueue();
 
       expect(heavyRan, isFalse);
       expect(lightRan, isTrue,

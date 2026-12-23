@@ -56,7 +56,9 @@ jobs:
         run: |
           cd packages/flutter_to_image
           flutter pub get
-          flutter analyze
+          # Info-level lints (e.g. deprecated_member_use on a newer Flutter)
+          # must not fail the gate; real warnings/errors still do.
+          flutter analyze --no-fatal-infos
           flutter test
 
       # --base strips the checkout path so test classnames are stable

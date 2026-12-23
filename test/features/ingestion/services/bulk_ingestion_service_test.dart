@@ -1170,6 +1170,9 @@ void main() {
         expect(ran, isTrue,
             reason: 'the shared executor must still execute tasks after '
                 'the bulk service that borrowed it was disposed');
+        // enqueue reports persistence only; drain the run's trailing
+        // microtasks (listener notification happens in the task's finally).
+        await pumpEventQueue();
         expect(notifications, greaterThan(0),
             reason: 'executor listeners must not be cleared by the service');
 
