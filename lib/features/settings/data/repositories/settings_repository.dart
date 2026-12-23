@@ -409,43 +409,27 @@ class SettingsRepository {
           weakTopicsEnabled: update.weakTopicsEnabled,
         );
 
-        // Write the settings record first and the API keys afterwards (#1489):
-        // a failing box write must not leave the old settings paired with a new
-        // key. The previous values are snapshotted so a failing key write can
-        // put both sides back.
-        final previousSettings = box.get(_settingsKey);
-        final previousApiKey =
-            update.apiKey != null ? await _keys.getApiKey() : null;
-        final previousBackupApiKey =
-            update.backupApiKey != null ? await _keys.getBackupApiKey() : null;
-
-        await box.put(_settingsKey, updated.toJson());
-
-        if (update.apiKey != null) {
-          final saved = await _keys.saveApiKey(update.apiKey!);
-          if (saved.isFailure) {
-            await _rollbackUpdate(
-              box,
-              previousSettings: previousSettings,
-              previousApiKey: previousApiKey,
-              previousBackupApiKey: previousBackupApiKey,
-            );
-            return saved;
+      // The settings record and the API keys live in two stores; apply them
+      // as one transaction so a failed half is never left behind (#1489,
+      // #2819, architect marker persistence-atomicity). Serialized by the
+      // settings write queue above (#2611).
+      return await _twoStoreTransaction(
+        box: box,
+        touchesApiKey: update.apiKey != null,
+        touchesBackupApiKey: update.backupApiKey != null,
+        apply: () async {
+          await box.put(_settingsKey, updated.toJson());
+          if (update.apiKey != null) {
+            final saved = await _keys.saveApiKey(update.apiKey!);
+            if (saved.isFailure) return saved;
           }
-        }
-        if (update.backupApiKey != null) {
-          final saved = await _keys.saveBackupApiKey(update.backupApiKey!);
-          if (saved.isFailure) {
-            await _rollbackUpdate(
-              box,
-              previousSettings: previousSettings,
-              previousApiKey: previousApiKey,
-              previousBackupApiKey: previousBackupApiKey,
-            );
-            return saved;
+          if (update.backupApiKey != null) {
+            final saved = await _keys.saveBackupApiKey(update.backupApiKey!);
+            if (saved.isFailure) return saved;
           }
-        }
-        return Result.success(null);
+          return Result.success(null);
+        },
+      );
       } catch (e) {
         _logger.w('Failed to update settings', e);
         return Result.failure('Failed to update settings: $e');
@@ -453,42 +437,88 @@ class SettingsRepository {
     });
   }
 
-  /// Best-effort rollback of a partially applied [updateSettings]: restores
-  /// the settings record and any API key a failed key write had already
-  /// changed. Each step is logged independently; the caller still receives
-  /// the original failure.
-  Future<void> _rollbackUpdate(
-    Box<dynamic> box, {
-    dynamic previousSettings,
-    Result<String>? previousApiKey,
-    Result<String>? previousBackupApiKey,
+  /// Applies [apply] as one transaction across the settings box and the
+  /// secure-storage credentials (architect marker persistence-atomicity).
+  ///
+  /// Both stores are snapshotted before [apply] runs. A snapshot read that
+  /// fails aborts the transaction before any write: a credential that could
+  /// not be read is never restored to a guessed default. When [apply] fails
+  /// or throws, the snapshots are restored in reverse write order -
+  /// credentials first, then the settings box - and the original failure is
+  /// returned so callers keep its cause.
+  Future<Result<void>> _twoStoreTransaction({
+    required Box<dynamic> box,
+    required Future<Result<void>> Function() apply,
+    bool touchesApiKey = false,
+    bool touchesBackupApiKey = false,
   }) async {
-    try {
-      if (previousSettings == null) {
-        await box.delete(_settingsKey);
-      } else {
-        await box.put(_settingsKey, previousSettings);
+    final boxSnapshot = Map<dynamic, dynamic>.from(box.toMap());
+    String? previousApiKey;
+    String? previousBackupApiKey;
+    if (touchesApiKey) {
+      final read = await _keys.getApiKey();
+      if (read.isFailure) {
+        _logger.w(
+          'Aborted settings transaction: previous API key unreadable',
+          read.error,
+        );
+        return Result.failure(
+            read.error ?? 'Failed to read the previous API key');
       }
-    } catch (e) {
-      _logger.w('Failed to roll back settings after a key write failure', e);
+      previousApiKey = read.data;
     }
-    final apiKey = previousApiKey;
-    if (apiKey != null && apiKey.isSuccess) {
-      final restored = await _keys.saveApiKey(apiKey.data!);
+    if (touchesBackupApiKey) {
+      final read = await _keys.getBackupApiKey();
+      if (read.isFailure) {
+        _logger.w(
+          'Aborted settings transaction: previous backup API key unreadable',
+          read.error,
+        );
+        return Result.failure(
+            read.error ?? 'Failed to read the previous backup API key');
+      }
+      previousBackupApiKey = read.data;
+    }
+
+    Result<void> applied;
+    try {
+      applied = await apply();
+    } catch (e) {
+      _logger.w('Settings transaction failed', e);
+      applied = Result.failure('Settings transaction failed: $e');
+    }
+    if (applied.isSuccess) return applied;
+
+    // Reverse write order: restore the credentials first, then the box.
+    if (previousBackupApiKey != null) {
+      final restored = await _keys.saveBackupApiKey(previousBackupApiKey);
+      if (restored.isFailure) {
+        _logger.w(
+            'Failed to restore the previous backup API key', restored.error);
+      }
+    }
+    if (previousApiKey != null) {
+      final restored = await _keys.saveApiKey(previousApiKey);
       if (restored.isFailure) {
         _logger.w('Failed to restore the previous API key', restored.error);
       }
     }
-    final backupApiKey = previousBackupApiKey;
-    if (backupApiKey != null && backupApiKey.isSuccess) {
-      final restored = await _keys.saveBackupApiKey(backupApiKey.data!);
-      if (restored.isFailure) {
-        _logger.w(
-          'Failed to restore the previous backup API key',
-          restored.error,
-        );
+    try {
+      // Put the snapshot back before deleting anything: a failing restore
+      // must not destroy rows that are still intact.
+      for (final entry in boxSnapshot.entries) {
+        await box.put(entry.key, entry.value);
       }
+      final current = box.toMap();
+      for (final key in current.keys) {
+        if (!boxSnapshot.containsKey(key)) {
+          await box.delete(key);
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to roll back the settings box', e);
     }
+    return applied;
   }
 
   Future<Result<void>> updateStats({
@@ -526,10 +556,18 @@ class SettingsRepository {
       if (boxResult.isFailure) return Result.failure(boxResult.error);
       final box = boxResult.data!;
       try {
-        final cleared = await _keys.clearAll();
-        if (cleared.isFailure) return cleared;
-        await box.clear();
-        return Result.success(null);
+        return await _twoStoreTransaction(
+          box: box,
+          touchesApiKey: true,
+          touchesBackupApiKey: true,
+          apply: () async {
+            // Clear the box before the credentials: if the box clear throws,
+            // every key is still intact. The transaction restores both stores
+            // when the credential clear fails.
+            await box.clear();
+            return await _keys.clearAll();
+          },
+        );
       } catch (e) {
         _logger.w('Failed to clear settings', e);
         return Result.failure('Failed to clear settings: $e');
