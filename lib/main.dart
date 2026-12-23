@@ -10,10 +10,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
+import 'core/utils/countdown.dart';
 import 'core/utils/logger.dart';
 import 'core/errors/result.dart';
+import 'core/utils/date_utils.dart';
 import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/app_ui_style.dart';
+import 'core/theme/r99_style.dart';
+import 'core/widgets/app_messenger.dart';
+import 'core/widgets/r99/r99_conductor.dart';
+import 'core/widgets/r99/r99_cover.dart';
+import 'core/widgets/r99/r99_nav.dart';
+import 'core/widgets/r99/r99_page_turn.dart';
+import 'core/widgets/r99/r99_room.dart';
+import 'core/widgets/r99/r99_stage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart'
@@ -57,6 +68,7 @@ import 'features/settings/data/models/user_profile_model.dart';
 import 'core/utils/string_extensions.dart';
 import 'features/dashboard/presentation/dashboard_screen.dart';
 import 'features/focus_mode/presentation/focus_timer_screen.dart';
+import 'features/focus_mode/providers/focus_mode_providers.dart';
 import 'features/onboarding/providers/onboarding_providers.dart';
 import 'features/onboarding/presentation/onboarding_dialog.dart';
 import 'core/widgets/splash_screen.dart';
@@ -258,13 +270,14 @@ Future<void> _performAutoBackupCheck({
       return;
     }
     final service = backupService ?? DataBackupService();
-    final snapshot = service.collectAllBoxData();
+    // The settings box is included (preferences + prep budget) with its
+    // credential material and bookkeeping stripped (#1568, #2077).
+    final snapshot = service.collectAutoBackupBoxData();
     if (snapshot.isFailure) {
       _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
       return;
     }
     final boxData = snapshot.data!.boxData;
-    boxData.remove(HiveBoxNames.settings);
     if (!snapshot.data!.isComplete) {
       // A partial snapshot would overwrite the last good auto-backup with
       // an incomplete one; keep the old file and retry on the next check.
@@ -361,17 +374,19 @@ Future<Result<void>> _runAppInitialization({
       tutorSessionRepository: TutorSessionRepository(),
     );
     final dbInitResult = await mainDb.init();
-    initDatabaseService(mainDb);
     if (dbInitResult.isFailure) {
       _mainLogger.w('Failed to init database: ${dbInitResult.error}');
       return Result<void>.failure(
         dbInitResult.error ?? 'Database initialization failed',
       );
     }
+    // Publish the service only after a successful init: installing it first
+    // left the provider handing out a half-initialized DatabaseService on a
+    // failed startup (#1550).
+    initDatabaseService(mainDb);
 
     // Initialize settings repository
     final initSettingsRepo = SettingsRepository();
-    initSettingsRepository(initSettingsRepo);
     final initResult = await initSettingsRepo.init();
     if (initResult.isFailure) {
       _mainLogger.w('Failed to init settings: ${initResult.error}');
@@ -379,6 +394,7 @@ Future<Result<void>> _runAppInitialization({
         initResult.error ?? 'Settings initialization failed',
       );
     }
+    initSettingsRepository(initSettingsRepo);
 
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
@@ -429,48 +445,60 @@ Future<Result<void>> _runAppInitialization({
     await studentIdService.init();
 
     // Load initial settings, reading API keys from secure storage if available
-    var settingsResult = await initSettingsRepo.getSettings();
-    if (settingsResult.isSuccess) {
-      settings = settingsResult.data!;
-      // Hand the loaded settings to the caller, which applies them
-      // explicitly to the SettingsController (#1790) so startup settings
-      // do not depend on provider creation order.
-      onSettingsLoaded?.call(settings);
-      final secureKeyResult = await secureApiKeyService.getApiKey();
-      if (secureKeyResult.isFailure) {
-        _mainLogger.w(
-          'Failed to load API key from secure storage: '
-          '${secureKeyResult.error}',
-        );
-      }
-      final secureBackupKeyResult =
-          await secureApiKeyService.getBackupApiKey();
-      if (secureBackupKeyResult.isFailure) {
-        _mainLogger.w(
-          'Failed to load backup API key from secure storage: '
-          '${secureBackupKeyResult.error}',
-        );
-      }
-      final jevKey = await secureApiKeyService
-          .getForService(JevClassifierDescriptor.credentialService);
-      if (jevKey.isFailure) {
-        _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
-      }
-      _effectiveJevApiKey = ApiCredential.resolve(
-        jevKey,
-        _effectiveJevApiKey,
-      );
-      _effectiveApiKey = ApiCredential.resolve(
-        secureKeyResult,
-        _effectiveApiKey,
-      );
-      _effectiveBackupApiKey = ApiCredential.resolve(
-        secureBackupKeyResult,
-        _effectiveBackupApiKey,
-      );
-    } else {
+    final settingsResult = await initSettingsRepo.getSettings();
+    if (settingsResult.isFailure) {
+      // Settings are a required startup resource: continuing with a default
+      // SettingsBox rendered the shell as if the user's preferences had
+      // loaded when they had not (#1550).
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
+      return Result<void>.failure(
+        settingsResult.error ?? 'Settings could not be loaded',
+      );
     }
+    final loadedSettings = settingsResult.data;
+    if (loadedSettings == null) {
+      // A success without a payload is the same lie as a failure: the shell
+      // would run on defaults (#1550).
+      _mainLogger.w('Error loading initial settings: null payload');
+      return Result<void>.failure('Settings could not be loaded');
+    }
+    settings = loadedSettings;
+    // Hand the loaded settings to the caller, which applies them
+    // explicitly to the SettingsController (#1790) so startup settings
+    // do not depend on provider creation order.
+    onSettingsLoaded?.call(settings);
+    final secureKeyResult = await secureApiKeyService.getApiKey();
+    if (secureKeyResult.isFailure) {
+      _mainLogger.w(
+        'Failed to load API key from secure storage: '
+        '${secureKeyResult.error}',
+      );
+    }
+    final secureBackupKeyResult =
+        await secureApiKeyService.getBackupApiKey();
+    if (secureBackupKeyResult.isFailure) {
+      _mainLogger.w(
+        'Failed to load backup API key from secure storage: '
+        '${secureBackupKeyResult.error}',
+      );
+    }
+    final jevKey = await secureApiKeyService
+        .getForService(JevClassifierDescriptor.credentialService);
+    if (jevKey.isFailure) {
+      _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
+    }
+    _effectiveJevApiKey = ApiCredential.resolve(
+      jevKey,
+      _effectiveJevApiKey,
+    );
+    _effectiveApiKey = ApiCredential.resolve(
+      secureKeyResult,
+      _effectiveApiKey,
+    );
+    _effectiveBackupApiKey = ApiCredential.resolve(
+      secureBackupKeyResult,
+      _effectiveBackupApiKey,
+    );
 
     // Run auto-backup check
     unawaited(_runAutoBackupCheck());
@@ -838,6 +866,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _initialized = false;
   bool _startupLaunched = false;
   bool _startupFailed = _preRunAppFailed;
+
+  /// Known soon after the start: the splash then looks like the app will.
+  SettingsBox? _splashSettings;
   String? _startupErrorDetail;
 
   /// Kind of the last storage-key failure, when there was one: gates the
@@ -848,9 +879,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// startup actions so it cannot run twice.
   bool _resettingLocalData = false;
 
-  /// True when the last reset failed (or timed out): the error screen
-  /// explains it in the user's language and keeps Retry available.
+  /// True when the last reset failed: the error screen explains it in the
+  /// user's language and keeps Retry available.
   bool _resetLocalDataFailed = false;
+
+  /// The underlying reset future while it outlives [kStartupTimeout]. A
+  /// Dart timeout abandons the future but cannot cancel it, so startup must
+  /// not retry (and reopen boxes) until it settles (#3975).
+  Future<void>? _pendingStorageReset;
 
   /// Set when a startup that followed a local-data reset succeeds: the
   /// shell then offers the existing backup import (#3403).
@@ -889,6 +925,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         () => _runAppInitialization(
               onSettingsLoaded: (settings) {
                 if (!mounted) return;
+                setState(() => _splashSettings = settings);
                 ref
                     .read(settingsProvider.notifier)
                     .applyPreloadedSettings(settings);
@@ -950,6 +987,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   }
 
   void _retryStartup() {
+    // A reset that outlived its timeout may still be closing and deleting
+    // boxes; reopening them now would let the late reset tear the fresh
+    // startup down (#3975).
+    if (_pendingStorageReset != null) return;
     _startupLaunched = false;
     setState(() {
       _startupFailed = false;
@@ -971,13 +1012,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       _resettingLocalData = true;
       _resetLocalDataFailed = false;
     });
+    final Future<void> reset;
     try {
-      // Bounded like startup itself: the storage layer that just failed is
-      // exactly the one that could hang here, and the screen must not stay
-      // disabled forever (#3403).
-      await (widget.storageResetter ?? HiveInitializer.clearStorageKey)()
-          .timeout(kStartupTimeout);
+      reset = (widget.storageResetter ?? HiveInitializer.clearStorageKey)();
     } catch (e, stackTrace) {
+      // A synchronous throw from the resetter is a failure like any other:
+      // keep the error screen and re-enable both actions.
       _mainLogger.w('Failed to reset local storage', e, stackTrace);
       if (!mounted) return;
       setState(() {
@@ -986,7 +1026,45 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       });
       return;
     }
+    var resetSucceeded = false;
+    try {
+      // Bounded like startup itself: the storage layer that just failed is
+      // exactly the one that could hang here, and the screen must not stay
+      // disabled forever (#3403). The bound only ends the *waiting*: a
+      // reset that overruns it is still awaited below before anything may
+      // reopen boxes (#3975).
+      await reset.timeout(kStartupTimeout);
+      resetSucceeded = true;
+    } on TimeoutException catch (e, stackTrace) {
+      _mainLogger.w('Local storage reset timed out', e, stackTrace);
+      // The timeout abandons the future but does not stop the reset: it
+      // keeps closing and deleting boxes. Wait for it to settle before any
+      // startup may reopen them (#3975); both actions stay disabled
+      // meanwhile because [_resettingLocalData] is still true.
+      _pendingStorageReset = reset;
+      try {
+        await reset;
+        resetSucceeded = true;
+      } catch (lateError, lateStackTrace) {
+        _mainLogger.w(
+          'Timed-out local storage reset failed',
+          lateError,
+          lateStackTrace,
+        );
+      } finally {
+        _pendingStorageReset = null;
+      }
+    } catch (e, stackTrace) {
+      _mainLogger.w('Failed to reset local storage', e, stackTrace);
+    }
     if (!mounted) return;
+    if (!resetSucceeded) {
+      setState(() {
+        _resettingLocalData = false;
+        _resetLocalDataFailed = true;
+      });
+      return;
+    }
     setState(() {
       _resettingLocalData = false;
       // Fresh, empty installation: offer the existing backup import once
@@ -1049,6 +1127,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   Widget _buildStartupMaterialApp({
     required Locale locale,
     required Widget home,
+    ThemeMode themeMode = ThemeMode.system,
   }) {
     return MaterialApp(
       locale: locale,
@@ -1060,7 +1139,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // splash.
       theme: AppTheme.lightTheme(),
       darkTheme: AppTheme.darkTheme(),
-      themeMode: ThemeMode.system,
+      themeMode: themeMode,
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -1110,7 +1189,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (!_initialized) {
       return _buildStartupMaterialApp(
         locale: locale,
-        home: const SplashScreen(),
+        home: SplashScreen(
+          pending: _splashSettings == null && widget.startupInitializer == null,
+          archive:
+              _splashSettings?.effectiveUiStyle == AppUiStyle.archive1999 &&
+              !_splashSettings!.highContrastEnabled &&
+              !MediaQuery.highContrastOf(context),
+        ),
+        themeMode: _splashSettings?.themeModeEnum ?? ThemeMode.system,
       );
     }
 
@@ -1150,6 +1236,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       if (liveStudentId.isNotEmpty) {
         scheduler.updateMentorService(schedulerMentor);
       }
+      // Arm the periodic proactive-trigger evaluation (streak/revision/
+      // pre-lesson) so nudges fire while the app runs without opening chat.
+      // Idempotent: an existing timer is replaced, and a disposed scheduler
+      // is a no-op.
+      await scheduler.startProactiveTriggerChecks();
       if (!_providersInited) {
         _providersInited = true;
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
@@ -1157,20 +1248,23 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
         final providerName = settings.llmProviderName;
         if (providerName.isNotEmpty) {
-          ref.read(llmProviderProvider.notifier).state = LlmProvider.values
-              .firstWhere(
-                (p) => p.name == providerName,
-                orElse: () => LlmProvider.openRouter,
-              );
+          final provider = LlmProvider.tryParse(providerName);
+          if (provider == null) {
+            _mainLogger.w('Unknown stored LLM provider: $providerName');
+          } else {
+            ref.read(llmProviderProvider.notifier).state = provider;
+          }
         }
         final backupProviderName = settings.backupLlmProviderName;
         if (backupProviderName.isNotEmpty) {
-          ref.read(backupLlmProviderProvider.notifier).state = LlmProvider
-              .values
-              .firstWhere(
-                (p) => p.name == backupProviderName,
-                orElse: () => LlmProvider.openRouter,
-              );
+          final backupProvider = LlmProvider.tryParse(backupProviderName);
+          if (backupProvider == null) {
+            _mainLogger.w(
+              'Unknown stored backup LLM provider: $backupProviderName',
+            );
+          } else {
+            ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
+          }
         }
         ref.read(jevApiKeyProvider.notifier).state = _effectiveJevApiKey;
         final effectiveBackupApiKey = _effectiveBackupApiKey;
@@ -1197,6 +1291,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     );
 
     final useHighContrast = systemHighContrast || settings.highContrastEnabled;
+    // High contrast wins: an accessibility setting must not lose to a
+    // decorative one.
+    final use1999 =
+        !useHighContrast &&
+        settings.effectiveUiStyle == AppUiStyle.archive1999;
+    // Radii are read outside ThemeData too, so the switch is set before the
+    // tree below rebuilds with the new theme.
+    AppRadius.squareCorners = use1999;
 
     return MaterialApp(
       locale: locale,
@@ -1227,7 +1329,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             disableAnimations:
                 settings.reduceMotion ||
                 MediaQuery.disableAnimationsOf(context),
-            child: child!,
+            child: AppMessenger(child: R99Stage(child: child!)),
           ),
         );
       },
@@ -1239,12 +1341,24 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             )
+          : use1999
+          ? AppTheme.archive1999Theme(
+              brightness: Brightness.light,
+              fontSize: effectiveFontSize,
+              largeTouchTargets: settings.largeTouchTargets,
+            )
           : AppTheme.lightTheme(
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             ),
       darkTheme: useHighContrast
           ? AppTheme.highContrastDarkTheme(
+              fontSize: effectiveFontSize,
+              largeTouchTargets: settings.largeTouchTargets,
+            )
+          : use1999
+          ? AppTheme.archive1999Theme(
+              brightness: Brightness.dark,
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             )
@@ -1420,11 +1534,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           .isOnboardingNeeded();
       final isFirst = result.data ?? false;
       if (isFirst && mounted) {
-        await showDialog(
+        // Onboarding pops with `true` on completion; stay on this
+        // shell (its dashboard tab is already underneath) instead of
+        // pushing a second Dashboard route.
+        await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => const OnboardingDialog(),
         );
+        // Shown with the first launch only; onboarding is not repeated (#3992).
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (_) => const LocalDataNotice(),
+          );
+        }
       }
 
       if (mounted) {
@@ -1507,6 +1631,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
+      // The absence gate needs the persisted device activity tracked by
+      // StudentIdService. A forced [MainScreen.fixedStudentId] is a test
+      // seam with no such history, so skip the check rather than reach the
+      // singleton the seam exists to avoid (#1566).
+      final fixedStudentId = widget.fixedStudentId;
+      if (fixedStudentId != null && fixedStudentId.isNotEmpty) return;
+
       final daysSinceLastActivity =
           ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
@@ -1567,14 +1698,25 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final studentId = await ref.read(studentIdProvider.future);
+      // Honor the fixed-id seam instead of always resolving the singleton:
+      // tests pass fixedStudentId precisely so no Hive-backed service is
+      // touched (#1566).
+      final fixedStudentId = widget.fixedStudentId;
+      final studentId = fixedStudentId != null && fixedStudentId.isNotEmpty
+          ? fixedStudentId
+          : await ref.read(studentIdProvider.future);
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 
-      final session = sessions.first;
-      final l10n = AppLocalizations.of(context)!;
+      // Several sessions can be in progress; pick the newest deterministically
+      // instead of trusting list order (box order is insertion order).
+      final session = newestBy(sessions, at: (s) => s.startTime);
+      if (session == null) return;
+      final l10n =
+          AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('en'));
       final timeStr = DateFormat.jm(
         l10n.localeName,
       ).format(session.startTime.toLocal());
@@ -1652,6 +1794,51 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return result.data ?? '';
   }
 
+  void _openFirstPage(ShellTab tab) {
+    final navigator = _navigatorKeys[tab.index].currentState;
+    if (ref.read(shellTabProvider) == tab) {
+      if (navigator == null) return;
+      if (_topOf(navigator)?.isFirst ?? false) {
+        ref.read(shellTabReselectedProvider.notifier).state = ShellTabRequest(
+          tab,
+        );
+      } else {
+        unawaited(_popToFirst(navigator));
+      }
+      return;
+    }
+    // Nobody sees the hidden tab, so its pages just go. One that asks before
+    // it is left, like a running session, stays.
+    while (navigator != null) {
+      final top = _topOf(navigator);
+      if (top == null ||
+          top.isFirst ||
+          top.popDisposition == RoutePopDisposition.doNotPop) {
+        break;
+      }
+      navigator.removeRoute(top);
+    }
+    ref.read(shellTabProvider.notifier).state = tab;
+  }
+
+  Future<void> _popToFirst(NavigatorState navigator) async {
+    while (navigator.mounted && navigator.canPop()) {
+      final top = _topOf(navigator);
+      await navigator.maybePop();
+      // It asks first, or has refused.
+      if (!navigator.mounted || _topOf(navigator) == top) return;
+    }
+  }
+
+  Route<dynamic>? _topOf(NavigatorState navigator) {
+    Route<dynamic>? top;
+    navigator.popUntil((route) {
+      top = route;
+      return true;
+    });
+    return top;
+  }
+
   List<Widget> _buildTabNavigators() {
     return [
       TabNavigator(
@@ -1684,8 +1871,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
     final selectedIndex = ref.watch(shellTabProvider).index;
+    ref.listen(shellTabRequestProvider, (_, request) {
+      if (request != null) _openFirstPage(request.tab);
+    });
 
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
@@ -1713,33 +1905,54 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // ExcludeFocus keeps hidden tabs out of the focus tree (the same
     // semantics IndexedStack applies). This trades the 200 ms switch
     // animation for stack preservation.
-    final bodyContent = Stack(
-      fit: StackFit.expand,
-      children: [
-        for (var i = 0; i < _tabNavigators.length; i++)
-          Offstage(
-            offstage: i != selectedIndex,
-            child: TickerMode(
-              enabled: i == selectedIndex,
-              child: ExcludeFocus(
-                excluding: i != selectedIndex,
-                // Per-tab error boundary (#856): a build error inside a tab
-                // shows the retryable fallback in the tab body while the
-                // shell navigation keeps working.
-                child: ErrorBoundary(
-                  child: RepaintBoundary(child: _tabNavigators[i]),
+    final bodyContent = Builder(
+      builder: (context) {
+        // In the 1999 interface the old tab stays until it is turned away.
+        final shown = R99PageTurn.pageOf(context) ?? selectedIndex;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            for (var i = 0; i < _tabNavigators.length; i++)
+              Offstage(
+                offstage: i != shown,
+                child: TickerMode(
+                  enabled: i == shown,
+                  child: ExcludeFocus(
+                    excluding: i != selectedIndex,
+                    child: IgnorePointer(
+                      ignoring: i != selectedIndex,
+                      child: R99Place(
+                        cover: i == ShellTab.home.index,
+                        // Per-tab error boundary (#856): a build error
+                        // inside a tab shows the retryable fallback in the
+                        // tab body while the shell navigation keeps working.
+                        child: ErrorBoundary(
+                          child: RepaintBoundary(child: _tabNavigators[i]),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
 
     return StudyKingShell(
       selectedIndex: selectedIndex,
-      onSelected: (index) =>
-          ref.read(shellTabProvider.notifier).state = ShellTab.values[index],
+      onSelected: (index) {
+        // The tab that is open already goes back to its first page.
+        if (index == selectedIndex) {
+          _openFirstPage(ShellTab.values[index]);
+        } else {
+          ref.read(shellTabProvider.notifier).state = ShellTab.values[index];
+        }
+      },
       bodyContent: bodyContent,
+      focusRemaining: R99Style.maybeOf(context) == null
+          ? null
+          : ref.watch(focusCountdownProvider),
       banner: _apiKeyBannerEligible &&
               !_apiKeyBannerDismissed &&
               !providerConfig.canUseProvider
@@ -1771,6 +1984,7 @@ class StudyKingShell extends StatelessWidget {
     required this.onSelected,
     required this.bodyContent,
     this.banner,
+    this.focusRemaining,
   });
 
   final int selectedIndex;
@@ -1778,91 +1992,222 @@ class StudyKingShell extends StatelessWidget {
   final Widget bodyContent;
   final Widget? banner;
 
+  /// What is left of a running focus session. Only the 1999 interface shows
+  /// it outside the page of the timer.
+  final Countdown? focusRemaining;
+
   @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+  Widget build(BuildContext context) => R99Cover(builder: _build);
+
+  /// `entered` says whether a page lies over home.
+  Widget _build(BuildContext context, bool entered) {
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
-    return Semantics(
+    final archive = R99Style.maybeOf(context);
+    final destinations = _buildDestinations(l10n);
+    // Only home is a cover. The other tabs are read, beside their figure, and
+    // so are the pages opened on home.
+    final page = selectedIndex == ShellTab.home.index && !entered
+        ? R99Page.cover
+        : R99Page.sheet;
+    final railWidth = isWideScreen ? R99Rail.widthIn(context) : 0.0;
+    final media = MediaQuery.of(context);
+    final aside = R99Room.asideIn(media.size, railWidth);
+    final band = R99Room.bandIn(
+      media.size,
+      railWidth,
+      typing: media.viewInsets.bottom > 0,
+    );
+    // The banner lies on the sheet as well, so then it makes the space.
+    final tab = R99Plan(
+      active: archive != null,
+      aside: aside,
+      band: band == 0 || banner != null ? 0 : band + media.padding.top,
+      child: R99PageTurn(
+        page: archive == null ? null : selectedIndex,
+        cover: entered ? null : ShellTab.home.index,
+        aside: aside,
+        child: bodyContent,
+      ),
+    );
+    final chrome = Semantics(
       explicitChildNodes: true,
       child: Scaffold(
-        body: Column(
-          children: [
-            if (banner != null) banner!,
-            Expanded(
-              child: isWideScreen
-                  ? Row(
-                      children: [
-                        NavigationRail(
-                          selectedIndex: selectedIndex,
-                          onDestinationSelected: onSelected,
-                          scrollable: true,
-                          labelType: NavigationRailLabelType.all,
-                          destinations: _buildDestinations(l10n).map((d) {
-                            return NavigationRailDestination(
-                              icon: Icon(d.icon),
-                              selectedIcon: Icon(d.selectedIcon),
-                              label: Tooltip(
-                                message: d.tooltip,
-                                child: SizedBox(
-                                  width: MediaQuery.textScalerOf(
-                                    context,
-                                  ).scale(96).clamp(96, 156),
-                                  child: Text(
-                                    d.label,
-                                    maxLines: 2,
-                                    textAlign: TextAlign.center,
-                                    overflow: TextOverflow.ellipsis,
+        // With the banner visible it is the first child of the body, so it
+        // must consume the top inset itself; SafeArea also removes that
+        // inset from the subtree, so the tab AppBars below do not add the
+        // status-bar height a second time (#2667). Without a banner the
+        // inset is left for each tab's AppBar, as before.
+        body: SafeArea(
+          top: banner != null,
+          bottom: false,
+          left: false,
+          right: false,
+          child: Column(
+            children: [
+              if (banner != null) ...[
+                SizedBox(
+                  height: archive == null || page == R99Page.cover ? 0 : band,
+                ),
+                banner!,
+              ],
+              Expanded(
+                child: isWideScreen
+                    ? Row(
+                        children: [
+                          if (archive != null)
+                            R99Rail(
+                              style: archive,
+                              selectedIndex: selectedIndex,
+                              onSelected: onSelected,
+                              year: DateTime.now().year,
+                              running: switch (focusRemaining) {
+                                final left? => (ShellTab.focus.index, left),
+                                null => null,
+                              },
+                              items: [for (final d in destinations) d.label],
+                            )
+                          else
+                            NavigationRail(
+                              selectedIndex: selectedIndex,
+                              onDestinationSelected: onSelected,
+                              scrollable: true,
+                              labelType: NavigationRailLabelType.all,
+                              destinations: destinations.map((d) {
+                                return NavigationRailDestination(
+                                  icon: Icon(d.icon),
+                                  selectedIcon: Icon(d.selectedIcon),
+                                  label: Tooltip(
+                                    message: d.tooltip,
+                                    child: SizedBox(
+                                      width: MediaQuery.textScalerOf(context)
+                                          .scale(96)
+                                          .clamp(96, 156),
+                                      child: Text(
+                                        d.label,
+                                        maxLines: 2,
+                                        textAlign: TextAlign.center,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        VerticalDivider(width: thickness, thickness: thickness),
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final media = MediaQuery.of(context);
-                              return MediaQuery(
-                                data: media.copyWith(
-                                  size: Size(
-                                    constraints.maxWidth,
-                                    media.size.height,
+                                );
+                              }).toList(),
+                            ),
+                          // Nothing divides the rail from the room it is in.
+                          if (archive == null)
+                            VerticalDivider(
+                              width: thickness,
+                              thickness: thickness,
+                            ),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final media = MediaQuery.of(context);
+                                return MediaQuery(
+                                  data: media.copyWith(
+                                    size: Size(
+                                      constraints.maxWidth,
+                                      media.size.height,
+                                    ),
                                   ),
-                                ),
-                                child: bodyContent,
-                              );
-                            },
+                                  child: tab,
+                                );
+                              },
+                            ),
                           ),
-                        ),
-                      ],
-                    )
-                  : bodyContent,
-            ),
-          ],
+                        ],
+                      )
+                    : tab,
+              ),
+            ],
+          ),
         ),
         bottomNavigationBar: isWideScreen
             ? null
-            : MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.35,
-                child: NavigationBar(
-                  selectedIndex: selectedIndex,
-                  onDestinationSelected: onSelected,
-                  labelBehavior: MediaQuery.textScalerOf(context).scale(14) > 18
-                      ? NavigationDestinationLabelBehavior.onlyShowSelected
-                      : NavigationDestinationLabelBehavior.alwaysShow,
-                  destinations: _buildDestinations(l10n).map((d) {
-                    return NavigationDestination(
-                      icon: Icon(d.icon),
-                      selectedIcon: Icon(d.selectedIcon),
-                      tooltip: d.tooltip,
-                      label: d.label,
-                    );
-                  }).toList(),
+            // The same edge the rail has, on the side facing the page (#295).
+            : DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      width: Theme.of(context).dividerTheme.thickness ?? 1,
+                    ),
+                  ),
+                ),
+                // Labels are capped, so they can all stay (#266).
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.35,
+                  child: NavigationBar(
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: onSelected,
+                    labelBehavior:
+                        NavigationDestinationLabelBehavior.alwaysShow,
+                    destinations: [
+                      for (final (index, d) in destinations.indexed)
+                        NavigationDestination(
+                          icon: _withRemaining(index, Icon(d.icon)),
+                          selectedIcon: _withRemaining(
+                            index,
+                            Icon(d.selectedIcon),
+                          ),
+                          tooltip: d.tooltip,
+                          label: d.label,
+                        ),
+                    ],
+                  ),
                 ),
               ),
       ),
+    );
+    // The page keeps its place in the tree when the interface changes.
+    return R99Conductor(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (archive != null)
+            R99Room(
+              style: archive,
+              plate: R99Plate.values[selectedIndex],
+              page: page,
+              railWidth: railWidth,
+              remaining: focusRemaining,
+              sunk: R99Cover.maybeOf(context)?.sunk,
+            ),
+          KeyedSubtree(key: const ValueKey('shell-chrome'), child: chrome),
+        ],
+      ),
+    );
+  }
+
+  /// The minutes that are left, on the icon of the focus tab.
+  Widget _withRemaining(int index, Widget icon) {
+    final focusRemaining = this.focusRemaining;
+    if (focusRemaining == null || index != ShellTab.focus.index) return icon;
+    return ValueListenableBuilder(
+      valueListenable: focusRemaining,
+      builder: (context, left, child) {
+        final style = R99Style.maybeOf(context);
+        if (left == null || style == null) return child!;
+        return Badge(
+          backgroundColor: style.accent,
+          textColor: style.onAccent,
+          // Beside the icon, which stays whole.
+          alignment: AlignmentDirectional.topEnd,
+          offset: const Offset(16, -5),
+          label: Text(
+            AppLocalizations.of(
+              context,
+            )!.minutesShort((left.inSeconds / 60).ceil()),
+          ),
+          child: child,
+        );
+      },
+      child: icon,
     );
   }
 }
