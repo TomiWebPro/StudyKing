@@ -1772,7 +1772,7 @@ void main() {
         }
 
         expect((await opening).isFailure, isTrue);
-        expect(service.persistenceInitResult, isNull);
+        expect(service.persistenceInitResult?.isFailure, isTrue);
         expect(notified, 0);
         await service.persistenceComplete;
         await executor.persistenceComplete;

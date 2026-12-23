@@ -348,18 +348,20 @@ class BulkIngestionService extends ChangeNotifier {
       box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
     } catch (e) {
       _logger.w('Failed to open bulk ingestion jobs box', e);
-      final failure =
-          Result<void>.failure('Failed to open bulk ingestion jobs box: $e');
-      if (_disposed) return failure;
-      _persistenceInitResult = failure;
-      notifyListeners();
-      return failure;
+      _persistenceInitResult =
+          Result.failure('Failed to open bulk ingestion jobs box: $e');
+      if (!_disposed) notifyListeners();
+      return _persistenceInitResult!;
     }
-    // The provider fires [init] unawaited, so the service can be disposed
-    // while the box is opening. Nothing may be registered on the shared
-    // executor or notified after that.
     if (_disposed) {
-      return Result.failure('Disposed while opening the bulk ingestion jobs box');
+      // The box open resumed after the service was disposed (container
+      // teardown, locale-driven rebuild, app shutdown). Restoring jobs and
+      // registering executor handlers would touch a disposed owner, and
+      // notifying a disposed ChangeNotifier throws
+      // "Bad state: ... used after being disposed" (#4148).
+      _persistenceInitResult =
+          Result.failure('BulkIngestionService disposed during init');
+      return _persistenceInitResult!;
     }
     _box = box;
     _loadJobsFromBox();
