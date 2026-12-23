@@ -888,6 +888,7 @@ void main() {
     test('manualSessionTracker', () => expect(l10n.manualSessionTracker, 'Manual Session Tracker'));
     test('manualSessionTrackerDescription', () => expect(l10n.manualSessionTrackerDescription, 'Track your study sessions manually'));
     test('markComplete', () => expect(l10n.markComplete, 'Mark Complete'));
+    test('markschemeSteps', () => expect(l10n.markschemeSteps, 'Marking steps'));
     test('markschemeUnavailable', () => expect(l10n.markschemeUnavailable, 'No markscheme available'));
     test('mastered', () => expect(l10n.mastered, 'Mastered'));
     test('masteredLabel', () => expect(l10n.masteredLabel, 'Mastered'));
@@ -1166,6 +1167,7 @@ void main() {
     test('notStarted', () => expect(l10n.notStarted, 'Not Started'));
     test('notTested', () => expect(l10n.notTested, 'Not tested'));
     test('notYetClassified', () => expect(l10n.notYetClassified, 'Not yet classified'));
+    test('nothingToRedistribute', () => expect(l10n.nothingToRedistribute, 'Nothing to redistribute'));
     test('notifBodyLowMastery', () => expect(l10n.notifBodyLowMastery('test_topics'), isNotEmpty));
     test('notifBodyOverwork', () => expect(l10n.notifBodyOverwork('test_hours'), isNotEmpty));
     test('notifBodyPlanAdjustment', () => expect(l10n.notifBodyPlanAdjustment(3), isNotEmpty));
@@ -1304,6 +1306,7 @@ void main() {
     test('pipelineErrorSyllabusTopicExtractionSkipped', () => expect(l10n.pipelineErrorSyllabusTopicExtractionSkipped, 'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.'));
     test('pipelineErrorTimeout', () => expect(l10n.pipelineErrorTimeout, 'The AI service timed out. Check your internet connection or try a different model.'));
     test('pipelineErrorTopicSuggestionFailed', () => expect(l10n.pipelineErrorTopicSuggestionFailed, 'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'));
+    test('pipelineErrorUnexpected', () => expect(l10n.pipelineErrorUnexpected, 'Something went wrong while processing this upload. Please try again.'));
     test('pipelineErrorUnreadableFile', () => expect(l10n.pipelineErrorUnreadableFile, 'Could not read this file. Make sure it\'s a valid PDF or document.'));
     test('pipelineStageClassifyingTopic', () => expect(l10n.pipelineStageClassifyingTopic, 'Classifying content topic...'));
     test('pipelineStageComplete', () => expect(l10n.pipelineStageComplete, 'Pipeline complete'));
@@ -1394,7 +1397,9 @@ void main() {
     test('practiceWeakAreas', () => expect(l10n.practiceWeakAreas, 'Practice weak areas'));
     test('practiceWholeSubject', () => expect(l10n.practiceWholeSubject, 'Practice whole subject'));
     test('preferredContentLabel', () => expect(l10n.preferredContentLabel, 'Preferred Content'));
+    test('prepBudgetBarDetail', () => expect(l10n.prepBudgetBarDetail('test_cost', 'test_remaining'), isNotEmpty));
     test('prepBudgetDisabled', () => expect(l10n.prepBudgetDisabled, 'Preparation budget is off — prep tasks are paused'));
+    test('prepBudgetOverBudget', () => expect(l10n.prepBudgetOverBudget, 'Over budget'));
     test('prepBudgetTotalShare', () => expect(l10n.prepBudgetTotalShare(3), isNotEmpty));
     test('prepCapPercent', () => expect(l10n.prepCapPercent(3), isNotEmpty));
     test('prepCategoryBackground', () => expect(l10n.prepCategoryBackground, 'Background tasks'));
@@ -1778,6 +1783,7 @@ void main() {
     test('studentIdMismatchAction', () => expect(l10n.studentIdMismatchAction, 'Update student records to match current ID?'));
     test('studentIdMismatchBody', () => expect(l10n.studentIdMismatchBody('test_currentId', 'test_backupId'), isNotEmpty));
     test('studentIdMismatchTitle', () => expect(l10n.studentIdMismatchTitle, 'Student ID mismatch detected'));
+    test('studentIdUnavailable', () => expect(l10n.studentIdUnavailable, 'Could not load your student profile. Please try again.'));
     test('studyAnalytics', () => expect(l10n.studyAnalytics, 'Study Analytics'));
     test('studyDashboard', () => expect(l10n.studyDashboard, 'Study Dashboard'));
     test('studyDay', () => expect(l10n.studyDay, 'Study Day'));
@@ -2979,6 +2985,7 @@ void main() {
     test('manualSessionTracker', () => expect(l10n.manualSessionTracker, 'Rastreador de sesiones manual'));
     test('manualSessionTrackerDescription', () => expect(l10n.manualSessionTrackerDescription, 'Seguimiento manual del tiempo de estudio'));
     test('markComplete', () => expect(l10n.markComplete, 'Marcar como completado'));
+    test('markschemeSteps', () => expect(l10n.markschemeSteps, 'Pasos de calificación'));
     test('markschemeUnavailable', () => expect(l10n.markschemeUnavailable, 'No hay esquema de calificación disponible'));
     test('mastered', () => expect(l10n.mastered, 'Dominados'));
     test('masteredLabel', () => expect(l10n.masteredLabel, 'Dominados'));
@@ -3257,6 +3264,7 @@ void main() {
     test('notStarted', () => expect(l10n.notStarted, 'No iniciado'));
     test('notTested', () => expect(l10n.notTested, 'No probado'));
     test('notYetClassified', () => expect(l10n.notYetClassified, 'Aún no clasificado'));
+    test('nothingToRedistribute', () => expect(l10n.nothingToRedistribute, 'Nada que redistribuir'));
     test('notifBodyLowMastery', () => expect(l10n.notifBodyLowMastery('test_topics'), isNotEmpty));
     test('notifBodyOverwork', () => expect(l10n.notifBodyOverwork('test_hours'), isNotEmpty));
     test('notifBodyPlanAdjustment', () => expect(l10n.notifBodyPlanAdjustment(3), isNotEmpty));
@@ -3395,6 +3403,7 @@ void main() {
     test('pipelineErrorSyllabusTopicExtractionSkipped', () => expect(l10n.pipelineErrorSyllabusTopicExtractionSkipped, 'No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.'));
     test('pipelineErrorTimeout', () => expect(l10n.pipelineErrorTimeout, 'El servicio de IA superó el tiempo de espera. Compruebe su conexión a internet o pruebe con otro modelo.'));
     test('pipelineErrorTopicSuggestionFailed', () => expect(l10n.pipelineErrorTopicSuggestionFailed, 'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.'));
+    test('pipelineErrorUnexpected', () => expect(l10n.pipelineErrorUnexpected, 'Algo salió mal al procesar esta carga. Intente de nuevo.'));
     test('pipelineErrorUnreadableFile', () => expect(l10n.pipelineErrorUnreadableFile, 'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.'));
     test('pipelineStageClassifyingTopic', () => expect(l10n.pipelineStageClassifyingTopic, 'Clasificando el tema del contenido...'));
     test('pipelineStageComplete', () => expect(l10n.pipelineStageComplete, 'Proceso completado'));
@@ -3485,7 +3494,9 @@ void main() {
     test('practiceWeakAreas', () => expect(l10n.practiceWeakAreas, 'Practicar áreas débiles'));
     test('practiceWholeSubject', () => expect(l10n.practiceWholeSubject, 'Practicar toda la asignatura'));
     test('preferredContentLabel', () => expect(l10n.preferredContentLabel, 'Contenido preferido'));
+    test('prepBudgetBarDetail', () => expect(l10n.prepBudgetBarDetail('test_cost', 'test_remaining'), isNotEmpty));
     test('prepBudgetDisabled', () => expect(l10n.prepBudgetDisabled, 'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas'));
+    test('prepBudgetOverBudget', () => expect(l10n.prepBudgetOverBudget, 'Presupuesto excedido'));
     test('prepBudgetTotalShare', () => expect(l10n.prepBudgetTotalShare(3), isNotEmpty));
     test('prepCapPercent', () => expect(l10n.prepCapPercent(3), isNotEmpty));
     test('prepCategoryBackground', () => expect(l10n.prepCategoryBackground, 'Tareas en segundo plano'));
@@ -3869,6 +3880,7 @@ void main() {
     test('studentIdMismatchAction', () => expect(l10n.studentIdMismatchAction, '¿Actualizar los registros del estudiante para que coincidan con la ID actual?'));
     test('studentIdMismatchBody', () => expect(l10n.studentIdMismatchBody('test_currentId', 'test_backupId'), isNotEmpty));
     test('studentIdMismatchTitle', () => expect(l10n.studentIdMismatchTitle, 'Se detectó una discrepancia en la ID del estudiante'));
+    test('studentIdUnavailable', () => expect(l10n.studentIdUnavailable, 'No se pudo cargar su perfil de estudiante. Intente de nuevo.'));
     test('studyAnalytics', () => expect(l10n.studyAnalytics, 'Analítica de estudio'));
     test('studyDashboard', () => expect(l10n.studyDashboard, 'Panel de estudio'));
     test('studyDay', () => expect(l10n.studyDay, 'Día de estudio'));
