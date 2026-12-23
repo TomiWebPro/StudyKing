@@ -26,6 +26,29 @@ void main() {
       expect(find.byType(Wrap), findsOneWidget);
     });
 
+    testWidgets('swatches are selectable buttons of touchable size (#3842)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp(
+        SubjectColorSelector(
+          selectedColor: '#4CAF50',
+          onColorSelected: (color) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSemantics(find.text('Green')),
+        isSemantics(label: 'Green', isButton: true, isSelected: true),
+      );
+      final swatch = find.ancestor(
+        of: find.text('Green'),
+        matching: find.byType(InkWell),
+      );
+      expect(tester.getSize(swatch).height, greaterThanOrEqualTo(48));
+      handle.dispose();
+    });
+
     testWidgets('calls onColorSelected when tapping a color chip', (tester) async {
       String? selectedColor;
       await tester.pumpWidget(_buildTestApp(
@@ -365,6 +388,34 @@ void main() {
       // No autocomplete overlay should appear when the field is empty
       // (optionsBuilder returns [] for empty input)
       expect(find.text('IB Biology'), findsNothing);
+    });
+
+    testWidgets('marks only name suggestions that have a curriculum seed',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        SubjectFormFields(
+          formKey: GlobalKey<FormState>(),
+          nameController: TextEditingController(),
+          codeController: TextEditingController(),
+          teacherController: TextEditingController(),
+          syllabusController: TextEditingController(),
+          descriptionController: TextEditingController(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // 'IB Chemistry' is a seeded curriculum: its suggestion carries the
+      // marker so the student can see topics will be auto-created (#2601).
+      await tester.enterText(find.byType(TextFormField).first, 'IB Chemistry');
+      await tester.pumpAndSettle();
+      expect(find.text('IB Chemistry'), findsWidgets);
+      expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
+
+      // 'SAT Math' is a suggestion without seed data: no marker.
+      await tester.enterText(find.byType(TextFormField).first, 'SAT Math');
+      await tester.pumpAndSettle();
+      expect(find.text('SAT Math'), findsWidgets);
+      expect(find.byIcon(Icons.auto_awesome), findsNothing);
     });
 
     testWidgets('empty name fails validation', (tester) async {

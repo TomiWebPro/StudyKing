@@ -134,6 +134,23 @@ void main() {
         expect(plan.metadata, isNull);
       });
 
+      test('degrades a corrupt summary instead of throwing (#2576)', () {
+        final json = {
+          'studentId': studentId,
+          'generatedAt': now.toIso8601String(),
+          // Non-map entries are skipped, not cast into a TypeError.
+          'dailyPlans': ['not-a-map'],
+          'summary': 'not-a-map',
+          'recommendations': ['not-a-map'],
+        };
+        final plan = PersonalLearningPlan.fromJson(json);
+        expect(plan.dailyPlans, isEmpty);
+        expect(plan.recommendations, isEmpty);
+        expect(plan.summary.totalQuestions, 0);
+        expect(plan.summary.totalMinutes, 0);
+        expect(plan.summary.focusAreas, isEmpty);
+      });
+
       test('handles explicit null metadata', () {
         final json = {
           'studentId': studentId,
@@ -161,6 +178,55 @@ void main() {
         expect(plan.metadata, isNull);
         expect(plan.syllabusGoals, []);
         expect(plan.subjectPlans, {});
+      });
+
+      test('decodes nested subject plans, recommendations and daily-plan lists (#2576)', () {
+        final dailyPlanJson = {
+          'date': now.toIso8601String(),
+          'dayNumber': 2,
+          'priorityTopics': [
+            {
+              'topicId': 't1',
+              'topicTitle': 'Algebra',
+              'priority': 0.9,
+              'reason': 'Weak area',
+            }
+          ],
+          'reviewQuestionIds': ['q1'],
+          'stretchGoalQuestionIds': ['q2'],
+          'targetQuestions': 12,
+          'targetMinutes': 25,
+        };
+        final json = {
+          'studentId': studentId,
+          'generatedAt': now.toIso8601String(),
+          'dailyPlans': [dailyPlanJson],
+          'summary': {
+            'totalQuestions': 12, 'totalMinutes': 25,
+            'newTopics': 1, 'reviewTopics': 1,
+            'estimatedCoverage': 0.5, 'focusAreas': ['Algebra'],
+          },
+          'recommendations': [
+            {
+              'topicId': 't1',
+              'reason': 'Weak area',
+              'recommendationType': 'practice',
+              'priority': 0.9,
+              'explanations': ['needs work'],
+            }
+          ],
+          'metadata': {
+            'subject_plans': {
+              'Math': [dailyPlanJson],
+            },
+          },
+        };
+        final plan = PersonalLearningPlan.fromJson(json);
+        expect(plan.dailyPlans.single.priorityTopics.single.topicId, 't1');
+        expect(plan.dailyPlans.single.reviewQuestionIds, ['q1']);
+        expect(plan.recommendations.single.topicId, 't1');
+        expect(plan.subjectPlans['Math'], hasLength(1));
+        expect(plan.subjectPlans['Math']!.single.dayNumber, 2);
       });
     });
 
@@ -253,6 +319,67 @@ void main() {
         expect(goals[1].subjectId, 'sub-2');
         expect(goals[1].targetDays, 60);
       });
+
+      test('returns empty list when syllabus_goals is a map, not a list', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': {'subjectId': 'sub-1'},
+          },
+        );
+        expect(plan.syllabusGoals, []);
+      });
+
+      test('returns empty list when syllabus_goals is a string', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {'syllabus_goals': 'sub-1'},
+        );
+        expect(plan.syllabusGoals, []);
+      });
+
+      test('skips non-map entries but keeps decodable goals', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              'not-a-map',
+              {'subjectId': 'sub-1', 'subjectTitle': 'IB Physics'},
+              42,
+            ],
+          },
+        );
+        final goals = plan.syllabusGoals;
+        expect(goals.length, 1);
+        expect(goals.single.subjectId, 'sub-1');
+      });
+
+      test('coerces num targetDays/targetHoursPerDay from JSON', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              {
+                'subjectId': 'sub-1',
+                'subjectTitle': 'IB Physics',
+                'targetDays': 60.0,
+                'targetHoursPerDay': 2.9,
+              },
+            ],
+          },
+        );
+        final goals = plan.syllabusGoals;
+        expect(goals.single.targetDays, 60);
+        expect(goals.single.targetHoursPerDay, 2);
+      });
     });
 
     group('subjectPlans', () {
@@ -325,6 +452,186 @@ void main() {
         expect(plans['sub-2']!.first.dayNumber, 2);
         expect(plans['sub-2']!.first.targetQuestions, 15);
       });
+
+      test('returns empty map when subject_plans is a list, not a map', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': [
+              {'date': now.toIso8601String()},
+            ],
+          },
+        );
+        expect(plan.subjectPlans, {});
+      });
+
+      test('parses Hive-decoded nested maps with non-empty priorityTopics (#2576)', () {
+        // Hive's binary reader returns every nested map as
+        // Map<dynamic, dynamic>. Reproduce that shape exactly: only the
+        // outer metadata map is Map<String, dynamic>.
+        dynamic hiveLike(Object? value) {
+          if (value is Map) {
+            return value.map<dynamic, dynamic>(
+              (k, v) => MapEntry<dynamic, dynamic>(k, hiveLike(v)),
+            );
+          }
+          if (value is List) return value.map(hiveLike).toList();
+          return value;
+        }
+
+        final metadata = Map<String, dynamic>.from(hiveLike({
+          'subject_plans': {
+            'sub-1': [
+              {
+                'date': now.toIso8601String(),
+                'dayNumber': 1,
+                'priorityTopics': [
+                  {
+                    'topicId': 't1',
+                    'topicTitle': 'Algebra',
+                    'priority': 0.9,
+                    'reason': 'Weak area',
+                    'readinessScore': 0.3,
+                    'reviewUrgency': 0.8,
+                    'estimatedQuestions': 10,
+                    'estimatedMinutes': 30,
+                    'reasons': ['needs practice'],
+                    'subjectId': 'sub-1',
+                  },
+                ],
+                'reviewQuestionIds': ['q1'],
+                'stretchGoalQuestionIds': [],
+                'targetQuestions': 10,
+                'targetMinutes': 30,
+              },
+            ],
+          },
+        }) as Map);
+
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: metadata,
+        );
+
+        final plans = plan.subjectPlans;
+        expect(plans.length, 1);
+        expect(plans['sub-1'], hasLength(1));
+        final daily = plans['sub-1']!.first;
+        expect(daily.dayNumber, 1);
+        expect(daily.priorityTopics, hasLength(1));
+        expect(daily.priorityTopics.first.topicId, 't1');
+        expect(daily.priorityTopics.first.topicTitle, 'Algebra');
+        expect(daily.priorityTopics.first.subjectId, 'sub-1');
+      });
+
+      test('drops corrupt metadata shapes instead of throwing (#2576)', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            // Not a map at all: the whole section degrades to empty.
+            'subject_plans': 'corrupt',
+          },
+        );
+        expect(plan.subjectPlans, isEmpty);
+
+        final mixed = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': {
+              'sub-1': [
+                'not-a-map',
+                {
+                  'date': now.toIso8601String(),
+                  'dayNumber': 4,
+                  'priorityTopics': [],
+                  'reviewQuestionIds': [],
+                  'stretchGoalQuestionIds': [],
+                  'targetQuestions': 1,
+                  'targetMinutes': 5,
+                },
+              ],
+            },
+          },
+        );
+        // The corrupt entry is skipped; the valid one is still returned.
+        expect(mixed.subjectPlans['sub-1'], hasLength(1));
+        expect(mixed.subjectPlans['sub-1']!.first.dayNumber, 4);
+      });
+
+      test('skips subjects whose value is a single map, not a list', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': {
+              'sub-1': {'date': now.toIso8601String()},
+              'sub-2': [
+                {
+                  'date': now.toIso8601String(),
+                  'dayNumber': 3,
+                  'priorityTopics': [],
+                  'reviewQuestionIds': [],
+                  'stretchGoalQuestionIds': [],
+                  'targetQuestions': 12,
+                  'targetMinutes': 40,
+                },
+              ],
+            },
+          },
+        );
+        final plans = plan.subjectPlans;
+        // A single-map subject filters to an empty list, it is not decoded.
+        expect(plans['sub-1'], isEmpty);
+        expect(plans['sub-2']!.first.dayNumber, 3);
+      });
+
+      test('skips non-map entries but keeps decodable daily plans', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': {
+              'sub-1': [
+                'not-a-map',
+                {
+                  'date': now.toIso8601String(),
+                  'dayNumber': 1,
+                  'priorityTopics': [],
+                  'reviewQuestionIds': [],
+                  'stretchGoalQuestionIds': [],
+                  'targetQuestions': 10,
+                  'targetMinutes': 30,
+                },
+              ],
+            },
+          },
+        );
+        final plans = plan.subjectPlans;
+        expect(plans['sub-1']!.length, 1);
+        expect(plans['sub-1']!.first.dayNumber, 1);
+      });
+
+      test('returns empty map for non-string subject keys', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': <dynamic, dynamic>{1: []},
+          },
+        );
+        expect(plan.subjectPlans, {});
+      });
     });
   });
 
@@ -396,6 +703,57 @@ void main() {
         expect(plan.reviewQuestionIds, ['r1']);
         expect(plan.focus, 'Algebra');
         expect(plan.isRestDay, isTrue);
+      });
+
+      test('accepts Hive-decoded Map<dynamic, dynamic> topics (#2576)', () {
+        final json = <dynamic, dynamic>{
+          'date': now.toIso8601String(),
+          'dayNumber': 3,
+          'priorityTopics': [
+            <dynamic, dynamic>{
+              'topicId': 't9', 'topicTitle': 'Geometry',
+              'priority': 0.7, 'reason': 'Due',
+              'readinessScore': 0.2, 'reviewUrgency': 0.9,
+              'estimatedQuestions': 5, 'estimatedMinutes': 15,
+              'reasons': ['spaced repetition'],
+            },
+          ],
+          'reviewQuestionIds': <dynamic>[],
+          'stretchGoalQuestionIds': <dynamic>[],
+          'targetQuestions': 5,
+          'targetMinutes': 15,
+        };
+        final plan = DailyPlan.fromJson(Map<String, dynamic>.from(json));
+        expect(plan.dayNumber, 3);
+        expect(plan.priorityTopics.single.topicId, 't9');
+        expect(plan.priorityTopics.single.topicTitle, 'Geometry');
+      });
+
+      test('skips corrupt topic and list entries instead of throwing (#2576)', () {
+        final json = <String, dynamic>{
+          'date': now.toIso8601String(),
+          'dayNumber': 2,
+          'priorityTopics': [
+            'not-a-map',
+            <String, dynamic>{
+              'topicId': 't1', 'topicTitle': 'Algebra',
+              'priority': 0.5, 'reason': 'Weak',
+              'readinessScore': 0.1, 'reviewUrgency': 0.2,
+              'estimatedQuestions': 3, 'estimatedMinutes': 10,
+              'reasons': ['ok'],
+            },
+          ],
+          // Wrong-typed elements are dropped, not cast into a TypeError.
+          'reviewQuestionIds': ['q1', 42],
+          'stretchGoalQuestionIds': 'not-a-list',
+          'targetQuestions': 5,
+          'targetMinutes': 15,
+        };
+        final plan = DailyPlan.fromJson(json);
+        expect(plan.priorityTopics, hasLength(1));
+        expect(plan.priorityTopics.single.topicId, 't1');
+        expect(plan.reviewQuestionIds, ['q1']);
+        expect(plan.stretchGoalQuestionIds, isEmpty);
       });
 
       test('handles missing optional fields', () {
@@ -624,6 +982,65 @@ void main() {
           workloadDistribution: {'monday': 30},
         );
         expect(summary.workloadDistribution, {'monday': 30});
+      });
+    });
+
+    group('fromDailyPlans', () {
+      test('folds the day targets into the totals', () {
+        final days = [
+          DailyPlan(
+            date: DateTime(2026, 1, 1),
+            dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 15,
+            targetMinutes: 30,
+          ),
+          DailyPlan(
+            date: DateTime(2026, 1, 2),
+            dayNumber: 2,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 0,
+            targetMinutes: 0,
+            isRestDay: true,
+          ),
+          DailyPlan(
+            date: DateTime(2026, 1, 3),
+            dayNumber: 3,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 10,
+            targetMinutes: 20,
+          ),
+        ];
+
+        final summary = PlanSummary.fromDailyPlans(
+          days,
+          newTopics: 2,
+          reviewTopics: 1,
+          estimatedCoverage: 0.5,
+          focusAreas: ['Algebra'],
+          workloadDistribution: {'mon': 30},
+        );
+
+        // Zero-target rest days contribute nothing.
+        expect(summary.totalQuestions, 25);
+        expect(summary.totalMinutes, 50);
+        expect(summary.newTopics, 2);
+        expect(summary.reviewTopics, 1);
+        expect(summary.estimatedCoverage, 0.5);
+        expect(summary.focusAreas, ['Algebra']);
+        expect(summary.workloadDistribution, {'mon': 30});
+      });
+
+      test('is empty for an empty plan', () {
+        final summary = PlanSummary.fromDailyPlans(const []);
+        expect(summary.totalQuestions, 0);
+        expect(summary.totalMinutes, 0);
       });
     });
 

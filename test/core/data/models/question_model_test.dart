@@ -735,6 +735,37 @@ void main() {
         expect(copy.nextReview, later);
       });
 
+      test('clearNextReview sets nextReview to null', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          createdAt: now,
+          updatedAt: now,
+          nextReview: DateTime(2026, 6, 1),
+        );
+        final copy = question.copyWith(clearNextReview: true);
+        expect(copy.nextReview, isNull);
+      });
+
+      test('preserves nextReview when clearNextReview is false', () {
+        final scheduled = DateTime(2026, 6, 1);
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          createdAt: now,
+          updatedAt: now,
+          nextReview: scheduled,
+        );
+        final copy = question.copyWith(clearNextReview: false);
+        expect(copy.nextReview, scheduled);
+      });
+
       test('updates createdAt', () {
         final later = DateTime(2026, 6, 1);
         final question = Question(
