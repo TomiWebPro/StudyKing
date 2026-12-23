@@ -3,6 +3,8 @@ import 'dart:io' show File;
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/constants/timeouts.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'transcription_extractor.dart';
 
@@ -18,16 +20,30 @@ abstract class AsrEngine {
 class WhisperApiAsrEngine implements AsrEngine {
   final String? _apiKey;
   final Uri _apiUrl;
+
+  /// Whether a plaintext endpoint on the local network may be used.
+  final bool _allowLocalHttp;
   final http.Client _httpClient;
+
+  /// Whether [_httpClient] was created internally (and must be closed by
+  /// [dispose]) rather than injected by the caller.
+  final bool _ownsClient;
   static final Logger _logger = const Logger('WhisperApiAsrEngine');
+
+  /// Sends may wait on server-side transcription of long audio; the body
+  /// read is separately bounded by [readBoundedBody].
+  static const Duration _sendTimeout = Timeouts.fiveMinutes;
 
   WhisperApiAsrEngine({
     String? apiKey,
     String? baseUrl,
     http.Client? httpClient,
+    bool allowLocalHttp = true,
   })  : _apiKey = apiKey,
+        _allowLocalHttp = allowLocalHttp,
         _apiUrl = _resolveApiUrl(baseUrl),
-        _httpClient = httpClient ?? http.Client();
+        _httpClient = httpClient ?? http.Client(),
+        _ownsClient = httpClient == null;
 
   /// Resolves the transcription endpoint. An explicit [baseUrl] (or the
   /// `OPENAI_BASE_URL` override via [ApiConfig.openAIDefaultUrl]) is
@@ -55,21 +71,27 @@ class WhisperApiAsrEngine implements AsrEngine {
       return const TranscriptionResult(
         text: '',
         extractionMethod: 'whisper_no_api_key',
+        failure: TranscriptionFailure(TranscriptionErrorCode.asrNotConfigured),
       );
     }
 
     try {
       final file = File(filePath);
       if (!file.existsSync()) {
+        _logger.w('Whisper input file not found: $filePath');
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_file_not_found',
+          failure: TranscriptionFailure(TranscriptionErrorCode.audioFileNotFound),
         );
       }
 
       final bytes = await file.readAsBytes();
       final fileName = filePath.split('/').last;
-      if (!isAllowedEndpoint(_apiUrl.toString(), localService: true)) {
+      // As for chat requests: only a custom endpoint may be plaintext on the
+      // local network, or a cloud key would travel unencrypted (#3955).
+      if (!isAllowedEndpoint(_apiUrl.toString(),
+          localService: _allowLocalHttp)) {
         throw const FormatException('Insecure transcription endpoint');
       }
       final request = http.MultipartRequest('POST', _apiUrl)
@@ -86,25 +108,51 @@ class WhisperApiAsrEngine implements AsrEngine {
         request.fields['language'] = language;
       }
 
-      final streamedResponse = await _httpClient.send(request);
-      final response = await http.Response.fromStream(streamedResponse);
-
-      if (response.statusCode != 200) {
-        _logger.w('Whisper API returned status ${response.statusCode}: ${response.body}');
+      final streamedResponse =
+          await _httpClient.send(request).timeout(_sendTimeout);
+      // Bound the body (#3764): a self-hosted Whisper server must not be
+      // able to buffer an unbounded response.
+      final bodyResult = await readBoundedBody(
+        streamedResponse,
+        chunkTimeout: Timeouts.apiCall,
+        deadline: _sendTimeout,
+      );
+      if (bodyResult.isFailure) {
+        _logger.w('Whisper API response rejected: ${bodyResult.error}');
         return TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
-          errorMessage: 'Whisper API error: ${response.statusCode}',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrException,
+            technicalDetail: bodyResult.error,
+          ),
+        );
+      }
+      final responseBody = bodyResult.data!;
+
+      if (streamedResponse.statusCode != 200) {
+        _logger.w('Whisper API returned status ${streamedResponse.statusCode}: $responseBody');
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrHttpError,
+            params: {'statusCode': streamedResponse.statusCode},
+            technicalDetail: responseBody,
+          ),
         );
       }
 
-      return _parseWhisperResponse(response.body);
+      return _parseWhisperResponse(responseBody);
     } catch (e) {
       _logger.w('Whisper API transcription failed', e);
       return TranscriptionResult(
         text: '',
         extractionMethod: 'whisper_failed',
-        errorMessage: 'Whisper transcription failed: $e',
+        failure: TranscriptionFailure(
+          TranscriptionErrorCode.asrException,
+          technicalDetail: '$e',
+        ),
       );
     }
   }
@@ -118,6 +166,7 @@ class WhisperApiAsrEngine implements AsrEngine {
 
       List<TranscriptionSegment> segments = [];
       double totalConfidence = 0.0;
+      var confidenceCount = 0;
 
       if (segmentsJson != null) {
         for (final seg in segmentsJson) {
@@ -125,8 +174,12 @@ class WhisperApiAsrEngine implements AsrEngine {
             final segText = seg['text'] as String? ?? '';
             final segStart = (seg['start'] as num?)?.toDouble() ?? 0.0;
             final segEnd = (seg['end'] as num?)?.toDouble() ?? 0.0;
-            final avgLogprob = (seg['avg_logprob'] as num?)?.toDouble() ?? 0.0;
-            final confidence = _avgLogprobToConfidence(avgLogprob);
+            // avg_logprob is a log probability (<= 0); a missing field is
+            // unknown confidence, not 0.0 (which exp() would turn into 100%).
+            final avgLogprob = (seg['avg_logprob'] as num?)?.toDouble();
+            final confidence = avgLogprob == null
+                ? null
+                : _avgLogprobToConfidence(avgLogprob);
 
             segments.add(TranscriptionSegment(
               text: segText.trim(),
@@ -134,14 +187,16 @@ class WhisperApiAsrEngine implements AsrEngine {
               endSeconds: segEnd,
               confidence: confidence,
             ));
-            totalConfidence += confidence;
+            if (confidence != null) {
+              totalConfidence += confidence;
+              confidenceCount++;
+            }
           }
         }
       }
 
-      final overallConfidence = segments.isNotEmpty
-          ? totalConfidence / segments.length
-          : null;
+      final overallConfidence =
+          confidenceCount > 0 ? totalConfidence / confidenceCount : null;
 
       return TranscriptionResult(
         text: text.trim(),
@@ -174,8 +229,10 @@ class WhisperApiAsrEngine implements AsrEngine {
     return score.clamp(0.0, 1.0);
   }
 
+  /// Closes the internally created HTTP client, if any. Injected clients
+  /// remain owned (and closed) by their caller.
   void dispose() {
-    _httpClient.close();
+    if (_ownsClient) _httpClient.close();
   }
 }
 

@@ -183,20 +183,50 @@ void main() {
       expect(service.getDaysSinceLastActivity(), -1);
     });
 
-    test('updateLastActivity captures the calendar-day count and persists '
-        'the clock time', () async {
+    test('updateLastActivity persists the clock time and clears the '
+        'absence', () async {
       await storeLastActivity(DateTime(2026, 3, 27, 23));
 
       final service =
           StudentIdService(clock: _FixedClock(DateTime(2026, 3, 30, 1)));
       await service.init();
+
+      // Before any activity is recorded, the absence is measured
+      // against the previous session's timestamp...
+      expect(service.getDaysSinceLastActivity(), 3);
+
       await service.updateLastActivity();
 
-      // The captured count is the calendar-day gap to the old
-      // timestamp (3), not the elapsed one (2)...
-      expect(service.getDaysSinceLastActivity(), 3);
-      // ...and the new last-activity instant is the clock's now.
+      // ...and recording activity (session completion / resume)
+      // moves lastActivityAt to now, clearing the absence instead
+      // of freezing the launch-time value for the whole process.
+      expect(service.getDaysSinceLastActivity(), 0);
       expect(service.getLastActivityAt(), DateTime(2026, 3, 30, 1));
+    });
+
+    test('multi-day uptime: the count follows the clock until activity '
+        'is recorded again', () async {
+      await storeLastActivity(DateTime(2026, 3, 27, 10));
+
+      final clock = _MutableClock(DateTime(2026, 3, 27, 10));
+      final service = StudentIdService(clock: clock);
+      await service.init();
+      expect(service.getDaysSinceLastActivity(), 0);
+
+      // The app stays open for five days without recording activity:
+      // the count must track the clock, not stay frozen at launch.
+      clock.current = DateTime(2026, 4, 1, 10);
+      expect(service.getDaysSinceLastActivity(), 5);
+
+      // Studying (session completion / resume) in the long-running
+      // session updates lastActivityAt and clears the absence...
+      await service.updateLastActivity();
+      expect(service.getDaysSinceLastActivity(), 0);
+      expect(service.getLastActivityAt(), DateTime(2026, 4, 1, 10));
+
+      // ...and the count starts again from the new activity.
+      clock.current = DateTime(2026, 4, 3, 10);
+      expect(service.getDaysSinceLastActivity(), 2);
     });
   });
 
@@ -240,4 +270,13 @@ class _FixedClock implements Clock {
 
   @override
   DateTime now() => fixed;
+}
+
+class _MutableClock implements Clock {
+  DateTime current;
+
+  _MutableClock(this.current);
+
+  @override
+  DateTime now() => current;
 }
