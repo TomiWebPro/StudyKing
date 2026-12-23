@@ -335,7 +335,6 @@ void main() {
       expect(container.read(jevDocumentServiceProvider), isNotNull);
       key.state = const ApiCredential('');
       expect(container.read(jevDocumentServiceProvider), isNull);
->>>>>>> origin/master
     });
 
     group('documentExtractorProvider', () {

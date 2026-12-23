@@ -271,7 +271,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   /// deliberate user cancel is not an upload error (#2538): the progress
   /// card is cleared without an "Upload failed" banner.
   void _handlePipelineFailure(Object? error) {
-    _processingStopwatch.stop();
     _stopProcessingElapsed();
     if (!mounted) return;
     if (_userCancelled) {
@@ -383,6 +382,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   /// the run actually ends (#484): only then does its continuation clear the
   /// progress card.
   void _cancelProcessing() {
+    _stopProcessingElapsed();
     setState(() {
       _userCancelled = true;
       _isCancelling = true;
@@ -913,7 +913,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _processingStageDescription = '';
       });
     } finally {
-      _processingStopwatch.stop();
       // Re-enable the buttons only once the run has actually returned
       // (#1990) - notably after a cooperative cancel resolves.
       if (mounted && _isUploading) {

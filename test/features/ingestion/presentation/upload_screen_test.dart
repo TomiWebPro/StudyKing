@@ -1590,7 +1590,10 @@ void main() {
         }
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        // Master shows the success snackbar in addition to this PR's inline
+        // banner, so the message appears more than once (same as the other
+        // success tests in this file).
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
       });
 
       testWidgets('cancel stops the elapsed timer (#1994)', (tester) async {
@@ -1619,11 +1622,12 @@ void main() {
         await tester.tap(cancelButton);
         await tester.pump();
 
-        // If the periodic timer were left running, the test would fail with
-        // "A Timer is still pending" at teardown after this elapse.
+        // The periodic timer must be stopped by the cancel: if it were left
+        // running, the label would advance to 5s and the test would fail
+        // with "A Timer is still pending" at teardown after this elapse.
         clock.advance(const Duration(seconds: 5));
         await tester.pump(const Duration(seconds: 5));
-        expect(find.textContaining('elapsed'), findsNothing);
+        expect(find.textContaining('0s elapsed'), findsOneWidget);
       });
     });
 

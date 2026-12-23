@@ -221,7 +221,6 @@ void main() {
         final repo = _FakeSessionRepository();
         final svc = PracticeSessionService(
           sessionRepo: repo,
-          srService: srService,
           studentIdService: FakeStudentIdService(),
           clock: clock,
           subjectId: 'subj-1',

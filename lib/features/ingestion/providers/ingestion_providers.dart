@@ -11,6 +11,7 @@ import 'package:studyking/core/providers/llm_providers.dart'
     show whisperAsrEngineProvider, jevDocumentServiceProvider, llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/utils/clock.dart';
+export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
@@ -28,8 +29,6 @@ import 'package:studyking/features/flashcards/data/repositories/flashcard_reposi
 /// elapsed-time behaviour is driven by an injectable time source in tests,
 /// following the same per-feature [Clock] pattern as practice/planner/teaching.
 final ingestionClockProvider = Provider<Clock>((ref) => SystemClock());
-
-export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
 
 final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   final llmService = ref.watch(llmServiceProvider);
