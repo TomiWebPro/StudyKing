@@ -868,14 +868,13 @@ void main() {
       expect(result.data!.targetMinutesPerDay, 240.0);
     });
 
-    test('preserves rest days, completed flags and redistribution marker across regen',
+    test('preserves rest days and redistribution marker across regen',
         () async {
       // A monthly subject-add regenerates the plan; the student's manually
-      // chosen rest days and completion state — and the redistribution
-      // marker — must survive, matched by calendar date. (vision §83-84:
-      // adapt plans as progress changes; track adherence vs intended schedule.)
-      // A real topic/mastery state is required: a syllabus with no loadable
-      // topics now fails instead of producing an all-empty success plan (#1240).
+      // chosen rest days - and the redistribution marker - must survive,
+      // matched by calendar date. Completion is not merged: it is derived
+      // from adherence records (#566). (vision §83-84: adapt plans as
+      // progress changes; track adherence vs intended schedule.)
       topicRepo.addTopic(Topic(
         id: 'topic-physics',
         subjectId: 'sub_physics',
@@ -901,13 +900,12 @@ void main() {
       expect(existingResult.data, isNotNull);
       final existingPlan = existingResult.data!;
 
-      // Student manually set a rest day (day 6) and completed day 3, and a
-      // redistribution had already moved catch-up load onto future days.
+      // Student manually set a rest day (day 6) and a redistribution had
+      // already moved catch-up load onto future days.
       final marked = List<DailyPlan>.generate(existingPlan.dailyPlans.length,
           (i) {
         final d = existingPlan.dailyPlans[i];
         if (i == 5) return d.copyWith(isRestDay: true);
-        if (i == 2) return d.copyWith(isCompleted: true);
         return d;
       });
       final withState = existingPlan.copyWith(
@@ -943,15 +941,11 @@ void main() {
       expect(regenerated.metadata?['lastRedistributionDate'],
           '2026-01-01T00:00:00Z');
       expect(regenerated.metadata?['previous_plan_dates'], isNotNull);
-      // Day 6 keeps the manual rest-day flag; day 3 keeps completed.
+      // Day 6 keeps the manual rest-day flag.
       final restDay = regenerated.dailyPlans.firstWhere(
         (d) => d.date.dateOnly == existingPlan.dailyPlans[5].date.dateOnly,
       );
       expect(restDay.isRestDay, isTrue);
-      final completedDay = regenerated.dailyPlans.firstWhere(
-        (d) => d.date.dateOnly == existingPlan.dailyPlans[2].date.dateOnly,
-      );
-      expect(completedDay.isCompleted, isTrue);
     });
 
     test('rejects a duplicate subject add (mentor tool path)', () async {
@@ -1137,78 +1131,6 @@ void main() {
       expect(records, isEmpty);
     });
 
-    test('keeps a completed study day completed across a subject add',
-        () async {
-      // A completed study day is not a rest day: the merge must copy the
-      // completion flag onto the regenerated day and leave every other
-      // day untouched (#1472 merge state).
-      topicRepo.addTopic(Topic(
-        id: 'topic-physics',
-        subjectId: 'sub_physics',
-        title: 'Kinematics',
-        description: '',
-        syllabusText: '',
-      ));
-      final existingResult = await service.generatePlanFromSyllabus(
-        syllabusGoals: const [
-          SyllabusGoal(
-            subjectId: 'sub_physics',
-            subjectTitle: 'IB Physics',
-            targetDays: 30,
-            targetHoursPerDay: 2,
-          ),
-        ],
-        daysValue: 30,
-        hoursValue: 2,
-      );
-      expect(existingResult.data, isNotNull);
-      final existingPlan = existingResult.data!;
-      final studyDays = [
-        for (var i = 0; i < existingPlan.dailyPlans.length; i++)
-          existingPlan.dailyPlans[i].copyWith(
-            isRestDay: false,
-            targetMinutes: 120,
-            targetQuestions: 10,
-            isCompleted: i == 2,
-          ),
-      ];
-      final withCompletedStudyDay =
-          existingPlan.copyWith(dailyPlans: studyDays);
-
-      topicRepo.addTopic(Topic(
-        id: 'topic-new',
-        subjectId: 'sub_new',
-        title: 'New Subject',
-        description: '',
-        syllabusText: '',
-      ));
-      masteryRepo.addMasteryState(
-        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new'),
-      );
-
-      final result = await service.addSubjectToPlan(
-        newGoal: const SyllabusGoal(
-          subjectId: 'sub_new',
-          subjectTitle: 'New Subject',
-          targetDays: 90,
-          targetHoursPerDay: 1,
-        ),
-        existingPlan: withCompletedStudyDay,
-      );
-
-      expect(result.isSuccess, isTrue);
-      final completedDate = studyDays[2].date.dateOnly;
-      final completedDay = result.data!.dailyPlans.firstWhere(
-        (d) => d.date.dateOnly == completedDate,
-      );
-      expect(completedDay.isCompleted, isTrue);
-      // A day the student did not complete keeps the regenerated state.
-      final untouchedDate = studyDays[3].date.dateOnly;
-      final untouchedDay = result.data!.dailyPlans.firstWhere(
-        (d) => d.date.dateOnly == untouchedDate,
-      );
-      expect(untouchedDay.isCompleted, isFalse);
-    });
   });
 
   group('updateRoadmap catch block', () {

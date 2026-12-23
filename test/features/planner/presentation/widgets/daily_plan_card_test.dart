@@ -19,7 +19,6 @@ void main() {
     int dayNumber = 1,
     String? focus,
     bool isRestDay = false,
-    bool isCompleted = false,
     DateTime? date,
     List<PlannedTopic> topics = const [],
     int targetQuestions = 10,
@@ -35,7 +34,6 @@ void main() {
       targetMinutes: targetMinutes,
       focus: focus,
       isRestDay: isRestDay,
-      isCompleted: isCompleted,
     );
   }
 
@@ -69,6 +67,25 @@ void main() {
 
       expect(find.text('3'), findsOneWidget);
     });
+
+    testWidgets('renders completed state passed by the caller', (tester) async {
+      // Completion comes from the planner's derived day lookup, not from the
+      // day model (#566): the card only renders what it is given.
+      await tester.pumpWidget(
+        buildApp(
+          DailyPlanCard(
+            day: plan(dayNumber: 3),
+            isCompleted: true,
+            onStartTutoring: (_, __, ___) {},
+          ),
+        ),
+      );
+
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      // A completed day is no longer advertised as pending today work.
+      expect(find.text('Today'), findsNothing);
+    });
+
 
     testWidgets('shows rest day chip when isRestDay', (tester) async {
       await tester.pumpWidget(buildApp(
@@ -272,9 +289,9 @@ void main() {
         DailyPlanCard(
           day: plan(
             date: DateTime.now().subtract(const Duration(days: 1)),
-            isCompleted: true,
             topics: [topic()],
           ),
+          isCompleted: true,
           onStartTutoring: (_, __, ___) {},
         ),
       ));

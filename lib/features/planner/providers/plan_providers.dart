@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'plan_completion.dart';
 import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
 
 abstract final class _PlanProviders {
@@ -154,17 +154,22 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
     ));
   }
 
-  // Adherence records are written per finished session, so a day can
-  // hold several records: aggregate to one mean score per calendar day
-  // (the shared rule PlanAdherenceRepository.meanAdherenceByDay) before
-  // deciding completion, so a single good record cannot mask several bad
-  // ones on the same day.
-  final scoresByDay =
-      PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
-  final completedDays = plan.dailyPlans.where((d) {
-    if (d.isRestDay) return true;
-    return PlanAdherenceRepository.isDayCompleted(scoresByDay[d.date.dateOnly]);
-  }).length;
+  // One shared definition of a completed day (#521, #522, #566): the
+  // canonical aggregator over the plan days and their adherence rows, so a
+  // single good record cannot mask several bad ones on the same day and
+  // record order cannot flip the result. Rest days are neutral there but
+  // count as done here: a rest day is not a missed day, so it must not
+  // lower the progress ring.
+  final completedDayDates = completedPlanDays(
+    records: adherenceRecords,
+    planDays: plan.dailyPlans,
+    clock: ref.watch(clockProvider),
+  );
+  final completedDays = plan.dailyPlans
+      .where(
+        (d) => d.isRestDay || completedDayDates.contains(d.date.dateOnly),
+      )
+      .length;
 
   final totalPlanDays = plan.dailyPlans.length;
   final cumulativeProgress = totalPlanDays > 0 ? completedDays / totalPlanDays : 0.0;

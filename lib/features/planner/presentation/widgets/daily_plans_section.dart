@@ -21,8 +21,10 @@ class DailyPlansSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final days = ref.watch(plannerProvider).plan?.dailyPlans;
+    final planner = ref.watch(plannerProvider);
+    final days = planner.plan?.dailyPlans;
     if (days == null) return const SliverToBoxAdapter();
+    final completedDays = planner.completedDays;
 
     final today = DateUtils.dateOnly(ref.watch(clockProvider).now());
     return SliverList.builder(
@@ -35,14 +37,15 @@ class DailyPlansSection extends ConsumerWidget {
           );
         }
         final day = days[index - 1];
+        final isCompleted = completedDays.contains(DateUtils.dateOnly(day.date));
         return DailyPlanCard(
           key: ValueKey('daily_plan_${day.dayNumber}'),
           day: day,
+          isCompleted: isCompleted,
           asOf: today,
           onStartTutoring: onStartTutoring,
           onScheduleLesson: onScheduleLesson,
-          onCatchUp:
-              !day.isRestDay && !day.isCompleted && day.date.isBefore(today)
+          onCatchUp: !day.isRestDay && !isCompleted && day.date.isBefore(today)
               ? () => showCatchUpSheet(context, ref)
               : null,
         );
