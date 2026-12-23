@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -197,6 +199,9 @@ void main() {
         28: 'sk-backup',
         31: false,
         32: 'vision',
+        33: false,
+        34: true,
+        35: '1999',
       });
 
       expect(result.isSuccess, isTrue);
@@ -207,6 +212,29 @@ void main() {
       expect(settings.backupApiKey, 'sk-backup');
       expect(settings.weeklyDigestEnabled, isFalse);
       expect(settings.ocrMode, 'vision');
+      expect(settings.weakTopicsEnabled, isFalse);
+      expect(settings.experimentalModeEnabled, isTrue);
+      expect(settings.uiStyle, '1999');
+    });
+
+    test('every generated adapter field id is handled', () {
+      final generated = File(
+        'lib/features/settings/data/models/settings_box.g.dart',
+      ).readAsStringSync();
+      final ids = RegExp(r'fields\[(\d+)\]')
+          .allMatches(generated)
+          .map((match) => int.parse(match.group(1)!))
+          .toSet();
+
+      expect(ids, isNotEmpty);
+      for (final id in ids) {
+        final result = SettingsBox.fromLegacyFields({id: #unsupported});
+        expect(
+          result.isFailure,
+          isTrue,
+          reason: 'HiveField $id is not handled by fromLegacyFields',
+        );
+      }
     });
 
     test('null values are treated as absent', () {

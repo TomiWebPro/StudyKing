@@ -368,6 +368,9 @@ class SettingsBox {
     take<String>(30, 'backupModel', (v) => decoded.backupModel = v);
     take<bool>(31, 'weeklyDigestEnabled', (v) => decoded.weeklyDigestEnabled = v);
     take<String>(32, 'ocrMode', (v) => decoded.ocrMode = v);
+    take<bool>(33, 'weakTopicsEnabled', (v) => decoded.weakTopicsEnabled = v);
+    take<bool>(34, 'experimentalModeEnabled', (v) => decoded.experimentalModeEnabled = v);
+    take<String>(35, 'uiStyle', (v) => decoded.uiStyle = v);
 
     if (problems.isNotEmpty) {
       return Result.failure('SettingsBox.fromLegacyFields: ${problems.join('; ')}');
