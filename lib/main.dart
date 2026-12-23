@@ -1480,6 +1480,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   static const String _bannerPermanentlyDismissedKey =
       'apiKeyBannerPermanentlyDismissed';
 
+  /// Settings-box key holding the ids of interrupted lessons the student
+  /// chose to dismiss, so the orphan dialog does not re-prompt them every
+  /// launch (#4156).
+  static const String _orphanedSessionDismissedIdsKey =
+      'orphanedSessionDismissedIds';
+
   final _navigatorKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
   late final List<Widget> _tabNavigators;
 
@@ -1704,7 +1710,20 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           : await ref.read(studentIdProvider.future);
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
-      final sessions = activeResult.data ?? [];
+      final activeSessions = activeResult.data ?? [];
+      if (activeSessions.isEmpty || !mounted) return;
+
+      // Hide the sessions the student already dismissed and prune dismissals
+      // whose session is no longer active, so the stored list stays bounded.
+      final activeIds = activeSessions.map((s) => s.id).toSet();
+      final storedDismissed = _readDismissedOrphanSessionIds();
+      final dismissed =
+          storedDismissed.where(activeIds.contains).toList(growable: false);
+      if (dismissed.length != storedDismissed.length) {
+        await _writeDismissedOrphanSessionIds(dismissed);
+      }
+      final sessions =
+          activeSessions.where((s) => !dismissed.contains(s.id)).toList();
       if (sessions.isEmpty || !mounted) return;
 
       // Several sessions can be in progress; pick the newest deterministically
@@ -1730,19 +1749,78 @@ class _MainScreenState extends ConsumerState<MainScreen> {
               onPressed: () => Navigator.pop(ctx, 'dismiss'),
               child: Text(l10n.dismiss),
             ),
-            FilledButton(
+            TextButton(
               onPressed: () => Navigator.pop(ctx, 'discard'),
               child: Text(l10n.discardAndExit),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'resume'),
+              child: Text(l10n.resume),
             ),
           ],
         ),
       );
 
-      if (action == 'discard' && mounted) {
-        await _cancelOrphanedSession(db.tutorSessionRepository, session, l10n);
+      if (!mounted) return;
+      switch (action) {
+        case 'resume':
+          // No longer dismissed once the student resumes it.
+          if (dismissed.contains(session.id)) {
+            await _writeDismissedOrphanSessionIds(
+              dismissed.where((id) => id != session.id).toList(),
+            );
+          }
+          if (!mounted) return;
+          await Navigator.of(context).pushNamed(
+            AppRoutes.tutor,
+            arguments: TutorArgs(
+              topicId: session.topicId,
+              topicTitle: session.topicTitle,
+              subjectId: session.subjectId,
+              durationMinutes: session.plannedDurationMinutes,
+              lessonId: session.lessonId,
+              resumeSessionId: session.id,
+            ),
+          );
+        case 'dismiss':
+          // Persist the dismissal so the same lesson is not offered again on
+          // every launch (#4156).
+          await _writeDismissedOrphanSessionIds(
+            [...dismissed, session.id],
+          );
+        case 'discard':
+          await _cancelOrphanedSession(
+              db.tutorSessionRepository, session, l10n);
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');
+    }
+  }
+
+  /// Ids of interrupted lessons the student dismissed, read from the settings
+  /// box so the orphan dialog stops re-prompting them every launch (#4156).
+  List<String> _readDismissedOrphanSessionIds() {
+    final result = ref.read(settingsRepositoryProvider).readAuxiliaryValue(
+          _orphanedSessionDismissedIdsKey,
+          defaultValue: const <dynamic>[],
+        );
+    if (result.isFailure) {
+      _mainLogger.w(
+        'Failed to read dismissed orphan session ids: ${result.error}',
+      );
+      return const [];
+    }
+    return (result.data ?? const <dynamic>[]).whereType<String>().toList();
+  }
+
+  Future<void> _writeDismissedOrphanSessionIds(List<String> ids) async {
+    final result = await ref
+        .read(settingsRepositoryProvider)
+        .saveAuxiliaryValue(_orphanedSessionDismissedIdsKey, ids);
+    if (result.isFailure) {
+      _mainLogger.w(
+        'Failed to persist dismissed orphan session ids: ${result.error}',
+      );
     }
   }
 
