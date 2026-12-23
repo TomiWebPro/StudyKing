@@ -165,9 +165,12 @@ class LlmConfiguration {
   /// Whether this configuration can perform an LLM call.
   bool get canUseProvider => providerSetupIssue == null;
 
+  /// Whether a usable backup provider is configured: a keyless endpoint
+  /// (Ollama, or a custom provider on loopback/LAN/mDNS) needs no key,
+  /// every other provider needs a non-empty one (#1030, #4092).
   bool get hasBackup =>
       backupProvider != null &&
-      (!requiresApiKeyFor(backupProvider!) ||
+      (isKeylessEndpoint(backupProvider!, backupBaseUrl) ||
           backupApiKey?.isNotEmpty == true);
 
   /// Custom providers have no safe default host: with an empty base URL

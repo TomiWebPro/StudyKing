@@ -3122,6 +3122,61 @@ void main() {
         );
         expect(config.hasBackup, isFalse);
       });
+
+      // #4092: the backup decision must apply the same keyless-endpoint
+      // rule as the primary path (#1030) instead of only exempting Ollama.
+      test('returns true for a keyless loopback custom backup provider', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://localhost:1234/v1',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns true for a keyless LAN custom backup provider', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://192.168.1.50:8080/v1',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns false for a custom backup provider at a public '
+          'endpoint without a key', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'https://api.openai.com/v1',
+        );
+        expect(config.hasBackup, isFalse);
+      });
+
+      test('returns true for a custom backup provider with a key at a '
+          'public endpoint', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'https://api.openai.com/v1',
+          backupApiKey: 'backup-key',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns false for a custom backup provider without a base '
+          'URL and without a key', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+        );
+        expect(config.hasBackup, isFalse);
+      });
     });
 
     group('provider capability gate', () {
@@ -3462,6 +3517,49 @@ void main() {
         final service = LlmService(config: config, httpClient: client);
         final result = await service.chat(message: 'Hi', modelId: 'm');
         expect(result.isFailure, isTrue);
+      });
+
+      // #4092: a keyless loopback backup (LM Studio, llama.cpp, vLLM) is a
+      // real backup even without an API key, so failover must reach it.
+      test('uses a keyless loopback custom backup on server error', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          if (client.callCount == 1) {
+            return http.Response('Server Error', 500);
+          }
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'Backup response'},
+                },
+              ],
+              'usage': {'prompt_tokens': 5, 'completion_tokens': 10},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'primary-key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://localhost:1234/v1',
+          backupModel: 'local-model',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'primary-model',
+        );
+        expect(result.data, 'Backup response');
+        expect(client.callCount, 2);
+        expect(client.lastUrl, contains('localhost:1234'));
       });
     });
 
