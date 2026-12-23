@@ -2426,6 +2426,10 @@
       }
     }
   },
+  "studentIdUnavailable": "No se pudo cargar su perfil de estudiante. Intente de nuevo.",
+  "@studentIdUnavailable": {
+    "description": "Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id"
+  },
   "selectedFilesCount": "{count, plural, =1{1 archivo seleccionado} other{{count} archivos seleccionados}}",
   "planSummary": "Resumen del plan",
   "@planSummary": {
@@ -9272,6 +9276,10 @@
         "type": "String"
       }
     }
+  },
+  "pipelineErrorUnexpected": "Algo salió mal al procesar esta carga. Intente de nuevo.",
+  "@pipelineErrorUnexpected": {
+    "description": "Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text"
   },
   "pipelineErrorCancelled": "El procesamiento fue cancelado.",
   "@pipelineErrorCancelled": {
