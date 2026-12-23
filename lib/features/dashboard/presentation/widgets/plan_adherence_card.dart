@@ -144,7 +144,7 @@ class PlanAdherenceCard extends StatelessWidget {
                     color: score >= 0.5
                         ? colorScheme.primary
                         : colorScheme.error,
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    borderRadius: AppRadius.circularSm,
                   ),
                 ),
                 const SizedBox(height: 4),

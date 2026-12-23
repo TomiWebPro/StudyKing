@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/no_redirect_http_client.dart';
 import '../llm_usage_meter.dart';
 import '../prep_budget.dart' show PrepCategory;
 import 'llm_chat_service.dart' show LlmProvider;
@@ -55,7 +56,9 @@ class EmbeddingService {
     http.Client Function()? httpClientFactory,
   })  : _requestTimeout = requestTimeout,
         _usageMeter = usageMeter,
-        _httpClient = httpClient ?? httpClientFactory?.call() ?? http.Client(),
+        _httpClient = NoRedirectHttpClient(
+          httpClient ?? httpClientFactory?.call() ?? http.Client(),
+        ),
         _ownsHttpClient = httpClient == null;
 
   String get _embeddingsUrl {

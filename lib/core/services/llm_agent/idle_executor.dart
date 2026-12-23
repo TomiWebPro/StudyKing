@@ -2,6 +2,7 @@
 import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -32,6 +33,51 @@ import 'package:studyking/core/services/init_gate.dart';
 typedef TaskReconstructor = IdleTaskAction? Function(IdleTask task);
 
 typedef IdleTaskAction = Future<Result<void>> Function();
+
+/// Serialisable description of a deferred agent prep-tool call.
+///
+/// [AgentLoop] persists this JSON in [IdleTask.payload] when it defers a
+/// `PrepTool`; after a restart the owning agent registers a
+/// [TaskReconstructor] that decodes it and re-attaches the tool closure, and
+/// the executor can terminally fail a task whose agent is not present in the
+/// process instead of leaving it at the head of the shared queue forever
+/// (issue #1827).
+class AgentPrepToolPayload {
+  static final Logger _logger = const Logger('AgentPrepToolPayload');
+
+  /// Payload discriminator written into [IdleTask.payload].
+  static const String kind = 'agent_prep_tool';
+
+  final String toolName;
+  final Map<String, dynamic> args;
+
+  const AgentPrepToolPayload({required this.toolName, required this.args});
+
+  String encode() => jsonEncode({'kind': kind, 'tool': toolName, 'args': args});
+
+  /// Decodes [payload] when it is an agent prep-tool payload; returns null for
+  /// absent/malformed blobs and for payloads owned by another reconstructor.
+  static AgentPrepToolPayload? tryParse(String? payload) {
+    if (payload == null) return null;
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['kind'] != kind) return null;
+      final toolName = decoded['tool'];
+      if (toolName is! String || toolName.isEmpty) return null;
+      final rawArgs = decoded['args'];
+      return AgentPrepToolPayload(
+        toolName: toolName,
+        args: rawArgs is Map
+            ? Map<String, dynamic>.from(rawArgs)
+            : <String, dynamic>{},
+      );
+    } catch (e) {
+      _logger.w('Ignoring unparseable idle-task payload', e);
+      return null;
+    }
+  }
+}
 
 /// Why a queued [IdleTask] has not started yet.
 ///
@@ -316,6 +362,14 @@ class IdleExecutor with InitGate {
   @visibleForTesting
   Future<void> get persistenceComplete => _saveChain;
 
+  /// Attaches [box] as the persistence box without opening real Hive storage.
+  /// Lets tests exercise save failures (e.g. a box whose `put` throws) and
+  /// assert that enqueue reports them to the caller (issue #1643).
+  @visibleForTesting
+  void attachBox(Box<dynamic> box) {
+    _box = box;
+  }
+
   /// Completes once the in-flight [init()] (box open + queue restore) has
   /// finished. Lets tests deterministically await the fire-and-forget init()
   /// that [AgentFactory.create] invokes, so they can prove the box is opened by
@@ -417,6 +471,13 @@ class IdleExecutor with InitGate {
     }
   }
 
+  /// Unregisters a reconstructor previously added with
+  /// [addTaskReconstructor] (e.g. when the agent that registered it is
+  /// disposed). No-op when it was never registered.
+  void removeTaskReconstructor(TaskReconstructor reconstructor) {
+    _taskReconstructors.remove(reconstructor);
+  }
+
   /// Registers a callback invoked by [cancelQueuedTask] when a waiting task
   /// is cancelled, before the task is removed from the queue. Owning services
   /// use it to cancel the durable entity behind the task (issue #577: a
@@ -497,9 +558,12 @@ class IdleExecutor with InitGate {
   @visibleForTesting
   set boxForTesting(Box<dynamic> box) => _box = box;
 
-  Future<void> _saveToBox() async {
+  /// Writes the full queue to the box, reporting write failures instead of
+  /// swallowing them (issue #1643). Returns success when no box is attached
+  /// (e.g. tests), matching the previous no-op behaviour.
+  Future<Result<void>> _saveToBox() async {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) return Result.success(null);
     try {
       // Snapshot before the first await (issue #1037): enqueue/cancel/
       // removeTasksWhere mutate _queue synchronously while this save is
@@ -507,20 +571,35 @@ class IdleExecutor with InitGate {
       // awaits threw ConcurrentModificationError, aborting the save with a
       // partially written box. The chained follow-up save still persists
       // the newer state afterwards.
+      //
+      // rewriteBox serialises every write (issue #1643): new values go in
+      // first and stale keys are removed last, so no unawaited clear can
+      // interleave with the puts and drop just-written tasks.
       final snapshot = List<IdleTask>.of(_queue);
       await rewriteBox(box, {
         for (final task in snapshot) task.id: task.toPersistJson(),
       });
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to persist idle tasks to box', e);
+      return Result.failure('Failed to persist idle tasks: $e');
     }
   }
 
-  /// Schedules an ordered box save. Saves run one after another, each writing
-  /// the full current state, so rapid successive mutations coalesce without
-  /// ever interleaving their writes. No-op when no box is open (e.g. tests).
-  void _persist() {
-    _saveChain = _saveChain.then((_) => _saveToBox());
+  /// Schedules an ordered box save and returns the outcome of THAT save.
+  /// Saves run one after another, each writing the full current state, so
+  /// rapid successive mutations coalesce without ever interleaving their
+  /// writes. No-op (success) when no box is open (e.g. tests): returning an
+  /// already-completed future keeps enqueue from adding a turn to the save
+  /// chain when there is nothing to write.
+  Future<Result<void>> _persist() {
+    final box = _box;
+    if (box == null || !box.isOpen) {
+      return Future<Result<void>>.value(Result.success(null));
+    }
+    final save = _saveChain.then((_) => _saveToBox());
+    _saveChain = save;
+    return save;
   }
 
   /// Evicts queued/persisted tasks matching [test] and persists the removal.
@@ -528,7 +607,7 @@ class IdleExecutor with InitGate {
   /// they re-own before re-enqueuing fresh ones after a restart.
   void removeTasksWhere(bool Function(IdleTask task) test) {
     _queue.removeWhere(test);
-    _persist();
+    unawaited(_persist());
     _notify();
   }
 
@@ -568,7 +647,7 @@ class IdleExecutor with InitGate {
     // Remove by identity instead of the stale index: a handler may have
     // mutated the queue, and IdleTask has no equality override.
     _queue.remove(task);
-    _persist();
+    unawaited(_persist());
     _notify();
     return true;
   }
@@ -617,7 +696,7 @@ class IdleExecutor with InitGate {
       ..error = null
       ..deferredReason = null;
     _logger.d('Re-queued idle task "$sourceId" after portal retry');
-    _persist();
+    unawaited(_persist());
     _notify();
     await _tryExecuteNext();
   }
@@ -627,7 +706,7 @@ class IdleExecutor with InitGate {
   void _markDeferred(IdleTask task, PrepDeferralReason reason) {
     if (task.deferredReason == reason) return;
     task.deferredReason = reason;
-    _persist();
+    unawaited(_persist());
     _notify();
   }
 
@@ -673,18 +752,45 @@ class IdleExecutor with InitGate {
     }
   }
 
-  Future<void> enqueue(
+  /// Enqueues a background task. The returned [Result] reports whether the
+  /// queued task was persisted to the box: a failure means the task will run
+  /// in-process but is lost on restart (issue #1643).
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
     String? jobId,
     String? payload,
-  }) async {
+  }) {
     // If the fire-and-forget init() is still opening the box, wait for the
     // restore before touching the queue so this task cannot be wiped (or
     // overtaken) by it (issue #894). No-op when init was never called or
     // has already finished.
-    if (initStarted && !_initDone) await ready;
+    if (initStarted && !_initDone) {
+      return ready.then((_) => _enqueueTask(
+            description,
+            task,
+            requiresHeavy: requiresHeavy,
+            jobId: jobId,
+            payload: payload,
+          ));
+    }
+    return _enqueueTask(
+      description,
+      task,
+      requiresHeavy: requiresHeavy,
+      jobId: jobId,
+      payload: payload,
+    );
+  }
+
+  Future<Result<void>> _enqueueTask(
+    String description,
+    Future<void> Function() task, {
+    required bool requiresHeavy,
+    String? jobId,
+    String? payload,
+  }) {
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -696,11 +802,14 @@ class IdleExecutor with InitGate {
       payload: payload,
     ));
     _evictOverflow();
-    _persist();
+    final persistence = _persist();
     _tryExecuteNext();
+    return persistence;
   }
 
-  Future<void> enqueuePrepTool(
+  /// Enqueues a prep tool. Like [enqueue], the returned [Result] reports
+  /// whether the queued task was persisted (issue #1643).
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -711,10 +820,49 @@ class IdleExecutor with InitGate {
     int estimatedOutputTokens = 0,
     String? jobId,
     String? payload,
-  }) async {
+  }) {
     // Same init-pending guard as [enqueue] (issue #894): never touch the
     // queue while the restore is still in flight.
-    if (initStarted && !_initDone) await ready;
+    if (initStarted && !_initDone) {
+      return ready.then((_) => _enqueuePrepTool(
+            description,
+            task,
+            requiresHeavy: requiresHeavy,
+            feature: feature,
+            taskType: taskType,
+            subjectId: subjectId,
+            estimatedInputTokens: estimatedInputTokens,
+            estimatedOutputTokens: estimatedOutputTokens,
+            jobId: jobId,
+            payload: payload,
+          ));
+    }
+    return _enqueuePrepTool(
+      description,
+      task,
+      requiresHeavy: requiresHeavy,
+      feature: feature,
+      taskType: taskType,
+      subjectId: subjectId,
+      estimatedInputTokens: estimatedInputTokens,
+      estimatedOutputTokens: estimatedOutputTokens,
+      jobId: jobId,
+      payload: payload,
+    );
+  }
+
+  Future<Result<void>> _enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) {
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -731,8 +879,9 @@ class IdleExecutor with InitGate {
       payload: payload,
     ));
     _evictOverflow();
-    _persist();
+    final persistence = _persist();
     _tryExecuteNext();
+    return persistence;
   }
 
   /// Visible so tests can advance deferred tasks without waiting on the
@@ -834,6 +983,21 @@ class IdleExecutor with InitGate {
       if (closure != null) break;
     }
     if (closure == null) {
+      final agentPrep = AgentPrepToolPayload.tryParse(task.payload);
+      if (agentPrep != null) {
+        // The payload names an agent prep tool, but no reconstructor in this
+        // process can resume it (the agent that owned it was never created).
+        // Leaving it queued would starve every later task in the shared
+        // queue forever, so fail it terminally with a logged reason
+        // (issue #1827).
+        task.isCompleted = true;
+        task.error = 'No reconstructor for deferred agent prep tool '
+            '"${agentPrep.toolName}" in this process';
+        _logger.w(task.error!);
+        unawaited(_persist());
+        _notify();
+        return false;
+      }
       _logger.d(
         'No reconstructor matched idle task "${task.description}" '
         '(feature=${task.feature}, taskType=${task.taskType}, '
@@ -990,7 +1154,7 @@ class IdleExecutor with InitGate {
     // Every gate passed: the task is no longer deferred, so the portal must
     // stop showing a pause reason for it (Vision Next-Term §4.2).
     next.deferredReason = null;
-    _persist();
+    unawaited(_persist());
 
     final manager = _llmTaskManager;
     var taskId = '';
@@ -1038,7 +1202,7 @@ class IdleExecutor with InitGate {
           if (taskId.isNotEmpty) {
             manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
           }
-          _persist();
+          unawaited(_persist());
           return;
         }
         next.error = reason;
@@ -1048,7 +1212,7 @@ class IdleExecutor with InitGate {
         next.isCompleted = true;
         if (taskId.isNotEmpty) manager?.failTask(taskId, reason);
         _logger.w('Idle task failed: ${next.description}', reason);
-        _persist();
+        unawaited(_persist());
         return;
       }
       next.error = null;
@@ -1077,10 +1241,12 @@ class IdleExecutor with InitGate {
         // Flagged as aggregated (#889): the parent carries this run's summed
         // spend for display, but portal totals count the per-call children
         // (which remain on the manager) once instead of parent + children.
+        // Child ids are recorded as explicit lineage (#2003/#2004).
         manager?.completeAggregatedTask(
           taskId,
           tokensUsed: totalTokens,
           estimatedCost: totalCost,
+          childTaskIds: childTaskIds,
         );
         final meter = _usageMeter;
         if (meter != null && totalTokens > 0) {
@@ -1124,7 +1290,7 @@ class IdleExecutor with InitGate {
           }
         }
       }
-      _persist();
+      unawaited(_persist());
     } catch (e) {
       next.error = e.toString();
       // Terminal, like the Result.failure path above: an exception must not
@@ -1132,7 +1298,7 @@ class IdleExecutor with InitGate {
       next.isCompleted = true;
       if (taskId.isNotEmpty) manager?.failTask(taskId, e.toString());
       _logger.w('Idle task failed: ${next.description}', e);
-      _persist();
+      unawaited(_persist());
     } finally {
       // The task finished (success, failure or deferral): return the budget
       // reservation so later prep can spend the tokens (issue #1933).
@@ -1140,7 +1306,7 @@ class IdleExecutor with InitGate {
       next.isRunning = false;
       _isExecuting = false;
       _notify();
-      _persist();
+      unawaited(_persist());
     }
   }
 
@@ -1164,7 +1330,7 @@ class IdleExecutor with InitGate {
     // Schedules on the ordered save chain mirroring LlmTaskManager (which
     // persists on each mutation).
     _disposed = true;
-    _persist();
+    unawaited(_persist());
     stopIdleMonitoring();
     _listeners.clear();
   }
