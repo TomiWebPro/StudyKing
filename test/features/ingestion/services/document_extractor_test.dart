@@ -1121,6 +1121,89 @@ void main() {
       }
     });
 
+    test('extracts pptx slides in presentation order, not part order', () async {
+      // #4119: PowerPoint keeps part names stable when slides are moved, so
+      // slide1/2/3 is creation order; sldIdLst is what the student sees.
+      final archive = Archive();
+      void addTextPart(String name, String xml) {
+        archive.addFile(ArchiveFile(name, xml.length, utf8.encode(xml)));
+      }
+
+      for (final index in [1, 2, 3]) {
+        addTextPart(
+          'ppt/slides/slide$index.xml',
+          '<p:sld xmlns:p="p" xmlns:a="a">'
+              '<p:sp><a:t>SLIDE-$index</a:t></p:sp></p:sld>',
+        );
+      }
+      addTextPart(
+        'ppt/presentation.xml',
+        '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>'
+            '<p:sldId id="256" r:id="rId3"/>'
+            '<p:sldId id="257" r:id="rId1"/>'
+            '<p:sldId id="258" r:id="rId2"/>'
+            '</p:sldIdLst></p:presentation>',
+      );
+      addTextPart(
+        'ppt/_rels/presentation.xml.rels',
+        '<Relationships xmlns="r">'
+            '<Relationship Id="rId1" Target="slides/slide1.xml"/>'
+            '<Relationship Id="rId2" Target="slides/slide2.xml"/>'
+            '<Relationship Id="rId3" Target="slides/slide3.xml"/>'
+            '</Relationships>',
+      );
+
+      final text = await extractZipFromTemp(archive, 'deck.pptx');
+
+      expect(text.indexOf('SLIDE-3'), lessThan(text.indexOf('SLIDE-1')));
+      expect(text.indexOf('SLIDE-1'), lessThan(text.indexOf('SLIDE-2')));
+    });
+
+    test(
+      'extracts pptx slides in numeric order when presentation.xml is '
+      'malformed',
+      () async {
+        final archive = archiveWithParts(
+          'ppt/slides/slide',
+          12,
+          (i) =>
+              '<p:sld xmlns:p="p" xmlns:a="a">'
+              '<p:sp><a:t>SLIDE-${i.toString().padLeft(2, '0')}</a:t>'
+              '</p:sp></p:sld>',
+        );
+        final broken = utf8.encode('<p:presentation><p:sldIdLst>');
+        archive.addFile(
+          ArchiveFile('ppt/presentation.xml', broken.length, broken),
+        );
+        final rels = utf8.encode(
+          '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Target="slides/slide1.xml"/>'
+          '</Relationships>',
+        );
+        archive.addFile(
+          ArchiveFile(
+            'ppt/_rels/presentation.xml.rels',
+            rels.length,
+            rels,
+          ),
+        );
+
+        final text = await extractZipFromTemp(archive, 'deck.pptx');
+
+        var lastIndex = -1;
+        for (var i = 1; i <= 12; i++) {
+          final marker = 'SLIDE-${i.toString().padLeft(2, '0')}';
+          final index = text.indexOf(marker);
+          expect(
+            index,
+            greaterThan(lastIndex),
+            reason: '$marker is out of order in:\n$text',
+          );
+          lastIndex = index;
+        }
+      },
+    );
+
     test('extracts xlsx sheets in numeric order with 10+ sheets', () async {
       final archive = archiveWithParts(
         'xl/worksheets/sheet',
@@ -2276,6 +2359,73 @@ void main() {
       expect(result.figures.length, 1);
       expect(result.figures[0].bytes, jpegBytes);
       expect(result.text, contains('Slide with absolute image target'));
+    });
+
+    test('PPTX presentation order drives text, figures, pages and captions', () async {
+      // #4119: slides named 1/2/3 are presented 3,1,2. Every slide reuses the
+      // same slide-local relationship id, so the image must resolve against
+      // each slide's own rels, and page numbers/captions must follow the
+      // presentation order rather than the part names.
+      final imageBytes = <int, Uint8List>{
+        1: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1]),
+        2: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 2]),
+        3: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 3]),
+      };
+      final archive = Archive();
+      for (final index in [1, 2, 3]) {
+        addTextFile(
+          archive,
+          'ppt/slides/slide$index.xml',
+          '<p:sld xmlns:p="p" xmlns:a="a">'
+              '<p:sp><a:t>SLIDE-$index</a:t></p:sp>'
+              '<p:pic><a:blip r:embed="rId2"/></p:pic>'
+              '</p:sld>',
+        );
+        addTextFile(
+          archive,
+          'ppt/slides/_rels/slide$index.xml.rels',
+          '<Relationships xmlns="r">'
+              '<Relationship Id="rId2" Type="image" '
+              'Target="../media/image$index.jpeg"/>'
+              '</Relationships>',
+        );
+        final bytes = imageBytes[index]!;
+        archive.addFile(ArchiveFile('ppt/media/image$index.jpeg', bytes.length, bytes));
+      }
+      addTextFile(
+        archive,
+        'ppt/presentation.xml',
+        '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>'
+            '<p:sldId id="256" r:id="rId3"/>'
+            '<p:sldId id="257" r:id="rId1"/>'
+            '<p:sldId id="258" r:id="rId2"/>'
+            '</p:sldIdLst></p:presentation>',
+      );
+      addTextFile(
+        archive,
+        'ppt/_rels/presentation.xml.rels',
+        '<Relationships xmlns="r">'
+            '<Relationship Id="rId1" Target="slides/slide1.xml"/>'
+            '<Relationship Id="rId2" Target="slides/slide2.xml"/>'
+            '<Relationship Id="rId3" Target="slides/slide3.xml"/>'
+            '</Relationships>',
+      );
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.text.indexOf('SLIDE-3'), lessThan(result.text.indexOf('SLIDE-1')));
+      expect(result.text.indexOf('SLIDE-1'), lessThan(result.text.indexOf('SLIDE-2')));
+      expect(result.figures.length, 3);
+      expect(result.figures[0].bytes, orderedEquals(imageBytes[3]!));
+      expect(result.figures[1].bytes, orderedEquals(imageBytes[1]!));
+      expect(result.figures[2].bytes, orderedEquals(imageBytes[2]!));
+      expect(result.figures.map((f) => f.pageNumber), [1, 2, 3]);
+      expect(result.figures.map((f) => f.caption), [
+        'Figure (PPTX slide 1)',
+        'Figure (PPTX slide 2)',
+        'Figure (PPTX slide 3)',
+      ]);
     });
   });
 
@@ -5355,6 +5505,88 @@ void main() {
       expect(result.isError, isFalse, reason: result.errorMessage);
       expect(result.text, contains('KEPT-SLIDE'));
     });
+
+    test(
+      'PPTX keeps presentation page numbers around an undecodable slide',
+      () async {
+        // #4119: presented 3,1,2 with the middle slide (slide1) corrupt. The
+        // surviving slides must keep pages 1 and 3 of the presentation, not
+        // the part-name order, and the corrupt slide must not shift them.
+        final jpegA = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0xA]);
+        final jpegB = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0xB]);
+        final archive = Archive()
+          ..addFile(badPart('ppt/slides/slide1.xml'))
+          ..addFile(
+            goodPart(
+              'ppt/slides/slide2.xml',
+              '<p:sld xmlns:p="p" xmlns:a="a"><p:sp><a:t>LAST-SLIDE</a:t>'
+                  '</p:sp><p:pic><a:blip r:embed="rId2"/></p:pic></p:sld>',
+            ),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/slides/slide3.xml',
+              '<p:sld xmlns:p="p" xmlns:a="a"><p:sp><a:t>FIRST-SLIDE</a:t>'
+                  '</p:sp><p:pic><a:blip r:embed="rId2"/></p:pic></p:sld>',
+            ),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/slides/_rels/slide2.xml.rels',
+              '<Relationships xmlns="r">'
+                  '<Relationship Id="rId2" Type="image" '
+                  'Target="../media/image-b.jpeg"/>'
+                  '</Relationships>',
+            ),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/slides/_rels/slide3.xml.rels',
+              '<Relationships xmlns="r">'
+                  '<Relationship Id="rId2" Type="image" '
+                  'Target="../media/image-a.jpeg"/>'
+                  '</Relationships>',
+            ),
+          )
+          ..addFile(
+            ArchiveFile('ppt/media/image-a.jpeg', jpegA.length, jpegA),
+          )
+          ..addFile(
+            ArchiveFile('ppt/media/image-b.jpeg', jpegB.length, jpegB),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/presentation.xml',
+              '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>'
+                  '<p:sldId id="256" r:id="rId3"/>'
+                  '<p:sldId id="257" r:id="rId1"/>'
+                  '<p:sldId id="258" r:id="rId2"/>'
+                  '</p:sldIdLst></p:presentation>',
+            ),
+          )
+          ..addFile(
+            goodPart(
+              'ppt/_rels/presentation.xml.rels',
+              '<Relationships xmlns="r">'
+                  '<Relationship Id="rId1" Target="slides/slide1.xml"/>'
+                  '<Relationship Id="rId2" Target="slides/slide2.xml"/>'
+                  '<Relationship Id="rId3" Target="slides/slide3.xml"/>'
+                  '</Relationships>',
+            ),
+          );
+
+        final result = await extractArchive(archive, 'deck.pptx');
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, contains('FIRST-SLIDE'));
+        expect(result.text, contains('LAST-SLIDE'));
+        expect(result.figures.length, 2);
+        expect(result.figures.first.pageNumber, 1);
+        expect(result.figures.first.bytes, orderedEquals(jpegA));
+        expect(result.figures.last.pageNumber, 3);
+        expect(result.figures.last.bytes, orderedEquals(jpegB));
+      },
+    );
 
     test(
       'PPTX reports a typed failure when every slide is undecodable',
