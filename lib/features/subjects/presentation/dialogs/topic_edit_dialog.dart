@@ -35,6 +35,7 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
   late TextEditingController _syllabusController;
   late String _parentId;
   late int _sortOrder;
+  bool _titleMissing = false;
 
   bool get _isEditing => widget.topic != null;
 
@@ -153,7 +154,11 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
                 labelText: l10n.topicTitleLabel,
                 hintText: l10n.topicTitleHint,
                 border: const OutlineInputBorder(),
+                errorText: _titleMissing ? l10n.requiredField : null,
               ),
+              onChanged: (_) {
+                if (_titleMissing) setState(() => _titleMissing = false);
+              },
               textCapitalization: TextCapitalization.sentences,
               autofocus: true,
             ),
@@ -206,7 +211,10 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
         ),
         ElevatedButton(
           onPressed: () {
-            if (_titleController.text.trim().isEmpty) return;
+            if (_titleController.text.trim().isEmpty) {
+              setState(() => _titleMissing = true);
+              return;
+            }
             Navigator.pop(context, _buildTopic());
           },
           child: Text(l10n.save),

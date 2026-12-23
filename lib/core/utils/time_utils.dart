@@ -89,7 +89,8 @@ String formatDurationFromContext(BuildContext context, Duration duration, {bool 
 
 String formatTimer(Duration duration, {AppLocalizations? l10n}) {
   if (duration.isNegative) return formatTimer(-duration, l10n: l10n);
-  final sep = _getDurationSeparator(l10n);
+  // A clock, not a list of parts like [formatDuration].
+  const sep = ':';
   final localeName = l10n?.localeName ?? 'en';
   final h = duration.inHours;
   final m = duration.inMinutes.remainder(60);

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -113,12 +115,17 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context)!;
+    if (R99Style.maybeOf(context) != null) {
+      return R99Paper(
+        padding: EdgeInsets.zero,
+        child: Builder(builder: (context) => _sheet(context, ref)),
+      );
+    }
     return Container(
       padding: ResponsiveUtils.cardPadding(context),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: AppRadius.circularMd,
         boxShadow: [
           BoxShadow(
             color: Theme.of(context).shadowColor.withValues(alpha: 0.05),
@@ -127,7 +134,60 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           ),
         ],
       ),
-      child: Column(
+      child: _content(context, ref),
+    );
+  }
+
+  /// The question on a sheet of paper, its kind in the head.
+  Widget _sheet(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final style = R99Style.maybeOf(context)!;
+    final text = Theme.of(context).textTheme;
+    final unverified =
+        question.validationStatus == ValidationStatus.pending ||
+        question.validationStatus == ValidationStatus.needsReview;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        R99PaperHead(
+          child: Wrap(
+            spacing: 14,
+            runSpacing: 2,
+            children: [
+              Text(
+                question.type.localizedLabel(l10n),
+                style: text.labelLarge?.copyWith(color: style.accentText),
+              ),
+              // An unreviewed AI-generated question must say so (see below).
+              if (unverified)
+                Text(
+                  l10n.aiGeneratedUnverified,
+                  style: text.labelLarge?.copyWith(color: style.pending),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 26),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                question.text,
+                style: text.titleLarge?.copyWith(height: 1.4),
+              ),
+              const SizedBox(height: 22),
+              _buildQuestionWidget(context, ref),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _content(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
@@ -143,7 +203,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                   color: Theme.of(
                     context,
                   ).colorScheme.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Text(
                   question.type.localizedLabel(l10n),
@@ -164,7 +224,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                   ),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.tertiaryContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    borderRadius: AppRadius.circularSm,
                   ),
                   child: Text(
                     l10n.aiGeneratedUnverified,
@@ -187,8 +247,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
           _buildQuestionWidget(context, ref),
         ],
-      ),
-    );
+      );
   }
 
   Widget _buildQuestionWidget(BuildContext context, WidgetRef ref) {
@@ -326,7 +385,12 @@ class _FreeTextAnswerState extends State<_FreeTextAnswer> {
 
   void _emit() {
     if (_applyingExternalAnswer) return;
-    widget.onAnswerSelected(_controller.text);
+    // Blank (including whitespace-only) text is not an answer: emit null
+    // so the parent disables Submit and re-shows Skip, mirroring
+    // _MathExpressionAnswerState._emit. Emitting ''/spaces enabled Submit
+    // and recorded a mastery attempt for an empty answer.
+    final text = _controller.text;
+    widget.onAnswerSelected(text.trim().isEmpty ? null : text);
     // Refresh the essay character count even before the parent echoes the
     // new answer back through [widget.currentAnswer].
     if (mounted) setState(() {});
@@ -349,7 +413,7 @@ class _FreeTextAnswerState extends State<_FreeTextAnswer> {
               ? l10n.yourAnswerCharacters(charCount)
               : l10n.yourAnswer,
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
           ),
           filled: true,
         ),
@@ -449,7 +513,7 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
             decoration: InputDecoration(
               labelText: l10n.yourAnswer,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.sm),
+                borderRadius: AppRadius.circularSm,
               ),
               filled: true,
             ),
