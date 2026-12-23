@@ -116,6 +116,18 @@ class _FakeAttemptRepository extends AttemptRepository {
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async {
     return Result.success(attempts);
   }
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudentAndSubject(
+    String studentId,
+    String subjectId,
+  ) async {
+    return Result.success(
+      attempts
+          .where((a) => a.studentId == studentId && a.subjectId == subjectId)
+          .toList(),
+    );
+  }
 }
 
 class _FakeQuestionRepository extends QuestionRepository {
@@ -130,6 +142,14 @@ class _FakeQuestionRepository extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async {
     return Result.success(_questions);
+  }
+
+  @override
+  Future<Result<Question?>> get(String id) async {
+    for (final question in _questions) {
+      if (question.id == id) return Result.success(question);
+    }
+    return Result.success(null);
   }
 }
 
@@ -874,6 +894,69 @@ void main() {
 
       expect(find.textContaining('Spaced Repetition'), findsWidgets);
       expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    group('pending mistake review', () {
+      testWidgets(
+          'lists earlier-session mistakes and starts a redo session (#2898)',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Mathematics'));
+        final repo = _FakeSubjectRepository(box);
+        final question = _makeQuestion(id: 'q1', subjectId: '1');
+        final qRepo = _FakeQuestionRepository([question]);
+        final attemptRepo = _FakeAttemptRepository([
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'test-student-id',
+            questionId: 'q1',
+            subjectId: '1',
+            isCorrect: false,
+            timestamp: DateTime(2026, 1, 1),
+            userAnswer: 'wrong',
+          ),
+        ]);
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: repo,
+          questionRepo: qRepo,
+          attemptRepo: attemptRepo,
+        ));
+        await tester.pumpAndSettle();
+
+        final entry = find.text('Review Pending Mistakes');
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+
+        // The uncorrected mistake from the earlier session is reachable.
+        expect(find.text('Review Mistakes'), findsOneWidget);
+        expect(find.text('Question'), findsWidgets);
+
+        await tester.tap(find.text('Redo Incorrect Questions'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Practice Session'), findsOneWidget);
+      });
+
+      testWidgets('shows a message when there are no pending mistakes',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Mathematics'));
+        final repo = _FakeSubjectRepository(box);
+
+        await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
+        await tester.pumpAndSettle();
+
+        final entry = find.text('Review Pending Mistakes');
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+
+        expect(find.text('No mistakes to review'), findsOneWidget);
+      });
     });
 
     group('spaced repetition subject selector', () {

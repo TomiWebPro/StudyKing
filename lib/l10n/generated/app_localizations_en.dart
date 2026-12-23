@@ -2318,6 +2318,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reviewMistakes => 'Review Mistakes';
 
   @override
+  String get reviewPendingMistakes => 'Review Pending Mistakes';
+
+  @override
+  String get reviewPendingMistakesDescription =>
+      'Re-practice mistakes from earlier sessions';
+
+  @override
   String reviewMistakesDescription(int count) {
     return 'Review $count mistakes from this session';
   }
