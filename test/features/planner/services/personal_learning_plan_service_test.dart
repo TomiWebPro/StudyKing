@@ -3133,6 +3133,110 @@ void main() {
           expect(stored.completionPercentage, 100.0);
         });
 
+        test(
+            'accumulates milestone progress across separate days/calls '
+            'and completes only at the end', () async {
+          // Regression for the gate finding: the evidence of a previous day
+          // must survive the next call, or a 3-topic milestone can never
+          // pass 1/3 when the student studies one topic per day.
+          final roadmap = RoadmapModel(
+            id: 'rm-multiday',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1', 'topic-2', 'topic-3'],
+                order: 1,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+          var stored = (await roadmapRepo.loadRoadmap('rm-multiday')).data!;
+          expect(stored.milestones.single.progress, closeTo(1 / 3, 0.001));
+          expect(stored.milestones.single.isCompleted, isFalse);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-2']);
+          stored = (await roadmapRepo.loadRoadmap('rm-multiday')).data!;
+          expect(stored.milestones.single.progress, closeTo(2 / 3, 0.001));
+          expect(stored.milestones.single.isCompleted, isFalse,
+              reason: 'a partial multi-day sequence must stay incomplete');
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-3']);
+          stored = (await roadmapRepo.loadRoadmap('rm-multiday')).data!;
+          expect(stored.milestones.single.progress, 1.0);
+          expect(stored.milestones.single.isCompleted, isTrue);
+          expect(stored.completionPercentage, 100.0);
+        });
+
+        test('accumulates a split 2+1 milestone across calls', () async {
+          final roadmap = RoadmapModel(
+            id: 'rm-split',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1', 'topic-2', 'topic-3'],
+                order: 1,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-1', 'topic-2']);
+          var stored = (await roadmapRepo.loadRoadmap('rm-split')).data!;
+          expect(stored.milestones.single.progress, closeTo(2 / 3, 0.001));
+          expect(stored.milestones.single.isCompleted, isFalse);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-3']);
+          stored = (await roadmapRepo.loadRoadmap('rm-split')).data!;
+          expect(stored.milestones.single.progress, 1.0);
+          expect(stored.milestones.single.isCompleted, isTrue);
+        });
+
+        test('keeps legacy progress without regressing it', () async {
+          // Records written before completedTopicIds existed only carry a
+          // scalar progress; it must not drop when new evidence arrives.
+          final roadmap = RoadmapModel(
+            id: 'rm-legacy',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1', 'topic-2', 'topic-3'],
+                order: 1,
+                progress: 0.5,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+          var stored = (await roadmapRepo.loadRoadmap('rm-legacy')).data!;
+          expect(stored.milestones.single.progress, 0.5,
+              reason: 'legacy displayed progress must not regress');
+          expect(stored.milestones.single.completedTopicIds, ['topic-1']);
+          expect(stored.milestones.single.isCompleted, isFalse);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-2', 'topic-3']);
+          stored = (await roadmapRepo.loadRoadmap('rm-legacy')).data!;
+          expect(stored.milestones.single.progress, 1.0);
+          expect(stored.milestones.single.isCompleted, isTrue);
+        });
+
         test('returns failure when the roadmap save fails', () async {
           final roadmap = RoadmapModel(
             id: 'rm-save-fail',

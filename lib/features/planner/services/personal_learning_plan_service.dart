@@ -1110,16 +1110,38 @@ class PersonalLearningPlanService {
         bool changed = false;
         final updatedMilestones = roadmap.milestones.map((m) {
           if (m.isCompleted) return m;
-          final covered = m.topicsCovered.where(completedTopicIds.contains).length;
+          if (m.topicsCovered.isEmpty) return m;
+          // A milestone usually spans many study days, but each call only
+          // knows the topics studied today. Keep the evidence on the
+          // milestone and grow it, otherwise progress can never pass one
+          // day's share and the milestone never completes (#1251).
+          final done = <String>{...m.completedTopicIds, ...completedTopicIds};
+          final coveredTopics = m.topicsCovered.where(done.contains).toList();
+          final covered = coveredTopics.length;
           if (covered == 0) return m;
           final progress = covered / m.topicsCovered.length;
           final isCompleted = covered == m.topicsCovered.length;
+          // Legacy records store progress without the topic set; never
+          // regress what they already show, but still record new evidence.
+          final nextProgress =
+              m.completedTopicIds.isEmpty && m.progress > progress
+                  ? m.progress
+                  : progress;
+          final stored = m.completedTopicIds.toSet();
+          final idsChanged = coveredTopics.any((t) => !stored.contains(t));
           // One covered topic used to complete the whole milestone; only
           // record forward progress, and complete it when every covered
-          // topic is done.
-          if (!isCompleted && progress <= m.progress) return m;
+          // topic is done. The set is persisted even when progress does not
+          // move, or the next day would start from zero again.
+          if (!isCompleted && nextProgress <= m.progress && !idsChanged) {
+            return m;
+          }
           changed = true;
-          return m.copyWith(progress: progress, isCompleted: isCompleted);
+          return m.copyWith(
+            progress: nextProgress,
+            isCompleted: isCompleted,
+            completedTopicIds: coveredTopics,
+          );
         }).toList();
         if (changed) {
           final completedCount = updatedMilestones.where((m) => m.isCompleted).length;
