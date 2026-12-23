@@ -3,6 +3,8 @@
 // deliberately broken in exactly one way and is run through the real
 // [runScreenGoldenEntry] runner.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -38,7 +40,15 @@ void main() {
           _Fixture(locale: locale, scale: scale, fillWidth: true),
     );
 
-    await runScreenGoldenEntry(tester, entry);
+    final failure = await _capturedFailure(
+      () => runScreenGoldenEntry(tester, entry),
+    );
+
+    expect(
+      failure,
+      isNull,
+      reason: 'an entry that reflows at 1200 must not trip the width guard',
+    );
   });
 
   testWidgets('RTL-only overflow fails an entry without tolerance', (
@@ -76,7 +86,26 @@ void main() {
       ),
     );
 
-    await runScreenGoldenEntry(tester, entry);
+    final printed = <String>[];
+    final failure = await _capturedFailure(
+      () => runZoned(
+        () => runScreenGoldenEntry(tester, entry),
+        zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => printed.add(line),
+        ),
+      ),
+    );
+
+    expect(
+      failure,
+      isNull,
+      reason: 'a tolerated overflow must not fail the entry',
+    );
+    expect(
+      printed.join('\n'),
+      contains('rtl_overflow_tolerated_fixture: RenderFlex overflow'),
+      reason: 'a tolerated overflow must still be reported, not swallowed',
+    );
   });
 }
 
