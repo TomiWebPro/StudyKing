@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/study_chart.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/mermaid_parser.dart';
@@ -121,6 +122,7 @@ class _FlowchartRenderer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final nodes = spec.nodes;
 
     Widget nodeBox(MermaidNode node) => Container(
@@ -128,7 +130,7 @@ class _FlowchartRenderer extends StatelessWidget {
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerHighest,
             border: Border.all(color: theme.colorScheme.outlineVariant),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: AppRadius.circularSm,
           ),
           child: Text(
             node.label,
@@ -160,7 +162,7 @@ class _FlowchartRenderer extends StatelessWidget {
 
     return _DiagramCard(
       icon: Icons.account_tree,
-      title: spec.title ?? 'Flowchart',
+      title: spec.title ?? l10n?.flowchart ?? 'Flowchart',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -187,7 +189,7 @@ class LabelCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.primaryContainer.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppRadius.resolve(6)),
       ),
       child: Text(text, style: theme.textTheme.bodySmall),
     );
@@ -213,12 +215,13 @@ class _PieRenderer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final slices = spec.slices;
     if (slices.isEmpty) {
       return _DiagramCard(
         icon: Icons.pie_chart,
-        title: spec.title ?? 'Pie Chart',
-        body: Text('No data', style: theme.textTheme.bodySmall),
+        title: spec.title ?? l10n?.pieChart ?? 'Pie Chart',
+        body: Text(l10n?.noData ?? 'No data', style: theme.textTheme.bodySmall),
       );
     }
 
@@ -247,7 +250,7 @@ class _PieRenderer extends StatelessWidget {
 
     return _DiagramCard(
       icon: Icons.pie_chart,
-      title: spec.title ?? 'Pie Chart',
+      title: spec.title ?? l10n?.pieChart ?? 'Pie Chart',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -348,12 +351,13 @@ class _BarRenderer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final data = spec.barData;
     if (data.isEmpty) {
       return _DiagramCard(
         icon: Icons.bar_chart,
-        title: spec.title ?? 'Chart',
-        body: Text('No data', style: theme.textTheme.bodySmall),
+        title: spec.title ?? l10n?.barChart ?? 'Chart',
+        body: Text(l10n?.noData ?? 'No data', style: theme.textTheme.bodySmall),
       );
     }
     final maxVal = data.map((d) => d.value).reduce(math.max);
@@ -373,8 +377,9 @@ class _BarRenderer extends StatelessWidget {
                   height: d.value * heightScale,
                   decoration: BoxDecoration(
                     color: accent,
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(4)),
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(AppRadius.resolve(AppRadius.xs)),
+                    ),
                   ),
                 ),
               const SizedBox(height: 4),
@@ -394,7 +399,7 @@ class _BarRenderer extends StatelessWidget {
 
     return _DiagramCard(
       icon: Icons.bar_chart,
-      title: spec.title ?? 'Chart',
+      title: spec.title ?? l10n?.barChart ?? 'Chart',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -427,19 +432,20 @@ class _TableRenderer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final headers = spec.tableHeaders;
     final rows = spec.tableRows;
     if (headers.isEmpty && rows.isEmpty) {
       return _DiagramCard(
         icon: Icons.table_chart,
-        title: 'Table',
-        body: Text('No data', style: theme.textTheme.bodySmall),
+        title: l10n?.tableChart ?? 'Table',
+        body: Text(l10n?.noData ?? 'No data', style: theme.textTheme.bodySmall),
       );
     }
 
     return _DiagramCard(
       icon: Icons.table_chart,
-      title: AppLocalizations.of(context)?.chartData ?? 'Table',
+      title: l10n?.tableChart ?? 'Table',
       body: StudyTable(rows: [if(headers.isNotEmpty) headers,...rows]),
     );
   }

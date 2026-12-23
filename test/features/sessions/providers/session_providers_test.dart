@@ -1,9 +1,12 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
+import 'package:studyking/features/sessions/services/study_timer_service.dart';
 
 class _FakeSessionRepository extends SessionRepository {
   final List<Session> sessions;
@@ -321,6 +324,13 @@ void main() {
     });
 
     test('aggregates multiple sessions correctly', () async {
+      // Anchor to local midday, not DateTime.now(): with now-relative
+      // offsets a run in the first 30 minutes after midnight puts the
+      // "30 minutes ago" session on yesterday, so todayStats counts 1
+      // session instead of 2 (the failure seen in PR #1506's CI at
+      // 00:17 UTC and on master just after midnight). Midday today
+      // and midday yesterday fall on the intended calendar days at
+      // any wall-clock time the suite runs.
       final now = DateTime.now();
       final middayToday = DateTime(now.year, now.month, now.day, 12);
       final session1 = Session(
@@ -418,6 +428,47 @@ void main() {
       final result = await container.read(todayStatsProvider.future);
       expect(result.isFailure, true);
       expect(result.error, 'getTodayStats failed');
+    });
+  });
+
+  group('studyCapGuardProvider', () {
+    test('creates a StudyCapGuard and caches it', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final guard1 = container.read(studyCapGuardProvider);
+      final guard2 = container.read(studyCapGuardProvider);
+      expect(guard1, isA<StudyCapGuard>());
+      expect(guard1, same(guard2));
+    });
+
+    test('behavioral: an unconfigured cap allows a session to start',
+        () async {
+      // No settings box is open in unit tests, so the cap reads as disabled
+      // (0) and the guard must allow the start instead of failing closed.
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(studyCapGuardProvider).checkBeforeStart(
+                additionalMinutes: 30,
+              );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.capReached, isFalse);
+    });
+
+    test('can be overridden with a fake', () {
+      final fakeGuard = StudyCapGuard(
+        timerService: StudyTimerService(repository: _FakeSessionRepository()),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          studyCapGuardProvider.overrideWithValue(fakeGuard),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(studyCapGuardProvider), same(fakeGuard));
     });
   });
 }

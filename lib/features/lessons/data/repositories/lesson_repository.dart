@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -7,18 +5,23 @@ import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 
 class LessonRepository extends Repository<Lesson> {
   LessonRepository() : super(boxName: HiveBoxNames.lessons);
   static final Logger _logger = const Logger('LessonRepository');
 
-  /// Per-lesson write chains: `addBlock` is a read-modify-write of the whole
-  /// [Lesson], so overlapping appends must be serialized or the later save
-  /// overwrites the earlier block list with a stale copy (lost update).
-  static final Map<String, Future<void>> _writeChains = {};
+  /// `addBlock` is a read-modify-write of the whole [Lesson], so overlapping
+  /// appends must be serialized or the later save overwrites the earlier
+  /// block list with a stale copy (lost update, #1843). This is the shared
+  /// primitive from `core/utils/serialized_write_queue.dart`, not a private
+  /// copy, so future fixes to the queue reach every caller.
+  static final SerializedWriteQueue _writeQueue = SerializedWriteQueue();
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.lessons);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.lessons);
+    }, context: 'LessonRepository.init');
   }
 
   Future<Result<void>> create(Lesson lesson) async {
@@ -41,7 +44,7 @@ class LessonRepository extends Repository<Lesson> {
     ValidationStatus status,
   ) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Lesson_box_not_open');
       }
       final lesson = box.get(lessonId);
@@ -85,34 +88,24 @@ class LessonRepository extends Repository<Lesson> {
     }
   }
 
-  Future<Result<void>> addBlock(LessonBlock block) async {
-    final lessonId = block.lessonId;
-    final previous = _writeChains[lessonId];
-    final completer = Completer<void>();
-    _writeChains[lessonId] = completer.future;
-    try {
-      if (previous != null) await previous;
-      final lessonResult = await get(lessonId);
-      if (lessonResult.isFailure) {
-        return Result.failure(lessonResult.error);
+  Future<Result<void>> addBlock(LessonBlock block) {
+    return _writeQueue.run(block.lessonId, () async {
+      try {
+        final lessonResult = await get(block.lessonId);
+        if (lessonResult.isFailure) {
+          return Result.failure(lessonResult.error);
+        }
+        final lesson = lessonResult.data;
+        if (lesson == null) {
+          return Result.failure('Lesson_not_found: ${block.lessonId}');
+        }
+        final updated = lesson.copyWith(blocks: [...lesson.blocks, block]);
+        return await save(lesson.id, updated);
+      } catch (e) {
+        _logger.w('Error adding block to lesson', e);
+        return Result.failure(e.toString());
       }
-      final lesson = lessonResult.data;
-      if (lesson == null) {
-        return Result.failure('Lesson_not_found: $lessonId');
-      }
-      final updated = lesson.copyWith(blocks: [...lesson.blocks, block]);
-      return await save(lesson.id, updated);
-    } catch (e) {
-      _logger.w('Error adding block to lesson', e);
-      return Result.failure(e.toString());
-    } finally {
-      // Always release the next append in the chain, even on failure, and
-      // drop the entry once no one is queued behind this write.
-      completer.complete();
-      if (identical(_writeChains[lessonId], completer.future)) {
-        _writeChains.remove(lessonId);
-      }
-    }
+    });
   }
 
   Future<Result<List<LessonBlock>>> getBlocksForLesson(String lessonId) async {

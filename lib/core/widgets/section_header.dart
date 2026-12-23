@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 
 class SectionHeader extends StatelessWidget {
   const SectionHeader({
@@ -9,6 +11,7 @@ class SectionHeader extends StatelessWidget {
     required this.title,
     this.trailing,
     this.spacing = 8,
+    this.headingLevel = 2,
   });
 
   final IconData icon;
@@ -18,9 +21,33 @@ class SectionHeader extends StatelessWidget {
   /// The gap below the header row, in logical pixels.
   final double spacing;
 
+  /// The semantics heading level exposed for [title].
+  ///
+  /// Document outline rule: page titles and full-screen empty/error states
+  /// are level 1, a section is level 2, and a section nested inside a
+  /// level-2 section is level 3. Never skip a level.
+  final int headingLevel;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final archive = R99Style.maybeOf(context);
+    if (archive != null) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: spacing + 4),
+        child: R99Heading(
+          style: archive,
+          title: title,
+          headingLevel: headingLevel,
+          leading: Icon(
+            icon,
+            size: ResponsiveUtils.iconSize(context, AppIconSize.inline),
+            color: archive.textMuted,
+          ),
+          trailing: trailing,
+        ),
+      );
+    }
     final style = theme.textTheme.titleMedium!;
     final painter = TextPainter(
       text: TextSpan(style: style),
@@ -50,7 +77,10 @@ class SectionHeader extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Semantics(headingLevel: 3, child: Text(title, style: style)),
+            child: Semantics(
+              headingLevel: headingLevel,
+              child: Text(title, style: style),
+            ),
           ),
           if (trailing != null) firstLine(trailing!),
         ],

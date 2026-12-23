@@ -14,8 +14,7 @@ class _FakeLessonRepository extends LessonRepository {
   final Map<String, LessonBlock> _blockStorage = {};
 
   @override
-  Future<void> init() async {
-  }
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async {
@@ -599,6 +598,22 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Lesson_not_found'));
       });
+
+      test('returns the intended failure instead of throwing when the box is closed', () async {
+        // The shared lessons box is open from setUp, and Repository.isOpen
+        // lazily attaches to a globally open box, so close it first to
+        // exercise the genuinely closed-box path.
+        await Hive.close();
+        final closedRepo = LessonRepository();
+
+        final result = await closedRepo.setValidationStatus(
+          'any-lesson',
+          ValidationStatus.approved,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Lesson_box_not_open');
+      });
     });
   });
 
@@ -610,9 +625,11 @@ void main() {
     });
 
     group('init', () {
-      test('error during init is logged and rethrown', () async {
+      test('error during init returns Result.failure instead of throwing', () async {
         final repo = _FailingInitLessonRepository();
-        await expectLater(repo.init(), throwsException);
+        final result = await repo.init();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to open box'));
       });
     });
 
