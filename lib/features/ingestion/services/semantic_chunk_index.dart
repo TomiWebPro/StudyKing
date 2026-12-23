@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:hive_flutter/hive_flutter.dart';
@@ -59,6 +60,43 @@ class SemanticChunkIndex {
   /// Persistence seam: replaces the Hive box write so storage failures can
   /// be simulated with a hand-written fake (AGENTS.md: no mocking framework).
   final Future<void> Function(String key, Map<String, dynamic> value)? _persist;
+
+  /// Per-source epoch, bumped by every [removeForSource].
+  ///
+  /// [indexSourceChunks] captures the epoch after its own initial clear and
+  /// stops as soon as it advances: a delete (or a competing re-index) that
+  /// ran meanwhile wins, so no vector for the removed source is written
+  /// afterwards - not to memory and not to the box or its backups.
+  final Map<String, int> _sourceEpoch = {};
+
+  /// Tail of the serialized operation chain per source id.
+  ///
+  /// Writes and deletes for one source run one at a time, so a
+  /// [putEmbedding] awaiting its box write can never complete after a
+  /// concurrent [removeForSource] and resurrect a deleted row.
+  final Map<String, Future<void>> _sourceTail = {};
+
+  int _epochOf(String sourceId) => _sourceEpoch[sourceId] ?? 0;
+
+  Future<T> _serializedForSource<T>(
+    String sourceId,
+    Future<T> Function() action,
+  ) async {
+    final previous = _sourceTail[sourceId] ?? Future<void>.value();
+    final completer = Completer<void>();
+    _sourceTail[sourceId] = completer.future;
+    try {
+      await previous;
+      return await action();
+    } finally {
+      if (identical(_sourceTail[sourceId], completer.future)) {
+        // The chain entry is this operation's own tail; the future is
+        // completed right below, so nothing waits on the returned handle.
+        unawaited(_sourceTail.remove(sourceId));
+      }
+      completer.complete();
+    }
+  }
 
   SemanticChunkIndex({
     EmbeddingService? embeddingService,
@@ -224,13 +262,23 @@ class SemanticChunkIndex {
           ? modelId
           : _embeddingModelId,
     );
-    final persisted = await _persistEntry(entry);
-    if (persisted.isFailure) {
-      return persisted;
-    }
-    _embeddings[entry.key] = entry.embedding;
-    _modelIds[entry.key] = entry.modelId;
-    return Result.success(null);
+    final epoch = _epochOf(sourceId);
+    return _serializedForSource(sourceId, () async {
+      // A delete (or a competing re-index) ran while this write was queued:
+      // it owns the source now, so nothing may be persisted or exposed.
+      if (_epochOf(sourceId) != epoch) {
+        return Result.failure(
+          'Source $sourceId was removed or re-indexed; embedding not stored',
+        );
+      }
+      final persisted = await _persistEntry(entry);
+      if (persisted.isFailure) {
+        return persisted;
+      }
+      _embeddings[entry.key] = entry.embedding;
+      _modelIds[entry.key] = entry.modelId;
+      return Result.success(null);
+    });
   }
 
   /// Removes all stored vectors for [sourceId] (e.g. on source re-ingest or
@@ -244,39 +292,44 @@ class SemanticChunkIndex {
     if (sourceId.isEmpty) {
       return Result.failure('sourceId must not be empty');
     }
-    try {
-      final ready = await _awaitInitIfStarted();
-      if (!ready) {
-        return Result.failure(
-          'Chunk embedding store unavailable: init did not open the box',
-        );
-      }
-      final prefix = '$sourceId:';
-      final box = _box;
-      final persistedKeys = <String>[
-        if (box != null && box.isOpen)
-          ...box.keys
-              .where((k) => k is String && k.startsWith(prefix))
-              .cast<String>(),
-      ];
-      final keySet = <String>{
-        ..._embeddings.keys.where((k) => k.startsWith(prefix)),
-        ...persistedKeys,
-      };
-      for (final key in keySet) {
-        _embeddings.remove(key);
-        _modelIds.remove(key);
-      }
-      if (box != null && box.isOpen) {
-        for (final key in keySet) {
-          await box.delete(key);
+    return _serializedForSource(sourceId, () async {
+      // Advancing the epoch invalidates every in-flight index/write for this
+      // source, including one that is only waiting on its box write.
+      _sourceEpoch[sourceId] = _epochOf(sourceId) + 1;
+      try {
+        final ready = await _awaitInitIfStarted();
+        if (!ready) {
+          return Result.failure(
+            'Chunk embedding store unavailable: init did not open the box',
+          );
         }
+        final prefix = '$sourceId:';
+        final box = _box;
+        final persistedKeys = <String>[
+          if (box != null && box.isOpen)
+            ...box.keys
+                .where((k) => k is String && k.startsWith(prefix))
+                .cast<String>(),
+        ];
+        final keySet = <String>{
+          ..._embeddings.keys.where((k) => k.startsWith(prefix)),
+          ...persistedKeys,
+        };
+        for (final key in keySet) {
+          _embeddings.remove(key);
+          _modelIds.remove(key);
+        }
+        if (box != null && box.isOpen) {
+          for (final key in keySet) {
+            await box.delete(key);
+          }
+        }
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to remove embeddings for source $sourceId', e);
+        return Result.failure(e.toString());
       }
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to remove embeddings for source $sourceId', e);
-      return Result.failure(e.toString());
-    }
+    });
   }
 
   /// Embeds every chunk of [source] (one [EmbeddingService.embed] call per
@@ -312,14 +365,31 @@ class SemanticChunkIndex {
     if (chunks.isEmpty) {
       return Result.success(0);
     }
+    // Snapshot after our own clear: any later bump means a delete (or a
+    // competing re-index) took over the source, so this run must stop.
+    final epoch = _epochOf(source.id);
     final modelId = (embeddingModelId != null && embeddingModelId.isNotEmpty)
         ? embeddingModelId
         : _embeddingModelId;
     var indexed = 0;
     for (final chunk in chunks) {
+      if (_epochOf(source.id) != epoch) {
+        return Result.failure(
+          'Indexing of source ${source.id} was superseded '
+          'by a delete or re-index',
+        );
+      }
       final text = chunk.text;
       if (text.normalized.isEmpty) continue;
       final result = await _embedAndMeter(text: text, modelId: modelId);
+      if (_epochOf(source.id) != epoch) {
+        // The source was deleted (or re-indexed) while this chunk was
+        // embedding: stop before writing its vector.
+        return Result.failure(
+          'Indexing of source ${source.id} was superseded '
+          'by a delete or re-index',
+        );
+      }
       if (result.isFailure) {
         _logger.w(
           'Failed to embed chunk ${chunk.chunkIndex} of source ${source.id}',
@@ -337,6 +407,11 @@ class SemanticChunkIndex {
       );
       if (putResult.isSuccess) {
         indexed++;
+      } else if (_epochOf(source.id) != epoch) {
+        return Result.failure(
+          'Indexing of source ${source.id} was superseded '
+          'by a delete or re-index',
+        );
       } else {
         _logger.w(
           'Failed to store embedding for chunk ${chunk.chunkIndex} '

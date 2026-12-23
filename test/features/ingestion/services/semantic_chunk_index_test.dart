@@ -15,6 +15,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 
 /// Hand-written fake HTTP client (no mockito/mocktail) - AGENTS.md.
@@ -45,6 +46,14 @@ class FakeEmbeddingService extends EmbeddingService {
   int calls = 0;
   String? lastModelId;
 
+  /// When set, every embed waits for this future - a test can hold a chunk
+  /// embed in flight while it runs another operation.
+  Completer<void>? gate;
+
+  /// Completed when the first embed call starts, so a test can await the
+  /// in-flight window deterministically.
+  Completer<void>? started;
+
   FakeEmbeddingService({
     this.vectorsByText = const {},
     this.alwaysFail = false,
@@ -58,6 +67,10 @@ class FakeEmbeddingService extends EmbeddingService {
   }) async {
     calls++;
     lastModelId = modelId;
+    final started = this.started;
+    if (started != null && !started.isCompleted) started.complete();
+    final gate = this.gate;
+    if (gate != null) await gate.future;
     if (alwaysThrow) throw StateError('simulated embed throw');
     if (alwaysFail) return Result.failure('simulated embed failure');
     final vector = vectorsByText[text];
@@ -595,6 +608,49 @@ void main() {
         box.keys.where((k) => '$k'.startsWith('s1:')).toSet(),
         {'s1:0', 's1:1'},
       );
+    });
+
+    test(
+        'delete during in-flight indexSourceChunks leaves no orphaned rows',
+        () async {
+      // PROBE3 convergence: a source is deleted while chunk 0 of its
+      // re-index is still embedding. The in-flight run must not write the
+      // deleted source's vectors afterwards - not to memory, not to the box
+      // (and therefore not to any backup of it).
+      final gate = Completer<void>();
+      final started = Completer<void>();
+      final service = FakeEmbeddingService(vectorsByText: {
+        'a': [1.0, 0.0],
+        'b': [0.0, 1.0],
+      })
+        ..gate = gate
+        ..started = started;
+      final index = SemanticChunkIndex(embeddingService: service);
+      expect((await index.init()).isSuccess, isTrue);
+      HiveInitializer.registerAdapters();
+      final repo = SourceRepository(semanticIndex: index);
+      expect((await repo.init()).isSuccess, isTrue);
+      final source = _source('src-del', [
+        {'chunkIndex': 0, 'text': 'a'},
+        {'chunkIndex': 1, 'text': 'b'},
+      ]);
+      expect((await repo.create(source)).isSuccess, isTrue);
+
+      final indexing = index.indexSourceChunks(source);
+      await started.future; // chunk 0's embed is now in flight
+      final deleted = await repo.delete('src-del');
+      expect(deleted.isSuccess, isTrue);
+
+      gate.complete();
+      final indexed = await indexing;
+      // The delete wins: the superseded run is a failure, not a success.
+      expect(indexed.isFailure, isTrue);
+
+      final box = Hive.box<dynamic>(HiveBoxNames.chunkEmbeddings);
+      expect(index.embeddingCount, 0);
+      expect(box.keys.where((k) => '$k'.startsWith('src-del:')), isEmpty);
+      final sources = await repo.getAll();
+      expect(sources.data!.where((s) => s.id == 'src-del'), isEmpty);
     });
 
     test('removeForSource deletes persisted rows not loaded in memory',
