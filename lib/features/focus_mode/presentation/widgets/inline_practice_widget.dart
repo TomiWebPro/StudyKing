@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -163,7 +165,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       _isLoading = true;
       _loadFailed = false;
     });
-    _loadQuestions();
+    unawaited(_loadQuestions());
   }
 
   Future<void> _submitAnswer() async {

@@ -179,6 +179,20 @@ extension DateTimeX on DateTime {
       year == other.year && month == other.month && day == other.day;
 
   DateTime get dateOnly => DateTime(year, month, day);
+
+  /// This instant's local calendar day as a date-only [DateTime].
+  ///
+  /// Persisted instants can be UTC (ISO-Z strings from restore/import, Hive
+  /// round-trips) while the student experiences local days. Day-boundary
+  /// decisions must normalize here instead of comparing raw
+  /// year/month/day fields of possibly-UTC values (#807).
+  DateTime get localCalendarDay => toLocal().dateOnly;
+
+  /// Whether [other] falls on the same local calendar day as this instant.
+  ///
+  /// Prefer this over [isSameDay] whenever either value may be UTC.
+  bool isSameLocalCalendarDay(DateTime other) =>
+      localCalendarDay == other.localCalendarDay;
 }
 /// ISO 8601 week-year and week number (1-53) of the week containing
 /// [date].
