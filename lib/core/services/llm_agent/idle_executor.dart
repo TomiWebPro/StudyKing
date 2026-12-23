@@ -1141,7 +1141,7 @@ class IdleExecutor with InitGate {
             task: next,
             completeParent: true,
           );
-          _persist();
+          unawaited(_persist());
           return;
         }
         next.error = reason;
@@ -1178,7 +1178,7 @@ class IdleExecutor with InitGate {
         task: next,
         completeParent: true,
       );
-      _persist();
+      unawaited(_persist());
     } catch (e) {
       next.error = e.toString();
       // Terminal, like the Result.failure path above: an exception must not
