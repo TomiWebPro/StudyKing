@@ -25,6 +25,31 @@ class _FakeHttpClient extends http.BaseClient {
   }
 }
 
+/// Fake client whose body streams past any sane byte ceiling and records
+/// whether the reader cancelled it (#3764).
+class _OversizeStreamHttpClient extends http.BaseClient {
+  static const int chunkSize = 1024 * 1024;
+  static const int chunkCount = 20;
+  bool cancelled = false;
+  int deliveredChunks = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Stream<List<int>> body() async* {
+      try {
+        for (var i = 0; i < chunkCount; i++) {
+          deliveredChunks++;
+          yield List<int>.filled(chunkSize, 0x20);
+        }
+      } finally {
+        cancelled = true;
+      }
+    }
+
+    return http.StreamedResponse(body(), 200);
+  }
+}
+
 void main() {
   group('AiModel', () {
     group('constructor', () {
@@ -385,6 +410,38 @@ void main() {
         expect(result.error, contains('404'));
       });
 
+      // #3692: the endpoint guard validates only the first URL, so a redirect
+      // from the provider must never be followed to an unvalidated host.
+      test('a provider redirect is surfaced, not followed (#3692)', () async {
+        final client = _FakeHttpClient();
+        final attempted = <http.Request>[];
+        client.handler = (request) async {
+          attempted.add(request);
+          if (request.followRedirects) {
+            // Emulate package:http/IOClient following the 302.
+            attempted.add(
+              http.Request('GET', Uri.parse('http://127.0.0.1:8080/admin')),
+            );
+          }
+          return http.Response(
+            '',
+            302,
+            headers: {'location': 'http://127.0.0.1:8080/admin'},
+          );
+        };
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(
+          attempted,
+          hasLength(1),
+          reason: 'exactly one request, to the validated provider host',
+        );
+        expect(attempted.single.url.host, isNot('127.0.0.1'));
+      });
+
       test('returns empty success for a verified-empty 200', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response(jsonEncode({'data': []}), 200);
@@ -413,6 +470,19 @@ void main() {
         final result = await service.fetchAvailableModels();
         expect(result.isFailure, isTrue);
         expect(result.errorKind, ResultErrorKind.malformedResponse);
+      });
+
+      test('rejects a body past the byte ceiling', () async {
+        final client = _OversizeStreamHttpClient();
+
+        final service =
+            ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.responseTooLarge);
+        expect(client.deliveredChunks, lessThan(_OversizeStreamHttpClient.chunkCount));
+        expect(client.cancelled, isTrue);
       });
 
       test('returns failure on network error', () async {
