@@ -367,7 +367,7 @@ void main() {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await pumpWithSettings(tester, locale: locale);
-        tester.view.physicalSize = const Size(375, 3500);
+        tester.view.physicalSize = const Size(375, 3700);
         addTearDown(tester.view.resetPhysicalSize);
         await tester.pump();
 
@@ -461,6 +461,37 @@ void main() {
       // The "Set quiet hours" button should be gone, replaced by "Clear" button.
       expect(find.text('Set quiet hours'), findsNothing);
       expect(find.text('Clear quiet hours'), findsOneWidget);
+    });
+
+    testWidgets('a late hour can be picked on a phone screen (#3367)',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+      await scrollToWidget(tester, find.text('Set quiet hours'));
+      await tester.tap(find.text('Set quiet hours'));
+      await tester.pumpAndSettle();
+
+      for (final hour in ['23:00', '07:00']) {
+        await tester.scrollUntilVisible(
+          find.text(hour),
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byType(BottomSheet),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.tap(find.text(hour));
+        await tester.pumpAndSettle();
+      }
+
+      expect(tester.takeException(), isNull);
+      expect(fakePrepRepo.current.quietHoursStart, 23);
+      expect(fakePrepRepo.current.quietHoursEnd, 7);
     });
 
     testWidgets('clears quiet hours via clear button', (tester) async {
@@ -565,6 +596,37 @@ void main() {
       expect(fakePrepRepo.current.quietHoursStart, 23);
       expect(fakePrepRepo.current.quietHoursEnd, 6);
     });
+
+    // Issue #209: a persisted hour outside 0..23 must be clamped to a real
+    // dropdown item instead of tripping DropdownButton's value assertion.
+    testWidgets(
+      'out-of-range persisted quiet hours are clamped to valid items',
+      (tester) async {
+        final fakePrepRepo = FakePrepBudgetRepository();
+        fakePrepRepo.setQuietHours(24, 8);
+        await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'an out-of-range persisted hour must not assert',
+        );
+
+        await scrollToWidget(tester, find.text('Quiet Hours'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DropdownButton<int>), findsNWidgets(2));
+        // Both dropdowns are backed by real item values: 24 falls back to the
+        // clamped 23, and 8 is already valid.
+        final dropdowns = tester
+            .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
+            .toList();
+        expect(dropdowns.map((d) => d.value), [23, 8]);
+        expect(find.text('23:00'), findsWidgets);
+        expect(find.text('08:00'), findsWidgets);
+      },
+    );
   });
 
   group('SettingsScreen - Per-subject preparation', () {

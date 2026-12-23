@@ -67,5 +67,33 @@ void main() {
       );
       expect(spinner, const Size.square(24));
     });
+
+    testWidgets('announces as a live region by default', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: LoadingIndicator())),
+      );
+
+      final liveRegions = tester
+          .widgetList<Semantics>(find.byType(Semantics))
+          .where((s) => s.properties.liveRegion == true)
+          .toList();
+      expect(liveRegions, hasLength(1));
+      expect(liveRegions.single.properties.label, 'Loading');
+    });
+
+    testWidgets('announce false keeps the label without a live region', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: LoadingIndicator(announce: false))),
+      );
+
+      final labelled = tester
+          .widgetList<Semantics>(find.byType(Semantics))
+          .where((s) => s.properties.label == 'Loading')
+          .toList();
+      expect(labelled, hasLength(1));
+      expect(labelled.single.properties.liveRegion, isNot(true));
+    });
   });
 }

@@ -76,6 +76,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(
       '{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}]}',
@@ -94,6 +95,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield fixtureLocale.languageCode == 'es'
         ? r'''## Funciones lineales

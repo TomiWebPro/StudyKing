@@ -693,6 +693,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
           children: [
             ListTile(
               title: Text(l10n.allSubjects),
+              selected: _subjectFilter.isEmpty,
               trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
               onTap: () {
                 Navigator.pop(ctx);
@@ -704,6 +705,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                 children: [
                   ..._subjects.map((s) => ListTile(
                         title: Text(s.name),
+                        selected: _subjectFilter == s.id,
                         trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
                         onTap: () {
                           Navigator.pop(ctx);
@@ -734,6 +736,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
             children: [
               ListTile(
                 title: Text(l10n.allTypes),
+                selected: _typeFilters.isEmpty,
                 trailing: _typeFilters.isEmpty ? const Icon(Icons.check) : null,
                 onTap: () {
                   Navigator.pop(ctx);
@@ -782,6 +785,7 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
             children: [
               ListTile(
                 title: Text(l10n.allStatuses),
+                selected: _statusFilters.isEmpty,
                 trailing: _statusFilters.isEmpty ? const Icon(Icons.check) : null,
                 onTap: () {
                   Navigator.pop(ctx);
@@ -924,6 +928,17 @@ class _SourceListTile extends StatelessWidget {
                     tooltip: l10n.reprocess,
                     onPressed: onReprocess,
                   ),
+                // Same confirm-and-delete flow as the swipe, exposed as a
+                // focusable button so keyboard and screen-reader users can
+                // delete a source without performing a gesture (#3904).
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  tooltip: l10n.deleteSourceTitle,
+                  onPressed: () async {
+                    final deleted = await onConfirmDismiss();
+                    if (deleted) onDismissed();
+                  },
+                ),
                 const SizedBox(width: 4),
                 DirectionalChevron(),
               ],
