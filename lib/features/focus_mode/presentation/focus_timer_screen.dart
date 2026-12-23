@@ -1893,6 +1893,14 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   button: true,
                   selected: selected,
                   child: ChoiceChip(
+                    // 11px labelSmall in onSurfaceVariant antialiases to
+                    // 4.02:1 on the chip surface (WCAG AA needs 4.5:1);
+                    // onSurface keeps the label readable.
+                    labelStyle: theme.textTheme.labelSmall?.copyWith(
+                      color: selected
+                          ? theme.colorScheme.onSecondaryContainer
+                          : theme.colorScheme.onSurface,
+                    ),
                     label: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
