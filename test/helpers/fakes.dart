@@ -35,10 +35,6 @@ import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
-import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
-import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
-import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -388,6 +384,9 @@ class FakeSessionRepository extends SessionRepository {
       sessions.addAll(seed);
     }
   }
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Session>>> getAll() async {
