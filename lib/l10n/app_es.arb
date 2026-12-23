@@ -4069,6 +4069,14 @@
   "@refreshStats": {
     "description": "Tooltip for refresh stats button"
   },
+  "focusStorageUnavailable": "El almacenamiento de las sesiones de enfoque no está disponible",
+  "@focusStorageUnavailable": {
+    "description": "Title of the error card shown when the focus session storage could not be opened"
+  },
+  "focusStorageUnavailableBody": "Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.",
+  "@focusStorageUnavailableBody": {
+    "description": "Body of the error card shown when the focus session storage could not be opened"
+  },
   "resume": "Reanudar",
   "@resume": {
     "description": "Button label to resume a paused timer"
@@ -9698,5 +9706,9 @@
   "mathSymbolRightArrow": "flecha a la derecha",
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
-  "mathSymbolNotEqual": "distinto de"
+  "mathSymbolNotEqual": "distinto de",
+  "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
+  "@failedToLoadQuestions": {
+    "description": "Error shown when reading the question bank fails, with a retry action"
+  }
 }
