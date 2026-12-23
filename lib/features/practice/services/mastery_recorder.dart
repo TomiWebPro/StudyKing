@@ -10,6 +10,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/services/variant_mastery_rules.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -356,6 +357,7 @@ class MasteryRecorder {
       await _aggregateVariantFamilyMastery(
         studentId: studentId,
         question: question,
+        now: now,
       );
 
       return Result.success(null);
@@ -386,13 +388,20 @@ class MasteryRecorder {
   /// the base is the family member with the earliest [Question.createdAt]
   /// (id as deterministic tie-break).
   ///
-  /// Only a mastered concept is written back: a partially attempted family
-  /// stays unmastered and the base is left untouched. Best-effort by design —
-  /// the attempt itself is already persisted, so a failed aggregation is
-  /// logged and never fails [recordAttempt].
+  /// The base's own history is never overwritten by family evidence: the
+  /// written level is the higher of the base's direct mastery and the family's
+  /// *current* concept level, and review urgency is only cleared while the
+  /// family is actually mastered. Everything is recomputed from current
+  /// evidence on every call, so the aggregate cannot ratchet: a family that
+  /// later loses mastery evidence releases the base again instead of leaving a
+  /// historical maximum behind (#3315). A family that never reached mastery
+  /// and has no base record yet leaves the base untouched. Best-effort by
+  /// design — the attempt itself is already persisted, so a failed aggregation
+  /// is logged and never fails [recordAttempt].
   Future<void> _aggregateVariantFamilyMastery({
     required String studentId,
     required Question question,
+    required DateTime now,
   }) async {
     final groupId = question.variantGroupId;
     if (groupId.isEmpty) return;
@@ -422,37 +431,73 @@ class MasteryRecorder {
       final familyMasteries = allMasteryResult.data!
           .where((m) => familyIds.contains(m.questionId))
           .toList();
-      if (!VariantMasteryRules.isConceptMastered(familyMasteries)) {
-        // Not enough distinct variants demonstrated yet.
-        return;
-      }
-      final conceptLevel =
-          VariantMasteryRules.conceptMasteryLevel(familyMasteries);
 
       final sortedFamily = [...family]..sort((a, b) {
           final byCreatedAt = a.createdAt.compareTo(b.createdAt);
           return byCreatedAt != 0 ? byCreatedAt : a.id.compareTo(b.id);
         });
       final baseId = sortedFamily.first.id;
-      final baseMasteryResult =
-          await masteryRepo.getQuestionMasteryState(studentId, baseId);
-      if (baseMasteryResult.isFailure || baseMasteryResult.data == null) {
-        _logger.w(
-          'Failed to load base question mastery $baseId for variant family $groupId',
-          baseMasteryResult.error,
-        );
+
+      // Read the base from the already-loaded snapshot instead of
+      // getQuestionMasteryState, which creates a record on first read: a
+      // family that never reached mastery must not materialize base state.
+      QuestionMasteryState? baseMastery;
+      for (final mastery in familyMasteries) {
+        if (mastery.questionId == baseId) {
+          baseMastery = mastery;
+          break;
+        }
+      }
+      final familyMastered =
+          VariantMasteryRules.isConceptMastered(familyMasteries);
+      if (baseMastery == null) {
+        if (!familyMastered) return;
+        final baseMasteryResult =
+            await masteryRepo.getQuestionMasteryState(studentId, baseId);
+        if (baseMasteryResult.isFailure || baseMasteryResult.data == null) {
+          _logger.w(
+            'Failed to load base question mastery $baseId for variant family $groupId',
+            baseMasteryResult.error,
+          );
+          return;
+        }
+        baseMastery = baseMasteryResult.data!;
+      }
+
+      // Separate the base's own history from family evidence (#3315). The
+      // stored level/urgency may be a previous aggregate, so recompute what
+      // the base's own counters, streak and recency justify and treat that as
+      // the direct component.
+      final directLevel = baseMastery.directMasteryLevel(now: now);
+      final directUrgency = baseMastery.directReviewUrgency(now: now);
+
+      // Feed the family a normalized base copy so the concept level reflects
+      // current variant evidence instead of a stale aggregate written by an
+      // earlier promotion.
+      final normalizedFamily = [
+        for (final mastery in familyMasteries)
+          mastery.questionId == baseId
+              ? mastery.copyWith(masteryLevel: directLevel)
+              : mastery,
+      ];
+      final conceptLevel = familyMastered
+          ? VariantMasteryRules.conceptMasteryLevel(normalizedFamily)
+          : 0.0;
+
+      final familyExceedsDirect = familyMastered && conceptLevel > directLevel;
+      final aggregated = baseMastery.copyWith(
+        // Family evidence may raise the base but never erase direct success.
+        masteryLevel: familyExceedsDirect ? conceptLevel : directLevel,
+        // Only currently-proven family mastery deprioritizes review; a stale
+        // promotion must not keep suppressing it.
+        reviewUrgency:
+            familyMastered && conceptLevel >= directLevel ? 0.0 : directUrgency,
+      );
+      if (aggregated.masteryLevel == baseMastery.masteryLevel &&
+          aggregated.reviewUrgency == baseMastery.reviewUrgency) {
+        // No evidence change: skip the write.
         return;
       }
-      final baseMastery = baseMasteryResult.data!;
-      final aggregated = baseMastery.copyWith(
-        // Never demote: keep the base's own mastery when it already exceeds
-        // the family aggregate.
-        masteryLevel: conceptLevel > baseMastery.masteryLevel
-            ? conceptLevel
-            : baseMastery.masteryLevel,
-        // The concept is proven across variants, so it is no longer urgent.
-        reviewUrgency: 0.0,
-      );
       final saveResult =
           await masteryRepo.updateQuestionMasteryState(aggregated);
       if (saveResult.isFailure) {
