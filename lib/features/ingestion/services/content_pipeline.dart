@@ -23,6 +23,7 @@ import 'package:studyking/features/ingestion/services/chunked_content_processor.
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -232,6 +233,7 @@ class ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     try {
       final contentHash = await _computeContentHash(content);
@@ -244,12 +246,27 @@ class ContentPipeline {
         );
         return Result.failure(duplicatesResult.error);
       }
+      final duplicates = duplicatesResult.data!;
       // Only a completed source blocks re-upload (#343): a failed or
       // pending attempt with the same hash is retryable, not a duplicate.
-      final completedDuplicate = duplicatesResult.data!.completed;
-      if (completedDuplicate != null) {
+      var duplicate = duplicates.completed;
+      if (duplicate == null) {
+        final canonicalResult = await _findDuplicateByCanonicalUrl(
+          pageMetadata?.canonicalUrl,
+          studentId: studentId,
+        );
+        if (canonicalResult.isFailure) {
+          _logger.w(
+            'Failed to check for duplicate content by canonical URL',
+            canonicalResult.error,
+          );
+          return Result.failure(canonicalResult.error);
+        }
+        duplicate = canonicalResult.data;
+      }
+      if (duplicate != null) {
         return Result.failure(
-          'DUPLICATE:${completedDuplicate.id}:${completedDuplicate.title}',
+          'DUPLICATE:${duplicate.id}:${duplicate.title}',
         );
       }
       final source = Source(
@@ -266,6 +283,9 @@ class ContentPipeline {
         processingStatus: ProcessingStatus.pending.name,
         createdAt: DateTime.now(),
         contentHash: contentHash,
+        extractionMeta: SourceExtractionMeta.empty
+            .withPageMetadata(pageMetadata)
+            .encode(),
       );
 
       final createResult = await _sourceRepository.create(source);
@@ -423,6 +443,7 @@ class ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -464,6 +485,7 @@ class ContentPipeline {
         syllabusId: syllabusId,
         sourceUrl: sourceUrl,
         language: language,
+        pageMetadata: pageMetadata,
         possibleTopics: possibleTopics,
         generateQuestions: generateQuestions,
         generateLessons: generateLessons,
@@ -498,6 +520,7 @@ class ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -540,10 +563,27 @@ class ContentPipeline {
         // source with the same hash is reused so a bulk retry (which
         // carries no existingSourceId) updates the same record instead of
         // being rejected as DUPLICATE (#343).
-        final completedDuplicate = duplicates.completed;
-        if (completedDuplicate != null && completedDuplicate.id != sourceId) {
+        var duplicate = duplicates.completed;
+        if (duplicate == null) {
+          final canonicalResult = await _findDuplicateByCanonicalUrl(
+            pageMetadata?.canonicalUrl,
+            studentId: studentId,
+          );
+          if (canonicalResult.isFailure) {
+            _logger.w(
+              'Failed to check for duplicate content by canonical URL',
+              canonicalResult.error,
+            );
+            return Result.failure(canonicalResult.error);
+          }
+          duplicate = canonicalResult.data;
+        }
+        // The retryable source is reused below, not rejected as a duplicate.
+        if (duplicate != null &&
+            duplicate.id != sourceId &&
+            duplicate.id != duplicates.retryable?.id) {
           return Result.failure(
-            'DUPLICATE:${completedDuplicate.id}:${completedDuplicate.title}',
+            'DUPLICATE:${duplicate.id}:${duplicate.title}',
           );
         }
         final retryable = duplicates.retryable;
@@ -600,6 +640,10 @@ class ContentPipeline {
               contentHash: reuseExtractedText != null
                   ? existingSource.contentHash
                   : contentHash,
+              extractionMeta: SourceExtractionMeta.mergePageMetadata(
+                existingSource.extractionMeta,
+                pageMetadata,
+              ),
               errorMessage: '',
             )
           : Source(
@@ -616,6 +660,9 @@ class ContentPipeline {
               processingStatus: ProcessingStatus.pending.name,
               createdAt: DateTime.now(),
               contentHash: contentHash,
+              extractionMeta: SourceExtractionMeta.empty
+            .withPageMetadata(pageMetadata)
+            .encode(),
             );
       final persistResult = existingSourceId != null
           ? await _sourceRepository.save(sourceId, source)
@@ -714,7 +761,10 @@ class ContentPipeline {
           figuresJson: extractionResult.figures.isNotEmpty
               ? extractionResult.figuresToJson()
               : updated.figuresJson,
-          extractionMeta: jsonEncode(extractionResult.toMetaJson()),
+          extractionMeta: SourceExtractionMeta.fromMetaJson(
+            extractionResult.toMetaJson(),
+            pageMetadata: pageMetadata,
+          ).encode(),
           errorMessage: extractionResult.errorMessage ?? 'Extraction failed',
         );
         final failedSave = await _saveSource(failed);
@@ -791,7 +841,10 @@ class ContentPipeline {
         // replacing it with an empty reuse record.
         extractionMeta: reuseExtractedText != null
             ? updated.extractionMeta
-            : jsonEncode(extractionResult.toMetaJson()),
+            : SourceExtractionMeta.fromMetaJson(
+                extractionResult.toMetaJson(),
+                pageMetadata: pageMetadata,
+              ).encode(),
       );
       final extractionSave = await _saveSource(updated);
       if (extractionSave.isFailure) {
@@ -1413,10 +1466,10 @@ class ContentPipeline {
       // complete; when nothing was produced at all, refuse to complete.
       final failedChunks = _chunkedProcessor.failedChunkCount;
       if (failedChunks > 0) {
-        final currentMeta = jsonDecode(updated.extractionMeta.isNotEmpty
-            ? updated.extractionMeta
-            : '{}') as Map<String, dynamic>;
-        currentMeta['failedChunkCount'] = failedChunks;
+        final failedMeta = SourceExtractionMeta.decode(
+          updated.extractionMeta,
+          sourceId: updated.id,
+        ).withExtractionEntry('failedChunkCount', failedChunks);
         final nothingProduced = updated.topicId.isEmpty &&
             updated.summary.isEmpty &&
             updated.generatedQuestionIds.isEmpty;
@@ -1425,7 +1478,7 @@ class ContentPipeline {
               '$failedChunks chunk(s) failed during LLM processing after '
               'retries; no topic, summary or questions were generated.';
           updated = updated.copyWith(
-            extractionMeta: jsonEncode(currentMeta),
+            extractionMeta: failedMeta.encode(),
             errorMessage: failureMessage,
             processingStatus: ProcessingStatus.failed.name,
           );
@@ -1440,7 +1493,7 @@ class ContentPipeline {
           return Result.failure(failureMessage);
         }
         updated = updated.copyWith(
-          extractionMeta: jsonEncode(currentMeta),
+          extractionMeta: failedMeta.encode(),
           errorMessage: '$failedChunks chunk(s) failed during LLM processing '
               'after retries; partial results generated.',
         );
@@ -1629,9 +1682,88 @@ class ContentPipeline {
     );
   }
 
-  Future<Result<String>> fetchAndScrapeUrl(String url) async {
-    final result = await _webScraper.fetchPageContent(url);
-    return result.map((page) => page.content);
+  /// Fetches and cleans [url]. The full [ScrapedPage] is returned (not just
+  /// its text) so the caller can use the page title, provenance and
+  /// canonical URL instead of dropping the extracted metadata (#2483).
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) async {
+    return _webScraper.fetchPageContent(url);
+  }
+
+  /// Key under which a scraped page's metadata is stored in a Source's
+  /// `extractionMeta` JSON (#2483). Owned by [SourceExtractionMeta].
+  static const String pageMetadataKey = SourceExtractionMeta.pageMetadataKey;
+
+  /// Finds an existing source of [studentId] that already represents
+  /// [canonicalUrl], either as its submitted URL or as scraped metadata.
+  /// Canonical URLs collapse tracking-parameter/redirect variants, so this
+  /// catches duplicates the content hash cannot (#2483).
+  ///
+  /// The student scope matters: every student shares one Hive box, so an
+  /// unscoped match rejected student B's upload as a duplicate of student
+  /// A's source and leaked A's title in the error. Only a completed source
+  /// blocks the upload (#343): a failed or pending attempt is retryable and
+  /// must not permanently lock the page out.
+  ///
+  /// A failed source listing is surfaced as a failure instead of being read
+  /// as "no duplicate": the old `?? const <Source>[]` silently hid it.
+  Future<Result<Source?>> _findDuplicateByCanonicalUrl(
+    String? canonicalUrl, {
+    required String studentId,
+  }) async {
+    final target = _normalizeUrlForDuplicateCheck(canonicalUrl);
+    if (target == null) return Result.success(null);
+    final studentResult = await _sourceRepository.getByStudent(studentId);
+    if (studentResult.isFailure) {
+      _logger.w(
+        'Failed to list sources for canonical URL duplicate check',
+        studentResult.error,
+      );
+      return Result.failure(studentResult.error);
+    }
+    final sources = studentResult.data;
+    if (sources == null) {
+      _logger.w(
+        'Source listing succeeded without data; skipping canonical URL '
+        'duplicate check',
+      );
+      return Result.success(null);
+    }
+    for (final source in sources) {
+      if (source.processingStatus != ProcessingStatus.completed.name) {
+        continue;
+      }
+      if (_normalizeUrlForDuplicateCheck(source.sourceUrl) == target) {
+        return Result.success(source);
+      }
+      final metaUrl = SourceExtractionMeta.decode(
+        source.extractionMeta,
+        sourceId: source.id,
+      ).pageMetadata?.canonicalUrl;
+      if (_normalizeUrlForDuplicateCheck(metaUrl) == target) {
+        return Result.success(source);
+      }
+    }
+    return Result.success(null);
+  }
+
+  /// Lower-cases scheme and host, drops the fragment and a trailing slash so
+  /// the same page compares equal across its common URL spellings.
+  static String? _normalizeUrlForDuplicateCheck(String? url) {
+    final trimmed = url?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.host.isEmpty) return trimmed.toLowerCase();
+    final path = uri.path.length > 1 && uri.path.endsWith('/')
+        ? uri.path.substring(0, uri.path.length - 1)
+        : uri.path;
+    return uri
+        .replace(
+          scheme: uri.scheme.toLowerCase(),
+          host: uri.host.toLowerCase(),
+          path: path,
+          fragment: '',
+        )
+        .toString();
   }
 
   Source _updateStatus(Source source, ProcessingStatus status) {
@@ -1697,20 +1829,11 @@ class ContentPipeline {
   /// Returns [source] with [key] set in its `extractionMeta` JSON, preserving
   /// any existing meta entries. Malformed meta is logged and replaced.
   Source _withExtractionMeta(Source source, String key, Object? value) {
-    Map<String, dynamic> meta;
-    try {
-      final decoded = jsonDecode(
-        source.extractionMeta.isNotEmpty ? source.extractionMeta : '{}',
-      );
-      meta = decoded is Map<String, dynamic>
-          ? Map<String, dynamic>.from(decoded)
-          : <String, dynamic>{};
-    } catch (e) {
-      _logger.w('Failed to decode extractionMeta for source ${source.id}', e);
-      meta = <String, dynamic>{};
-    }
-    meta[key] = value;
-    return source.copyWith(extractionMeta: jsonEncode(meta));
+    final meta = SourceExtractionMeta.decode(
+      source.extractionMeta,
+      sourceId: source.id,
+    ).withExtractionEntry(key, value);
+    return source.copyWith(extractionMeta: meta.encode());
   }
 
   /// Records a partial stage failure/skip (#1901, #1849) on [source]:

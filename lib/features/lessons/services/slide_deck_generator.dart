@@ -134,11 +134,25 @@ class SlideDeckGenerator {
   }
 
   /// Analyzes the source content to identify chapter/section boundaries.
+  ///
+  /// A source that already carries heading structure is partitioned from its
+  /// Markdown headings - no offsets and no LLM guess (#2973). Only a source
+  /// without structure is sent to the LLM, and its offsets are then validated
+  /// against the windows the model actually saw.
   Future<List<_ChapterInfo>> _analyzeStructure({
     required String sourceContent,
     required String topicTitle,
     required String localeName,
   }) async {
+    final headingChapters = _chaptersFromHeadings(sourceContent);
+    if (headingChapters.isNotEmpty) {
+      _logger.d(
+        'Partitioned ${headingChapters.length} chapters from document '
+        'headings (no LLM structure analysis)',
+      );
+      return headingChapters;
+    }
+
     final prompt = _buildStructureAnalysisPrompt(sourceContent, topicTitle);
 
     final result = await _llmService.chat(
@@ -153,7 +167,113 @@ class SlideDeckGenerator {
       return [];
     }
 
-    return _parseStructureResponse(result.data!);
+    return _validateChapterOffsets(
+      _parseStructureResponse(result.data!),
+      windows: _structureWindows(sourceContent),
+    );
+  }
+
+  /// Regex for a Markdown heading line. Document extractors preserve HTML /
+  /// DOCX headings as `#`-prefixed lines (#2592), so this is in-band
+  /// structure rather than a guess.
+  static final RegExp _markdownHeadingPattern = RegExp(
+    r'^(#{1,6})[ \t]+(.+)$',
+    multiLine: true,
+  );
+
+  /// Partitions [source] into chapters from its Markdown headings.
+  ///
+  /// The split level is the shallowest heading level that occurs at least
+  /// twice (a lone document title does not title every chapter); when no
+  /// level repeats, the first heading titles one whole-document chapter.
+  /// Deeper headings inside a chapter become its sections. Returns an empty
+  /// list when the source has no headings, so the caller falls back to the
+  /// LLM analysis.
+  List<_ChapterInfo> _chaptersFromHeadings(String source) {
+    final headings = _markdownHeadingPattern.allMatches(source).toList();
+    if (headings.isEmpty) return [];
+
+    final counts = <int, int>{};
+    for (final heading in headings) {
+      final level = heading.group(1)!.length;
+      counts[level] = (counts[level] ?? 0) + 1;
+    }
+    var splitLevel = headings.first.group(1)!.length;
+    for (var level = 1; level <= 6; level++) {
+      if ((counts[level] ?? 0) >= 2) {
+        splitLevel = level;
+        break;
+      }
+    }
+
+    final boundaries = headings
+        .where((h) => h.group(1)!.length == splitLevel)
+        .toList();
+    if (boundaries.isEmpty) return [];
+
+    final chapters = <_ChapterInfo>[];
+    for (var i = 0; i < boundaries.length; i++) {
+      final boundary = boundaries[i];
+      final end =
+          i + 1 < boundaries.length ? boundaries[i + 1].start : source.length;
+      final sections = <String>[
+        for (final heading in headings)
+          if (heading.start > boundary.start &&
+              heading.start < end &&
+              heading.group(1)!.length > splitLevel)
+            heading.group(2)!.trim(),
+      ];
+      chapters.add(
+        _ChapterInfo(
+          title: boundary.group(2)!.trim(),
+          sections: sections,
+          // The preface before the first heading belongs to chapter one.
+          startIndex: i == 0 ? 0 : boundary.start,
+          endIndex: end,
+        ),
+      );
+    }
+    return chapters;
+  }
+
+  /// Drops LLM offsets the model could not have observed.
+  ///
+  /// Each offset pair is accepted only when it lies entirely inside one of
+  /// the sampled windows sent to the structure call. Anything else (a
+  /// boundary in an unsampled gap is indistinguishable from a
+  /// hallucination) is rejected with a warning and becomes a proportional
+  /// chapter via null offsets - never silently sliced.
+  List<_ChapterInfo> _validateChapterOffsets(
+    List<_ChapterInfo> chapters, {
+    required List<(int, int)> windows,
+  }) {
+    final validated = <_ChapterInfo>[];
+    for (final chapter in chapters) {
+      final start = chapter.startIndex;
+      final end = chapter.endIndex;
+      if (start == null || end == null) {
+        validated.add(chapter);
+        continue;
+      }
+      final observed = windows.any((w) => start >= w.$1 && end <= w.$2);
+      if (observed) {
+        validated.add(chapter);
+        continue;
+      }
+      _logger.w(
+        'Rejecting chapter offsets [$start, $end) for "${chapter.title}": '
+        'outside the sampled windows $windows; using proportional slice',
+      );
+      validated.add(
+        _ChapterInfo(
+          title: chapter.title,
+          sections: chapter.sections,
+          startIndex: null,
+          endIndex: null,
+        ),
+      );
+    }
+    return validated;
   }
 
   /// Generates slides for each chapter and returns lesson objects.
@@ -730,17 +850,82 @@ class SlideDeckGenerator {
   }
 
   String _buildStructureAnalysisPrompt(String sourceContent, String topicTitle) {
+    final totalLength = sourceContent.length;
+    final sampled = totalLength > _structurePromptBudget;
+    final visible = sampled
+        ? _sampleSourceWindows(sourceContent)
+        : sourceContent;
     return 'Analyze the following source material and identify its chapter/section structure.\n\n'
         'Topic: $topicTitle\n\n'
-        'Source content (may be truncated):\n${_truncate(sourceContent, 8000)}\n\n'
+        'Total source length: $totalLength characters.\n\n'
+        'Source content${sampled ? ' (sampled excerpts; each excerpt is labelled with its absolute character range)' : ''}:\n$visible\n\n'
         'Return a JSON object with a "chapters" array. Each chapter should have:\n'
         '- "title": the chapter/section title\n'
         '- "sections": an array of subsection titles within the chapter\n'
-        '- "startIndex": approximate character offset where this chapter starts in the source\n'
-        '- "endIndex": approximate character offset where this chapter ends\n\n'
+        '- "startIndex": approximate character offset where this chapter starts, as an ABSOLUTE offset in the full source (0..$totalLength)\n'
+        '- "endIndex": approximate character offset where this chapter ends, as an ABSOLUTE offset in the full source (0..$totalLength)\n\n'
         'If the document has no clear chapter structure, create logical sections based on '
         'topic shifts, headings, or content blocks. Aim for 3-10 chapters.\n\n'
         'Return ONLY the JSON, no explanation.';
+  }
+
+  /// Maximum source characters sent to the structure-analysis call. The
+  /// call is a single prompt, so longer documents are sampled rather than
+  /// silently truncated to their head (#2536).
+  static const int _structurePromptBudget = 8000;
+
+  /// Splits the structure-call budget across the head, middle and tail of
+  /// [source] and prefixes every excerpt with its absolute character range.
+  /// The ranges are what lets the model return offsets that can be validated
+  /// against what it actually saw (#2536).
+  String _sampleSourceWindows(String source) {
+    final buffer = StringBuffer();
+    for (final (start, end) in _structureWindows(source)) {
+      buffer.writeln('[source chars $start-$end]');
+      buffer.writeln(source.substring(start, end));
+    }
+    return buffer.toString().trimRight();
+  }
+
+  /// The character ranges visible to the structure call, in source order.
+  ///
+  /// One window covering the whole source when it fits the budget, otherwise
+  /// head, middle and tail excerpts. Shared by the prompt builder and by
+  /// [_validateChapterOffsets] so validation uses exactly what was shown.
+  List<(int, int)> _structureWindows(String source) {
+    final length = source.length;
+    if (length <= _structurePromptBudget) return [(0, length)];
+    // Reserve room for the three `[source chars A-B]\n` labels.
+    final available = _structurePromptBudget - 120;
+    final headLength = available ~/ 3;
+    final middleLength = available ~/ 3;
+    final tailLength = available - headLength - middleLength;
+    final middleStart = (length - middleLength) ~/ 2;
+    final rawWindows = <(int, int)>[
+      (0, headLength),
+      (middleStart, middleStart + middleLength),
+      (length - tailLength, length),
+    ];
+    return [
+      for (final (rawStart, rawEnd) in rawWindows)
+        if (_codePointBoundary(source, rawEnd) >
+            _codePointBoundary(source, rawStart))
+          (
+            _codePointBoundary(source, rawStart),
+            _codePointBoundary(source, rawEnd),
+          ),
+    ];
+  }
+
+  /// Clamps [index] into [text] and moves it off a UTF-16 surrogate-pair
+  /// midpoint so `substring` never splits a code point.
+  static int _codePointBoundary(String text, int index) {
+    var i = index.clamp(0, text.length);
+    if (i > 0 && i < text.length) {
+      final unit = text.codeUnitAt(i);
+      if (unit >= 0xDC00 && unit <= 0xDFFF) i--;
+    }
+    return i;
   }
 
   String _structureAnalysisSystemPrompt() {
@@ -798,10 +983,6 @@ class SlideDeckGenerator {
         'for textbook chapters in $localeName. Return valid JSON only.';
   }
 
-  String _truncate(String text, int maxLength) {
-    if (text.length <= maxLength) return text;
-    return '${text.substring(0, maxLength)}\n...[truncated]';
-  }
 }
 
 class _ChapterInfo {

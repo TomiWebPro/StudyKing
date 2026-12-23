@@ -15,6 +15,7 @@ import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -87,6 +88,7 @@ class FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -141,6 +143,7 @@ class FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     callCount++;
     capturedTitles.add(title);

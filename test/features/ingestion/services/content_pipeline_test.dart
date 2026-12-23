@@ -464,6 +464,12 @@ class FakeSourceRepository extends SourceRepository {
       Result.success(_store.values.toList());
 
   @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async =>
+      Result.success(
+        _store.values.where((s) => s.studentId == studentId).toList(),
+      );
+
+  @override
   Future<Result<Source?>> get(String key) async =>
       Result.success(_store[key]);
 
@@ -1091,6 +1097,210 @@ void main() {
       );
       expect(second.isFailure, isTrue);
       expect(second.error, contains('DUPLICATE'));
+    });
+
+    test('persists scraped page metadata into extractionMeta (#2483)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processUpload(
+        title: 'T',
+        content: 'page content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/page',
+        pageMetadata: const PageMetadata(
+          title: 'Page Title',
+          author: 'An Author',
+          canonicalUrl: 'https://example.com/page',
+        ),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final meta =
+          jsonDecode(result.data!.extractionMeta) as Map<String, dynamic>;
+      final page = meta[ContentPipeline.pageMetadataKey] as Map<String, dynamic>;
+      expect(page['title'], 'Page Title');
+      expect(page['author'], 'An Author');
+      expect(page['canonicalUrl'], 'https://example.com/page');
+    });
+
+    test('detects duplicates by canonical URL across URL variants (#2483)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'First',
+        content: 'first content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/article?id=1',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/article',
+        ),
+      );
+      expect(first.isSuccess, isTrue);
+      // Only a completed source is a duplicate (#343); the first upload is
+      // pending until downstream processing completes it.
+      final storedFirst = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        storedFirst.id,
+        storedFirst.copyWith(
+          processingStatus: ProcessingStatus.completed.name,
+        ),
+      );
+
+      // Different content hash, same canonical page: the trailing slash and
+      // query string must not hide the duplicate.
+      final second = await pipeline.processUpload(
+        title: 'Second',
+        content: 'second content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/article/',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/article',
+        ),
+      );
+      expect(second.isFailure, isTrue);
+      expect(second.error, contains('DUPLICATE'));
+    });
+
+    test('canonical duplicate check is student-scoped (#2483)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'A page',
+        content: 'student a content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/shared',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/shared',
+        ),
+      );
+      expect(first.isSuccess, isTrue);
+      final storedFirst = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        storedFirst.id,
+        storedFirst.copyWith(
+          processingStatus: ProcessingStatus.completed.name,
+        ),
+      );
+
+      // Every student shares one Hive box: student B's upload of the same
+      // page must not be rejected as A's duplicate, nor leak A's title.
+      final second = await pipeline.processUpload(
+        title: 'B page',
+        content: 'student b content',
+        type: SourceType.externalResource,
+        studentId: 's2',
+        sourceUrl: 'https://example.com/shared',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/shared',
+        ),
+      );
+      expect(second.isSuccess, isTrue);
+      expect(second.data!.studentId, 's2');
+      expect(second.data!.id, isNot(first.data!.id));
+    });
+
+    test('canonical duplicate check allows retry after a failed attempt',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'T',
+        content: 'retry page content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/retry',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/retry',
+        ),
+      );
+      expect(first.isSuccess, isTrue);
+      final storedFirst = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        storedFirst.id,
+        storedFirst.copyWith(
+          processingStatus: ProcessingStatus.failed.name,
+        ),
+      );
+
+      // The first attempt failed downstream: retrying the same page must
+      // not be rejected as a duplicate of the failed attempt (#343).
+      final second = await pipeline.processUpload(
+        title: 'T2',
+        content: 'retry page content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/retry',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/retry',
+        ),
+      );
+      expect(second.isSuccess, isTrue);
     });
 
     test('allows re-upload after a failed attempt', () async {
@@ -2353,6 +2563,57 @@ void main() {
       expect(result.data!.processingStatus, ProcessingStatus.completed.name);
       final stored = sourceRepo.getStored('failed-src')!;
       expect(stored.processingStatus, ProcessingStatus.completed.name);
+    });
+
+    test('full pipeline canonical duplicate check is student-scoped (#2483)',
+        () async {
+      final existing = Source(
+        id: 'a-src',
+        title: 'A page',
+        type: SourceType.externalResource,
+        content: 'student a page',
+        studentId: 's1',
+        sourceUrl: 'https://example.com/shared',
+        processingStatus: ProcessingStatus.completed.name,
+      );
+      final sourceRepo = FakeSourceRepository();
+      await sourceRepo.create(existing);
+
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      // Same canonical page, different content hash, different student: the
+      // full pipeline must ingest it instead of rejecting A's duplicate.
+      final result = await pipeline.processFullPipeline(
+        title: 'B page',
+        content: 'student b page',
+        type: SourceType.externalResource,
+        studentId: 's2',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/shared',
+        ),
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.studentId, 's2');
     });
 
     test('a source read failure is surfaced in the full pipeline too '
@@ -4297,7 +4558,10 @@ void main() {
       final result = await pipeline.fetchAndScrapeUrl('https://example.com');
 
       expect(result.isSuccess, isTrue);
-      expect(result.data, 'scraped content');
+      expect(result.data, isNotNull);
+      expect(result.data!.content, 'scraped content');
+      // The metadata is preserved instead of being dropped (#2483).
+      expect(result.data!.metadata.title, 'Scraped');
     });
   });
 

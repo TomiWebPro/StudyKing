@@ -220,6 +220,257 @@ void main() {
         expect(fakeLessonRepo.createCallCount, 3);
       });
 
+      test('structure prompt samples the tail for long sources (#2536)',
+          () async {
+        final longSource = '${'H' * 23900}TAIL-MARKER-VISIBLE';
+        String? structurePrompt;
+        final chapterPrompts = <String>[];
+
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            structurePrompt = message;
+            return Result.success(jsonEncode({
+              'chapters': [
+                {
+                  'title': 'Head',
+                  'sections': <String>[],
+                  'startIndex': 0,
+                  'endIndex': 12000,
+                },
+                {
+                  'title': 'Tail',
+                  'sections': <String>[],
+                  'startIndex': 23000,
+                  'endIndex': longSource.length,
+                },
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            chapterPrompts.add(message);
+            return Result.success(jsonEncode([
+              {
+                'slideType': 'title',
+                'content': 'Chapter Title Slide',
+                'sectionTitle': '',
+                'sectionOrder': 0,
+              },
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Long Topic',
+          sourceContent: longSource,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        // The tail is visible to the structure call even though only 8000
+        // of 23916 characters fit: sampled windows carry absolute ranges.
+        expect(structurePrompt, isNotNull);
+        expect(structurePrompt, contains('TAIL-MARKER-VISIBLE'));
+        expect(structurePrompt, contains('[source chars '));
+        expect(
+          structurePrompt,
+          contains('Total source length: ${longSource.length}'),
+        );
+        // The tail chapter resolves to real source text and is persisted.
+        expect(result.data!.length, 3);
+        expect(
+          chapterPrompts.any((p) => p.contains('TAIL-MARKER-VISIBLE')),
+          isTrue,
+          reason: 'the last chapter must receive tail content, not an '
+              'empty slice that gets skipped',
+        );
+      });
+
+      test('structure prompt keeps the full source when it fits (#2536)',
+          () async {
+        const shortSource = 'Short source body.';
+        String? structurePrompt;
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            structurePrompt = message;
+            return Result.success('[]');
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {
+                'slideType': 'title',
+                'content': 'Title',
+                'sectionTitle': '',
+                'sectionOrder': 0,
+              },
+            ]));
+          }
+          return Result.success('');
+        });
+
+        await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Short Topic',
+          sourceContent: shortSource,
+          localeName: 'en',
+        );
+
+        expect(structurePrompt, contains(shortSource));
+        expect(structurePrompt, isNot(contains('[source chars ')));
+      });
+
+      test('partitions chapters from headings without an LLM call (#2973)',
+          () async {
+        final longSource = '# Intro\n${'x' * 8500}\n'
+            '# Late Chapter\nlate chapter body\n'
+            '# Second Chapter\nsecond chapter body\n';
+        String? structurePrompt;
+        final chapterPrompts = <String>[];
+
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            structurePrompt = message;
+            return Result.success('[]');
+          }
+          if (feature == 'slide_deck_chapter') {
+            chapterPrompts.add(message);
+            return Result.success(jsonEncode([
+              {
+                'slideType': 'title',
+                'content': 'Title',
+                'sectionTitle': '',
+                'sectionOrder': 0,
+              },
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Structured Topic',
+          sourceContent: longSource,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          structurePrompt,
+          isNull,
+          reason: 'in-band headings need no LLM structure guess',
+        );
+        // TOC + three heading-derived chapters.
+        expect(result.data!.length, 4);
+        expect(
+          chapterPrompts.any((p) => p.contains('late chapter body')),
+          isTrue,
+          reason: 'a heading past the 8000-char prompt budget must still '
+              'produce its chapter from the heading',
+        );
+      });
+
+      test('rejects structure offsets outside the sampled windows (#2973)',
+          () async {
+        final longSource = '${'A' * 10000}${'B' * 10000}';
+        final chapterPrompts = <String>[];
+
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {
+                  'title': 'Bad',
+                  'sections': <String>[],
+                  'startIndex': 0,
+                  'endIndex': 19000,
+                },
+                {
+                  'title': 'Tail',
+                  'sections': <String>[],
+                  'startIndex': 19000,
+                  'endIndex': 20000,
+                },
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            chapterPrompts.add(message);
+            return Result.success(jsonEncode([
+              {
+                'slideType': 'title',
+                'content': 'Title',
+                'sectionTitle': '',
+                'sectionOrder': 0,
+              },
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Long Topic',
+          sourceContent: longSource,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final badPrompt = chapterPrompts.firstWhere(
+          (p) => p.contains('Chapter: Bad'),
+        );
+        expect(
+          badPrompt,
+          isNot(contains('BBBB')),
+          reason: 'an unobserved offset must fall back to the proportional '
+              'slice, never slice text the model never saw',
+        );
+        final tailPrompt = chapterPrompts.firstWhere(
+          (p) => p.contains('Chapter: Tail'),
+        );
+        expect(tailPrompt, contains('BBBB'));
+      });
+
       test('generates single chapter when structure analysis returns empty', () async {
         fakeLlm.setHandler(({
           required String message,

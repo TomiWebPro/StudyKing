@@ -65,6 +65,24 @@ Uint8List _buildPdf(List<String> pageTexts) {
   return Uint8List.fromList(buffer.toString().codeUnits);
 }
 
+/// One-page PDF with two simple fonts: F1 maps code 65 to `A`, F2 maps it to
+/// `Z`. Used to observe which font is active when a string is shown (#2582).
+Uint8List _buildPdfWithFontStack(String content) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding '
+        '/Differences [65 /A] >> >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding '
+        '/Differences [65 /Z] >> >>',
+  ]);
+}
+
 /// Wraps object bodies (index+1 is the object number) in a minimal PDF.
 Uint8List _wrapPdf(List<String> bodies) {
   final buffer = StringBuffer('%PDF-1.4\n');
@@ -381,6 +399,48 @@ void main() {
         expect(data!.text, contains('Hello World from a proper parser'));
         expect(data.extractionMethod, 'pdf_text_extracted');
         expect(data.pageCount, 1);
+      });
+
+      test('Q restores the font a q block changed (#2582)', () async {
+        // F2 is set inside q/Q: after Q the active font must be F1 again,
+        // so code 65 decodes to A, not Z.
+        final bytes = _buildPdfWithFontStack(
+          'BT /F1 12 Tf 72 720 Td q /F2 12 Tf Q (A) Tj ET',
+        );
+        final result = await extractor.extractFromBytes(bytes);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data, isNotNull);
+        expect(data!.text.trim(), 'A');
+      });
+
+      test('nested q/Q restores the matching font depth (#2582)', () async {
+        final bytes = _buildPdfWithFontStack(
+          'BT /F1 12 Tf 72 720 Td q /F2 12 Tf q Q (A) Tj Q (A) Tj ET',
+        );
+        final result = await extractor.extractFromBytes(bytes);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data, isNotNull);
+        // First string still inside the outer q sees F2 (Z); after the
+        // outer Q the original F1 (A) is back.
+        expect(data!.text.replaceAll(RegExp(r'\s'), ''), 'ZA');
+      });
+
+      test('font operators inside literal strings do not change state (#2582)',
+          () async {
+        final bytes = _buildPdfWithFontStack(
+          'BT /F1 12 Tf 72 720 Td (q Q /F2 12 Tf) Tj q /F2 12 Tf Q (A) Tj ET',
+        );
+        final result = await extractor.extractFromBytes(bytes);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data, isNotNull);
+        expect(data!.text, contains('q Q /F2 12 Tf'));
+        expect(data.text.trim().endsWith('A'), isTrue);
       });
 
       test(

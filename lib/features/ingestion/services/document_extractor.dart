@@ -1555,21 +1555,12 @@ class DocumentExtractor {
         return match.group(1)?.trim();
       }
     }
-    final chapterHeading = _detectChapterHeading(text);
-    if (chapterHeading != null) {
-      return chapterHeading;
-    }
-    final lines = text.split('\n');
-    for (final line in lines) {
-      final trimmed = line.trim();
-      if (trimmed.isNotEmpty &&
-          trimmed.length < 100 &&
-          !trimmed.endsWith('.') &&
-          trimmed == trimmed.toUpperCase()) {
-        return trimmed;
-      }
-    }
-    return null;
+    // #2592: no case-based fallback. `trimmed == trimmed.toUpperCase()` is
+    // always true for uncased scripts (CJK, Arabic, ...), so it labelled
+    // every short line a heading. Headings now come from document
+    // structure (Markdown/HTML/ODT/DOCX markers) or the explicit
+    // chapter/numbered patterns below; anything else returns null.
+    return _detectChapterHeading(text);
   }
 
   /// Detects textbook-style chapter/section/numbered headings on any line
@@ -1863,7 +1854,16 @@ class DocumentExtractor {
           if (tableText.isNotEmpty) blocks.add(tableText.trim());
         } else if (_terminalBlockTags.contains(tag)) {
           flush();
-          addText(node.text);
+          // Keep the document's own heading structure (#2592): HTML h1-h6
+          // become Markdown headings so the chunker can derive headings
+          // from structure instead of guessing from casing.
+          final level = _htmlHeadingLevel(tag);
+          if (level != null) {
+            final t = node.text.trim();
+            if (t.isNotEmpty) blocks.add('${'#' * level} $t');
+          } else {
+            addText(node.text);
+          }
         } else if (tag == 'br') {
           flush();
         } else if (node.querySelectorAll(_terminalBlockSelector).isEmpty) {
@@ -1915,6 +1915,14 @@ class DocumentExtractor {
       writeRow(row);
     }
     return buffer.toString();
+  }
+
+  /// Returns 1-6 for an HTML `h1`-`h6` tag, or null for any other tag.
+  static int? _htmlHeadingLevel(String tag) {
+    if (tag.length != 2 || tag[0] != 'h') return null;
+    final level = int.tryParse(tag[1]);
+    if (level == null || level < 1 || level > 6) return null;
+    return level;
   }
 
   /// Extracts page metadata (title, description, author, publish date, site
@@ -2168,6 +2176,16 @@ class DocumentExtractor {
     return buffer.toString();
   }
 
+  /// Returns 1-6 when [paragraph] carries a Word `Heading N` style, else null.
+  static int? _docxHeadingLevel(XmlElement paragraph) {
+    final style = paragraph.findAllElements('w:pStyle').firstOrNull;
+    final value = style?.getAttribute('w:val')?.trim() ?? '';
+    if (value.isEmpty) return null;
+    final match = RegExp(r'^heading\s*([1-6])$', caseSensitive: false)
+        .firstMatch(value);
+    return match == null ? null : int.parse(match.group(1)!);
+  }
+
   void _extractDocxParagraph(
     Archive archive,
     XmlElement paragraph,
@@ -2178,6 +2196,13 @@ class DocumentExtractor {
   ) {
     final hasFootnoteRef = paragraph.findAllElements('w:footnoteReference').isNotEmpty;
 
+    // Preserve the document's heading structure (#2592): a Word
+    // "Heading N" paragraph style becomes a Markdown heading instead of a
+    // bare line the chunker would have to guess about.
+    final headingLevel = _docxHeadingLevel(paragraph);
+    if (headingLevel != null) {
+      buffer.write('${'#' * headingLevel} ');
+    }
     buffer.write(_docxParagraphText(paragraph));
 
     if (hasFootnoteRef) {

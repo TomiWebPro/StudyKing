@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/page_metadata.dart';
 
 void main() {
   group('Source', () {
@@ -645,6 +646,70 @@ void main() {
         );
         expect(source.pageCount, isNull);
       });
+    });
+  });
+
+  group('SourceExtractionMeta', () {
+    test('round-trips page metadata, page count and extraction stats', () {
+      const meta = SourceExtractionMeta(
+        pageMetadata: PageMetadata(
+          title: 'Page',
+          author: 'An Author',
+          canonicalUrl: 'https://example.com/page',
+        ),
+        pageCount: 7,
+        extraction: {'extractionMethod': 'pdf_text_extracted'},
+      );
+
+      final decoded = SourceExtractionMeta.decode(meta.encode());
+
+      expect(decoded.pageCount, 7);
+      expect(decoded.extraction['extractionMethod'], 'pdf_text_extracted');
+      expect(decoded.pageMetadata?.title, 'Page');
+      expect(decoded.pageMetadata?.author, 'An Author');
+      expect(decoded.pageMetadata?.canonicalUrl, 'https://example.com/page');
+    });
+
+    test('decodes malformed JSON as empty without throwing', () {
+      final decoded = SourceExtractionMeta.decode('{not json');
+      expect(decoded.isEmpty, isTrue);
+    });
+
+    test('mergePageMetadata keeps existing stats and ignores empty pages', () {
+      final raw = const SourceExtractionMeta(
+        pageCount: 3,
+        extraction: {'ocrConfidence': 0.8},
+      ).encode();
+
+      expect(
+        SourceExtractionMeta.mergePageMetadata(raw, const PageMetadata()),
+        raw,
+      );
+
+      final merged = SourceExtractionMeta.decode(
+        SourceExtractionMeta.mergePageMetadata(
+          raw,
+          const PageMetadata(canonicalUrl: 'https://example.com/a'),
+        ),
+      );
+      expect(merged.pageCount, 3);
+      expect(merged.extraction['ocrConfidence'], 0.8);
+      expect(merged.pageMetadata?.canonicalUrl, 'https://example.com/a');
+    });
+
+    test('fromMetaJson keeps pageCount in its typed slot', () {
+      final meta = SourceExtractionMeta.fromMetaJson(
+        {'extractionMethod': 'x', 'pageCount': 12},
+        pageMetadata: const PageMetadata(title: 'T'),
+      );
+      expect(meta.pageCount, 12);
+      expect(meta.extraction.containsKey('pageCount'), isFalse);
+      expect(meta.encode(), contains('"pageCount":12'));
+      expect(meta.encode(), contains('"pageMetadata"'));
+    });
+
+    test('empty meta encodes to the storage default', () {
+      expect(SourceExtractionMeta.empty.encode(), '');
     });
   });
 }

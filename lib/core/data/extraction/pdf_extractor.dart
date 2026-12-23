@@ -1544,6 +1544,9 @@ class _PdfParser {
       return;
     }
     _FontInfo? activeFont;
+    // #2582: the active font is part of the graphics state that `q` saves
+    // and `Q` restores (PDF 32000-1 §8.4.4, §9.3).
+    final fontStack = <_FontInfo?>[];
     // Depth-aware scanner instead of one flat regex: literal strings may
     // contain balanced nested parentheses (#1107), and `TJ` arrays are
     // walked in order so kerning adjustments can become word spaces
@@ -1552,6 +1555,13 @@ class _PdfParser {
     var i = 0;
     while (i < content.length) {
       final c = content[i];
+      if (c == '%') {
+        // Comments are not operators: skip to end of line.
+        while (i < content.length && content[i] != '\n' && content[i] != '\r') {
+          i++;
+        }
+        continue;
+      }
       if (c == 'B' &&
           content.startsWith('BI', i) &&
           (i == 0 || _isContentDelimiter(content.codeUnitAt(i - 1))) &&
@@ -1678,6 +1688,20 @@ class _PdfParser {
             i = afterNumber + 2;
             continue;
           }
+        }
+        i = j;
+        continue;
+      }
+      if (_isContentLetter(c)) {
+        var j = i + 1;
+        while (j < content.length && _isContentLetter(content[j])) {
+          j++;
+        }
+        final token = content.substring(i, j);
+        if (token == 'q') {
+          fontStack.add(activeFont);
+        } else if (token == 'Q' && fontStack.isNotEmpty) {
+          activeFont = fontStack.removeLast();
         }
         i = j;
         continue;
