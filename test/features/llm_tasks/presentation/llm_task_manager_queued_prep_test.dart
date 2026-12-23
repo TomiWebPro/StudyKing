@@ -10,10 +10,11 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 
 class _FakeMeter extends LlmUsageMeter {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => {};
@@ -35,7 +36,7 @@ class _FakeTaskManager extends LlmTaskManager {
       .toList();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   void addCompletedTokenTask() {
     _tasks.add(LlmTask(
@@ -57,6 +58,7 @@ class _FakeTaskManager extends LlmTaskManager {
     String? description,
     String? sessionId,
     String? taskType,
+    String? sourceId,
   }) {
     final id = 'task_${_tasks.length + 1}';
     _tasks.add(LlmTask(
@@ -66,6 +68,7 @@ class _FakeTaskManager extends LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
+      sourceId: sourceId,
     ));
     return id;
   }
@@ -116,6 +119,69 @@ void main() {
 
     expect(executor.queuedTasks, isEmpty);
     expect(find.text('Queued preparation'), findsNothing);
+  });
+
+  // #2006: Try now must run the tapped card, not the oldest task in the queue.
+  testWidgets('try now runs the tapped card, not the oldest queued task',
+      (tester) async {
+    var quietHours = true;
+    final ran = <String>[];
+    final executor = IdleExecutor(
+      shouldDeferForQuietHours: (_) => quietHours,
+    );
+    addTearDown(executor.dispose);
+    await executor.enqueue('first prep job', () async {
+      ran.add('first');
+    });
+    await executor.enqueue('second prep job', () async {
+      ran.add('second');
+    });
+    // The executor only stamps the oldest task on each poll, but restored
+    // tasks keep their persisted reason - so several cards can offer Try now
+    // at once (the state this issue is about).
+    executor.queuedTasks
+        .firstWhere((t) => t.description == 'second prep job')
+        .deferredReason = PrepDeferralReason.quietHours;
+
+    await tester.pumpWidget(_app(executor: executor));
+    expect(find.text('Try now'), findsNWidgets(2));
+
+    quietHours = false;
+    final secondTryNow = find.descendant(
+      of: find.ancestor(
+        of: find.text('second prep job'),
+        matching: find.byType(Card),
+      ),
+      matching: find.text('Try now'),
+    );
+    await tester.tap(secondTryNow);
+    await tester.pumpAndSettle();
+
+    expect(ran, ['second'],
+        reason: 'the tapped card must run, never the oldest task');
+    expect(executor.queuedTasks.single.description, 'first prep job');
+  });
+
+  // #2006: a throwing executor must be handled (snackbar), never leak an
+  // unhandled async error from the discarded onPressed future.
+  testWidgets('a throwing executor is reported instead of crashing',
+      (tester) async {
+    final executor = _ThrowingExecutor();
+    addTearDown(executor.dispose);
+    await executor.enqueue('exploding prep job', () async {});
+
+    await tester.pumpWidget(_app(executor: executor));
+    expect(find.text('Waiting for quiet hours to end'), findsOneWidget);
+
+    await tester.tap(find.text('Try now'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text("Couldn't start this task — it will retry automatically"),
+      findsOneWidget,
+    );
+    expect(executor.queuedTasks, hasLength(1));
   });
 
   testWidgets('explains budget exhaustion for a paused prep job',
@@ -243,4 +309,15 @@ class _ExhaustedBudget extends PrepBudgetService {
 
   @override
   int remainingFor(PrepCategory category) => 0;
+}
+
+/// Hand-written fake executor whose try-now always fails, proving the screen
+/// handles the error instead of leaking an unhandled async exception (#2006).
+class _ThrowingExecutor extends IdleExecutor {
+  _ThrowingExecutor() : super(shouldDeferForQuietHours: (_) => true);
+
+  @override
+  Future<void> retryDeferredNow({String? taskId}) async {
+    throw StateError('executor exploded in try-now');
+  }
 }

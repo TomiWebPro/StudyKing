@@ -37,6 +37,22 @@ void main() {
     }
   });
 
+  test('disabled segments never keep the selected fill', () {
+    for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+      final segments = theme.segmentedButtonTheme.style!;
+      expect(
+        segments.backgroundColor!
+            .resolve({WidgetState.selected, WidgetState.disabled}),
+        isNull,
+        reason: 'a disabled selected segment must not keep the primary fill',
+      );
+      expect(
+        segments.backgroundColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.primary,
+      );
+    }
+  });
+
   test('text buttons match the other action targets', () {
     for (final large in [false, true]) {
       final theme = AppTheme.lightTheme(largeTouchTargets: large);
@@ -77,6 +93,17 @@ void main() {
         final a = pill.computeLuminance() + 0.05;
         final b = surface.computeLuminance() + 0.05;
         expect(a > b ? a / b : b / a, greaterThanOrEqualTo(minimum));
+      }
+      final label = bar.labelTextStyle!;
+      for (final states in [<WidgetState>{}, {WidgetState.selected}]) {
+        final ink = label.resolve(states)!.color!;
+        final a = ink.computeLuminance() + 0.05;
+        final b = bar.backgroundColor!.computeLuminance() + 0.05;
+        expect(
+          a > b ? a / b : b / a,
+          greaterThanOrEqualTo(minimum < 4.5 ? 4.5 : minimum),
+          reason: 'navigation label $states must stay readable',
+        );
       }
     }
   });
@@ -242,6 +269,17 @@ void main() {
         theme.navigationBarTheme.indicatorColor,
         theme.colorScheme.primary,
       );
+      final label = theme.navigationBarTheme.labelTextStyle!;
+      expect(label.resolve({})!.color, theme.colorScheme.onSurfaceVariant);
+      expect(
+        label.resolve({WidgetState.selected})!.color,
+        theme.colorScheme.onSurface,
+      );
+      expect(
+        label.resolve({WidgetState.disabled})!.color,
+        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+      expect(label.resolve({})!.fontSize, theme.textTheme.labelSmall!.fontSize);
     });
 
     test('navigationRail theme contains configured values', () {
@@ -415,6 +453,17 @@ void main() {
         theme.navigationBarTheme.indicatorColor,
         theme.colorScheme.primary,
       );
+      final label = theme.navigationBarTheme.labelTextStyle!;
+      expect(label.resolve({})!.color, theme.colorScheme.onSurfaceVariant);
+      expect(
+        label.resolve({WidgetState.selected})!.color,
+        theme.colorScheme.onSurface,
+      );
+      expect(
+        label.resolve({WidgetState.disabled})!.color,
+        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+      expect(label.resolve({})!.fontSize, theme.textTheme.labelSmall!.fontSize);
     });
 
     test('navigationRail theme contains configured values', () {
@@ -675,6 +724,27 @@ void main() {
     });
   });
 
+  group('AppTheme high contrast accessibility', () {
+    test('high contrast never lowers text contrast and keeps AAA (#258)', () {
+      for (final (highContrast, normal) in [
+        (AppTheme.highContrastLightTheme(), AppTheme.lightTheme()),
+        (AppTheme.highContrastDarkTheme(), AppTheme.darkTheme()),
+      ]) {
+        expect(
+          textOnSurfacePairs(normal),
+          isNotEmpty,
+          reason: 'an empty pair list would make the regression check '
+              'below assert nothing',
+        );
+        expectNoContrastRegression(
+          highContrast: highContrast,
+          normal: normal,
+          pairs: textOnSurfacePairs,
+        );
+      }
+    });
+  });
+
   test('off switch thumb has at least 3:1 contrast against its track (#852)', () {
     for (final theme in [
       AppTheme.lightTheme(),
@@ -840,4 +910,110 @@ void main() {
       );
     });
   });
+
+  group('chipTheme label colors', () {
+    test('resolves state-aware foreground colors in every theme', () {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        final labelColor = theme.chipTheme.labelStyle?.color;
+        expect(labelColor, isNotNull);
+        expect(labelColor, isA<WidgetStateColor>());
+
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(labelColor, {}),
+          theme.colorScheme.onSurfaceVariant,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.selected},
+          ),
+          theme.colorScheme.onSecondaryContainer,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.disabled},
+          ),
+          theme.colorScheme.onSurface,
+        );
+      }
+    });
+  });
+}
+
+/// A named ink/surface pair whose contrast is asserted.
+typedef ContrastPair = ({String name, Color ink, Color surface});
+
+/// WCAG 2.x contrast ratio between [a] and [b] (1..21).
+double contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final lighter = la >= lb ? la : lb;
+  final darker = la >= lb ? lb : la;
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/// Surfaces text can land on: the plain surface, the card and the three
+/// container tones nested content uses.
+Map<String, Color> textSurfaces(ThemeData theme) => {
+  'surface': theme.colorScheme.surface,
+  'card': theme.cardTheme.color!,
+  'surfaceContainerLow': theme.colorScheme.surfaceContainerLow,
+  'surfaceContainerHigh': theme.colorScheme.surfaceContainerHigh,
+  'surfaceContainerHighest': theme.colorScheme.surfaceContainerHighest,
+};
+
+/// Every text-on-surface pair for both body ink roles.
+List<ContrastPair> textOnSurfacePairs(ThemeData theme) {
+  final inks = {
+    'onSurface': theme.colorScheme.onSurface,
+    'onSurfaceVariant': theme.colorScheme.onSurfaceVariant,
+  };
+  return [
+    for (final ink in inks.entries)
+      for (final surface in textSurfaces(theme).entries)
+        (
+          name: '${ink.key} on ${surface.key}',
+          ink: ink.value,
+          surface: surface.value,
+        ),
+  ];
+}
+
+/// Asserts an accessibility mode never lowers contrast versus its default
+/// counterpart and keeps at least [minimum] (AAA by default) for every pair.
+///
+/// [pairs] is a per-theme pair list, so other contrast issues can pass their
+/// own set (e.g. #251 for error/errorContainer) and still get the same
+/// never-regress plus floor guarantees.
+void expectNoContrastRegression({
+  required ThemeData highContrast,
+  required ThemeData normal,
+  required List<ContrastPair> Function(ThemeData theme) pairs,
+  double minimum = 7,
+}) {
+  final baseline = {for (final pair in pairs(normal)) pair.name: pair};
+  for (final pair in pairs(highContrast)) {
+    final reference = baseline[pair.name];
+    expect(reference, isNotNull, reason: 'no default counterpart for ${pair.name}');
+    final ratio = contrastRatio(pair.ink, pair.surface);
+    final referenceRatio = contrastRatio(reference!.ink, reference.surface);
+    expect(
+      ratio,
+      greaterThanOrEqualTo(minimum),
+      reason: '${pair.name} is ${ratio.toStringAsFixed(2)}:1 in high contrast,'
+          ' below the $minimum:1 floor',
+    );
+    expect(
+      ratio,
+      greaterThanOrEqualTo(referenceRatio),
+      reason: '${pair.name} is ${ratio.toStringAsFixed(2)}:1 in high contrast'
+          ' but ${referenceRatio.toStringAsFixed(2)}:1 in the default theme',
+    );
+  }
 }
