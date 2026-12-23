@@ -429,9 +429,17 @@ class TutorService {
       // the live plan-generation LLM call. When no pre-generated lesson is
       // available (lessonReady false, no ids, or lesson missing), fall back
       // to live generation below.
-      final preGenerated = openedLesson == null && scheduledSession != null
+      final preGeneratedResult = openedLesson == null && scheduledSession != null
           ? await _loadPreGeneratedLesson(scheduledSession)
-          : null;
+          : Result<Lesson?>.success(null);
+      if (preGeneratedResult.isFailure) {
+        final message =
+            preGeneratedResult.error ?? 'Failed to load pre-generated lesson';
+        _logger.w('Pre-generated lesson load failed for scheduled session', message);
+        await _rollbackFailedLessonStart(session, scheduledSessionId, StateError(message));
+        return Result.failure(message);
+      }
+      final preGenerated = preGeneratedResult.data;
 
       if (openedLesson != null) {
         // Reuse the lesson the student opened: no fresh LLM call and no
@@ -467,7 +475,15 @@ class TutorService {
             );
           }
 
-          await _lessonRepository.init();
+          final lessonInitResult = await _lessonRepository.init();
+          if (lessonInitResult.isFailure) {
+            _logger.w(
+              'Failed to initialize lesson repository',
+              lessonInitResult.error,
+            );
+            lessonPlanError =
+                lessonInitResult.error ?? 'Failed to initialize lesson repository';
+          }
           final lesson = Lesson(
             id: const Uuid().v4(),
             subjectId: subjectId,
@@ -643,15 +659,12 @@ class TutorService {
       topicId: manager.effectiveTopicId,
     );
     final missedQuestionIds = <String>{};
-    final recordedPerExercise = await _persistAndRecordExerciseAttempts(
+    // Only graded exercises move mastery. An ungraded session records none:
+    // a verdict is never inferred from its accuracy (AGENTS.md, #3589).
+    await _persistAndRecordExerciseAttempts(
       attribution,
       missedQuestionIds: missedQuestionIds,
     );
-    if (!recordedPerExercise) {
-      // No per-exercise history (or no recorder wired): fall back to the
-      // coarse session-level attempt so topic mastery still moves.
-      await _recordMasteryAttempt(attribution);
-    }
     // Priority review runs for every topic this lesson wrote into, not only
     // the scope active at lesson end (#3307): an answer given before a
     // syllabus switch is persisted - and possibly missed - under its own
@@ -964,7 +977,7 @@ class TutorService {
   /// Only exercises the evaluator actually graded count: an evaluator failure
   /// is recorded with a neutral 0.5 placeholder and `evaluable: false`, and
   /// averaging that placeholder would drag the learning-method outcome toward
-  /// a score the student never earned (#2183). Falls back to the binary
+  /// a score the student never earned (#2183, #1010). Falls back to the binary
   /// session accuracy when no per-exercise grade exists (legacy/offline path),
   /// so the learning-method signal still records something meaningful.
   double _lessonOutcomeScore(TutorSession session) {
@@ -994,22 +1007,6 @@ class TutorService {
       );
     }
     return Result.success(null);
-  }
-
-  Future<void> _recordMasteryAttempt(TutorSession session) async {
-    if (session.questionsAsked <= 0) return;
-    final result = await _masteryService.recordAttempt(
-      studentId: session.studentId,
-      topicId: session.topicId,
-      subjectId: session.subjectId,
-      questionId: 'tutor_${session.id}',
-      isCorrect: session.accuracy > 0.5,
-      confidence: session.confidenceRating.clamp(0, 5).round(),
-      timeSpentMs: _elapsedMinutes(session) * msPerMinute,
-    );
-    if (result.isFailure) {
-      _logger.w('Failed to record lesson mastery attempt', result.error);
-    }
   }
 
   /// Only questions that are actually due — plus the exercises missed in this
@@ -1358,7 +1355,17 @@ class TutorService {
           // content — flag for validation rather than silently trusted.
           validationStatus: ValidationStatus.pending,
         );
-        await _lessonRepository.init();
+        final lessonInitResult = await _lessonRepository.init();
+        if (lessonInitResult.isFailure) {
+          _logger.w(
+            'Failed to initialize lesson repository for prep',
+            lessonInitResult.error,
+          );
+          return {
+            'success': false,
+            'error': lessonInitResult.error ?? 'Failed to initialize lesson repository',
+          };
+        }
         final createResult = await _lessonRepository.create(lesson);
         if (createResult.isFailure) {
           // Never announce a lesson id that was not persisted: the caller
@@ -1457,8 +1464,28 @@ class TutorService {
       return result;
     }
 
-    final linked = scheduled.copyWith(
-      lessonIds: [lessonId],
+    // The generation call above can take minutes: the student may have
+    // started, finished or rescheduled the booked lesson meanwhile. Re-read
+    // before linking and never save the pre-call snapshot back over a live
+    // row (#4003) - the planner's linker guards the same way.
+    final currentResult = await _database.sessionRepository.get(scheduled.id);
+    final current = currentResult.data;
+    if (currentResult.isFailure ||
+        current == null ||
+        current.status != SessionStatus.planned ||
+        current.completed ||
+        current.endTime != null) {
+      _logger.w(
+        'Skipping link of prepared lesson $lessonId to scheduled session '
+        '${scheduled.id}: the session is no longer planned '
+        '(${currentResult.error ?? current?.status.name ?? 'missing'})',
+      );
+      return result;
+    }
+    final lessonIds = [...current.lessonIds];
+    if (!lessonIds.contains(lessonId)) lessonIds.add(lessonId);
+    final linked = current.copyWith(
+      lessonIds: lessonIds,
       lessonReady: true,
     );
     final saveResult =
@@ -1527,6 +1554,9 @@ class TutorService {
   }
 
   void _resetState() {
+    // Unregister the ended lesson's session-scoped LLM listeners (#888) so
+    // a disposed manager no longer receives token-usage callbacks.
+    _currentManager?.dispose();
     _currentManager = null;
     _scheduledSessionId = null;
     _currentLessonId = null;
@@ -1580,32 +1610,44 @@ class TutorService {
   /// from the [LessonRepository] so [startLesson] can reuse its blocks
   /// instead of synthesising a plan from scratch (Vision Next-Term §4.3).
   ///
-  /// Returns null when the session is not lesson-ready, has no lesson ids,
-  /// or the lesson cannot be found — signalling the caller to fall back to
-  /// live generation.
-  Future<Lesson?> _loadPreGeneratedLesson(Session scheduledSession) async {
+  /// Returns [Result.success] with null when the session is not lesson-ready,
+  /// has no lesson ids, or the lesson cannot be found - signalling the caller
+  /// to fall back to live generation. A storage/init failure is a
+  /// [Result.failure]: silently regenerating would pay for a live lesson the
+  /// persisted prep was supposed to avoid (architect marker
+  /// init-throws-contract).
+  Future<Result<Lesson?>> _loadPreGeneratedLesson(Session scheduledSession) async {
     if (!scheduledSession.lessonReady || scheduledSession.lessonIds.isEmpty) {
-      return null;
+      return Result.success(null);
     }
     try {
-      await _lessonRepository.init();
+      final initResult = await _lessonRepository.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to initialize lesson repository for pre-generated lesson',
+          initResult.error,
+        );
+        return Result.failure(
+          initResult.error ?? 'Failed to initialize lesson repository',
+        );
+      }
       for (final lessonId in scheduledSession.lessonIds) {
         final result = await _lessonRepository.get(lessonId);
         if (result.isSuccess && result.data != null) {
-          return result.data;
+          return Result.success(result.data);
         }
       }
       _logger.w(
         'Pre-generated lesson not found for session '
         '${scheduledSession.id} (ids: ${scheduledSession.lessonIds.join(', ')})',
       );
-      return null;
+      return Result.success(null);
     } catch (e) {
       _logger.w(
         'Failed to load pre-generated lesson for session ${scheduledSession.id}',
         e,
       );
-      return null;
+      return Result.failure(e.toString());
     }
   }
 
@@ -1677,8 +1719,9 @@ class TutorService {
   }
 
   int _elapsedMinutes(TutorSession session) {
-    final end = session.endTime ?? _clock.now();
-    return end.difference(session.startTime).inMinutes;
+    // Canonical study-time rule (#448): endTime wins, a running session uses
+    // the injected clock, and a negative span never leaks out.
+    return session.durationAt(_clock.now()).inMinutes;
   }
 
   /// Persists every exercise answered this lesson as a question and records a
@@ -1863,6 +1906,8 @@ class TutorService {
       subjectId: session.subjectId,
       topicId: session.topicId,
       sourceIds: ['tutor_${session.id}'],
+      // A null model means "written by the student" (#3836).
+      model: _modelId,
       createdAt: now,
       updatedAt: now,
       options: options,
@@ -2031,6 +2076,8 @@ class TutorService {
       }
     }
 
+    // Unregister the cancelled lesson's session-scoped LLM listeners (#888).
+    _currentManager?.dispose();
     _resetState();
     return Result.success(null);
   }

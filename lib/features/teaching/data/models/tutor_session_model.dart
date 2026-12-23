@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/study_time.dart';
 
 @HiveType(typeId: 28)
 class TutorSession extends HiveObject {
@@ -91,8 +92,24 @@ class TutorSession extends HiveObject {
   double get accuracy =>
       questionsAsked > 0 ? questionsCorrect / questionsAsked : 0.0;
 
-  int get elapsedMinutes =>
-      DateTime.now().difference(startTime).inMinutes;
+  /// Duration of this session as of [now], from the canonical study-time
+  /// rule (#448, architect-marker: canonical-study-time).
+  ///
+  /// A running lesson is uncapped: it may run over its planned duration. A
+  /// completed session credits its end-time span and stops growing; a
+  /// cancelled, planned or undated terminal row credits nothing.
+  Duration durationAt(DateTime now) => Duration(
+        milliseconds: sessionSpanMs(
+          startTime: startTime,
+          endTime: endTime,
+          status: status,
+          now: now,
+        ),
+      );
+
+  int elapsedMinutesAt(DateTime now) => durationAt(now).inMinutes;
+
+  int get elapsedMinutes => elapsedMinutesAt(DateTime.now());
 
   int get remainingMinutes =>
       (plannedDurationMinutes - elapsedMinutes).clamp(0, plannedDurationMinutes);
