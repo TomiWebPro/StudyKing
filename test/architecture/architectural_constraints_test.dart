@@ -94,6 +94,9 @@ void main() {
         'lib/features/teaching/services/lesson_plan_context_builder.dart',
         'lib/features/mentor/services/tools/add_subject_to_plan_tool.dart',
         'lib/features/mentor/services/tools/enqueue_question_variants_tool.dart',
+        // At-risk question scoping (#2062) needs the question bank to resolve
+        // each at-risk item's subject; wired in llm_agent_providers.
+        'lib/features/mentor/services/tools/get_weak_topics_tool.dart',
         'lib/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart',
         'lib/features/mentor/services/tools/pre_generate_lesson_tool.dart',
         'lib/features/mentor/services/tools/read_source_content_tool.dart',
