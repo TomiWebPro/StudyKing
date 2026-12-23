@@ -26,6 +26,22 @@ class _ParserCase {
 }
 
 void main() {
+  test('markers are recognised whatever their capitals (#3959)', () {
+    for (final reply in [
+      'tool_call: get_plan\narguments: {"a": 1}',
+      'Tool_Call: get_plan\nArguments: {"a": 1}',
+    ]) {
+      final parser = ToolCallStreamParser();
+      // Fed a character at a time, as a slow stream would.
+      for (var i = 0; i < reply.length; i++) {
+        parser.add(reply[i]);
+      }
+      parser.finish();
+
+      expect(parser.calls.single.toolName, 'get_plan', reason: reply);
+    }
+  });
+
   group('ToolCallStreamParser', () {
     const cases = <_ParserCase>[
       // ---- ordinary text ----
@@ -264,6 +280,66 @@ void main() {
       expect(emitted.toString(), 'Sure.\n');
       expect(byteByByte.call?.toolName, whole.call?.toolName);
       expect(byteByByte.call?.argumentsJson, whole.call?.argumentsJson);
+    });
+
+    test('collectAllCalls yields every sequential call with its own payload',
+        () {
+      const reply = 'Intro.\n'
+          'TOOL_CALL: echo\n'
+          'ARGUMENTS: {"outer": {"inner": [1, 2]}}\n'
+          'Between.\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"y": 2}';
+      final parser = ToolCallStreamParser(collectAllCalls: true);
+      final emitted = StringBuffer()
+        ..write(parser.add(reply))
+        ..write(parser.finish());
+
+      expect(parser.calls.map((c) => c.toolName), ['echo', 'searchQuestions']);
+      expect(parser.calls.map((c) => c.argumentsJson), [
+        '{"outer": {"inner": [1, 2]}}',
+        '{"y": 2}',
+      ]);
+      // The first call stays available as [call]; tool syntax is never text.
+      expect(parser.call?.toolName, 'echo');
+      // Collecting more calls must not change what is safe to surface: the
+      // output stops at the first marker, so it stays a contiguous prefix of
+      // the reply (no post-call text either).
+      expect(emitted.toString(), 'Intro.\n');
+      expect(emitted.toString(), isNot(contains('TOOL_CALL')));
+      expect(emitted.toString(), isNot(contains('ARGUMENTS')));
+    });
+
+    test('collectAllCalls stays fail-closed on malformed arguments', () {
+      final parser = ToolCallStreamParser(collectAllCalls: true);
+      parser.add('TOOL_CALL: echo\nARGUMENTS: {"x":');
+      parser.finish();
+
+      expect(parser.calls, isEmpty);
+      expect(parser.sawMarker, isTrue);
+      expect(parser.pendingToolName, 'echo');
+    });
+
+    test('fenced JSON quoted inside prose is not a call (#1826)', () {
+    final parser = ToolCallStreamParser(allowInlineJson: true);
+    parser.add('The old format was:\n```json\n'
+        '{"tool": "switch_provider", "arguments": {}}\n```\nDo not use it.');
+    parser.finish();
+
+    expect(parser.calls, isEmpty);
+  });
+
+  test('collectAllCalls keeps the inline-JSON fallback in calls', () {
+      final parser = ToolCallStreamParser(
+        allowInlineJson: true,
+        collectAllCalls: true,
+      );
+      parser.add('{"tool":"echo","arguments":{"x":1}}');
+      parser.finish();
+
+      expect(parser.calls, hasLength(1));
+      expect(parser.calls.single.toolName, 'echo');
+      expect(parser.calls.single.argumentsJson, '{"x":1}');
     });
   });
 }

@@ -91,7 +91,11 @@ class SubjectColorSelector extends StatelessWidget {
           children: ColorUtils.availableColors.map((colorString) {
             final isSelected = selectedColor == colorString;
             final color = ColorUtils.stringToColor(colorString);
-            return InkWell(
+            return MergeSemantics(
+              child: Semantics(
+                button: true,
+                selected: isSelected,
+                child: InkWell(
               onTap: () => onColorSelected(colorString),
               borderRadius: BorderRadius.circular(20),
               child: Container(
@@ -132,6 +136,8 @@ class SubjectColorSelector extends StatelessWidget {
                       ),
                     ),
                   ],
+                ),
+              ),
                 ),
               ),
             );

@@ -273,6 +273,9 @@ class HiveInitializer {
 
   static const _manifestName = 'sk_cipher_v1';
   static const _keyName = 'studyking_data_key_v1';
+
+  /// Byte length [HiveAesCipher] requires (256-bit AES key).
+  static const _keyLengthBytes = 32;
   static Future<({Box<int> manifest, List<int> key})>? _unlocking;
 
   /// Dedicated secure storage for the Hive data key.
@@ -317,8 +320,13 @@ class HiveInitializer {
         // Verified copy: drop the unprotected original so an API-key
         // storage reset can no longer take the data key with it.
         await _legacyDataKeyStorage.delete(key: _keyName);
+      } else {
+        // Keep the key that is known to open the data, and drop the bad copy
+        // so the next launch copies it again (#4009).
+        _logger.w('The copied Hive data key does not match the original');
+        await dataKeyStorage.delete(key: _keyName);
       }
-      return migrated ?? legacy;
+      return legacy;
     } catch (e) {
       _logger.w('Failed to migrate the Hive data key to isolated storage', e);
       throw HiveKeyUnavailableException.unreadable(e);
@@ -356,7 +364,26 @@ class HiveInitializer {
       // encrypted and must not be opened as plaintext.
       throw const HiveKeyUnavailableException.manifestMissing();
     }
-    final key = base64Decode(encoded);
+    // A mangled stored value must be classified before use (#3981): a raw
+    // FormatException or ArgumentError would escape as a generic startup
+    // error with a retry that can never succeed, while the key is in fact
+    // permanently unusable and the confirmed reset is the legitimate exit.
+    final List<int> key;
+    try {
+      key = base64Decode(encoded);
+    } on FormatException catch (e) {
+      _logger.w('Stored Hive data key is not valid base64', e);
+      throw HiveKeyUnavailableException.keyMismatch(e);
+    }
+    if (key.length != _keyLengthBytes) {
+      final error = ArgumentError.value(
+        key.length,
+        'dataKey.length',
+        'must be $_keyLengthBytes bytes',
+      );
+      _logger.w('Stored Hive data key has an invalid length', error);
+      throw HiveKeyUnavailableException.keyMismatch(error);
+    }
     // Hive recovery can truncate undecodable frames on a key mismatch.
     try {
       final manifest = await _open<int>(_manifestName, HiveAesCipher(key));

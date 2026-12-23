@@ -329,7 +329,7 @@ class _TopicDetailBody extends StatelessWidget {
 
   Widget _buildInfoRow(BuildContext context, String label, String value) {
     final theme = Theme.of(context);
-    return Row(
+    return Wrap(
       children: [
         Text('$label: ', style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
