@@ -520,6 +520,116 @@ void main() {
     });
   });
 
+  group('acceptPendingAction stale reschedule (#3834)', () {
+    late DateTime originalStart;
+    late PendingActionModel action;
+
+    Future<void> seedReschedule({
+      Duration sessionStartShift = Duration.zero,
+      bool completed = false,
+      SessionStatus status = SessionStatus.planned,
+      bool saveSession = true,
+    }) async {
+      originalStart = DateTime.now().add(const Duration(days: 1));
+      final session = Session(
+        id: 'sess-3834',
+        studentId: 'test-student',
+        startTime: originalStart.add(sessionStartShift),
+        completed: completed,
+        status: status,
+      );
+      if (saveSession) await sessionRepo.save(session.id, session);
+      action = PendingActionModel(
+        id: 'resched_sess-3834',
+        studentId: 'test-student',
+        actionType: PendingActionType.reschedule.name,
+        topicTitle: 'Kinematics',
+        sessionId: session.id,
+        payload: {
+          'sessionId': session.id,
+          'topicId': 'topic-1',
+          'subjectId': 'sub_physics',
+          'scheduledTime': DateTime.now()
+              .add(const Duration(days: 2))
+              .toIso8601String(),
+          'durationMinutes': 30,
+          'originalSessionStart': originalStart.toIso8601String(),
+        },
+      );
+      pendingActionRepo.addAction(action);
+    }
+
+    test('moved session: accept rejects the action instead of leaving it '
+        'pending forever', () async {
+      await seedReschedule(
+        sessionStartShift: const Duration(hours: 2),
+      );
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.rescheduleChangedSinceProposal);
+      final after = (await pendingActionRepo.get(action.id)).data!;
+      expect(after.status, 'rejected');
+      expect(after.status, isNot('pending'));
+    });
+
+    test('completed session: accept rejects the action', () async {
+      await seedReschedule(
+        completed: true,
+        status: SessionStatus.completed,
+      );
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'rejected');
+    });
+
+    test('cancelled session: accept rejects the action', () async {
+      await seedReschedule(status: SessionStatus.cancelled);
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'rejected');
+    });
+
+    test('missing session: accept rejects the action', () async {
+      await seedReschedule(saveSession: false);
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.mentorRescheduleNotFound);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'rejected');
+    });
+
+    test('session read failure: accept keeps the action pending for retry',
+        () async {
+      await seedReschedule();
+      sessionRepo.returnFailureOnGet = true;
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.isFailure, isTrue);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'pending');
+    });
+
+    test('matching session start: accept still executes the reschedule',
+        () async {
+      await seedReschedule();
+      final target =
+          DateTime.parse(action.payload['scheduledTime'] as String);
+
+      final result = await service.acceptPendingAction(action.id);
+
+      expect(result.data, isTrue);
+      expect((await pendingActionRepo.get(action.id)).data!.status, 'completed');
+      expect((await sessionRepo.get('sess-3834')).data!.startTime, target);
+    });
+  });
+
   group('getScheduledLessons edge cases', () {
     test('returns failure list when getAll throws', () async {
       sessionRepo.throwOnGetAll = true;
