@@ -3385,6 +3385,12 @@ abstract class AppLocalizations {
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
 
+  /// Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load your student profile. Please try again.'**
+  String get studentIdUnavailable;
+
   /// Number of files picked for upload
   ///
   /// In en, this message translates to:
@@ -5376,6 +5382,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The correct answer is: {answer}'**
   String correctAnswerIs(String answer);
+
+  /// Expandable header for the detailed markscheme steps in answer feedback
+  ///
+  /// In en, this message translates to:
+  /// **'Marking steps'**
+  String get markschemeSteps;
 
   /// Feedback when all required steps are identified
   ///
@@ -11839,6 +11851,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
+
+  /// Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong while processing this upload. Please try again.'**
+  String get pipelineErrorUnexpected;
 
   /// Content pipeline error: the student cancelled the run
   ///

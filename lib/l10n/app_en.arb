@@ -2446,6 +2446,10 @@
       }
     }
   },
+  "studentIdUnavailable": "Could not load your student profile. Please try again.",
+  "@studentIdUnavailable": {
+    "description": "Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id"
+  },
   "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
   "@selectedFilesCount": {
     "description": "Number of files picked for upload",
@@ -4045,6 +4049,10 @@
         "type": "String"
       }
     }
+  },
+  "markschemeSteps": "Marking steps",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
   },
   "allStepsFormat": "All {count} steps identified correctly!",
   "@allStepsFormat": {
@@ -9358,6 +9366,10 @@
         "type": "String"
       }
     }
+  },
+  "pipelineErrorUnexpected": "Something went wrong while processing this upload. Please try again.",
+  "@pipelineErrorUnexpected": {
+    "description": "Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text"
   },
   "pipelineErrorCancelled": "Processing was cancelled.",
   "@pipelineErrorCancelled": {
