@@ -3194,6 +3194,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get refreshStats => 'Refresh stats';
 
   @override
+  String get focusStorageUnavailable => 'Focus session storage is unavailable';
+
+  @override
+  String get focusStorageUnavailableBody =>
+      'Your practice results can\'t be saved right now. Check the device storage and try again.';
+
+  @override
   String errorStartingSession(String error) {
     return 'Error starting session: $error';
   }

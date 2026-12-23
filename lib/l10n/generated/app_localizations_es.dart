@@ -3235,6 +3235,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get refreshStats => 'Actualizar estadísticas';
 
   @override
+  String get focusStorageUnavailable =>
+      'El almacenamiento de las sesiones de enfoque no está disponible';
+
+  @override
+  String get focusStorageUnavailableBody =>
+      'Tus resultados de práctica no se pueden guardar en este momento. Verifica el almacenamiento del dispositivo e inténtalo de nuevo.';
+
+  @override
   String errorStartingSession(String error) {
     return 'Error al iniciar sesión: $error';
   }
