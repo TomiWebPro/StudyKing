@@ -166,6 +166,41 @@ void main() {
       });
     });
 
+    group('addOnChange', () {
+      test('tells at once when the clock starts, rests, goes on and ends', () async {
+        final seen = <String>[];
+        void look() => seen.add(
+          !service.hasActiveSession
+              ? 'none'
+              : service.isPaused
+              ? 'rests'
+              : 'runs',
+        );
+        service.addOnChange(look);
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          type: SessionType.focus,
+          studentId: 'student-1',
+        );
+        expect(seen.last, 'runs');
+        service.pauseSession();
+        expect(seen.last, 'rests');
+        service.resumeSession();
+        expect(seen.last, 'runs');
+        await service.cancelSession();
+        expect(seen.last, 'none');
+
+        service.removeOnChange(look);
+        final told = seen.length;
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          type: SessionType.focus,
+          studentId: 'student-1',
+        );
+        expect(seen, hasLength(told));
+      });
+    });
+
     group('startSession', () {
       test('creates and saves a new session of type focus', () async {
       final session = (await service.startSession(

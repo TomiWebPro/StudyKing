@@ -200,7 +200,7 @@ class MilestoneTimeline extends StatelessWidget {
                       : isPast
                           ? Theme.of(context).colorScheme.errorContainer
                           : Theme.of(context).colorScheme.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,

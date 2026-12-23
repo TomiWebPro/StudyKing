@@ -1005,15 +1005,31 @@ class PlannerService {
       session.status == SessionStatus.inProgress ||
       !_plannedEnd(session).isBefore(now);
 
+  /// What a student does on their own is nothing to start or to reschedule: a
+  /// focus session, or a practice session that runs or was left behind. Practice
+  /// is also what a session without a type is read as, so one that is still only
+  /// planned was booked. A reminder or a tutor always means a lesson.
+  bool _isLesson(Session session) =>
+      session.reminderScheduled ||
+      session.tutorMetadata != null ||
+      switch (session.type) {
+        SessionType.focus => false,
+        SessionType.practice => session.status == SessionStatus.planned,
+        SessionType.tutoring || SessionType.manual => true,
+      };
+
   /// Shared scheduled classification (#358): [getScheduledLessons] is the
   /// only reader of "upcoming", so it must not re-derive the conditions.
   bool _isScheduledLesson(Session session, DateTime now) =>
-      !_isInactiveLesson(session) && _isStillRunning(session, now);
+      _isLesson(session) &&
+      !_isInactiveLesson(session) &&
+      _isStillRunning(session, now);
 
   /// Shared missed classification (#358): [getMissedLessons] and
   /// [dismissAllMissed] must agree on exactly which lessons count as missed
   /// so the dismiss flow can never act on a lesson the read did not report.
   bool _isMissedLesson(Session session, DateTime now) =>
+      _isLesson(session) &&
       !_isInactiveLesson(session) &&
       session.status != SessionStatus.inProgress &&
       _plannedEnd(session).isBefore(now);
