@@ -384,6 +384,79 @@ void main() {
       expect(first.containsKey('overallProgress'), isFalse);
     });
 
+    test('includeProgress:false still reads the student id when readiness '
+        'needs mastery (#4082)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: FakeStudentIdService(
+          'student-1',
+          'student box unavailable',
+        ),
+      );
+
+      // includePrerequisites defaults to true, so readiness reads mastery
+      // even though progress display is off: a failed id read must surface
+      // as an error instead of querying mastery as the empty student.
+      final result = await tool.execute({
+        'subjectId': 's1',
+        'includeProgress': false,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(result.containsKey('topics'), isFalse);
+      expect(mastery.allMasteryCallCount, 0);
+    });
+
+    test('structure-only request needs no student id when prerequisites are '
+        'off (#4082)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository([
+        Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: FakeStudentIdService(
+          'student-1',
+          'student box unavailable',
+        ),
+      );
+
+      // Neither progress nor readiness reads mastery here, so the broken id
+      // service must not fail a pure structure query.
+      final result = await tool.execute({
+        'subjectId': 's1',
+        'includeProgress': false,
+        'includePrerequisites': false,
+      });
+
+      expect(result['subjectId'], equals('s1'));
+      expect(result['topics'], hasLength(1));
+      expect(mastery.allMasteryCallCount, 0);
+    });
+
     test('reports a subject read failure instead of "Subject not found" '
         '(#2308)', () async {
       subjectRepo = FakeSubjectRepository([

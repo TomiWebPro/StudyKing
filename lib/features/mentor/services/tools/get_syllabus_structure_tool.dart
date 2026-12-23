@@ -83,9 +83,13 @@ class GetSyllabusStructureTool extends AgentTool {
     final includeProgress = AgentTool.boolArg(args, 'includeProgress') ?? true;
     // A failed/empty student id is an error, never a query id: mastery would
     // otherwise be read for a nonexistent student and reported as zero
-    // progress. Only progress is per student; the structure itself needs no id.
+    // progress. Mastery is read for progress display AND for prerequisite
+    // readiness on a subject/topic path, so the id is required whenever
+    // either will read it; a pure structure listing needs no id.
     var studentId = '';
-    if (includeProgress) {
+    final needsMastery =
+        includeProgress || (subjectId != null && includePrerequisites);
+    if (needsMastery) {
       final (studentId: id, :error) = AgentTool.readStudentId(
         _studentIdService.getStudentId(),
         tool: name,
