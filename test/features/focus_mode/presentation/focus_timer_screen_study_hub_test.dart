@@ -948,12 +948,69 @@ void main() {
       expect(button.onPressed, isNull);
     });
 
+    testWidgets('a subject without questions is not called ready', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final subjects = [Subject(id: 's1', name: 'Math'), Subject(id: 's2', name: 'Art')];
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository(subjects),
+        questionRepo: _FakeQuestionRepository([
+          _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'),
+        ]),
+      ));
+
+      expect(find.text(l10n.readyForPractice), findsOneWidget);
+      expect(find.text(l10n.noQuestions), findsOneWidget);
+    });
+
+    testWidgets('1999: a subject without questions offers material, not an empty page', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final questions = _FakeQuestionRepository([]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        questionRepo: questions,
+        theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.practice));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsNothing);
+      expect(find.widgetWithText(SnackBarAction, l10n.uploadMaterials), findsOneWidget);
+
+      // One that was made elsewhere in the meantime counts.
+      questions._questions.add(_makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'));
+      await tester.tap(find.text('Math'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, l10n.fullPracticeSubtitle), findsOneWidget);
+    });
+
+    testWidgets('weak areas button asks for answers before it praises', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([]),
+      ));
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(find.text(l10n.noAnswersForWeakAreas), findsOneWidget);
+      expect(find.text(l10n.noWeakAreasFound), findsNothing);
+    });
+
     testWidgets('weak areas button shows no areas snackbar when empty', (tester) async {
       final subjects = [Subject(id: 's1', name: 'Math')];
       await pumpScreen(tester, _buildApp(
         child: const FocusTimerScreen(),
         subjectRepo: _FakeSubjectRepository(subjects),
-        masteryGraphService: _FakeMasteryGraphService([]),
+        masteryGraphService: _MutableMasteryGraphService([])
+          ..allTopics = [_makeWeakState(topicId: 'known')],
       ));
 
       await tester.tap(find.widgetWithText(OutlinedButton, 'Weak Areas'));

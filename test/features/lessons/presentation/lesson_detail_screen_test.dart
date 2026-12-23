@@ -333,7 +333,7 @@ void main() {
       expect(find.text('Slide'), findsOneWidget);
     });
 
-    testWidgets('displays timer starting at 00 00', (tester) async {
+    testWidgets('displays timer starting at 00:00', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(
           lessonId: 'l1',
@@ -346,7 +346,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
     });
 
     testWidgets('timer updates after one second', (tester) async {
@@ -363,7 +363,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text('00 01'), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
     });
 
     testWidgets('timer continues incrementing', (tester) async {
@@ -380,7 +380,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 5));
 
-      expect(find.text('00 05'), findsOneWidget);
+      expect(find.text('00:05'), findsOneWidget);
     });
 
     testWidgets('dispose cancels the timer', (tester) async {
@@ -396,12 +396,12 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(seconds: 3));
-      expect(find.text('00 03'), findsOneWidget);
+      expect(find.text('00:03'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 3));
 
-      expect(find.text('00 03'), findsNothing);
+      expect(find.text('00:03'), findsNothing);
     });
 
     // #2475: lesson study must reach the shared recorder (session minutes,
@@ -728,7 +728,7 @@ void main() {
 
       // 3 seconds of foreground lesson time.
       await tester.pump(const Duration(seconds: 3));
-      expect(find.text('00 03'), findsOneWidget);
+      expect(find.text('00:03'), findsOneWidget);
 
       // Open practice and stay there for 10 seconds.
       final cta = find.text('Practise this topic');
@@ -742,9 +742,9 @@ void main() {
       // Back in the lesson the timer resumes from 3 seconds, not 13.
       Navigator.of(tester.element(find.text('Practice'))).pop();
       await tester.pumpAndSettle();
-      expect(find.text('00 03'), findsOneWidget);
+      expect(find.text('00:03'), findsOneWidget);
       await tester.pump(const Duration(seconds: 2));
-      expect(find.text('00 05'), findsOneWidget);
+      expect(find.text('00:05'), findsOneWidget);
 
       // The recorded lesson session excludes the practice interval.
       await tester.pumpWidget(const SizedBox.shrink());
@@ -943,7 +943,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
@@ -1134,10 +1134,10 @@ void main() {
         lessons: [_createLesson()],
       ));
       await tester.pumpAndSettle();
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('00 01'), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
       // Directly invoke PopScope's onPop to avoid Navigator.push harness hang
       final popScopes = tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).cast<PopScope>().toList();
       expect(popScopes, isNotEmpty);
@@ -1158,10 +1158,10 @@ void main() {
         lessons: [_createLesson()],
       ));
       await tester.pumpAndSettle();
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('00 01'), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
       final popScopes = tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).cast<PopScope>().toList();
       expect(popScopes, isNotEmpty);
       final target = popScopes.firstWhere((p) => p.canPop == false, orElse: () => popScopes.first);
@@ -1183,10 +1183,10 @@ void main() {
         lessons: [_createLesson()],
       ));
       await tester.pumpAndSettle();
-      expect(find.text('00 00'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('00 01'), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
       final popScopes = tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).cast<PopScope>().toList();
       expect(popScopes, isNotEmpty);
       final target = popScopes.firstWhere((p) => p.canPop == false, orElse: () => popScopes.first);

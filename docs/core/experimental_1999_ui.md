@@ -25,9 +25,35 @@ First there is a thing, then there is an interface. Behind the main tabs lies on
 | Mentor | a desk lamp bent over a book | *sheet* |
 | Focus | an hourglass | *sheet* |
 
-On a *sheet* the camera turns until the plinth stands in a strip beside the navigation, and the page is read on plain ground at its side. Below 1240 px there is no strip: the figure only shows through behind the title. Pushed pages stand on a bare wall (`R99Ground`).
+On a *sheet* the camera turns until the plinth stands in a strip beside the navigation, and the page is read on plain ground at its side. Below 1240 px it stands in a band above the page instead (`R99Room.bandIn`), as long as the window is at least 640 px high and nobody is typing. A page opened on Home is read as well, so the camera turns to the house as long as it is there (`R99Cover`). Other pushed pages stand on a bare wall (`R99Ground`). They turn in like a leaf, and the book of a subject flies from the shelf to its page (`R99Spine.tag`; `TabNavigator` only lets things fly in this interface). When Home is scrolled, the room goes dark behind the text (`R99Cover.sunk`), and when a sheet opens in one tab the whole window does (`R99Dusk`).
 
-The pictures are computed by the program in `tool/r99_plates`; its README says how to render them again. Two things in the room are alive: the tower outside tells the real time, and the rain in the window rises instead of falling. Both rest while the window is out of the picture, and with reduced motion.
+### One object becomes the next
+
+A change of tab is one movement, and nothing in it is a fade between two things. Every part of the object becomes a part of the next one, one after the other: each book of the house grows into one drawer of the catalogue, from the ground up, the walls close around them, and the roof lies down as the lid. The camera moves at the same time, the sheet follows behind the object, and the page turns in like a leaf. The light is never out: whatever shines in one object is carried to the place where the next one shines.
+
+The frames in between are pictures too. `bin/morph.dart` in `tool/r99_plates` traces them, 52 to a film, for each two objects by night and by day (`assets/r99/morph/*.r99`). The way back is the same film run backwards.
+
+Everything starts on one beat. `R99Conductor` waits up to 150 ms for the film and the plate, and then lets the camera, the object, the old page and the caption go together. The first beat of all, when the app opens, waits up to 900 ms for the room.
+
+| What | When, from the beat |
+|---|---|
+| Old page out (`R99PageTurn`) | 0 to 140 ms |
+| Mark in the navigation | 0 to 260 ms |
+| Camera (`R99Room`) | 0 to 850 ms, slowing down |
+| Sheet | with the camera, never over the object |
+| New page in | 380 to 840 ms; back to Home 480 to 940 ms |
+| Object (`R99Morph`) | 0 to 1080 ms, then 160 ms in which the last frame gives way to the plate |
+| Caption over the strip | 640 to 990 ms |
+
+- `R99Reel.at` sets the pace: things in a film stop gently one after the other, so its last third runs faster than the rest.
+- The frames are smaller than the plates and lose their grain. `R99Grain` puts it back while a film runs, or things would look out of focus as soon as they move.
+- `R99Films` opens the four films that can come next while nothing moves. `R99Strip` decodes a few frames ahead and drops the ones that were shown.
+- Going back during a change runs the film backwards. A third tab lets the change finish quickly first. Tapping is never blocked.
+- If the film cannot be read, the plates cross-fade.
+
+The pictures are computed by the program in `tool/r99_plates`; its README says how to render them again. Four things in the room are alive: the tower outside tells the real time, the rain in the window rises instead of falling, sand falls through the hourglass as long as a focus session runs, and at night the lamp on the object breathes (`R99Lamplight`): it gives up to a tenth less in the middle of its pool and a quarter at the rim, once in seven or eight seconds. What is left of that session stands beside the Focus tab. Both follow one `Countdown`, which also tells when the clock rests.
+
+The sand is true: `R99Sand` shows as much of it above the neck as there is time left, from 25 pictures of the glass between full and empty (`bin/glass.dart`), and draws the falling grains over them. In a pause nothing falls. The glass on the plate itself is about a third full, so the sand first rises when a session starts and goes back when it ends. All of it rests while it is out of the picture, and with reduced motion.
 
 ## How it is applied
 
@@ -53,9 +79,17 @@ Change the theme first, a shared widget second (`MetricCard`, `EmptyStateWidget`
 | `lib/core/theme/r99_theme.dart` | Component themes |
 | `lib/core/theme/r99_shapes.dart` | Broken hairline, open frame, printed button, navigation mark |
 | `lib/core/widgets/r99/r99_room.dart` | The room, its camera and its living parts |
+| `lib/core/widgets/r99/r99_conductor.dart` | The beat on which a change starts |
+| `lib/core/widgets/r99/r99_morph.dart` | The object on the plinth and how it becomes the next one |
+| `lib/core/widgets/r99/r99_film.dart` | Reading, decoding and keeping the films |
+| `lib/core/widgets/r99/r99_page_turn.dart` | The change between tabs, and the place each tab has in the room |
+| `lib/core/widgets/r99/r99_cover.dart` | Tells the room whether a page lies over Home, and how far Home is scrolled |
+| `lib/core/widgets/r99/r99_sand.dart` | The sand of a running session |
+| `lib/core/utils/countdown.dart` | What is left of a session, for everything that shows it |
+| `lib/core/widgets/r99/r99_dusk.dart` | The shade beside a sheet |
 | `lib/core/widgets/r99/r99_print.dart` | Poster title, ticket, star link, week ruler |
 | `lib/core/widgets/r99/r99_ledger.dart` | Numbered rows, large figures, stamp, count ring, choice mark |
-| `lib/core/widgets/r99/r99_paper.dart` | Paper sheets, the notice band, the change between tabs |
+| `lib/core/widgets/r99/r99_paper.dart` | Paper sheets, the notice band |
 | `lib/core/widgets/r99/r99_nav.dart` | Navigation rail |
 | `lib/features/dashboard/presentation/widgets/archive_cover.dart` | Home cover |
 | `lib/features/settings/presentation/widgets/experimental_ui_section.dart` | The setting |
@@ -69,7 +103,7 @@ Change the theme first, a shared widget second (`MetricCard`, `EmptyStateWidget`
 - At most one deliberate misprint per screen, on a title or the wordmark, never on content.
 - `R99Type.voice` and `R99Type.micro` have no accented letters. They set fixed ornamental English only, hidden from assistive technology.
 - Show real figures only. The tower clock tells the time and the cover shows the user's own reviews. A stamp or ring repeats a figure that is also printed.
-- Buttons answer within 110 ms and choices within 220 ms; a page arrives within 600 ms and leaves in about a quarter of that. Curves start fast. Tabs fade through and never slide sideways. When `MediaQuery.disableAnimationsOf` is true, nothing moves.
+- Buttons answer within 110 ms and choices within 220 ms; a page arrives within 600 ms and leaves in about a quarter of that. Curves start fast. The object on the plinth may take 1.5 s to change, because nobody has to wait for it. Pages turn on a hinge at their edge (`R99PageTurn`); nothing slides sideways, and two pages are never on screen together. When `MediaQuery.disableAnimationsOf` is true, nothing moves.
 - Text must keep the contrast floors checked in `test/core/theme/r99_theme_test.dart`.
 
 `test/features/r99_screens_test.dart` lays out every registered screen in this style at 375 and 1440 px, by night and by day. With `STUDYKING_SCREENSHOT_OUTPUT` set to a folder it also writes them there as pictures.

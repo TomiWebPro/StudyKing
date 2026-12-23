@@ -804,7 +804,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             showCloseIcon: true,
           ),
         );
-        if (sourceId != null && mounted) {
+        // Only what was generated can be practised.
+        if (sourceId != null && fullPipeline && _generateQuestions) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(l10n.postUploadGuidance),

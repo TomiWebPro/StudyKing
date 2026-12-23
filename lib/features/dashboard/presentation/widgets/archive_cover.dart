@@ -25,6 +25,7 @@ class ArchiveCover extends StatelessWidget {
     required this.activeDays,
     required this.onPractice,
     required this.links,
+    this.onMore,
     this.topInset = 0,
     this.clock = DateTime.now,
   });
@@ -39,6 +40,9 @@ class ArchiveCover extends StatelessWidget {
 
   /// Entries that already exist on the dashboard, by the names used there.
   final List<(String, VoidCallback)> links;
+
+  /// Goes on to what lies below the cover.
+  final VoidCallback? onMore;
 
   /// Height of the app bar the cover lies under.
   final double topInset;
@@ -72,7 +76,7 @@ class ArchiveCover extends StatelessWidget {
     final inset = ResponsiveUtils.screenPadding(context).left;
     final titleSize = (width * 0.049).clamp(44.0, 84.0);
     return Padding(
-      padding: EdgeInsets.fromLTRB(inset, topInset + 14, inset, 22),
+      padding: EdgeInsets.fromLTRB(inset, topInset + 14, inset, 0),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -113,6 +117,26 @@ class ArchiveCover extends StatelessWidget {
               ),
               const SizedBox(height: 26),
               _ruler(context),
+              // The page goes on below. For a screen reader it just does.
+              ExcludeSemantics(
+                child: R99Enter(
+                  order: 7,
+                  child: InkWell(
+                    onTap: onMore,
+                    canRequestFocus: false,
+                    child: SizedBox(
+                      width: 96,
+                      height: 34,
+                      child: Center(
+                        child: RotatedBox(
+                          quarterTurns: 1,
+                          child: R99Chevrons(color: style.sand, size: 13),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ],
@@ -181,6 +205,7 @@ class ArchiveCover extends StatelessWidget {
         ),
     ],
   );
+
   Widget _date(BuildContext context, double numberSize) {
     final locale = AppLocalizations.of(context)!.localeName;
     final now = clock();

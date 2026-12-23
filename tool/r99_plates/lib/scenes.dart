@@ -706,11 +706,33 @@ class _Set {
       rot.toWorld(lx * k, ly * k, lz * k);
 }
 
+/// How far the drawers are pulled out, from the lowest up.
+const List<double> _pull = [0.40, 0.27, 0.14, 0.0];
+
+/// The way a part of [drawerStairs] has come out of the case, or null for a
+/// part that does not slide. Each drawer has eight parts, after the case.
+List<double>? drawerPull(int part) {
+  final row = part == 36 ? 0 : (part - 10) ~/ 8;
+  if (part < 10 || row > 2) return null;
+  return Rot(yaw: _catalogueYaw).toWorld(0, 0, _pull[row] * _catalogueSize);
+}
+
+const double _catalogueYaw = -0.40, _catalogueSize = 1.2;
+
 /// Subjects: a card catalogue. Pulled out one further than the next, its
 /// drawers are a flight of stairs to a small lit door.
-Prop drawerStairs(bool day) {
+///
+/// With [cut] the lid is two leaves, the second one last in the list, for the
+/// two leaves of a roof.
+Prop drawerStairs(bool day, {bool cut = false}) {
   const w = 0.86, d = 0.50, row = 0.205;
-  final s = _Set(plinthX, plinthTop, plinthZ - 0.09, -0.40, 1.2);
+  final s = _Set(
+    plinthX,
+    plinthTop,
+    plinthZ - 0.09,
+    _catalogueYaw,
+    _catalogueSize,
+  );
   final wood = Lin(0x6C6D4C), edge = Lin(0x8C7A52), brass = Lin(0xC9A45A);
   final card = Lin(0xEADFC4), ink = Lin(0x2B2723), glow = Lin(0xFFB45C);
   void grain(double x, double y, double z, int f, Surf o) {
@@ -727,7 +749,21 @@ Prop drawerStairs(bool day) {
     s.box(grain, sx * (w / 2 - 0.012), h / 2, 0, 0.012, h / 2, d / 2);
   }
   s.box(grain, 0, h / 2, -d / 2 + 0.008, w / 2, h / 2, 0.008);
-  s.box(grain, 0, h + 0.012, 0, w / 2 + 0.018, 0.014, d / 2 + 0.018);
+  Shape lid(double from, double to) {
+    final middle = (from + to) / 2;
+    return s.box(
+      (x, y, z, f, o) => grain(x + middle, y, z, f, o),
+      middle,
+      h + 0.012,
+      0,
+      (to - from) / 2,
+      0.014,
+      d / 2 + 0.018,
+    );
+  }
+
+  const over = w / 2 + 0.018;
+  lid(-over, cut ? 0 : over);
   for (var i = 0; i <= rows; i++) {
     s.box(grain, 0, 0.012 + i * row, 0, w / 2 - 0.02, 0.008, d / 2 - 0.004);
   }
@@ -741,7 +777,7 @@ Prop drawerStairs(bool day) {
     d / 2 - 0.05,
   );
 
-  const pull = [0.40, 0.27, 0.14, 0.0];
+  const pull = _pull;
   const fw = w / 2 - 0.028, fh = row / 2 - 0.012;
   for (var i = 0; i < rows; i++) {
     final cy = 0.02 + row * (i + 0.5);
@@ -850,6 +886,8 @@ Prop drawerStairs(bool day) {
     0.0016,
   );
 
+  if (cut) lid(0, over);
+
   final door = s.at(0, 0.02 + row * 3.5 - 0.02, d / 2 + 0.02);
   final lit = RectLight(
     door,
@@ -864,7 +902,10 @@ Prop drawerStairs(bool day) {
 }
 
 /// Practice: a pencil set upright is a lighthouse; its shavings are the sea.
-Prop pencilLight(bool day) {
+///
+/// With [cut] the tower is a stack of its bands, which the frames between two
+/// plates move one by one.
+Prop pencilLight(bool day, {bool cut = false}) {
   final s = _Set(plinthX, plinthTop, plinthZ, 0.22, 1.24);
   const r = 0.135;
   final rust = Lin(0x9C4524),
@@ -907,11 +948,22 @@ Prop pencilLight(bool day) {
         r * math.cos(math.pi / 6),
       ],
   ];
-  s.solid(paint, 0, base + body / 2, 0, 0.5, [
-    ...hex,
-    [0, 1, 0, body / 2],
-    [0, -1, 0, body / 2],
-  ]);
+  final bands = cut ? 5 : 1;
+  for (var i = 0; i < bands; i++) {
+    final middle = body * ((i + 0.5) / bands - 0.5);
+    s.solid(
+      (x, y, z, f, o) => paint(x, y + middle, z, f, o),
+      0,
+      base + body / 2 + middle,
+      0,
+      0.5,
+      [
+        ...hex,
+        [0, 1, 0, body / bands / 2],
+        [0, -1, 0, body / bands / 2],
+      ],
+    );
+  }
   // An eraser for a rock.
   s.box(
     (x, y, z, f, o) {
@@ -1169,12 +1221,69 @@ Prop lampTeacher(bool day) {
   ], day ? const [] : [lit]);
 }
 
-/// Focus: an hourglass. The sand that has fallen is a hill with a house on it.
-Prop hourglass(bool day) {
+/// Heights in the hourglass, from its neck, for the share [left] of the sand
+/// that is still above: where the hollow is, and the top of the hill. Without
+/// a share it stands as on the plate.
+({double hollow, double hill}) sandIn([double? left]) {
+  if (left == null) return (hollow: 0.17, hill: -0.215);
+  // How much sand lies in the glass is measured in thin rings.
+  double above(double hollow) =>
+      _sandVolume((q, y) => y >= 0 && y <= hollow + 0.32 * q);
+  double below(double hill) => _sandVolume((q, y) => y <= hill - 0.62 * q);
+  double find(
+    double want,
+    double low,
+    double high,
+    double Function(double) of,
+  ) {
+    for (var i = 0; i < 24; i++) {
+      final mid = (low + high) / 2;
+      of(mid) < want ? low = mid : high = mid;
+    }
+    return (low + high) / 2;
+  }
+
+  final all = above(0.17) + below(-0.215);
+  return (
+    hollow: find(all * left, -0.08, 0.42, above),
+    hill: find(all * (1 - left), -0.44, -0.02, below),
+  );
+}
+
+double _sandVolume(bool Function(double q, double y) filled) {
+  const step = 0.004;
+  var sum = 0.0;
+  for (var y = -0.43 + step / 2; y < 0.43; y += step) {
+    final edge = _glassAt(y) - 0.012;
+    for (var q = step / 2; q < edge; q += step) {
+      if (filled(q, y)) sum += q;
+    }
+  }
+  return sum;
+}
+
+const double _glassRadius = 0.265;
+
+/// How wide the hourglass is at the height [y] from its neck.
+double _glassAt(double y) {
+  final v = (y.abs() / 0.44).clamp(0.0, 1.0);
+  final swell = math.pow(math.sin(v * math.pi * 0.5), 0.8).toDouble();
+  final close = v > 0.82
+      ? math.sqrt(math.max(0, 1 - math.pow((v - 0.82) / 0.2, 2)))
+      : 1.0;
+  return 0.020 + (_glassRadius - 0.05) * swell * (0.55 + 0.45 * close);
+}
+
+/// Focus: an hourglass. The sand that has fallen is a hill with a house on it,
+/// and the hill lifts the house. [left] is what is still above.
+Prop hourglass(bool day, {double? left}) {
+  final (:hollow, :hill) = sandIn(left);
+  // The house stands on the hill, or on the glass while there is none.
+  final house = math.max(hill - 0.032, -0.404);
   final s = _Set(plinthX, plinthTop, plinthZ, -0.3, 1.16);
   final wood = matte(0x5A2A20, grain: 0.22, scale: 26),
       brass = matte(0xB08C4C, grain: 0.14, scale: 90);
-  const h = 1.02, r = 0.265;
+  const h = 1.02, r = _glassRadius;
   for (final y in const [0.0, h]) {
     s
       ..turned(
@@ -1204,17 +1313,8 @@ Prop hourglass(bool day) {
       ..turned(brass, x, h / 2 + 0.02, z, 0.02, 0.021, 0.021);
   }
   const mid = h / 2 + 0.022;
-  double profile(double y) {
-    final v = (y.abs() / 0.44).clamp(0.0, 1.0);
-    final swell = math.pow(math.sin(v * math.pi * 0.5), 0.8).toDouble();
-    final close = v > 0.82
-        ? math.sqrt(math.max(0, 1 - math.pow((v - 0.82) / 0.2, 2)))
-        : 1.0;
-    return 0.020 + (r - 0.05) * swell * (0.55 + 0.45 * close);
-  }
-
   double shell(double x, double y, double z) {
-    final q = math.sqrt(x * x + z * z) - profile(y);
+    final q = math.sqrt(x * x + z * z) - _glassAt(y);
     final cap = y.abs() - 0.44;
     return math.max(q * 0.62, cap);
   }
@@ -1229,19 +1329,33 @@ Prop hourglass(bool day) {
   s
     ..field(sand, 0, mid, 0, 0.5, (x, y, z) {
       final q = math.sqrt(x * x + z * z);
-      final inside = (q - (profile(y) - 0.012)) * 0.62;
-      final level = y - (0.17 + 0.32 * q);
+      final inside = (q - (_glassAt(y) - 0.012)) * 0.62;
+      final level = y - (hollow + 0.32 * q);
       return math.max(math.max(inside, level * 0.9), -y);
     })
     ..field(sand, 0, mid, 0, 0.5, (x, y, z) {
       final q = math.sqrt(x * x + z * z);
-      final inside = (q - (profile(y) - 0.012)) * 0.62;
+      final inside = (q - (_glassAt(y) - 0.012)) * 0.62;
       final ripple = 0.004 * math.sin(q * 70);
-      final hill = y - (-0.215 - 0.62 * q + ripple);
-      return math.max(math.max(inside, hill * 0.8), -0.43 - y);
-    })
-    ..turned(sand, 0, mid - 0.105, 0, 0.115, 0.0035, 0.0035).castsShadow =
+      final slope = y - (hill - 0.62 * q + ripple);
+      return math.max(math.max(inside, slope * 0.8), -0.43 - y);
+    });
+  // The thread, from the neck to the hill. It is there until all has run out.
+  if (left == null || left > 0.004) {
+    final foot = math.max(hill, -0.43);
+    s
+            .turned(
+              sand,
+              0,
+              mid + (0.01 + foot - 0.015) / 2,
+              0,
+              (0.01 - foot + 0.015) / 2,
+              0.0035,
+              0.0035,
+            )
+            .castsShadow =
         false;
+  }
   // The house on the hill, no bigger than a thumbnail.
   final glow = Lin(0xFFB860);
   s
@@ -1255,14 +1369,22 @@ Prop hourglass(bool day) {
         }
       },
       0.075,
-      mid - 0.247,
+      mid + house,
       0.082,
       0.026,
       0.024,
       0.022,
       yaw: 0.35,
     )
-    ..turned(matte(0x7E3F25), 0.075, mid - 0.208, 0.082, 0.017, 0.043, 0.003);
+    ..turned(
+      matte(0x7E3F25),
+      0.075,
+      mid + house + 0.039,
+      0.082,
+      0.017,
+      0.043,
+      0.003,
+    );
   s.glass(0, mid, 0, 0.5, shell);
   // A pocket ribbon marks the page the hour was spent on.
   s.box(
@@ -1286,7 +1408,7 @@ Prop hourglass(bool day) {
     yaw: 0.3,
   );
 
-  final w = s.at(0.075, mid - 0.245, 0.112);
+  final w = s.at(0.075, mid + house + 0.002, 0.112);
   final lit = RectLight(
     w,
     s.way(0.012, 0, 0),
@@ -1358,15 +1480,19 @@ Look dayLook() => Look(
   )),
 );
 
-Scene buildScene(String name, bool day) {
-  final prop = switch (name) {
-    'home' => booksHouse(day),
-    'subjects' => drawerStairs(day),
-    'practice' => pencilLight(day),
-    'mentor' => lampTeacher(day),
-    'focus' => hourglass(day),
-    _ => throw ArgumentError(name),
-  };
+/// The object of a tab by itself.
+Prop props(String name, bool day, {bool cut = false, double? sand}) =>
+    switch (name) {
+      'home' => booksHouse(day),
+      'subjects' => drawerStairs(day, cut: cut),
+      'practice' => pencilLight(day, cut: cut),
+      'mentor' => lampTeacher(day),
+      'focus' => hourglass(day, left: sand),
+      _ => throw ArgumentError(name),
+    };
+
+Scene buildScene(String name, bool day, {double? sand}) {
+  final prop = props(name, day, sand: sand);
   // Each page has its own hour: the same lamp, a different sky.
   final night = switch (name) {
     'subjects' => nightLook(

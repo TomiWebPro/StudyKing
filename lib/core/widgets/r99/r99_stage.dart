@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
+import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Holds the whole app and puts the 1999 ground behind it when the active
@@ -24,9 +28,11 @@ class R99Stage extends StatefulWidget {
 
 class R99StageState extends State<R99Stage> {
   static const _appKey = ValueKey('r99-stage-app');
+  static final Logger _logger = const Logger('R99Stage');
 
   VoidCallback? _onCovered;
   DateTime? _rewindFrom;
+  String? _firstPlate;
 
   bool get isRewinding => _rewindFrom != null;
 
@@ -42,6 +48,26 @@ class R99StageState extends State<R99Stage> {
       _onCovered = onCovered;
       _rewindFrom = widget.clock();
     });
+  }
+
+  /// Sends for the first picture while the app is still starting, so that
+  /// the room is there when the words are.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final style = R99Style.maybeOf(context);
+    if (style == null) return;
+    final plate = R99Plate.home.asset(style.brightness);
+    if (plate == _firstPlate) return;
+    _firstPlate = plate;
+    unawaited(
+      precacheImage(
+        AssetImage(plate),
+        context,
+        onError: (error, stack) =>
+            _logger.w('Could not load $plate', error, stack),
+      ),
+    );
   }
 
   @override

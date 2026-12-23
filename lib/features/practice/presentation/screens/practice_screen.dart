@@ -19,6 +19,12 @@ import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        ShellTab,
+        ShellTabRequest,
+        shellTabRequestProvider,
+        shellTabReselectedProvider;
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -879,8 +885,35 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
+  /// Says so before a page opens that has nothing to show.
+  bool _isMissingQuestions() {
+    if (_subjects.isEmpty ||
+        _totalQuestionCount != 0 ||
+        _questionCountLoadFailed) {
+      return false;
+    }
+    final l10n = AppLocalizations.of(context)!;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        // The page of the 1999 interface says the rest already.
+        content: Text(
+          R99Style.maybeOf(context) == null
+              ? l10n.noQuestionsPracticeHint
+              : l10n.noQuestionsAvailable,
+        ),
+        action: SnackBarAction(
+          label: l10n.uploadMaterials,
+          onPressed: () {
+            if (mounted) Navigator.pushNamed(context, AppRoutes.upload);
+          },
+        ),
+      ),
+    );
+    return true;
+  }
+
   void _startExamMode() {
-    if (_subjects.isEmpty) return;
+    if (_subjects.isEmpty || _isMissingQuestions()) return;
     if (_subjects.length == 1) {
       _navigateToExam(_subjects.first);
     } else {
@@ -893,7 +926,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startAtRiskPractice() async {
-    if (_isStarting) return;
+    if (_isStarting || _isMissingQuestions()) return;
     _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
@@ -919,10 +952,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       if (atRiskResult.data == null || atRiskResult.data!.isEmpty) {
+        // Praise needs a reason: without an answer nothing is known yet.
+        final states = await masteryService.getAllTopicMastery(studentId);
+        final unknown = states.data?.isEmpty ?? false;
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              unknown ? l10n.noAnswersForWeakAreas : l10n.noWeakAreasFound,
+            ),
+          ),
+        );
         return;
       }
       final atRiskQuestionIds = atRiskResult.data!
@@ -1442,6 +1482,14 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
+  /// "Start practice" means the start of the page, and so does its own tab.
+  void _showTop(ShellTabRequest? previous, ShellTabRequest? request) {
+    final page = PrimaryScrollController.maybeOf(context);
+    if (request?.tab == ShellTab.practice && (page?.hasClients ?? false)) {
+      page!.jumpTo(0);
+    }
+  }
+
   bool get _useLargePhoneLayout =>
       ResponsiveUtils.breakpointOf(context).isXs &&
       MediaQuery.textScalerOf(context).scale(16) > 20;
@@ -1451,21 +1499,27 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
     ref.listen(subjectsRevisionProvider, (_, _) => _loadSubjects());
+    ref
+      ..listen(shellTabRequestProvider, _showTop)
+      ..listen(shellTabReselectedProvider, _showTop);
+    final button = _buildFloatingActionButton();
     return Scaffold(
       appBar: ScreenAppBar(toolbarHeight: ScreenAppBar.heightFor(context),title: Text(l10n.practice), actions: const []),
       // Keep every card inside a viewport that ends above the floating action.
-      body: _subjects.isEmpty
+      body: button == null
           ? _buildBody()
-          : Padding(
-              padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
-              child: switch (R99Style.maybeOf(context)) {
-                final archive? => R99FootFade(
-                  ground: archive.background,
-                  child: _buildBody(),
-                ),
-                null => _buildBody(),
-              },
-            ),
+          : switch (R99Style.maybeOf(context)) {
+              // Here the list goes on below the button, and its end can still
+              // be scrolled clear of it.
+              final archive? => R99FootFade(
+                ground: archive.background,
+                child: _buildBody(foot: 96),
+              ),
+              null => Padding(
+                padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
+                child: _buildBody(),
+              ),
+            },
       floatingActionButton: Padding(
         padding: EdgeInsetsDirectional.only(
           end: ResponsiveUtils.columnInset(
@@ -1473,7 +1527,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             ResponsiveUtils.flowMaxWidth,
           ),
         ),
-        child: _buildFloatingActionButton(),
+        child: button,
       ),
     );
   }
@@ -1491,6 +1545,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_subjects.isEmpty) return null;
 
     final needsMaterials = _totalQuestionCount == 0;
+    // The empty page has the same button in its middle, and one is enough.
+    if (needsMaterials && R99Style.maybeOf(context) != null) return null;
     final label = needsMaterials ? l10n.uploadMaterials : l10n.practice;
     final icon = Icon(needsMaterials ? Icons.upload : Icons.play_arrow);
     void activate() {
@@ -1570,7 +1626,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     // Figures without a frame need less room than cards.
     final columns =
         ResponsiveUtils.breakpointOf(context).isLg ||
-            archive != null && MediaQuery.sizeOf(context).width >= 560
+            archive != null && MediaQuery.textScalerOf(context).scale(16) < 21
         ? 3
         : 2;
     final gap = ResponsiveUtils.verticalSpacing(context);
@@ -1687,7 +1743,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
               MetricCard(accent: Theme.of(context).colorScheme.tertiary,
                 icon: Icons.calendar_today,
                 label: l10n.thisWeek,
-                value: l10n.questionsCountLabel(_weeklyActivity),
+                // Without a frame three figures share a line of a phone.
+                value: R99Style.maybeOf(context) == null
+                    ? l10n.questionsCountLabel(_weeklyActivity)
+                    : formatCompactNumber(_weeklyActivity, l10n.localeName),
                 startAligned: startAligned,
               ),
               MetricCard(accent: Theme.of(context).colorScheme.secondary,
@@ -1869,7 +1928,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody({double foot = 0}) {
     final sectionGap = SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2);
     final l10n = AppLocalizations.of(context)!;
     if (_isLoading) return const LoadingScreen();
@@ -1889,9 +1948,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return RefreshIndicator(
       onRefresh: _loadSubjects,
       child: SingleChildScrollView(
+        primary: true,
         padding: ResponsiveUtils.centeredPadding(
           context,
-          ResponsiveUtils.listPadding(context),
+          ResponsiveUtils.listPadding(context) + EdgeInsets.only(bottom: foot),
           ResponsiveUtils.flowMaxWidth,
         ),
         physics: const AlwaysScrollableScrollPhysics(),
@@ -2015,6 +2075,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           (subject) => SubjectPracticeCard(
             subject: subject,
             dueCount: _dueCounts[subject.id] ?? 0,
+            hasQuestions: _totalQuestionCount > 0,
             onTap: () => _startPractice(subject),
           ),
         ),

@@ -17,6 +17,9 @@ class Rng {
 }
 
 class Hit {
+  /// Looking for shadows only, which some shapes do not cast.
+  bool shadow = false;
+
   double t = 1e30;
   double nx = 0, ny = 0, nz = 0;
   double lx = 0, ly = 0, lz = 0;
@@ -138,6 +141,9 @@ class Rot {
       }
     }
   }
+
+  /// From the rows of the matrix itself.
+  Rot.of(this.m);
   late final Float64List m;
 
   List<double> toWorld(double x, double y, double z) => [
@@ -419,6 +425,15 @@ class Convex extends Placed {
   }) : _p = Float64List.fromList([for (final p in planes) ..._unit(p)]),
        super(tex, cx, cy, cz, rot ?? Rot(), radius);
   final Float64List _p;
+
+  /// How far a local point is outside the nearest face.
+  double distance(double x, double y, double z) {
+    var d = -1e30;
+    for (var i = 0; i < _p.length; i += 4) {
+      d = math.max(d, _p[i] * x + _p[i + 1] * y + _p[i + 2] * z - _p[i + 3]);
+    }
+    return d;
+  }
 
   static List<double> _unit(List<double> p) {
     final l = math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
@@ -729,6 +744,26 @@ class Tracer {
   final Surf _s = Surf(), _s2 = Surf(), _c = Surf();
   double lr = 0, lg = 0, lb = 0;
 
+  /// The last sample went through glass, where chance picks between two ways.
+  bool glassy = false;
+
+  /// What the first surface was like: its colour, its own light, its normal
+  /// and how far away it was. The denoiser keeps edges with these.
+  final Float64List seen = Float64List(10);
+
+  void _see(Surf s, double nx, double ny, double nz, double far) {
+    seen[0] = s.r;
+    seen[1] = s.g;
+    seen[2] = s.b;
+    seen[3] = s.er;
+    seen[4] = s.eg;
+    seen[5] = s.eb;
+    seen[6] = nx;
+    seen[7] = ny;
+    seen[8] = nz;
+    seen[9] = far;
+  }
+
   void _trace(
     double ox,
     double oy,
@@ -758,6 +793,7 @@ class Tracer {
   ) {
     final h = _sh
       ..t = max
+      ..shadow = true
       ..shape = null;
     final shapes = scene.shapes;
     for (var i = 0; i < shapes.length; i++) {
@@ -879,6 +915,7 @@ class Tracer {
 
   void sample(double u, double v, double aspect) {
     lr = lg = lb = 0;
+    glassy = false;
     final tx = Camera.ex + (u - 0.5) * Camera.height * aspect;
     final ty = Camera.cy + (0.5 - v) * Camera.height;
     var dx = tx - Camera.ex, dy = ty - Camera.ey, dz = 1 - Camera.ez;
@@ -895,12 +932,17 @@ class Tracer {
       final shape = _h.shape;
       if (shape == null) {
         _outside(ox, oy, oz, dx, dy, dz);
+        _s
+          ..rgb(0, 0, 0)
+          ..glow(lr, lg, lb);
+        _see(_s, 0, 0, 0, 20);
         lr *= tr;
         lg *= tg;
         lb *= tb;
         return;
       }
       if (shape is Glass) {
+        glassy = true;
         final c = (_h.nx * dx + _h.ny * dy + _h.nz * dz).abs();
         final f = 0.03 + 0.97 * math.pow(1 - c, 5);
         final hx = ox + dx * _h.t, hy = oy + dy * _h.t, hz = oz + dz * _h.t;
@@ -925,13 +967,17 @@ class Tracer {
       }
       break;
     }
-    if (_h.shape == null || _h.shape is Glass) return;
+    if (_h.shape == null || _h.shape is Glass) {
+      seen.fillRange(0, 10, 0);
+      return;
+    }
 
     final x = ox + dx * _h.t, y = oy + dy * _h.t, z = oz + dz * _h.t;
     final nx = _h.nx, ny = _h.ny, nz = _h.nz;
     final shape = _h.shape!;
     _s.rgb(0.5, 0.5, 0.5);
     shape.tex(_h.lx, _h.ly, _h.lz, _h.face, _s);
+    _see(_s, nx, ny, nz, 7.5 - z);
     lr = _s.er;
     lg = _s.eg;
     lb = _s.eb;
@@ -1054,6 +1100,7 @@ class Group extends Shape {
     final c = px * px + py * py + pz * pz - radius * radius;
     if ((c > 0 && b > 0) || b * b - c < 0) return;
     for (var i = 0; i < shapes.length; i++) {
+      if (h.shadow && !shapes[i].castsShadow) continue;
       shapes[i].hit(ox, oy, oz, dx, dy, dz, h);
     }
   }

@@ -148,12 +148,14 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
           );
         }
 
+        // Asked for out here: what an entry reads from the context of the lazy
+        // list is not read again when the light changes.
+        final archive = R99Style.maybeOf(context);
         return ListView.builder(
           padding: ResponsiveUtils.listPadding(context),
           itemCount: subjects.length,
-          itemBuilder: (context, index) {
+          itemBuilder: (_, index) {
             final subject = subjects[index];
-            final archive = R99Style.maybeOf(context);
             if (archive == null) {
               return _buildSubjectCard(context, subject, sessionCountsAsync);
             }
@@ -195,6 +197,7 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
         style: style,
         order: order,
         cloth: ColorUtils.stringToColor(subject.color),
+        volume: subject.id,
         title: subject.name,
         subtitle: code == null && wide
             ? null
@@ -228,7 +231,9 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
             ? l10n.somethingWentWrong
             : count > 0
             ? l10n.sessionsCount(count)
-            : l10n.practiceSessions;
+            : R99Style.maybeOf(context) == null
+            ? l10n.practiceSessions
+            : l10n.noSessionsYet;
         return Text(label, style: style);
       },
       loading: () => Text(

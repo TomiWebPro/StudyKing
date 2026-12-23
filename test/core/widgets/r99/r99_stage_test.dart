@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
+import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/r99/r99_stage.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -50,6 +51,22 @@ void main() {
 
     expect(find.byType(R99Ground), findsNothing);
     expect(tester.hasRunningAnimations, isFalse);
+  });
+
+  testWidgets('sends for the first picture before the room is there', (
+    tester,
+  ) async {
+    imageCache.clear();
+    final key = await AssetImage(
+      R99Plate.home.asset(Brightness.dark),
+    ).obtainKey(ImageConfiguration.empty);
+
+    await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
+    expect(imageCache.statusForKey(key).untracked, isTrue);
+
+    await tester.pumpWidget(_app(theme: _archive));
+    expect(find.byType(R99Room), findsNothing);
+    expect(imageCache.statusForKey(key).tracked, isTrue);
   });
 
   testWidgets('changing the interface keeps the open page and its state', (

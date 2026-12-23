@@ -22,6 +22,28 @@ void main() {
     expect(find.byTooltip('More options'), findsOneWidget);
   });
 
+  testWidgets('1999: a single entry stands beside the others', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    addTearDown(tester.view.reset);
+    var opened = false;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+      home: Scaffold(
+        appBar: ScreenAppBar(
+          title: const Text('Home'),
+          commands: [
+            AppBarAction(Icons.settings, 'Settings', () {}, primary: true),
+            AppBarAction(Icons.help, 'Help', () => opened = true),
+          ],
+        ),
+      ),
+    ));
+    expect(find.byTooltip('More options'), findsNothing);
+    await tester.tap(find.byTooltip('Help'));
+    expect(opened, isTrue);
+  });
+
   testWidgets(
     'large mobile dashboard titles fit and all commands remain reachable',
     (tester) async {

@@ -260,7 +260,9 @@ class _ConversationInputState extends State<ConversationInput> {
                 padding: EdgeInsetsDirectional.only(
                   start: ResponsiveUtils.screenPadding(context).left,
                   end: ResponsiveUtils.screenPadding(context).right,
-                  bottom: MediaQuery.paddingOf(context).bottom + 4,
+                  bottom:
+                      MediaQuery.paddingOf(context).bottom +
+                      (R99Style.maybeOf(context) == null ? 4 : 14),
                 ),
                 child: Row(
                   children: [

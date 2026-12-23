@@ -13,12 +13,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
+import 'package:studyking/core/widgets/r99/r99_page_turn.dart';
 import 'package:studyking/core/widgets/r99/r99_paper.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/snackbar_utils.dart';
@@ -82,7 +84,10 @@ _Build _tab(int index, _Build build) =>
       StudyKingShell(
         selectedIndex: index,
         onSelected: (_) {},
-        bodyContent: build(locale, mode, scale),
+        bodyContent: R99Place(
+          cover: index == ShellTab.home.index,
+          child: build(locale, mode, scale),
+        ),
       ),
     );
 

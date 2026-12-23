@@ -755,6 +755,24 @@ abstract class AppLocalizations {
   /// **'Topic selection coming soon!'**
   String get topicSelectionComingSoon;
 
+  /// What is missing before practice can start: there is material, but no question
+  ///
+  /// In en, this message translates to:
+  /// **'No questions yet. Create some first.'**
+  String get createQuestionsFirst;
+
+  /// Label of the number of topics that were studied
+  ///
+  /// In en, this message translates to:
+  /// **'Topics studied'**
+  String get topicsStudied;
+
+  /// Shown instead of weak areas while no question has been answered yet
+  ///
+  /// In en, this message translates to:
+  /// **'Answer a few questions first, then your weak areas can be found.'**
+  String get noAnswersForWeakAreas;
+
   /// Message shown when the user has no weak topics
   ///
   /// In en, this message translates to:
@@ -12193,6 +12211,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Easy'**
   String get flashcardEasy;
+
+  /// Message after a focus session was ended early; the time counts
+  ///
+  /// In en, this message translates to:
+  /// **'{time} saved'**
+  String studyTimeSaved(String time);
+
+  /// Button that looks again whether something is due
+  ///
+  /// In en, this message translates to:
+  /// **'Check again'**
+  String get checkAgain;
 
   /// Empty state when no flashcards are due for review
   ///

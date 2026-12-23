@@ -49,7 +49,8 @@ void main() {
     expect(tester.hasRunningAnimations, isTrue);
 
     await _pump(tester, plate: R99Plate.focus, page: R99Page.sheet);
-    await tester.pumpAndSettle();
+    // The lamp breathes on, a few times a second and without a ticker.
+    await tester.pump(const Duration(seconds: 2));
     expect(tester.hasRunningAnimations, isFalse);
     expect(find.text(R99Plate.focus.caption), findsOneWidget);
     expect(find.text('05'), findsOneWidget);
@@ -86,7 +87,7 @@ void main() {
             selectedIndex: 1,
             onSelected: opened.add,
             year: 2026,
-            items: const [('Home', 'Home'), ('Practice', 'Practice')],
+            items: const ['Home', 'Practice'],
           ),
         ),
       ),

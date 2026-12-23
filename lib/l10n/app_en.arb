@@ -459,6 +459,18 @@
   "@topicSelectionComingSoon": {
     "description": "Snackbar message for unavailable topic selection"
   },
+  "createQuestionsFirst": "No questions yet. Create some first.",
+  "@createQuestionsFirst": {
+    "description": "What is missing before practice can start: there is material, but no question"
+  },
+  "topicsStudied": "Topics studied",
+  "@topicsStudied": {
+    "description": "Label of the number of topics that were studied"
+  },
+  "noAnswersForWeakAreas": "Answer a few questions first, then your weak areas can be found.",
+  "@noAnswersForWeakAreas": {
+    "description": "Shown instead of weak areas while no question has been answered yet"
+  },
   "noWeakAreasFound": "No weak areas found. Keep up the great work!",
   "@noWeakAreasFound": {
     "description": "Message shown when the user has no weak topics"
@@ -9638,6 +9650,20 @@
   "flashcardEasy": "Easy",
   "@flashcardEasy": {
     "description": "Recall grade meaning the student recalled it effortlessly"
+  },
+  "studyTimeSaved": "{time} saved",
+  "@studyTimeSaved": {
+    "description": "Message after a focus session was ended early; the time counts",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "4m 25s"
+      }
+    }
+  },
+  "checkAgain": "Check again",
+  "@checkAgain": {
+    "description": "Button that looks again whether something is due"
   },
   "flashcardNoDue": "No flashcards due right now. Upload material with flashcard generation enabled to build your deck.",
   "@flashcardNoDue": {

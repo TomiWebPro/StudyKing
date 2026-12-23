@@ -2403,13 +2403,35 @@ void main() {
         );
       });
 
+      testWidgets('at-risk says when nothing was answered yet', (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(find.text(AppLocalizationsEn().noAnswersForWeakAreas), findsOneWidget);
+        expect(find.text(AppLocalizationsEn().noWeakAreasFound), findsNothing);
+      });
+
       testWidgets('successful empty at-risk read keeps the empty message',
           (tester) async {
         final box = _FakeSubjectBox()
           ..addSubject(_subject(id: '1', name: 'Math'));
         await tester.pumpWidget(_buildTestApp(
           subjectRepo: _FakeSubjectRepository(box),
-          masteryService: _FakeMasteryGraphService(),
+          masteryService: _FakeMasteryGraphService(const [], const [], [
+            MasteryState(
+              studentId: 'test-student-id',
+              topicId: 'strong',
+              lastAttempt: DateTime(2020),
+              lastUpdated: DateTime(2020),
+            ),
+          ]),
         ));
         await tester.pumpAndSettle();
 

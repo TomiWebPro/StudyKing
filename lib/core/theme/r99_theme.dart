@@ -408,10 +408,13 @@ abstract final class R99Theme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFFF2E9E4),
+        // A slip of paper in the light of the room it lies in.
+        backgroundColor: style.isDark
+            ? const Color(0xFFDCCFB6)
+            : const Color(0xFFF2E9E4),
         shape: const RoundedRectangleBorder(),
         contentTextStyle: text.bodyMedium?.copyWith(color: style.ink),
-        actionTextColor: R99Style.rustOnPaper,
+        actionTextColor: R99Style.paperDay.accentText,
         closeIconColor: style.ink,
       ),
       navigationBarTheme: base.navigationBarTheme.copyWith(
