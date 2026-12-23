@@ -599,6 +599,50 @@ class FailingLessonRecapRepository extends LessonRecapRepository {
   }
 }
 
+/// Hand-written fake [TutorSessionRepository] whose writes fail a fixed
+/// number of times before succeeding, recording every attempt so the
+/// startLesson fail-closed path (#4077) can be asserted without Hive I/O.
+class FlakyTutorSessionRepository extends TutorSessionRepository {
+  FlakyTutorSessionRepository({this.failuresRemaining = 2});
+
+  int failuresRemaining;
+  final List<TutorSession> attempts = [];
+  final List<TutorSession> persisted = [];
+
+  @override
+  Future<Result<void>> saveSession(TutorSession session) async {
+    attempts.add(session);
+    if (failuresRemaining > 0) {
+      failuresRemaining--;
+      return Result.failure('Simulated session persistence failure');
+    }
+    persisted.add(session);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getStudentSessions(
+      String studentId) async {
+    return Result.success(
+        persisted.where((s) => s.studentId == studentId).toList());
+  }
+
+  @override
+  Future<Result<Map<String, dynamic>>> getSessionStats(
+      String studentId) async {
+    return Result.success(const <String, dynamic>{});
+  }
+
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
+    return Result.success(persisted
+        .where((s) =>
+            s.studentId == studentId && s.status == SessionStatus.inProgress)
+        .toList());
+  }
+}
+
 /// Hand-written fake [LessonRecapRepository] that captures saved recaps so
 /// tests can assert which lesson id a recap was stored under (#1853).
 class CapturingLessonRecapRepository extends LessonRecapRepository {
@@ -1392,6 +1436,113 @@ void main() {
           equals(SessionStatus.cancelled),
         );
         expect(failingService.currentManager, isNull);
+      });
+
+      test('fails the start when the initial session save keeps failing (#4077)', () async {
+        final flakyRepo = FlakyTutorSessionRepository(failuresRemaining: 2);
+        final flakyDatabase = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: fakeQuestionRepo,
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: fakeSessionRepo,
+          subjectRepository: SubjectRepository(),
+          conversationRepository: conversationRepo,
+          tutorSessionRepository: flakyRepo,
+        );
+        final service = TutorService(
+          database: flakyDatabase,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+        await fakeSessionRepo.save(
+          'scheduled-1',
+          Session(
+            id: 'scheduled-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now(),
+            completed: false,
+          ),
+        );
+
+        final result = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 30,
+          scheduledSessionId: 'scheduled-1',
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
+        expect(service.currentManager, isNull);
+        // One retry, then fail closed: no in-progress row was persisted and
+        // no manager was adopted.
+        expect(flakyRepo.attempts, hasLength(2));
+        expect(flakyRepo.persisted, isEmpty);
+        expect(
+          (await flakyRepo.getActiveSessions('student-1')).data,
+          isEmpty,
+        );
+        // The scheduled-session flip only runs after the durable row exists:
+        // the seeded planned session is the only write it ever saw.
+        expect(fakeSessionRepo.savedSessions, hasLength(1));
+        final scheduled = await fakeSessionRepo.get('scheduled-1');
+        expect(scheduled.data!.status, equals(SessionStatus.planned));
+      });
+
+      test('starts the lesson when the retried initial session save succeeds (#4077)', () async {
+        final flakyRepo = FlakyTutorSessionRepository(failuresRemaining: 1);
+        final flakyDatabase = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: fakeQuestionRepo,
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: fakeSessionRepo,
+          subjectRepository: SubjectRepository(),
+          conversationRepository: conversationRepo,
+          tutorSessionRepository: flakyRepo,
+        );
+        final service = TutorService(
+          database: flakyDatabase,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+
+        final result = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 30,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(service.currentManager, isNotNull);
+        // The retry re-saves the same session id and the first persisted row
+        // is the bare initial save (no lesson plan yet) - proving the start
+        // came from the retry, not from a later write.
+        expect(flakyRepo.attempts[0].id, equals(flakyRepo.attempts[1].id));
+        expect(flakyRepo.persisted.first.status,
+            equals(SessionStatus.inProgress));
+        // The retried row is the bare initial save, not the later plan save.
+        expect(flakyRepo.persisted.first.lessonPlanJson, isNot(contains('goals')));
       });
 
       test('injects mastery context when student has weak topics and history',
@@ -3865,7 +4016,7 @@ void main() {
     });
 
     group('endLesson surfaces persistence failures', () {
-      TutorService serviceWithFailingSessionRepo() {
+      TutorService serviceWithSessionRepo(TutorSessionRepository repo) {
         final failingDb = DatabaseService(
           topicRepository: TopicRepository(),
           questionRepository: fakeQuestionRepo,
@@ -3874,7 +4025,7 @@ void main() {
           sessionRepository: fakeSessionRepo,
           subjectRepository: SubjectRepository(),
           conversationRepository: conversationRepo,
-          tutorSessionRepository: FailingTutorSessionRepository(),
+          tutorSessionRepository: repo,
         );
         return TutorService(
           database: failingDb,
@@ -3890,23 +4041,26 @@ void main() {
         );
       }
 
-      test('startLesson still proceeds when the initial save fails', () async {
-        final service = serviceWithFailingSessionRepo();
+      test('startLesson fails closed when the initial save cannot be retried',
+          () async {
+        final service = serviceWithSessionRepo(FailingTutorSessionRepository());
 
-        final manager = (await service.startLesson(
+        final result = await service.startLesson(
           studentId: 'student-1',
           subjectId: 'math',
           topicId: 'topic-1',
           topicTitle: 'Algebra',
           localeName: 'en',
-        )).data!;
+        );
 
-        expect(manager.sessionId, startsWith('tutor_'));
+        expect(result.isFailure, isTrue);
+        expect(service.currentManager, isNull);
       });
 
       test('endLesson returns failure when the final session save fails',
           () async {
-        final service = serviceWithFailingSessionRepo();
+        final toggleRepo = ToggleTutorSessionRepository(shouldFail: false);
+        final service = serviceWithSessionRepo(toggleRepo);
         final manager = (await service.startLesson(
           studentId: 'student-1',
           subjectId: 'math',
@@ -3916,6 +4070,7 @@ void main() {
         )).data!;
         await manager.sendMessage('Hello').toList();
 
+        toggleRepo.shouldFail = true;
         final result = await service.endLesson();
 
         expect(result.isFailure, isTrue);
@@ -3959,7 +4114,7 @@ void main() {
         'failed final save skips downstream completion writes and keeps '
         'the manager so endLesson can be retried (#1008)',
         () async {
-          final toggleRepo = ToggleTutorSessionRepository();
+          final toggleRepo = ToggleTutorSessionRepository(shouldFail: false);
           final toggleDb = DatabaseService(
             topicRepository: TopicRepository(),
             questionRepository: fakeQuestionRepo,
@@ -3991,13 +4146,15 @@ void main() {
           )).data!;
           await manager.sendMessage('Hello').toList();
 
+          final savesBeforeEnd = toggleRepo.savedSessions.length;
+          toggleRepo.shouldFail = true;
           final failed = await service.endLesson();
 
           expect(failed.isFailure, isTrue);
           // No downstream Session record is marked complete for a lesson
           // whose primary tutor-session save did not persist.
           expect(fakeSessionRepo.savedSessions, isEmpty);
-          expect(toggleRepo.savedSessions, isEmpty);
+          expect(toggleRepo.savedSessions, hasLength(savesBeforeEnd));
           // Manager retained so the caller can retry the save.
           expect(service.currentManager, same(manager));
 
@@ -4077,7 +4234,7 @@ void main() {
       test(
           'failed cancelled-status save returns failure, keeps the manager, '
           'and a retry persists the cancelled status (#1583, #2398)', () async {
-        final toggleRepo = ToggleTutorSessionRepository();
+        final toggleRepo = ToggleTutorSessionRepository(shouldFail: false);
         final service = serviceWith(toggleRepo);
         final manager = (await service.startLesson(
           studentId: 'student-1',
@@ -4087,13 +4244,15 @@ void main() {
           localeName: 'en',
         )).data!;
 
+        final savesBeforeCancel = toggleRepo.savedSessions.length;
+        toggleRepo.shouldFail = true;
         final failed = await service.cancelActiveSession();
 
         expect(failed.isFailure, isTrue);
         expect(failed.error, isNotNull);
         // State retained: the caller can still retry the discard.
         expect(service.currentManager, same(manager));
-        expect(toggleRepo.savedSessions, isEmpty);
+        expect(toggleRepo.savedSessions, hasLength(savesBeforeCancel));
 
         toggleRepo.shouldFail = false;
         final retried = await service.cancelActiveSession();
@@ -4143,7 +4302,7 @@ void main() {
       test(
           'startLesson returns failure and keeps the previous manager when '
           'the previous session cannot be cancelled', () async {
-        final toggleRepo = ToggleTutorSessionRepository();
+        final toggleRepo = ToggleTutorSessionRepository(shouldFail: false);
         final service = serviceWith(toggleRepo);
         final first = (await service.startLesson(
           studentId: 'student-1',
