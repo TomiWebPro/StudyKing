@@ -31,7 +31,7 @@ void main() {
       await scrollToWidget(tester, find.text('Max interval'));
       await tester.tap(find.text('Max interval'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('90 Days').last);
+      await tester.tap(find.text('90 days').last);
       await tester.pumpAndSettle();
 
       expect(fakeRepo.settings.srMaxIntervalDays, 90);
@@ -56,7 +56,7 @@ void main() {
       await scrollToWidget(tester, find.text('Max interval'));
       await tester.tap(find.text('Max interval'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('90 Days').last);
+      await tester.tap(find.text('90 days').last);
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsOneWidget);
