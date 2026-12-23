@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 
 class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
@@ -21,7 +22,10 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
       type: MessageType.values[fields[3] as int],
       content: fields[4] as String,
       metadataJson: fields[5] as String?,
-      timestamp: DateTime.fromMillisecondsSinceEpoch(fields[6] as int),
+      timestamp: DateTimeCodec.decode(
+        fields[6] as int,
+        isUtc: fields[13] as bool? ?? false,
+      ),
       tokenCount: fields[7] as int? ?? 0,
       isStreaming: fields[8] as bool? ?? false,
       toolCallId: fields[9] as String?,
@@ -33,7 +37,7 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
 
   @override
   void write(BinaryWriter writer, ConversationMessage obj) {
-    writer.writeByte(13);
+    writer.writeByte(14);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -47,7 +51,7 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
     writer.writeByte(5);
     writer.write(obj.metadataJson);
     writer.writeByte(6);
-    writer.write(obj.timestamp.millisecondsSinceEpoch);
+    writer.write(DateTimeCodec.encode(obj.timestamp));
     writer.writeByte(7);
     writer.write(obj.tokenCount);
     writer.writeByte(8);
@@ -60,5 +64,7 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
     writer.write(obj.toolArguments);
     writer.writeByte(12);
     writer.write(obj.toolResult);
+    writer.writeByte(13);
+    writer.write(DateTimeCodec.encodeIsUtc(obj.timestamp));
   }
 }

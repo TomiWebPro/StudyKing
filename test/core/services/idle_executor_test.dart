@@ -4,6 +4,7 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/errors/result.dart';
 
 // ---------------------------------------------------------------------------
 // Fakes — LlmTaskManager
@@ -22,6 +23,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
     String? description,
     String? taskType,
     String? sessionId,
+    String? sourceId,
   }) {
     lastCreatedTaskFeature = feature;
     return 'fake_${++_createCounter}';
@@ -93,7 +95,7 @@ class _FakeMeter extends LlmUsageMeter {
   _FakeMeter(this._spend);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => _spend;
@@ -162,6 +164,9 @@ class _NeverAllowBudget extends PrepBudgetService {
 
   @override
   bool canSpend(PrepCategory category, int tokens) => false;
+
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) => null;
 }
 
 // Reusable singleton instances — avoids passing function refs where PrepBudgetService? is expected.
