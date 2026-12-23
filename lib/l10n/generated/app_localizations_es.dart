@@ -5403,6 +5403,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get allSessions => 'Todas las sesiones';
 
   @override
+  String get sessionUsageTitle => 'Uso de la sesión';
+
+  @override
+  String get sessionUsageEmpty =>
+      'Todavía no hay uso medido registrado para esta sesión.';
+
+  @override
   String get allSources => 'Todas las fuentes';
 
   @override
@@ -7809,4 +7816,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'distinto de';
+
+  @override
+  String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 }

@@ -86,6 +86,23 @@ void main() {
         expect(model.pricing, isNull);
       });
 
+      test('chat model is chat capable', () {
+        final model = AiModel.fromOllama({'name': 'llama3.2:latest'});
+        expect(model.isChatCapable, isTrue);
+      });
+
+      test('flags embedding families as non-chat (#2580)', () {
+        for (final id in [
+          'nomic-embed-text:latest',
+          'mxbai-embed-large',
+          'all-minilm:l6-v2',
+          'bge-m3:latest',
+        ]) {
+          final model = AiModel.fromOllama({'name': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
+      });
+
       test('handles missing name field', () {
         final data = <String, dynamic>{};
         final model = AiModel.fromOllama(data);
@@ -125,6 +142,25 @@ void main() {
         expect(model.id, 'unknown');
         expect(model.name, 'unknown');
         expect(model.provider, 'OpenAI');
+      });
+
+      test('chat model is chat capable', () {
+        expect(AiModel.fromOpenAI({'id': 'gpt-4o'}).isChatCapable, isTrue);
+      });
+
+      test('flags embedding, tts, whisper, image and moderation models as non-chat (#2580)', () {
+        for (final id in [
+          'text-embedding-3-small',
+          'text-embedding-ada-002',
+          'tts-1-hd',
+          'whisper-1',
+          'dall-e-3',
+          'omni-moderation-latest',
+          'text-moderation-latest',
+        ]) {
+          final model = AiModel.fromOpenAI({'id': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
       });
     });
 
@@ -267,6 +303,21 @@ void main() {
         final model = AiModel.fromOpenRouter(data);
         expect(model.contextLength, isNull);
         expect(model.pricing, isNull);
+      });
+
+      test('chat model is chat capable', () {
+        final model = AiModel.fromOpenRouter({'id': 'anthropic/claude-3', 'name': 'Claude 3'});
+        expect(model.isChatCapable, isTrue);
+      });
+
+      test('flags embedding models as non-chat (#2580)', () {
+        for (final id in [
+          'openai/text-embedding-3-small',
+          'nomic-ai/nomic-embed-text-v1.5',
+        ]) {
+          final model = AiModel.fromOpenRouter({'id': id, 'name': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
       });
     });
 
@@ -573,7 +624,9 @@ void main() {
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model1', models);
         expect(result.isSuccess, isTrue);
-        expect(result.data?.provider, 'Provider A');
+        expect(result.data?.name, 'Model 1');
+        expect(result.data?.provider, 'Provider A',
+            reason: 'firstWhere must keep the first duplicate, not the last');
       });
     });
 
@@ -693,6 +746,38 @@ void main() {
         final result = await service.fetchAvailableModels();
         expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
+      });
+
+      test('flags embedding models in the listing (#2580)', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+              jsonEncode({
+                'data': [
+                  {'id': 'gpt-4o'},
+                  {'id': 'text-embedding-3-small'},
+                ],
+              }),
+              200,
+            );
+
+        final service = ModelListingService(
+          apiKey: 'test_key',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(
+          result.data!.firstWhere((m) => m.id == 'gpt-4o').isChatCapable,
+          isTrue,
+        );
+        expect(
+          result.data!
+              .firstWhere((m) => m.id == 'text-embedding-3-small')
+              .isChatCapable,
+          isFalse,
+          reason: 'embedding models must never be offered as the chat model',
+        );
       });
     });
 
