@@ -1926,6 +1926,11 @@ class _FakeSettingsBox implements Box<dynamic> {
   }
 
   @override
+  Future<void> delete(dynamic key) async {
+    storage.remove(key);
+  }
+
+  @override
   Future<int> clear() async {
     if (failClear) {
       throw Exception('simulated clear failure');
