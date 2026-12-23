@@ -468,6 +468,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get topicSelectionComingSoon => '¡Selección de temas próximamente!';
 
   @override
+  String get createQuestionsFirst =>
+      'Aún no hay preguntas. Crea algunas primero.';
+
+  @override
+  String get topicsStudied => 'Temas estudiados';
+
+  @override
+  String get noAnswersForWeakAreas =>
+      'Responde primero algunas preguntas para poder encontrar tus puntos débiles.';
+
+  @override
   String get noWeakAreasFound =>
       'No se encontraron áreas por mejorar. ¡Siga así!';
 
@@ -2332,6 +2343,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get reviewMistakes => 'Revisar errores';
 
   @override
+  String get reviewPendingMistakes => 'Revisar errores pendientes';
+
+  @override
+  String get reviewPendingMistakesDescription =>
+      'Repractica errores de sesiones anteriores';
+
+  @override
   String reviewMistakesDescription(int count) {
     return 'Revisar $count errores de esta sesión';
   }
@@ -2519,6 +2537,43 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get accessibility => 'Accesibilidad';
+
+  @override
+  String get experimentalMode => 'Modo experimental';
+
+  @override
+  String get experimentalModeDescription =>
+      'Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.';
+
+  @override
+  String get interfaceStyle => 'Estilo de interfaz';
+
+  @override
+  String get interfaceStyleStandard => 'Estándar';
+
+  @override
+  String get interfaceStyleStandardDescription =>
+      'El aspecto habitual de StudyKing';
+
+  @override
+  String get interfaceStyle1999 => '1999';
+
+  @override
+  String get interfaceStyle1999Description =>
+      'Lluvia, grano de película y una torre del reloj';
+
+  @override
+  String get interfaceStyleHighContrastNote =>
+      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.';
+
+  @override
+  String get interfaceStyleReplay => 'Repetir la apertura';
+
+  @override
+  String get archiveRewindCaption => 'La lluvia vuelve a subir';
+
+  @override
+  String get archiveCoverTitle => 'Antes de que cese la lluvia';
 
   @override
   String get highContrastMode => 'Modo de alto contraste';
@@ -3572,6 +3627,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.';
 
   @override
+  String get rescheduleChangedSinceProposal =>
+      'La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.';
+
+  @override
   String get actionNeeded => 'Acción necesaria';
 
   @override
@@ -4452,7 +4511,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String welcomeBackDays(int days) {
-    return '¡Bienvenido de nuevo! Ha estado ausente durante $days días.';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return '¡Bienvenido de nuevo! Ha estado ausente durante $_temp0.';
   }
 
   @override
@@ -4460,12 +4525,24 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String absenceDetectedBody(int days) {
-    return 'No ha usado StudyKing en $days días. ¿Cómo le gustaría proceder?';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'No ha usado StudyKing en $_temp0. ¿Cómo le gustaría proceder?';
   }
 
   @override
   String extendPlan(int days) {
-    return 'Extender plan de estudio por $days días';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'Extender plan de estudio por $_temp0';
   }
 
   @override
@@ -4482,7 +4559,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String catchUpDescription(int days) {
-    return 'Estuvo ausente durante $days días. Elija una estrategia:';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'Estuvo ausente durante $_temp0. Elija una estrategia:';
   }
 
   @override
@@ -4490,12 +4573,24 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String catchUpExtend(int days) {
-    return 'Extender plan por $days días';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'Extender plan por $_temp0';
   }
 
   @override
   String planExtended(int days) {
-    return 'Plan de estudio extendido por $days días';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days días',
+      one: '1 día',
+    );
+    return 'Plan de estudio extendido por $_temp0';
   }
 
   @override
@@ -5322,7 +5417,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get addSubjectsForFocusHint =>
-      'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.';
+      'Agregue una materia para realizar un seguimiento del enfoque por materia.';
 
   @override
   String get retrying => 'Reintentando...';
@@ -6277,7 +6372,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String topicCountTemplate(int count) {
-    return '$count temas';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count temas',
+      one: '1 tema',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -7546,6 +7647,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get flashcardEasy => 'Fácil';
+
+  @override
+  String studyTimeSaved(String time) {
+    return 'Se guardaron $time';
+  }
+
+  @override
+  String get checkAgain => 'Buscar de nuevo';
 
   @override
   String get flashcardNoDue =>

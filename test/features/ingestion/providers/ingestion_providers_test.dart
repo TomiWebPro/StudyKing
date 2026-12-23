@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
+import 'dart:async' show Completer;
 import 'dart:io' show Directory, InternetAddress, HttpClient, HttpOverrides;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -981,12 +982,20 @@ void main() {
     });
 
     group('bulkIngestionServiceProvider', () {
-      ProviderContainer buildContainer({List<Override> overrides = const []}) {
+      ProviderContainer buildContainer({
+        List<Override> overrides = const [],
+        Future<Box<dynamic>> Function(String name)? boxOpener,
+      }) {
         final meter = _FakeUsageMeter();
         final repository = _SeededBudgetRepository(PrepBudget.defaults);
         return ProviderContainer(
           overrides: [
             ...overrides,
+            // Deterministic jobs-box open by default: tests must not depend
+            // on Hive being initialised (or on box-open timing) (#4148).
+            bulkIngestionBoxOpenerProvider.overrideWithValue(
+              boxOpener ?? (name) async => _InMemoryBox(),
+            ),
             llmServiceProvider.overrideWithValue(
               LlmService(
                 config: const LlmConfiguration(
@@ -1039,11 +1048,10 @@ void main() {
       test(
           'a failed jobs-box open is exposed on the stable service '
           '(#4120, #1983)', () async {
-        final container = buildContainer(overrides: [
-          bulkIngestionBoxOpenerProvider.overrideWithValue(
-            (name) => Future<Box<dynamic>>.error(StateError('box unavailable')),
-          ),
-        ]);
+        final container = buildContainer(
+          boxOpener: (name) =>
+              Future<Box<dynamic>>.error(StateError('box unavailable')),
+        );
         addTearDown(container.dispose);
 
         final service = container.read(bulkIngestionServiceProvider);
@@ -1063,6 +1071,71 @@ void main() {
           reason: 'a persistence failure must not recreate the service',
         );
       });
+
+      test(
+          'a jobs-box open completing after container dispose does not '
+          'notify the disposed service (#4148)', () async {
+        final boxGate = Completer<Box<dynamic>>();
+        final container = buildContainer(boxOpener: (name) => boxGate.future);
+        final service = container.read(bulkIngestionServiceProvider);
+
+        // The provider fires init() unawaited; tear the owner down while the
+        // box open is still pending, then let it complete.
+        container.dispose();
+        boxGate.complete(_InMemoryBox());
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+      });
+
+      test(
+          'a jobs-box open failing after container dispose does not notify '
+          'the disposed service (#4148)', () async {
+        final boxGate = Completer<Box<dynamic>>();
+        final container = buildContainer(boxOpener: (name) => boxGate.future);
+        final service = container.read(bulkIngestionServiceProvider);
+
+        container.dispose();
+        boxGate.completeError(StateError('late box failure'));
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+        expect(
+          service.persistenceInitResult!.error,
+          contains('late box failure'),
+        );
+      });
     });
   });
+}
+
+/// Minimal in-memory Hive box: [BulkIngestionService] only uses
+/// `isOpen`, `values`, `keys`, `put` and `delete` on the jobs box.
+class _InMemoryBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> _storage = {};
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<dynamic> get keys => _storage.keys;
+
+  @override
+  Iterable<dynamic> get values => _storage.values;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    _storage[key] = value;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    _storage.remove(key);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }
