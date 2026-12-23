@@ -1,19 +1,42 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
-import 'package:studyking/features/subjects/data/adapters.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// In-memory stand-in for the Hive-backed [TopicRepository] so the seed
+/// flow can run in a widget test without opening any box.
+class _FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> _topics = {};
+
+  List<Topic> get savedTopics => _topics.values.toList();
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(Topic topic) async {
+    _topics[topic.id] = topic;
+    return Result.success(null);
+  }
+
+  // The seed flow writes through the atomic batch; keep it in memory so
+  // the widget test exercises the screen flow without a Hive box.
+  @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    for (final topic in topics) {
+      _topics[topic.id] = topic;
+    }
+    return Result.success(null);
+  }
+}
 
 class _FakeSubjectBox {
   final Map<String, Subject> _storage = {};
@@ -71,10 +94,11 @@ class _TestNotifier extends SubjectsRepositoryNotifier {
   Future<SubjectRepository> build() async => repo;
 }
 
-Widget _buildTestApp(SubjectRepository repo) {
+Widget _buildTestApp(SubjectRepository repo, _FakeTopicRepository topicRepo) {
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+      topicRepositoryProvider.overrideWithValue(topicRepo),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -86,26 +110,12 @@ Widget _buildTestApp(SubjectRepository repo) {
 
 void main() {
   group('SubjectSelectionScreen write results', () {
-    late Directory hiveDir;
-
-    setUpAll(() async {
-      hiveDir = Directory.systemTemp.createTempSync('subject_selection_write_');
-      Hive.init(hiveDir.path);
-      registerSubjectsAdapters();
-      await TopicRepository().init();
-    });
-
-    // No tearDownAll: Hive.close() awaits the box's frame
-    // writer, whose stream subscription lives in the test's
-    // fake-async zone and cannot be flushed from here. The
-    // temp directory is per test-file process and cleaned up
-    // by the OS.
-
     testWidgets('shows error snackbar and aborts when attaching seed topics fails', (tester) async {
       final box = _FakeSubjectBox();
       final repo = _PutFailingSubjectRepository(box);
+      final topicRepo = _FakeTopicRepository();
 
-      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpWidget(_buildTestApp(repo, topicRepo));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextFormField).first, 'IB Chemistry');
@@ -113,10 +123,8 @@ void main() {
 
       await tester.tap(find.text('Save'));
       await tester.pump();
-      // The seed flow performs many sequential Hive writes. Real
-      // I/O futures only complete while the real event loop runs
-      // (tester.runAsync), so pump and run the event loop until
-      // the failure snackbar appears.
+      // The seed flow awaits repository writes, so pump until the
+      // failure snackbar appears.
       for (var i = 0; i < 300; i++) {
         if (find.textContaining('Error saving subject:').evaluate().isNotEmpty) break;
         await tester.pump(const Duration(milliseconds: 10));
@@ -134,12 +142,11 @@ void main() {
       expect(subjects.data, hasLength(1));
       expect(subjects.data!.first.topicIds, isEmpty);
 
-      // The seed topics were written to the topics box even though
+      // The seed topics were written to the topics repository even though
       // the subject update failed — the inconsistency the error
       // snackbar now surfaces instead of masking it as success.
       final createdId = subjects.data!.first.id;
-      final seededTopics = Hive.box<Topic>(HiveBoxNames.topics)
-          .values
+      final seededTopics = topicRepo.savedTopics
           .where((t) => t.subjectId == createdId)
           .toList();
       expect(seededTopics, isNotEmpty);

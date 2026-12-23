@@ -68,13 +68,16 @@ class Markscheme extends HiveObject {
     );
   }
 
+  /// Matches the answer against the correct answer and the explicit
+  /// acceptable alternatives only. Free-text and step-based answers are
+  /// graded by the LLM evaluator with manual review, never by substring
+  /// containment here.
   bool isMatch(String userAnswer) {
-    final normalizedAnswer = userAnswer.normalized;
-    final normalizedCorrect = correctAnswer.normalized;
-    if (AnswerComparator.areEquivalent(userAnswer, correctAnswer) || normalizedAnswer.contains(normalizedCorrect)) {
+    if (AnswerComparator.areEquivalent(userAnswer, correctAnswer)) {
       return true;
     }
     for (final acceptable in acceptableAnswers) {
+      if (acceptable.normalized.isEmpty) continue;
       if (AnswerComparator.areEquivalent(userAnswer, acceptable)) {
         return true;
       }

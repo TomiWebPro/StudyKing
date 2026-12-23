@@ -115,15 +115,21 @@ void main() {
       // Open as dynamic to force the type-mismatch path in init: strict
       // policy — init fails and the existing handle is left untouched.
       await Hive.openBox(HiveBoxNames.conceptMaps);
-      final repo = ConceptMapRepository();
-      final result = await repo.init();
+      try {
+        final repo = ConceptMapRepository();
+        final result = await repo.init();
 
-      expect(result.isSuccess, isFalse);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.conceptMaps)),
-        isNotEmpty,
-      );
-      await Hive.deleteBoxFromDisk(HiveBoxNames.conceptMaps);
+        expect(result.isFailure, isTrue);
+        expect(
+          logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.conceptMaps)),
+          isNotEmpty,
+        );
+      } finally {
+        if (Hive.isBoxOpen(HiveBoxNames.conceptMaps)) {
+          await Hive.box(HiveBoxNames.conceptMaps).close();
+        }
+        await Hive.deleteBoxFromDisk(HiveBoxNames.conceptMaps);
+      }
     });
   });
 
