@@ -1,4 +1,7 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -6,14 +9,21 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_helper.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
-import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/services/badge_service.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
@@ -37,6 +47,14 @@ class SessionHistoryScreen extends StatefulWidget {
   final QuestionRepository? questionRepository;
   final MasteryGraphService? masteryGraphService;
 
+  /// Injectable subject lookup used by the subject filter and the PDF
+  /// export; tests substitute an in-memory fake so no Hive box is read.
+  final SubjectRepository? subjectRepository;
+
+  /// Injectable badge lookup for the comprehensive export; tests
+  /// substitute a fake so no Hive box is opened.
+  final BadgeService? badgeService;
+
   const SessionHistoryScreen({
     super.key,
     this.sessionRepository,
@@ -45,14 +63,18 @@ class SessionHistoryScreen extends StatefulWidget {
     this.attemptRepository,
     this.questionRepository,
     this.masteryGraphService,
+    this.subjectRepository,
+    this.badgeService,
   });
 
   @override
   State<SessionHistoryScreen> createState() => _SessionHistoryScreenState();
 }
 
-class _SessionHistoryScreenState extends State<SessionHistoryScreen> with AutomaticKeepAliveClientMixin {
+class _SessionHistoryScreenState extends State<SessionHistoryScreen>
+    with AutomaticKeepAliveClientMixin, InFlightStateMixin<SessionHistoryScreen> {
   static final Logger _logger = const Logger('SessionHistoryScreen');
+  static const String _exportKey = 'export';
   late SessionRepository _sessionRepository;
   late StudentIdService _studentIdService;
   List<Session> _allSessions = [];
@@ -102,6 +124,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   }
 
   Future<void> _loadSessions() async {
+    // A reload can be scheduled from an async continuation (stale-session
+    // dismissal, undo) after the route was popped; setState on a disposed
+    // State throws, so bail out first (#1206).
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _hasError = false;
@@ -188,7 +214,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = sessions.map((s) => s.subjectId).nonNulls.toSet();
     if (subjectIds.isEmpty) return const {};
     try {
-      final subjectRepo = SubjectRepository();
+      final subjectRepo = widget.subjectRepository ?? SubjectRepository();
       await subjectRepo.init();
       final result = await subjectRepo.getAll();
       if (result.isFailure) {
@@ -206,7 +232,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     }
   }
 
-  Future<void> _handleExport(String format) async {
+  Future<void> _handleExport(String format) =>
+      runInFlight<void>(_exportKey, () => _performExport(format));
+
+  Future<void> _performExport(String format) async {
     final l10n = AppLocalizations.of(context)!;
     final sessions = _filteredSessions;
     final shareOrigin = _sharePositionOrigin();
@@ -230,10 +259,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         case 'csv':
           final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (csvResult.isSuccess) {
+            if (csvResult.isSuccess && csvResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedCsv)),
               );
+            } else if (csvResult.isSuccess) {
+              _showShareOutcome(l10n, csvResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -244,10 +275,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
           final subjectNames = await _loadSubjectNames(sessions);
           final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (pdfResult.isSuccess) {
+            if (pdfResult.isSuccess && pdfResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedPdf)),
               );
+            } else if (pdfResult.isSuccess) {
+              _showShareOutcome(l10n, pdfResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -257,10 +290,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         case 'json':
           final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (jsonResult.isSuccess) {
+            if (jsonResult.isSuccess && jsonResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedJson)),
               );
+            } else if (jsonResult.isSuccess) {
+              _showShareOutcome(l10n, jsonResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -305,15 +340,24 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               return;
             }
             final studentId = studentIdResult.data!;
-            final tracker = StudyProgressTracker(
+            // One shared construction point (#833): the same wiring the
+            // Dashboard and mentor read, so session time and the
+            // session/tutor/focus counts cannot silently disappear from the
+            // comprehensive report.
+            final tracker = createStudyProgressTracker(
               attemptRepo: attemptRepo,
+              sessionRepo: _sessionRepository,
+              masteryService: masteryService,
               questionRepo: questionRepo,
+              badgeService: widget.badgeService,
               l10n: l10n,
+              debugName: 'SessionHistoryScreen comprehensive export',
             );
             final exportService = ProgressExportService(
               attemptRepo: attemptRepo,
               masteryService: masteryService,
               tracker: tracker,
+              topicRepository: TopicRepository(),
             );
             final compFilename = 'comprehensive_report_${DateTime.now().millisecondsSinceEpoch}';
             final compResult = switch (format) {
@@ -323,13 +367,15 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                 await exportService.shareComprehensivePDF(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
               'comprehensive_json' =>
                 await exportService.shareComprehensiveJSON(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
-              _ => Result<void>.failure('Unsupported export format'),
+              _ => Result<ShareOutcome>.failure('Unsupported export format'),
             };
             if (mounted) {
-              if (compResult.isSuccess) {
+              if (compResult.isSuccess && compResult.data == ShareOutcome.shared) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.comprehensiveReportExported)),
                 );
+              } else if (compResult.isSuccess) {
+                _showShareOutcome(l10n, compResult.data!);
               } else {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -355,6 +401,18 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     );
   }
 
+  /// Feedback for a share that completed without a confirmed target: a
+  /// dismissed sheet exported nothing, and an unavailable status means the
+  /// platform cannot report what happened - neither is a success (#1334).
+  void _showShareOutcome(AppLocalizations l10n, ShareOutcome outcome) {
+    if (!mounted) return;
+    final message = ShareHelper.outcomeMessage(l10n, outcome);
+    if (message == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
   /// Anchor for the iPad share popover: the screen's global rect, or null
   /// so the export services fall back to the screen center (#2205).
   Rect? _sharePositionOrigin() {
@@ -366,42 +424,55 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   }
 
   void _showExportSheet(AppLocalizations l10n, ThemeData theme) {
+    // Scroll-controlled with a bounded height (#1838): the six two-line
+    // export tiles need ~545 dp, more than the default 9/16 sheet cap on
+    // phone-sized screens, so the bottom tiles used to be clipped and
+    // unreachable. The scroll view keeps every tile reachable at any
+    // screen height and text scale.
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: AppTheme.bottomSheetShape,
       builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                l10n.sessionHistoryExport,
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis),
-              ),
-              const SizedBox(height: 16),
-              _exportTile(l10n, ctx, Icons.table_chart, l10n.exportCsv, l10n.sessionHistoryDescription, 'csv'),
-              const Divider(height: 1, indent: 72),
-              _exportTile(l10n, ctx, Icons.picture_as_pdf, l10n.exportPdf, l10n.sessionHistoryDescription, 'pdf'),
-              const Divider(height: 1, indent: 72),
-              _exportTile(l10n, ctx, Icons.code, l10n.labelJson, l10n.sessionHistoryDescription, 'json'),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text(
-                  l10n.exportComprehensiveReport,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: AppWeight.emphasis,
-                    color: theme.colorScheme.onSurfaceVariant,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    l10n.sessionHistoryExport,
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: AppWeight.emphasis),
                   ),
-                ),
+                  const SizedBox(height: 16),
+                  _exportTile(l10n, ctx, Icons.table_chart, l10n.exportCsv, l10n.sessionHistoryDescription, 'csv'),
+                  const Divider(height: 1, indent: 72),
+                  _exportTile(l10n, ctx, Icons.picture_as_pdf, l10n.exportPdf, l10n.sessionHistoryDescription, 'pdf'),
+                  const Divider(height: 1, indent: 72),
+                  _exportTile(l10n, ctx, Icons.code, l10n.labelJson, l10n.sessionHistoryDescription, 'json'),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Text(
+                      l10n.exportComprehensiveReport,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.emphasis,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  _exportTile(l10n, ctx, Icons.assignment, l10n.comprehensiveCsv, l10n.exportAllDataDescription, 'comprehensive'),
+                  const Divider(height: 1, indent: 72),
+                  _exportTile(l10n, ctx, Icons.picture_as_pdf, l10n.comprehensivePdf, l10n.exportAllDataDescription, 'comprehensive_pdf'),
+                  const Divider(height: 1, indent: 72),
+                  _exportTile(l10n, ctx, Icons.code, l10n.comprehensiveJson, l10n.exportAllDataDescription, 'comprehensive_json'),
+                ],
               ),
-              _exportTile(l10n, ctx, Icons.assignment, l10n.comprehensiveCsv, l10n.exportAllDataDescription, 'comprehensive'),
-              const Divider(height: 1, indent: 72),
-              _exportTile(l10n, ctx, Icons.picture_as_pdf, l10n.comprehensivePdf, l10n.exportAllDataDescription, 'comprehensive_pdf'),
-              const Divider(height: 1, indent: 72),
-              _exportTile(l10n, ctx, Icons.code, l10n.comprehensiveJson, l10n.exportAllDataDescription, 'comprehensive_json'),
-            ],
+            ),
           ),
         ),
       ),
@@ -413,10 +484,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      onTap: () {
-        Navigator.pop(ctx);
-        _handleExport(format);
-      },
+      onTap: isInFlight(_exportKey)
+          ? null
+          : () {
+              Navigator.pop(ctx);
+              _handleExport(format);
+            },
     );
   }
 
@@ -562,7 +635,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             IconButton(
               icon: const Icon(Icons.share),
               tooltip: l10n.sessionHistoryExport,
-              onPressed: () => _showExportSheet(l10n, theme),
+              onPressed: isInFlight(_exportKey)
+                  ? null
+                  : () => _showExportSheet(l10n, theme),
             ),
         ],
       ),
@@ -575,7 +650,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               children: [
                 Container(
                   padding: ResponsiveUtils.screenPadding(context),
-                  color: theme.colorScheme.primary.withValues(alpha: 0.05),
+                  color: R99Style.maybeOf(context) != null
+                      ? null
+                      : theme.colorScheme.primary.withValues(alpha: 0.05),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -634,10 +711,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                 MergeSemantics(
                   child: Padding(
                   padding: ResponsiveUtils.screenPadding(context),
+                  child: SizedBox(
+                  width: R99Style.maybeOf(context) == null ? null : double.infinity,
                   child: Wrap(
-                    spacing: 12,
+                    spacing: R99Style.maybeOf(context) == null ? 12 : 36,
                     runSpacing: 12,
-                    alignment: WrapAlignment.spaceEvenly,
+                    alignment: R99Style.maybeOf(context) == null
+                        ? WrapAlignment.spaceEvenly
+                        : WrapAlignment.start,
                     children: [
                       _buildSummaryStat(context, l10n.sessionsLabel, formatDecimal(_filteredSessions.length.toDouble(), l10n.localeName), Icons.history),
                       _buildSummaryStat(context, l10n.totalTime, formatDurationFromContext(context, Duration(milliseconds: totalMs)), Icons.access_time),
@@ -656,6 +737,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                         Icons.token,
                       ),
                     ],
+                  ),
                   ),
                 ),
                 ),
@@ -734,8 +816,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       // No planned duration recorded (legacy rows): an explicitly running
       // session gets the maximum timer length, plus the recent window,
       // before it can be considered abandoned.
-      const maxTimerDuration = Duration(minutes: 180);
-      return elapsed > maxTimerDuration + Timeouts.recentSessionWindow;
+      return elapsed > maxTimerSessionDuration + Timeouts.recentSessionWindow;
     }
     return elapsed > Timeouts.recentSessionWindow;
   }
@@ -760,25 +841,29 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       ),
     );
     if (confirmed == true && mounted) {
-      // Dismissal must write a proper end state, not just completed:true
-      // with endTime still null and a zero persisted duration: close the
-      // session out with an end time and the elapsed duration. A recorded
-      // duration is kept; otherwise elapsed time is capped at the planned
-      // duration when one was recorded (the timer would have stopped there).
+      // Canonical study-time rule (#2562, architect-marker:
+      // canonical-study-time): [creditedStudyDurationMs] decides how much
+      // time this session actually earned. A started session (inProgress,
+      // or a recorded actualDurationMs) closes as completed with exactly
+      // that credited time. A never-started planned lesson was missed, not
+      // studied: close it as cancelled with zero credited minutes so it
+      // cannot inflate totals, streaks, or the daily cap.
       final now = DateTime.now();
-      final elapsedMs = now.difference(session.startTime).inMilliseconds;
-      final plannedMs = session.plannedDuration?.inMilliseconds;
-      final dismissedDurationMs = session.actualDurationMs > 0
-          ? session.actualDurationMs
-          : (plannedMs != null && elapsedMs > plannedMs)
-              ? plannedMs
-              : elapsedMs;
-      final dismissed = session.copyWith(
-        completed: true,
-        status: SessionStatus.completed,
-        endTime: now,
-        actualDurationMs: dismissedDurationMs,
-      );
+      final creditedMs = creditedStudyDurationMs(session, now);
+      final started = SessionRepository.sessionActuallyHappened(session);
+      final dismissed = started
+          ? session.copyWith(
+              completed: true,
+              status: SessionStatus.completed,
+              endTime: now,
+              actualDurationMs: creditedMs,
+            )
+          : session.copyWith(
+              completed: false,
+              status: SessionStatus.cancelled,
+              endTime: now,
+              actualDurationMs: 0,
+            );
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
@@ -789,6 +874,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         }
         return;
       }
+      // The route can be popped while the save is in flight: reloading
+      // then would setState on a disposed State (#1206).
+      if (!mounted) return;
       _loadSessions();
     }
   }
@@ -797,10 +885,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final l10n = AppLocalizations.of(context)!;
     return ListView.separated(
       itemCount: _filteredSessions.length,
-      separatorBuilder: (context, index) => const Divider(height: 1),
+      separatorBuilder: (context, index) => R99Style.maybeOf(context) == null
+          ? const Divider(height: 1)
+          : const SizedBox.shrink(),
       itemBuilder: (context, index) {
         final session = _filteredSessions[index];
-        final tokens = session.tutorMetadata?.totalTokensUsed;
         final position = _allSessions.indexOf(session);
         final icon = sessionIcon(session.type);
         final color = sessionColor(session.type, theme);
@@ -820,14 +909,16 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             color: Theme.of(context).colorScheme.error,
             child: Icon(Icons.delete, color: Theme.of(context).colorScheme.onError),
           ),),
-          child: Card(
+          child: R99Style.maybeOf(context) != null
+              ? _buildLedgerEntry(session, _allSessions.length - position)
+              : Card(
             margin: EdgeInsets.symmetric(horizontal: ResponsiveUtils.horizontalSpacing(context), vertical: 4),
             child: ListTile(
               leading: Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: (isStale ? theme.colorScheme.error : color).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Icon(isStale ? Icons.error_outline : icon,
                     color: isStale ? theme.colorScheme.error : color),
@@ -848,7 +939,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
                         color: theme.colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: AppRadius.circularSm,
                       ),
                       child: Text(l10n.staleSessionLabel,
                           style: theme.textTheme.labelSmall?.copyWith(
@@ -862,28 +953,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 4),
-                  Text(
-                    '${formatDateFromContext(context, session.startTime)} • '
-                    '${session.questionsAnswered > 0 ? l10n.questionsCountLabel(session.questionsAnswered) : l10n.noQuestions}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  if (session.correctAnswers > 0)
-                    Text(
-                      l10n.correctOf(session.correctAnswers, session.questionsAnswered),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: session.questionsAnswered > 0 &&
-                                session.correctAnswers >= (session.questionsAnswered / 2)
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.tertiary,
-                      ),
-                    ),
-                  if (tokens != null && tokens > 0)
-                    Text(
-                      l10n.tokensLabel(formatCompactNumber(tokens, l10n.localeName)),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                  ..._sessionFacts(session),
                 ],
               ),
               trailing: Row(
@@ -904,27 +974,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                       ),
                     ),
                     const SizedBox(width: 8),
-                    if (_isRunningLive(session))
-                      // The timer is still running: deleting the row would
-                      // be resurrected by its completion write (#2657), so
-                      // no destructive action is offered while it is live.
-                      Semantics(
-                        label: l10n.inProgress,
-                        child: Icon(
-                          Icons.timer_outlined,
-                          color: theme.colorScheme.primary,
-                        ),
-                      )
-                    else
-                      Semantics(
-                        label: l10n.deleteSession,
-                        button: true,
-                        child: IconButton(
-                          icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
-                          tooltip: l10n.deleteSession,
-                          onPressed: () => _deleteSession(session),
-                        ),
-                      ),
+                    _sessionControl(session),
                   ],
                 ],
               ),
@@ -934,6 +984,109 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
           ),
         );
       },
+    );
+  }
+
+  /// What is known about [session], one line each.
+  List<Widget> _sessionFacts(Session session) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final tokens = session.tutorMetadata?.totalTokensUsed;
+    return [
+      Text(
+        '${formatDateFromContext(context, session.startTime)} • '
+        '${session.questionsAnswered > 0 ? l10n.questionsCountLabel(session.questionsAnswered) : l10n.noQuestions}',
+        style: theme.textTheme.bodySmall,
+      ),
+      if (session.correctAnswers > 0)
+        Text(
+          l10n.correctOf(session.correctAnswers, session.questionsAnswered),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: session.questionsAnswered > 0 &&
+                    session.correctAnswers >= (session.questionsAnswered / 2)
+                ? theme.colorScheme.primary
+                : theme.colorScheme.tertiary,
+          ),
+        ),
+      if (tokens != null && tokens > 0)
+        Text(
+          l10n.tokensLabel(formatCompactNumber(tokens, l10n.localeName)),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+    ];
+  }
+
+  /// The entry as a line of the 1999 ledger.
+  Widget _buildLedgerEntry(Session session, int number) {
+    final l10n = AppLocalizations.of(context)!;
+    final style = R99Style.maybeOf(context)!;
+    final stale = _isStale(session);
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).left,
+      ),
+      child: R99LedgerRow(
+        style: style,
+        icon: stale ? Icons.error_outline : sessionIcon(session.type),
+        title: l10n.sessionNumber(number),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (stale)
+              Text(l10n.staleSessionLabel, style: TextStyle(color: style.alarm)),
+            ..._sessionFacts(session),
+            if (stale)
+              // Beside the title there is no room for it on a phone.
+              TextButton.icon(
+                onPressed: () => _dismissStaleSession(session),
+                style: const ButtonStyle(
+                  padding: WidgetStatePropertyAll(EdgeInsetsDirectional.only(end: 12)),
+                ),
+                icon: const Icon(Icons.close, size: 16),
+                label: Text(l10n.dismissSession),
+              ),
+          ],
+        ),
+        trailing: stale
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    formatDurationFromContext(context, session.actualDuration),
+                    style: R99Figure.valueStyle(context, style)
+                        .apply(fontSizeFactor: 0.62),
+                  ),
+                  const SizedBox(width: 8),
+                  _sessionControl(session),
+                ],
+              ),
+      ),
+    );
+  }
+
+  /// Deletes [session], or tells that its timer is still running.
+  Widget _sessionControl(Session session) {
+    final l10n = AppLocalizations.of(context)!;
+    final colors = Theme.of(context).colorScheme;
+    // Deleting a running session would be undone by its completion write
+    // (#2657), so no destructive action is offered while it is live.
+    if (_isRunningLive(session)) {
+      return Semantics(
+        label: l10n.inProgress,
+        child: Icon(Icons.timer_outlined, color: colors.primary),
+      );
+    }
+    return Semantics(
+      label: l10n.deleteSession,
+      button: true,
+      child: IconButton(
+        icon: Icon(Icons.delete_outline, color: colors.error),
+        tooltip: l10n.deleteSession,
+        onPressed: () => _deleteSession(session),
+      ),
     );
   }
 
@@ -961,7 +1114,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = _allSessions.map((s) => s.subjectId).nonNulls.toSet().toList()..sort();
     if (subjectIds.isEmpty) return;
 
-    final subjectRepo = SubjectRepository();
+    final subjectRepo = widget.subjectRepository ?? SubjectRepository();
     await subjectRepo.init();
     final subjectNames = <String, String>{};
     for (final id in subjectIds) {
@@ -993,20 +1146,26 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            // Explicit '' sentinel for Clear (#1755): a bare pop returns
+            // null, indistinguishable from barrier/back dismissal.
+            onPressed: () => Navigator.pop(context, ''),
             child: Text(l10n.clearFilterLabel),
           ),
         ],
       ),
     );
 
-    if (!mounted) return;
+    // #1755: null means dismissed (barrier/back) — leave the active
+    // filter untouched, mirroring the date picker's `picked != null`
+    // guard. The '' sentinel from Clear maps back to null.
+    if (selected == null || !mounted) return;
     setState(() {
       // Keep the id for filtering, but display the resolved subject name:
       // production ids are generated (subject_1729...) and must never be
       // shown as the filter label (#1958).
-      _selectedSubject = selected;
-      _selectedSubjectName = selected != null ? subjectNames[selected] : null;
+      // #1755: the '' sentinel from Clear maps back to null.
+      _selectedSubject = selected.isEmpty ? null : selected;
+      _selectedSubjectName = selected.isEmpty ? null : subjectNames[selected];
     });
     _filterSessions();
   }

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -165,6 +166,13 @@ void main() {
       expect(formatDate(null, l10n: l10n), l10n.unknown);
     });
 
+    test('returns Unknown for the restored-timestamp sentinel, never 1970', () {
+      final l10n = AppLocalizationsEn();
+      final sentinel = DateTimeCodec.unknown;
+      expect(formatDate(sentinel, l10n: l10n), l10n.unknown);
+      expect(formatDate(sentinel), 'Unknown');
+    });
+
     test('returns formatted date for future date (tomorrow)', () {
       final tomorrow = DateTime.now().add(const Duration(days: 1));
       expect(formatDate(tomorrow), isNot('Today'));
@@ -193,6 +201,32 @@ void main() {
       expect(formatted, isNot(l10n.unknown));
     });
 
+  });
+
+
+  group('formatExportTimestamp', () {
+    test('keeps UTC timestamps as ISO-8601 with an explicit Z', () {
+      expect(
+        formatExportTimestamp(DateTime.utc(2026, 1, 2, 3, 4, 5)),
+        '2026-01-02T03:04:05.000Z',
+      );
+    });
+
+    test('converts local timestamps to UTC and always marks them with Z', () {
+      final local = DateTime(2026, 1, 2, 3, 4, 5);
+      expect(formatExportTimestamp(local), local.toUtc().toIso8601String());
+      // Dart only appends `Z` to UTC values, so a local value must be
+      // converted: an export carrying no offset is ambiguous off-device.
+      expect(formatExportTimestamp(local), endsWith('Z'));
+    });
+
+    test('preserves the instant', () {
+      final local = DateTime(2026, 6, 1, 12, 30);
+      expect(
+        DateTime.parse(formatExportTimestamp(local)).isAtSameMomentAs(local),
+        isTrue,
+      );
+    });
   });
 
 
@@ -335,6 +369,95 @@ void main() {
       final date1 = DateTime.utc(2026, 12, 25, 0, 0, 0);
       final date2 = DateTime.utc(2026, 12, 25, 23, 59, 59);
       expect(date1.isSameDay(date2), isTrue);
+    });
+  });
+
+  group('DateTimeX.localCalendarDay', () {
+    test('is the local date-only value of the instant', () {
+      final instant = DateTime.utc(2026, 3, 10, 23, 30);
+      final local = instant.toLocal();
+      expect(
+        instant.localCalendarDay,
+        DateTime(local.year, local.month, local.day),
+      );
+      expect(instant.localCalendarDay.hour, 0);
+    });
+
+    test('one instant written as UTC and as local is one local day', () {
+      final localLate = DateTime(2026, 6, 15, 23, 30);
+      final utcForm = localLate.toUtc();
+      expect(localLate.isSameLocalCalendarDay(utcForm), isTrue);
+      expect(utcForm.localCalendarDay, localLate.localCalendarDay);
+    });
+
+    test('a UTC blackout matches the same local calendar day', () {
+      final blackout = DateTime.utc(2026, 1, 15);
+      final local = blackout.toLocal();
+      expect(
+        blackout.isSameLocalCalendarDay(DateTime(local.year, local.month, local.day, 8)),
+        isTrue,
+      );
+    });
+
+    test('25 hours apart is never the same local day', () {
+      final start = DateTime(2026, 5, 1, 9);
+      expect(
+        start.isSameLocalCalendarDay(start.add(const Duration(hours: 25))),
+        isFalse,
+      );
+    });
+
+    test('different local days do not match', () {
+      expect(
+        DateTime(2026, 5, 1).isSameLocalCalendarDay(DateTime(2026, 5, 2)),
+        isFalse,
+      );
+    });
+  });
+
+  group('isoWeekYearAndNumber', () {
+    // Fixed known ISO 8601 values (verified against a calendar):
+    // the year boundary is where week labels usually go wrong.
+    final cases = <DateTime, (int, int)>{
+      DateTime(2025, 12, 29): (2026, 1), // Monday of 2026-W01
+      DateTime(2025, 12, 28): (2025, 52),
+      DateTime(2026, 1, 1): (2026, 1),
+      DateTime(2026, 1, 5): (2026, 2),
+      DateTime(2021, 1, 1): (2020, 53),
+      DateTime(2021, 1, 4): (2021, 1),
+      DateTime(2020, 12, 31): (2020, 53),
+      DateTime(2016, 1, 1): (2015, 53),
+      DateTime(2017, 1, 1): (2016, 52),
+      DateTime(2024, 12, 30): (2025, 1),
+      DateTime(2026, 10, 5): (2026, 41),
+      DateTime(2026, 12, 31): (2026, 53),
+      DateTime(2027, 1, 1): (2026, 53),
+    };
+
+    cases.forEach((date, expected) {
+      test('${date.toIso8601String()} is '
+          '${expected.$1}-W${expected.$2.toString().padLeft(2, '0')}', () {
+        final iso = isoWeekYearAndNumber(date);
+        expect(iso.year, expected.$1);
+        expect(iso.week, expected.$2);
+      });
+    });
+
+    test('is stable across a spring-forward DST transition', () {
+      // Europe/Berlin springs forward on 2026-03-29: the week
+      // containing it is still W13 and the next Monday starts W14.
+      // The date components are what matter, so a time of day on
+      // the transition day must not shift the label.
+      expect(isoWeekYearAndNumber(DateTime(2026, 3, 29)).week, 13);
+      expect(isoWeekYearAndNumber(DateTime(2026, 3, 30)).week, 14);
+      expect(isoWeekYearAndNumber(DateTime(2026, 10, 25)).week, 43);
+    });
+
+    test('ignores the time of day', () {
+      final midnight = isoWeekYearAndNumber(DateTime(2026, 1, 1));
+      final lateEvening = isoWeekYearAndNumber(DateTime(2026, 1, 1, 23, 59));
+      expect(lateEvening.year, midnight.year);
+      expect(lateEvening.week, midnight.week);
     });
   });
 }

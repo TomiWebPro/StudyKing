@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
+import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, settingsProvider, apiKeyProvider, selectedModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show backupApiKeyProvider, backupModelProvider, llmServiceProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
-import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential, SecureApiKeyService;
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -123,6 +124,14 @@ class _FakeDataBackupService extends DataBackupService {
     if (shouldFail) return Result.failure('Simulated clear study data error');
     return Result.success(null);
   }
+
+  bool clearStorageKeyCalled = false;
+
+  @override
+  Future<Result<void>> clearStorageKey() async {
+    clearStorageKeyCalled = true;
+    return Result.success(null);
+  }
 }
 
 /// Hand-written fake for the secure-storage purge step of delete-account (#763).
@@ -169,6 +178,7 @@ Future<void> pumpProfileScreen(WidgetTester tester, {
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(buildProfileScreen(
     navigatorObserver: navigatorObserver,
     repo: repo,
@@ -204,6 +214,7 @@ Future<void> pumpLocaleAwareProfileScreen(WidgetTester tester,
     {SettingsRepository? repo}) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(buildLocaleAwareProfileScreen(repo: repo));
   await tester.pumpAndSettle();
 }
@@ -460,6 +471,7 @@ void main() {
     testWidgets('can change language to Spanish', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 2000);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -502,6 +514,7 @@ void main() {
     testWidgets('tapping delete opens confirmation dialog', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 2000);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -517,6 +530,7 @@ void main() {
     testWidgets('cancel delete closes dialog without action', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 2000);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -718,6 +732,7 @@ void main() {
       testWidgets('name field has 60 character limit', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -739,6 +754,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -762,6 +778,7 @@ void main() {
       testWidgets('delete confirmation shows warning message', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -774,6 +791,9 @@ void main() {
       });
 
       testWidgets('cancel delete does not clear profile', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await fakeRepo.saveProfileData(UserProfile(
           id: 'cancel-delete-test',
           name: 'Cancel Delete Test',
@@ -802,6 +822,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -815,6 +836,8 @@ void main() {
 
         // Every promised purge step ran, not just the profile clear.
         expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+        expect(_fakeBackupService.clearStorageKeyCalled, isTrue,
+            reason: 'the Hive data key is deleted with the account (#1184)');
         expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
         expect(fakeRepo.clearSettingsCalled, isTrue);
         final profileResult = await fakeRepo.getProfileData();
@@ -822,6 +845,72 @@ void main() {
             reason: 'profile was cleared (fake falls back to the default profile)');
         expect(find.text('Profile deleted successfully'), findsOneWidget);
         await tester.pumpAndSettle();
+      });
+
+      testWidgets('successful delete resets in-memory credential and settings providers (#2639)', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ProfileScreen)),
+        );
+        // Seed the live state a signed-in account would have in memory.
+        container.read(apiKeyProvider.notifier).state = const ApiCredential('live-key');
+        container.read(selectedModelProvider.notifier).state = 'live-model';
+        container.read(backupApiKeyProvider.notifier).state = const ApiCredential('backup-key');
+        container.read(backupModelProvider.notifier).state = 'backup-model';
+        final settingsNotifierBefore = container.read(settingsProvider.notifier);
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(container.read(apiKeyProvider).isEmpty, isTrue,
+            reason: 'the deleted account key must not stay usable in memory');
+        expect(container.read(selectedModelProvider), isEmpty);
+        expect(container.read(backupApiKeyProvider).isEmpty, isTrue);
+        expect(container.read(backupModelProvider), isEmpty);
+        expect(container.read(settingsProvider.notifier), isNot(same(settingsNotifierBefore)),
+            reason: 'settingsProvider is invalidated so it rebuilds from cleared storage');
+      });
+
+      testWidgets('delete-account purge resets the live LLM configuration (#1375)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'purge-cred-test',
+          name: 'Purge Cred Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ProfileScreen)),
+        );
+        container.read(apiKeyProvider.notifier).state =
+            const ApiCredential('sk-to-delete');
+        container.read(selectedModelProvider.notifier).state = 'model-to-delete';
+        expect(container.read(llmServiceProvider).config.apiKey, 'sk-to-delete');
+
+        await tester.dragUntilVisible(find.text('Delete').first,
+            find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(container.read(apiKeyProvider).isEmpty, isTrue);
+        expect(container.read(selectedModelProvider), isEmpty);
+        // Behavioural assertion: the service was rebuilt without the key, so
+        // it cannot keep using the deleted credential until restart.
+        expect(container.read(llmServiceProvider).config.apiKey, isEmpty);
       });
 
       testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {
@@ -833,6 +922,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -862,6 +952,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -902,6 +993,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -925,6 +1017,68 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('English'), findsWidgets);
+      });
+
+      testWidgets('backing out after changing language restores the persisted locale (#2076)',
+          (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'lang-back-test',
+          name: 'Back User',
+          language: 'es',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+
+        final container = ProviderContainer(overrides: [
+          localeProvider.overrideWith((ref) => const Locale('en')),
+          settingsRepositoryProvider.overrideWithValue(fakeRepo),
+          dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+          secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+        ]);
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                    ),
+                    child: const Text('open profile'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('open profile'));
+        await tester.pumpAndSettle();
+
+        // Loading the screen applies the persisted profile language.
+        expect(container.read(localeProvider).languageCode, 'es');
+
+        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.byType(DropdownButton<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('English').last);
+        await tester.pumpAndSettle();
+        expect(container.read(localeProvider).languageCode, 'en');
+
+        // Leaving without Save reverts the preview to the persisted locale.
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        expect(container.read(localeProvider).languageCode, 'es');
+        expect((await fakeRepo.getProfileData()).data!.language, 'es');
       });
     });
 
@@ -1266,6 +1420,27 @@ void main() {
         expect(find.byType(ProfileScreen), findsOneWidget);
       });
 
+      testWidgets('delete failure surfaces an error snackbar', (tester) async {
+        fakeRepo.setThrowOnClear(true);
+
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'delete-fail-snackbar',
+          name: 'Delete Fail Snackbar',
+        ));
+
+        await pumpProfileScreen(tester, repo: fakeRepo);
+
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        final confirmDelete = find.widgetWithText(FilledButton, 'Delete');
+        await tester.tap(confirmDelete);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.byType(ProfileScreen), findsOneWidget);
+      });
+
       testWidgets('delete confirmation shows cancel button', (tester) async {
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1303,6 +1478,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: repo));
         await tester.pump();
 
@@ -1449,7 +1625,11 @@ void main() {
         expect(find.byType(ProfileScreen), findsOneWidget);
       });
 
-      testWidgets('successful delete navigates back', (tester) async {
+      testWidgets('successful delete leaves Settings for the dashboard (#2639)',
+          (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         final navigatorObserver = TestNavigatorObserver();
         await fakeRepo.saveProfileData(UserProfile(
           id: 'delete-test-success',
@@ -1470,7 +1650,11 @@ void main() {
               locale: const Locale('en'),
               navigatorObservers: [navigatorObserver],
               home: const Scaffold(body: Text('home')),
-              routes: {'/profile': (context) => const ProfileScreen()},
+              routes: {
+                '/profile': (context) => const ProfileScreen(),
+                '/dashboard': (context) =>
+                    const Scaffold(body: Text('dashboard')),
+              },
             ),
           ),
         );
@@ -1487,8 +1671,11 @@ void main() {
         await tester.tap(confirmDelete);
         await tester.pumpAndSettle();
 
-        // After delete, should pop back to home
-        expect(find.text('home'), findsOneWidget);
+        // No profile or settings remain, so the deleted account must not be
+        // dropped back into Settings: the stack is replaced by the dashboard.
+        expect(find.text('dashboard'), findsOneWidget);
+        expect(find.byType(ProfileScreen), findsNothing);
+        expect(find.text('home'), findsNothing);
       });
     });
 
@@ -1515,6 +1702,32 @@ void main() {
         await pumpProfileScreen(tester, repo: fakeRepo);
 
         expect(find.text('Español'), findsWidgets);
+      });
+
+      // Guard chain for the language dropdown: the screen repairs an
+      // unsupported persisted code to 'en' at load, and safeDropdown only
+      // hands DropdownButton a value that exists among its items. Without
+      // the repair, 'xx' would trip DropdownButton's value assertion.
+      testWidgets('unsupported persisted language is repaired to English', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'lang-unsupported',
+            name: 'Unsupported Language User',
+            language: 'xx',
+          ),
+        );
+
+        await pumpProfileScreen(tester, repo: fakeRepo);
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('English'), findsWidgets);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'en');
+        expect(dropdown.items!.map((item) => item.value), contains('en'));
       });
     });
 

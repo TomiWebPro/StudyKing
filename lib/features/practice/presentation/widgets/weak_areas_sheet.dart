@@ -27,6 +27,16 @@ final _weakTopicsProvider =
       return service.getWeakTopics(id.data!);
     });
 
+/// Whether nothing was answered yet, so that nothing can be said about weak
+/// areas either.
+final _nothingAnsweredProvider = FutureProvider.autoDispose<bool>((ref) async {
+  final weak = await ref.watch(_weakTopicsProvider.future);
+  final id = ref.watch(studentIdServiceProvider).getStudentId().data;
+  if (id == null || (weak.data?.isNotEmpty ?? true)) return false;
+  final service = ref.watch(masteryGraphServiceProvider);
+  return (await service.getAllTopicMastery(id)).data?.isEmpty ?? false;
+});
+
 /// Presents only the subjects that actually contain weak topics, each annotated
 /// with a weak-topic count, so the student is guided to where they need
 /// review most. Falls back to the [AppLocalizations.noWeakAreasFound] empty
@@ -60,7 +70,13 @@ class WeakAreasSheet extends ConsumerWidget {
           error: (error, _) => failure(error),
           data: (result) => result.isFailure
               ? failure(result.error)
-              : _buildContent(context, l10n, result.data ?? const []),
+              : _buildContent(
+                  context,
+                  l10n,
+                  result.data ?? const [],
+                  unknown:
+                      ref.watch(_nothingAnsweredProvider).valueOrNull ?? false,
+                ),
         );
   }
 
@@ -69,14 +85,18 @@ class WeakAreasSheet extends ConsumerWidget {
   Widget _buildContent(
     BuildContext context,
     AppLocalizations l10n,
-    List<MasteryState> weakTopics,
-  ) {
+    List<MasteryState> weakTopics, {
+    required bool unknown,
+  }) {
     final weakBySubject = <String, int>{};
     for (final topic in weakTopics) {
-      for (final subject in subjects) {
-        if (subject.topicIds.contains(topic.topicId)) {
-          weakBySubject[subject.id] = (weakBySubject[subject.id] ?? 0) + 1;
-        }
+      var owners = subjects.where((s) => s.id == topic.subjectId);
+      // Older records carry no usable subject id (#3802).
+      if (owners.isEmpty) {
+        owners = subjects.where((s) => s.topicIds.contains(topic.topicId));
+      }
+      for (final subject in owners) {
+        weakBySubject[subject.id] = (weakBySubject[subject.id] ?? 0) + 1;
       }
     }
 
@@ -85,7 +105,7 @@ class WeakAreasSheet extends ConsumerWidget {
         .toList();
 
     if (weakSubjects.isEmpty) {
-      return _buildEmptyState(context, l10n);
+      return _buildEmptyState(context, l10n, unknown: unknown);
     }
 
     return SubjectSelectionSheet(
@@ -97,7 +117,11 @@ class WeakAreasSheet extends ConsumerWidget {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context, AppLocalizations l10n) {
+  Widget _buildEmptyState(
+    BuildContext context,
+    AppLocalizations l10n, {
+    required bool unknown,
+  }) {
     final theme = Theme.of(context);
     return SafeArea(
       child: SingleChildScrollView(
@@ -110,9 +134,16 @@ class WeakAreasSheet extends ConsumerWidget {
             const SizedBox(height: 12),
             Row(
               children: [
-                Icon(Icons.check_circle, color: theme.colorScheme.primary),
+                Icon(
+                  unknown ? Icons.info_outline : Icons.check_circle,
+                  color: theme.colorScheme.primary,
+                ),
                 const SizedBox(width: 12),
-                Expanded(child: Text(l10n.noWeakAreasFound)),
+                Expanded(
+                  child: Text(
+                    unknown ? l10n.noAnswersForWeakAreas : l10n.noWeakAreasFound,
+                  ),
+                ),
               ],
             ),
           ],

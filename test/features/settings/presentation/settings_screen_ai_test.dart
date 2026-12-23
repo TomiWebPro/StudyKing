@@ -2,12 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -35,6 +37,31 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Claude 3'), findsOneWidget);
+    });
+
+    testWidgets('non-chat models are not offered in the AI model picker (#2580)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: '{"data": ['
+            '{"id": "anthropic/claude-3", "name": "Claude 3", "providers": {"openrouter": {"id": "openrouter"}}},'
+            '{"id": "openai/text-embedding-3-small", "name": "Embedding Small", "providers": {"openrouter": {"id": "openrouter"}}}'
+            ']}',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Embedding Small'), findsNothing,
+          reason: 'embedding models must not be selectable as the chat model');
     });
 
     testWidgets('empty model list handled gracefully', (tester) async {
@@ -66,6 +93,28 @@ void main() {
       expect(find.text('API Key Required'), findsOneWidget);
       expect(find.text('Please configure your API key first.'), findsOneWidget);
       expect(find.text('OK'), findsOneWidget);
+    });
+
+    testWidgets('tapping AI model with keyless Ollama and empty key opens the sheet',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: '{"data": []}',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(
+        tester,
+        apiKey: '',
+        selectedModel: '',
+        provider: LlmProvider.ollama,
+      );
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('API Key Required'), findsNothing);
     });
   });
 
@@ -231,13 +280,13 @@ void main() {
       expect(find.text('Gemini Pro'), findsNothing);
     });
 
-    testWidgets('search is case-insensitive', (tester) async {
+    testWidgets('search is case- and accent-insensitive', (tester) async {
       HttpOverrides.global = FakeSettingsHttpOverride(
         responseStatusCode: 200,
         responseBody: jsonEncode({
           'data': [
             {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
-            {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
+            {'id': 'anthropic/claude-3', 'name': 'Cláude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
           ]
         }),
       );
@@ -256,7 +305,7 @@ void main() {
       await tester.enterText(searchField, 'CLAUDE');
       await tester.pumpAndSettle();
 
-      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Cláude 3'), findsOneWidget);
       expect(find.text('GPT-4'), findsNothing);
     });
 

@@ -1,20 +1,28 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
+    show jevApiKeyProvider, backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
+import 'package:studyking/core/providers/llm_agent_providers.dart'
+    show providerSwitchControllerProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -32,6 +40,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   final TextEditingController _apiKeyController = TextEditingController();
   final TextEditingController _baseUrlController = TextEditingController();
 
+  final _jevApiKeyController = TextEditingController();
+  String _initialJevApiKey = '';
+  bool _obscureJevApiKey = true;
   final TextEditingController _backupApiKeyController = TextEditingController();
   final TextEditingController _backupBaseUrlController = TextEditingController();
   final TextEditingController _backupModelController = TextEditingController();
@@ -58,13 +69,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   bool _isLoadingModels = false;
   String? _modelLoadError;
 
-  static final _knownDefaultUrls = [
-    ApiConfig.openRouterBaseUrlString,
-    ApiConfig.ollamaDefaultUrl,
-    ApiConfig.openAIDefaultUrl,
-  ];
+  /// Monotonic id of the latest model listing request: a completion from an
+  /// older request must not touch state owned by a newer one.
+  int _modelRequestId = 0;
 
-  static String _providerLabel(LlmProvider provider) {
+  static String _providerLabel(LlmProvider provider, AppLocalizations l10n) {
     switch (provider) {
       case LlmProvider.openRouter:
         return 'OpenRouter';
@@ -73,12 +82,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       case LlmProvider.ollama:
         return 'Ollama';
       case LlmProvider.custom:
-        return 'Custom';
+        return l10n.providerLabelCustom;
     }
   }
-
-  static bool _requiresApiKey(LlmProvider provider) =>
-      provider != LlmProvider.ollama;
 
   static String _defaultUrlFor(LlmProvider provider) {
     switch (provider) {
@@ -93,16 +99,16 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  static String _keyHintFor(LlmProvider provider) {
+  static String _keyHintFor(LlmProvider provider, AppLocalizations l10n) {
     switch (provider) {
       case LlmProvider.openRouter:
         return 'sk-or-v1-...';
       case LlmProvider.openAI:
         return 'sk-...';
       case LlmProvider.ollama:
-        return 'Not required for local Ollama';
+        return l10n.localProviderNoKeyHint;
       case LlmProvider.custom:
-        return 'your-api-key';
+        return l10n.apiKeyHintCustom;
     }
   }
 
@@ -111,11 +117,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       case LlmProvider.openRouter:
         return l10n.apiKeyDescription;
       case LlmProvider.openAI:
-        return 'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+        return l10n.openAiKeyDescription;
       case LlmProvider.ollama:
         return l10n.localProviderNoKeyNeeded('Ollama');
       case LlmProvider.custom:
-        return 'Sent as a Bearer token to your custom endpoint.';
+        return l10n.customEndpointKeyDescription;
     }
   }
 
@@ -143,6 +149,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     _loadCurrentValues();
     _apiKeyController.addListener(_onFieldChanged);
     _baseUrlController.addListener(_onFieldChanged);
+    _jevApiKeyController.addListener(_onFieldChanged);
     _backupApiKeyController.addListener(_onFieldChanged);
     _backupBaseUrlController.addListener(_onFieldChanged);
     _backupModelController.addListener(_onFieldChanged);
@@ -152,11 +159,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   void dispose() {
     _apiKeyController.removeListener(_onFieldChanged);
     _baseUrlController.removeListener(_onFieldChanged);
+    _jevApiKeyController.removeListener(_onFieldChanged);
     _backupApiKeyController.removeListener(_onFieldChanged);
     _backupBaseUrlController.removeListener(_onFieldChanged);
     _backupModelController.removeListener(_onFieldChanged);
     _apiKeyController.dispose();
     _baseUrlController.dispose();
+    _jevApiKeyController.dispose();
     _backupApiKeyController.dispose();
     _backupBaseUrlController.dispose();
     _backupModelController.dispose();
@@ -173,6 +182,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           _baseUrlController.text != _initialBaseUrl ||
           _selectedProvider != _initialProvider ||
           _selectedModel != _initialSelectedModel ||
+          _jevApiKeyController.text != _initialJevApiKey ||
           _backupApiKeyController.text != _initialBackupApiKey ||
           _backupBaseUrlController.text != _initialBackupBaseUrl ||
           _backupModelController.text != _initialBackupModel ||
@@ -199,6 +209,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       _initialProvider = provider;
       _initialSelectedModel = model;
       _selectedBackupProvider = backupProvider;
+      _initialJevApiKey = ref.read(jevApiKeyProvider).reveal();
+      _jevApiKeyController.text = _initialJevApiKey;
       _backupApiKeyController.text = backupApiKey;
       _backupBaseUrlController.text = backupBaseUrl;
       _backupModelController.text = backupModel;
@@ -214,7 +226,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final l10n = AppLocalizations.of(context)!;
     final errorColor = Theme.of(context).colorScheme.error;
     final successColor = Theme.of(context).colorScheme.primary;
-    if (_apiKeyController.text.trim().isEmpty && _requiresApiKey(_selectedProvider)) {
+    if (_apiKeyController.text.trim().isEmpty &&
+        !LlmConfiguration.isKeylessEndpoint(
+            _selectedProvider, _baseUrlController.text.trim())) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeyCannotBeEmpty),
@@ -235,14 +249,118 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // A custom provider has no safe default host: saving it without a
+    // base URL would later send its key to another provider's endpoint,
+    // so reject the save with a visible error (#985). The backup custom
+    // provider is held to the same rule.
+    if (_selectedProvider == LlmProvider.custom &&
+        _baseUrlController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.customProviderBaseUrlRequired),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+    if (_selectedBackupProvider == LlmProvider.custom &&
+        _backupBaseUrlController.text.trim().isEmpty) {
+      _logger.w('Save rejected: custom backup provider without base URL');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.customBackupProviderBaseUrlRequired),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isSaving = true);
     try {
       final apiKey = _apiKeyController.text.trim();
       final baseUrl = _baseUrlController.text.trim();
+      final jevApiKey = _jevApiKeyController.text.trim();
       final backupApiKey = _backupApiKeyController.text.trim();
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
+      void showSaveError() {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.unableToSaveApiConfig),
+            backgroundColor: errorColor,
+          ),
+        );
+      }
+
+      // Persist first: the repository writes keys to secure storage and the
+      // rest to Hive. Capture the Result: a failure does not throw, so
+      // ignoring it made the screen report success and pop even though
+      // nothing was persisted (#1373). Only mutate the in-memory providers
+      // after every write succeeds, so a persistence failure never leaves
+      // providers showing unsaved values.
+      final settingsSaved =
+          await ref.read(settingsProvider.notifier).updateSettings(
+                SettingsUpdate(
+                  apiKey: apiKey,
+                  apiBaseUrl: baseUrl,
+                  selectedModel: model,
+                  llmProviderName: _selectedProvider.name,
+                  backupLlmProviderName: _selectedBackupProvider.name,
+                  backupApiKey: backupApiKey,
+                  backupBaseUrl: backupBaseUrl,
+                  backupModel: backupModel,
+                ),
+              );
+      if (settingsSaved.isFailure) {
+        _logger.w('Failed to save API settings', settingsSaved.error);
+        showSaveError();
+        return;
+      }
+
+      // updateSettings persisted the primary and backup keys to secure
+      // storage (Hive record + default service), but the per-provider
+      // service-scoped keys are written by the switch controller, and the
+      // Jev classifier key lives outside the repository, so both are saved
+      // here - still before any in-memory provider is mutated.
+      final secureService = ref.read(secureApiKeyServiceProvider);
+      final switchController = ref.read(providerSwitchControllerProvider);
+      final apiKeySaved = await switchController.persistKey(
+        provider: _selectedProvider,
+        backup: false,
+        key: apiKey,
+      );
+      if (apiKeySaved.isFailure) {
+        _logger.w('Failed to save API key', apiKeySaved.error);
+        showSaveError();
+        return;
+      }
+      final backupKeySaved = await switchController.persistKey(
+        provider: _selectedBackupProvider,
+        backup: true,
+        key: backupApiKey,
+      );
+      if (backupKeySaved.isFailure) {
+        _logger.w('Failed to save backup API key', backupKeySaved.error);
+        showSaveError();
+        return;
+      }
+
+      if (jevApiKey != _initialJevApiKey) {
+        final saved = await secureService.saveForService(
+            JevClassifierDescriptor.credentialService, jevApiKey);
+        if (saved.isFailure) {
+          _logger.w('Failed to save Jev API key');
+          showSaveError();
+          return;
+        }
+        ref.read(jevApiKeyProvider.notifier).state = ApiCredential(jevApiKey);
+      }
+
+      // Mirror into the live providers only after every write succeeded, so a
+      // failed save cannot leave the UI (or llmServiceProvider) on values that
+      // were never persisted.
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = _selectedProvider;
@@ -251,22 +369,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
-      await ref.read(settingsProvider.notifier).updateSettings(
-            SettingsUpdate(
-              apiKey: apiKey,
-              apiBaseUrl: baseUrl,
-              selectedModel: model,
-              backupLlmProviderName: _selectedBackupProvider.name,
-              backupApiKey: backupApiKey,
-              backupBaseUrl: backupBaseUrl,
-              backupModel: backupModel,
-            ),
-            llmProvider: _selectedProvider,
-          );
-
-      final secureService = ref.read(secureApiKeyServiceProvider);
-      await secureService.saveApiKey(apiKey);
-      await secureService.saveBackupApiKey(backupApiKey);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -282,6 +384,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         _initialBaseUrl = baseUrl;
         _initialProvider = _selectedProvider;
         _initialSelectedModel = model;
+        _initialJevApiKey = jevApiKey;
         _initialBackupApiKey = backupApiKey;
         _initialBackupBaseUrl = backupBaseUrl;
         _initialBackupModel = backupModel;
@@ -305,6 +408,25 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
+  /// Persists the outcome of a connection test so the Settings health tile can
+  /// show the real latency or the failure reason instead of always claiming a
+  /// 0ms success (#1372). A null [latencyMs]/[error] keeps the previous value.
+  Future<void> _recordConnectionTestResult({int? latencyMs, String? error}) async {
+    try {
+      final result = await ref.read(settingsProvider.notifier).updateSettings(
+            SettingsUpdate(
+              lastConnectionTestMs: latencyMs,
+              lastLlmError: error ?? '',
+            ),
+          );
+      if (result.isFailure) {
+        _logger.w('Failed to record connection test result', result.error);
+      }
+    } catch (e) {
+      _logger.w('Failed to record connection test result', e);
+    }
+  }
+
   Future<void> _testConnection() async {
     final l10n = AppLocalizations.of(context)!;
     final errorColor = Theme.of(context).colorScheme.error;
@@ -314,9 +436,38 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     final provider = _selectedProvider;
     final isOllama = provider == LlmProvider.ollama;
-    if (apiKey.isEmpty && _requiresApiKey(provider)) {
+    if (apiKey.isEmpty && !LlmConfiguration.isKeylessEndpoint(provider, baseUrl)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
+      );
+      return;
+    }
+    // Never test a custom provider against another provider's host (#985).
+    if (provider == LlmProvider.custom && baseUrl.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.customProviderBaseUrlRequired),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+
+    // Fail closed (#1543): never send the key to an unvalidated endpoint.
+    // A custom provider with no base URL has no safe default host, so it
+    // must not fall back to another provider's endpoint.
+    final endpoint = (baseUrl.isEmpty ? _defaultUrlFor(provider) : baseUrl)
+        .replaceFirst(RegExp(r'/+$'), '');
+    if (endpoint.isEmpty ||
+        !isAllowedEndpoint(endpoint,
+            ollama: isOllama, localService: provider == LlmProvider.custom)) {
+      _logger.w('Connection test blocked: disallowed endpoint', endpoint);
+      await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(l10n.secureEndpointRequired),
+            backgroundColor: errorColor),
       );
       return;
     }
@@ -325,53 +476,50 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     try {
       final stopwatch = Stopwatch()..start();
-      final defaultUrl = switch (provider) {
-        LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
-        LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
-        LlmProvider.openAI || LlmProvider.custom => ApiConfig.openAIDefaultUrl,
-      };
-      final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
-          .replaceFirst(RegExp(r'/+$'), '');
-      // Never send the API key to an endpoint that fails the shared guard.
-      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
-      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
-        _logger.w('Connection test blocked: disallowed endpoint', endpoint);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
-            backgroundColor: errorColor,
-          ),
-        );
-        return;
-      }
       final model = _selectedModel;
-      final response = await http.post(
-        Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
-        headers: {
-          'Content-Type': 'application/json',
-          if (!isOllama) 'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-        },
-        body: jsonEncode({
-          'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
-          'messages': [
-            {'role': 'user', 'content': 'Reply with exactly: OK'},
-          ],
-          if (isOllama) ...{
-            'stream': false,
-            'options': {'num_predict': 10},
-          } else
-            'max_tokens': 10,
-        }),
-      ).timeout(Timeouts.apiCall);
+      // Single-hop client: a validated provider URL must never redirect the
+      // request to an unvalidated host (#3692). A 3xx is surfaced below as a
+      // failed connection instead of being followed.
+      final client = NoRedirectHttpClient(http.Client());
+      final http.Response response;
+      try {
+        final request = http.Request(
+          'POST',
+          Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
+        )
+          ..headers.addAll({
+            'Content-Type': 'application/json',
+            if (!isOllama && apiKey.isNotEmpty)
+              'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          })
+          ..body = jsonEncode({
+            'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
+            'messages': [
+              {'role': 'user', 'content': 'Reply with exactly: OK'},
+            ],
+            if (isOllama) ...{
+              'stream': false,
+              'options': {'num_predict': 10},
+            } else
+              'max_tokens': 10,
+          });
+        final streamed = await client.send(request).timeout(Timeouts.apiCall);
+        response = await http.Response.fromStream(streamed)
+            .timeout(Timeouts.apiCall);
+      } finally {
+        client.close();
+      }
       stopwatch.stop();
 
       if (!mounted) return;
 
       if (response.statusCode == 200) {
-        ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(
-          lastConnectionTestMs: DateTime.now().millisecondsSinceEpoch,
-        ));
+        // Store the measured latency; '' clears a previous failure so the
+        // health tile flips back to the success state.
+        await _recordConnectionTestResult(
+          latencyMs: stopwatch.elapsedMilliseconds,
+        );
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
@@ -379,6 +527,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         );
       } else {
+        await _recordConnectionTestResult(error: 'HTTP ${response.statusCode}');
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.connectionFailed('HTTP ${response.statusCode}')),
@@ -387,8 +537,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         );
       }
     } catch (e) {
-      if (!mounted) return;
       _logger.w('Connection test failed', e);
+      await _recordConnectionTestResult(error: e.toString());
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
@@ -402,31 +553,50 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
   Future<void> _loadModels() async {
     final l10n = AppLocalizations.of(context)!;
+    // Snapshot the request identity: a slow listing must not be applied to a
+    // provider/URL/key the user has since changed.
+    final requestProvider = _selectedProvider;
+    final requestBaseUrl = _baseUrlController.text.trim();
+    final requestApiKey = _apiKeyController.text.trim();
+    final requestId = ++_modelRequestId;
+    bool isCurrentRequest() =>
+        requestId == _modelRequestId &&
+        _selectedProvider == requestProvider &&
+        _baseUrlController.text.trim() == requestBaseUrl &&
+        _apiKeyController.text.trim() == requestApiKey;
     setState(() {
       _isLoadingModels = true;
       _modelLoadError = null;
     });
     try {
       final service = ModelListingService(
-        apiKey: _apiKeyController.text.trim(),
-        baseUrl: _baseUrlController.text.trim(),
-        provider: _selectedProvider,
+        apiKey: requestApiKey,
+        baseUrl: requestBaseUrl,
+        provider: requestProvider,
       );
       final result =
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);
-      if (!mounted) return;
+      if (!mounted || !isCurrentRequest()) return;
       if (result.isFailure) {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
       }
-      final models = List<AiModel>.from(result.data ?? [])
+      final models = List<AiModel>.from(
+        (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
+      )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       setState(() => _availableModels = models);
     } catch (e) {
       _logger.w('Failed to load models', e);
-      if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
+      if (mounted && isCurrentRequest()) {
+        setState(() => _modelLoadError = l10n.somethingWentWrong);
+      }
     } finally {
-      if (mounted) setState(() => _isLoadingModels = false);
+      // Only the latest request owns the spinner: clearing it from a stale
+      // completion would hide a newer in-flight load.
+      if (mounted && requestId == _modelRequestId) {
+        setState(() => _isLoadingModels = false);
+      }
     }
   }
 
@@ -479,9 +649,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
           FilledButton(
             onPressed: () {
+              ref.read(apiKeyProvider.notifier).state =
+                  ApiCredential(_initialApiKey);
               ref.read(llmProviderProvider.notifier).state = _initialProvider;
               ref.read(selectedModelProvider.notifier).state = _initialSelectedModel;
               ref.read(apiBaseUrlProvider.notifier).state = _initialBaseUrl;
+              ref.read(backupLlmProviderProvider.notifier).state =
+                  _initialBackupProvider;
+              ref.read(backupApiKeyProvider.notifier).state =
+                  ApiCredential(_initialBackupApiKey);
+              ref.read(backupBaseUrlProvider.notifier).state =
+                  _initialBackupBaseUrl;
+              ref.read(backupModelProvider.notifier).state =
+                  _initialBackupModel;
               Navigator.pop(ctx, true);
             },
             child: Text(l10n.discard),
@@ -529,9 +709,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildProviderSection(),
             const SizedBox(height: 16),
             _buildApiSection(
-              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider)),
+              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider, l10n)),
               controller: _apiKeyController,
-              hint: _keyHintFor(_selectedProvider),
+              hint: _keyHintFor(_selectedProvider, l10n),
               description: _keyDescriptionFor(_selectedProvider, l10n),
               obscureText: _obscureApiKey,
               onToggleVisibility: () => setState(() {
@@ -567,7 +747,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildApiSection(
               title: l10n.backupApiKey,
               controller: _backupApiKeyController,
-              hint: _keyHintFor(_selectedBackupProvider),
+              hint: _keyHintFor(_selectedBackupProvider, l10n),
               description: l10n.backupApiKeyDescription,
               obscureText: _obscureBackupApiKey,
               onToggleVisibility: () => setState(() {
@@ -587,6 +767,24 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               controller: _backupModelController,
               hint: l10n.backupModelHint,
               description: l10n.backupModelDescription,
+            ),
+            const Divider(height: 32),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text(l10n.jevTopicClassification),
+              initiallyExpanded: _initialJevApiKey.isNotEmpty,
+              children: [
+                _buildApiSection(
+                  title: l10n.jevApiKey,
+                  controller: _jevApiKeyController,
+                  hint: 'TypeSafe',
+                  description: l10n.jevApiKeyDescription,
+                  obscureText: _obscureJevApiKey,
+                  onToggleVisibility: () => setState(() {
+                    _obscureJevApiKey = !_obscureJevApiKey;
+                  }),
+                ),
+              ],
             ),
             const SizedBox(height: 32),
             SizedBox(
@@ -681,6 +879,37 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   Widget _buildProviderSection() {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final providerDropdown = safeDropdown<LlmProvider>(
+      items: LlmProvider.values.map((provider) {
+        final label = _providerLabel(provider, l10n);
+        return DropdownMenuItem(
+          value: provider,
+          child: Row(
+            children: [
+              Text(label),
+              if (provider == LlmProvider.openRouter) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer,
+                    borderRadius: AppRadius.circularXs,
+                  ),
+                  child: Text(
+                    l10n.recommended,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontSize: 9,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      }),
+      current: _selectedProvider,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -701,7 +930,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
                 color: theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 l10n.recommended,
@@ -716,42 +945,54 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<LlmProvider>(
-          initialValue: _selectedProvider,
+          initialValue: providerDropdown.value,
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
           ),
-          items: LlmProvider.values.map((provider) {
-            final label = _providerLabel(provider);
-            return DropdownMenuItem(
-              value: provider,
-              child: Row(
-                children: [
-                  Text(label),
-                  if (provider == LlmProvider.openRouter) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        l10n.recommended,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onPrimaryContainer,
-                          fontSize: 9,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            );
-          }).toList(),
-          onChanged: (value) {
-            if (value == null) return;
+          items: providerDropdown.items,
+          onChanged: (value) async {
+            if (value == null || value == _selectedProvider) return;
 
-            if (value != _selectedProvider && _selectedModel.isNotEmpty) {
+            // One controller owns the provider-scoped state (#417): the
+            // outgoing provider's key is remembered, the incoming provider's
+            // key is restored, and the model/endpoint reset with the switch.
+            final previousProvider = _selectedProvider;
+            final hadModelOrKey =
+                _selectedModel.isNotEmpty || _apiKeyController.text.trim().isNotEmpty;
+            final switched = await ref
+                .read(providerSwitchControllerProvider)
+                .switchProvider(
+                  from: previousProvider,
+                  to: value,
+                  backup: false,
+                  currentKey: _apiKeyController.text,
+                  currentBaseUrl: _baseUrlController.text,
+                  currentModel: _selectedModel,
+                );
+            if (!mounted) return;
+            if (switched.isFailure) {
+              _logger.w('Failed to rotate the provider key', switched.error);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(AppLocalizations.of(context)!
+                      .unableToSaveApiConfig),
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                ),
+              );
+              return;
+            }
+            final resolved = switched.data!;
+
+            setState(() {
+              _selectedProvider = value;
+              _selectedModel = resolved.model;
+              _apiKeyController.text = resolved.apiKey;
+              _baseUrlController.text = resolved.baseUrl;
+              _availableModels = const [];
+            });
+            _updateUnsavedChanges();
+
+            if (hadModelOrKey) {
               showDialog(
                 context: context,
                 builder: (ctx) => AlertDialog(
@@ -766,18 +1007,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 ),
               );
             }
-
-            setState(() {
-              _selectedProvider = value;
-              _selectedModel = '';
-
-              final currentUrl = _baseUrlController.text;
-              if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
-                _baseUrlController.text = _defaultUrlFor(value);
-              }
-              _availableModels = const [];
-            });
-            _updateUnsavedChanges();
           },
         ),
         const SizedBox(height: 8),
@@ -797,7 +1026,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
@@ -810,7 +1039,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedProvider)),
+                  l10n.providerSetupGuide(_providerLabel(_selectedProvider, l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
@@ -837,6 +1066,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       if (current.isNotEmpty) current,
       ..._availableModels.map((m) => m.id),
     }.toList();
+    final modelDropdown = safeDropdown<String>(
+      items: [
+        ...ids.map((id) => DropdownMenuItem(
+              value: id,
+              child: Text(id, overflow: TextOverflow.ellipsis),
+            )),
+        DropdownMenuItem(
+          value: '__custom__',
+          child: Text(l10n.customModelEllipsis),
+        ),
+      ],
+      current: current,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -873,22 +1115,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
-          initialValue: ids.contains(current) ? current : null,
+          initialValue: modelDropdown.value,
           isExpanded: true,
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
           ),
           hint: Text(l10n.enterModelId),
-          items: [
-            ...ids.map((id) => DropdownMenuItem(
-                  value: id,
-                  child: Text(id, overflow: TextOverflow.ellipsis),
-                )),
-            DropdownMenuItem(
-              value: '__custom__',
-              child: Text(l10n.customModelEllipsis),
-            ),
-          ],
+          items: modelDropdown.items,
           onChanged: (value) {
             if (value == null) return;
             if (value == '__custom__') {
@@ -916,13 +1149,23 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   Widget _buildBackupProviderSection() {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final backupProviderDropdown = safeDropdown<LlmProvider>(
+      items: LlmProvider.values.map((provider) {
+        final label = _providerLabel(provider, l10n);
+        return DropdownMenuItem(
+          value: provider,
+          child: Text(label),
+        );
+      }),
+      current: _selectedBackupProvider,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           header: true,
           child: Text(
-            l10n.aiModel,
+            l10n.backupProvider,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: AppWeight.emphasis,
             ),
@@ -930,27 +1173,71 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<LlmProvider>(
-          initialValue: _selectedBackupProvider,
+          initialValue: backupProviderDropdown.value,
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
           ),
-          items: LlmProvider.values.map((provider) {
-            final label = _providerLabel(provider);
-            return DropdownMenuItem(
-              value: provider,
-              child: Text(label),
-            );
-          }).toList(),
-          onChanged: (value) {
-            if (value == null) return;
+          items: backupProviderDropdown.items,
+          onChanged: (value) async {
+            if (value == null || value == _selectedBackupProvider) return;
+
+            // One controller owns the provider-scoped state (#417): the
+            // outgoing provider's key is remembered and the incoming one is
+            // restored; the model and endpoint reset with the switch.
+            final hadModelOrKey = _backupModelController.text.isNotEmpty ||
+                _backupApiKeyController.text.trim().isNotEmpty;
+            final switched = await ref
+                .read(providerSwitchControllerProvider)
+                .switchProvider(
+                  from: _selectedBackupProvider,
+                  to: value,
+                  backup: true,
+                  currentKey: _backupApiKeyController.text,
+                  currentBaseUrl: _backupBaseUrlController.text,
+                  currentModel: _backupModelController.text,
+                );
+            if (!mounted) return;
+            if (switched.isFailure) {
+              _logger.w('Failed to rotate the backup provider key',
+                  switched.error);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(AppLocalizations.of(context)!
+                      .unableToSaveApiConfig),
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                ),
+              );
+              return;
+            }
+            final resolved = switched.data!;
             setState(() {
               _selectedBackupProvider = value;
-              final currentUrl = _backupBaseUrlController.text;
-              if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
-                _backupBaseUrlController.text = _defaultUrlFor(value);
-              }
+              // Backup provider switch owns the whole backup slot (#439,
+              // #417): the previous provider's key is remembered and the
+              // model resets with the key instead of reusing incompatible ids.
+              _backupModelController.text = resolved.model;
+              _backupApiKeyController.text = resolved.apiKey;
+              _backupBaseUrlController.text = resolved.baseUrl;
             });
             _updateUnsavedChanges();
+
+            // Mirror the primary section (#439): warn when a previously
+            // entered model or key was replaced by the switch.
+            if (hadModelOrKey) {
+              unawaited(showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(l10n.providerChangedTitle),
+                  content: Text(l10n.providerChangedBody),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(l10n.ok),
+                    ),
+                  ],
+                ),
+              ));
+            }
           },
         ),
         const SizedBox(height: 8),
@@ -970,7 +1257,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
@@ -983,7 +1270,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider)),
+                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider, l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),

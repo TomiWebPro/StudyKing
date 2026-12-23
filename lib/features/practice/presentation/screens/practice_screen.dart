@@ -1,4 +1,9 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
@@ -8,32 +13,43 @@ import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/handlers.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        ShellTab,
+        ShellTabRequest,
+        shellTabRequestProvider,
+        shellTabReselectedProvider;
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
-import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
-    show questionRepositoryProvider;
+    show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/practice/services/exam_session_service.dart';
+import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/practice/services/practice_data_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_empty_state.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_sheet.dart';
@@ -44,50 +60,45 @@ import 'package:studyking/features/practice/presentation/widgets/subject_selecti
 import 'package:studyking/features/practice/presentation/widgets/topic_selection_sheet.dart';
 import 'package:studyking/features/practice/presentation/widgets/weak_areas_sheet.dart';
 import 'package:studyking/features/practice/data/models/practice_models.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
 /// Consecutive days with practice activity ending on [now]'s
-/// calendar day (today counts as day 0, so a streak of 1
-/// means "only today").
+/// calendar day under the canonical study-streak anchor
+/// (today-or-yesterday grace, see [currentStreakDays]).
 ///
-/// Activity is a completed [Session] or a [MasteryState]
-/// attempt on the same calendar day. Candidate days are built
-/// with calendar arithmetic: `today.subtract(Duration(days: i))`
-/// is an absolute 24h×i span that lands on 23:00 (spring-forward)
-/// or 01:00 (fall-back) of the *previous* calendar day when the
-/// span contains a DST transition, so the transition day is never
-/// tested and every older day is tested one day early. Constructing
-/// the date directly (the local DateTime constructor normalizes day
-/// overflow) keeps every candidate on the intended calendar day in
-/// every timezone. Same class as the fixed
-/// `SessionRepository.getConsecutiveStudyDays` and
-/// `adherenceSummaryProvider` walks.
+/// A day counts as activity when it holds a qualifying study
+/// [Session] ([sessionQualifiesForStudyStreak]) or a [MasteryState]
+/// with a real attempt ([MasteryState.totalAttempts] > 0). A
+/// never-attempted mastery row must not count: `MasteryState.initial`
+/// used to stamp `lastAttempt: now`, so merely viewing or planning a
+/// topic counted today as practiced and the streak broke the next
+/// day (#2450). Day stepping, the anchor and the qualification rules
+/// live in `study_streak.dart` - do not copy them back here.
 int computePracticeStreak({
   required DateTime now,
   required List<Session> sessions,
   required List<MasteryState> allMastery,
+  Set<DateTime> restDays = const {},
 }) {
-  final today = now.dateOnly;
-  int streak = 0;
-  for (var i = 0; i < 365; i++) {
-    final day = DateTime(today.year, today.month, today.day - i);
-    final hasActivity =
-        sessions.any((s) => s.startTime.isSameDay(day) && s.completed) ||
-        (allMastery.any((ms) => ms.lastAttempt.isSameDay(day)));
-    if (hasActivity) {
-      streak++;
-    } else {
-      break;
+  final qualifyingDays = qualifyingStudyDays(sessions);
+  for (final mastery in allMastery) {
+    if (mastery.totalAttempts > 0) {
+      qualifyingDays.add(mastery.lastAttempt.dateOnly);
     }
   }
-  return streak;
+  return currentStreakLength(qualifyingDays, now, restDays: restDays);
 }
 
 class PracticeScreen extends ConsumerStatefulWidget {
-  const PracticeScreen({super.key});
+  const PracticeScreen({super.key, this.prerequisiteCheckService});
+
+  /// Optional injection point for widget tests; the app uses the real
+  /// Hive-backed service when this is null.
+  final PrerequisiteCheckService? prerequisiteCheckService;
 
   @override
   ConsumerState<PracticeScreen> createState() => _PracticeScreenState();
@@ -98,10 +109,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   static final Logger _logger = const Logger('PracticeScreen');
   late final PracticeDataService _dataService;
   late final SpacedRepetitionService _srService;
+  late final MistakeReviewService _mistakeReviewService;
   late final QuestionRepository _questionRepo;
   late final StudentIdService _studentIdService;
   late final SessionRepository _sessionRepo;
   late final StudyProgressTracker _progressTracker;
+  late final PrerequisiteCheckService _prereqCheck;
   List<Subject> _subjects = [];
   bool _isLoading = true;
   String? _loadError;
@@ -132,10 +145,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   void initState() {
     super.initState();
     _srService = ref.read(spacedRepetitionServiceProvider);
+    _mistakeReviewService = ref.read(mistakeReviewServiceProvider);
     _questionRepo = ref.read(questionRepositoryProvider);
     _studentIdService = ref.read(studentIdServiceProvider);
     _sessionRepo = ref.read(sessionRepositoryProvider);
     _progressTracker = ref.read(studyProgressTrackerProvider);
+    _prereqCheck = widget.prerequisiteCheckService ?? PrerequisiteCheckService();
     _dataService = PracticeDataService(
       srService: _srService,
       questionRepo: _questionRepo,
@@ -195,10 +210,20 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_subjects.isEmpty) return;
     setState(() => _isLoadingDueCounts = true);
     try {
-      final dueCounts = await _dataService.loadDueCounts(_subjects);
+      final dueCountsResult = await _dataService.loadDueCounts(_subjects);
       if (!mounted) return;
+      if (dueCountsResult.isFailure) {
+        // Keep the last known counts (#1350): a failed read is not "no due
+        // questions", the retry banner already offers a retry.
+        _logger.w('Failed to load due counts', dueCountsResult.error);
+        setState(() {
+          _isLoadingDueCounts = false;
+          _dueCountsLoadFailed = true;
+        });
+        return;
+      }
       setState(() {
-        _dueCounts = dueCounts;
+        _dueCounts = dueCountsResult.data ?? {};
         _isLoadingDueCounts = false;
         // #1809: a successful reload must clear a stale failure flag.
         _dueCountsLoadFailed = false;
@@ -216,22 +241,35 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
   Future<void> _loadQuestionCount() async {
     try {
-      final allQuestionsResult = await _questionRepo.getAll();
-      final allQuestions = allQuestionsResult.data ?? [];
+      final allQuestionsResult = await _dataService.fetchAllQuestions();
+      if (allQuestionsResult.isFailure) {
+        // A failed read is not an empty bank (#1350): keep the last known
+        // counts and let the existing retry banner offer a retry.
+        _logger.w('Failed to load question count', allQuestionsResult.error);
+        if (mounted) setState(() => _questionCountLoadFailed = true);
+        return;
+      }
+      final allQuestions = allQuestionsResult.data ?? const <Question>[];
       final studentId = _studentIdService.getStudentId().data ?? '';
       final now = DateTime.now();
       final today = now.dateOnly;
 
+      var attemptLoadFailed = false;
       final attemptRepo = ref.read(attemptRepositoryProvider);
       try {
         final result = await attemptRepo.getByStudent(studentId);
-        final allAttempts = result.data ?? [];
-        _questionsToday = allAttempts
-            .where((a) => a.timestamp.isAfter(today))
-            .length;
+        if (result.isFailure) {
+          _logger.w('Failed to load attempts count', result.error);
+          attemptLoadFailed = true;
+        } else {
+          final allAttempts = result.data ?? [];
+          _questionsToday = allAttempts
+              .where((a) => a.timestamp.isAfter(today))
+              .length;
+        }
       } catch (e) {
         _logger.w('Failed to load attempts count', e);
-        _questionsToday = 0;
+        attemptLoadFailed = true;
       }
 
       if (!mounted) return;
@@ -241,7 +279,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             .where((q) => q.model == null)
             .length;
         // #1809: a successful reload must clear a stale failure flag.
-        _questionCountLoadFailed = false;
+        _questionCountLoadFailed = attemptLoadFailed;
       });
     } catch (e) {
       _logger.w('Failed to load question count', e);
@@ -289,11 +327,34 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         throw StateError(sessionsResult.error ?? 'Missing sessions');
       }
       final sessions = sessionsResult.data!;
+      // Planned rest days are neutral in the streak walk (#3958): the
+      // plan is the only source that knows them. A failed read keeps
+      // today's behaviour (no rest days) instead of zeroing the streak.
+      var restDays = const <DateTime>{};
+      final planRepo = ref.read(planRepositoryProvider);
+      final initResult = await planRepo.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to init plan repository for practice streak',
+          initResult.error,
+        );
+      } else {
+        final planResult = await planRepo.loadPlan(studentId);
+        if (planResult.isFailure) {
+          _logger.w(
+            'Failed to load plan for practice streak',
+            planResult.error,
+          );
+        } else {
+          restDays = planResult.data?.restDays ?? const <DateTime>{};
+        }
+      }
       final now = DateTime.now();
       final streak = computePracticeStreak(
         now: now,
         sessions: sessions,
         allMastery: allMastery,
+        restDays: restDays,
       );
 
       final recentSessions =
@@ -328,13 +389,23 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_isStarting) return;
     _isStarting = true;
     try {
-      final topicIds = await _getSubjectTopicIds(subject.id);
-      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      final canProceed = await _canLaunchForSubjects([subject.id]);
       if (!canProceed) return;
       if (!mounted) return;
 
-      final allQuestionsResult = await _questionRepo.getAll();
-      final allQuestions = allQuestionsResult.data ?? [];
+      final allQuestionsResult = await _dataService.fetchAllQuestions();
+      if (allQuestionsResult.isFailure) {
+        _logger.w(
+          'Failed to load questions for subject practice',
+          allQuestionsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+        return;
+      }
+      final allQuestions = allQuestionsResult.data ?? const <Question>[];
       final subjectQuestions = allQuestions
           .where((q) => q.subjectId == subject.id)
           .toList();
@@ -348,7 +419,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       }
 
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(subjectQuestions);
+      final scoredResult = await scorer.scoreQuestions(subjectQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score subject questions', scoredResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
 
       if (!mounted) return;
@@ -375,29 +455,73 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
-  Future<List<String>> _getSubjectTopicIds(String subjectId) async {
+  /// Loads the topic ids of [subjectId].
+  ///
+  /// A read failure is returned as a failure - callers must report it and
+  /// abort the launch. Only a successful empty list means "no topics".
+  Future<Result<List<String>>> _getSubjectTopicIds(String subjectId) async {
     try {
-      final repo = TopicRepository();
-      await repo.init();
+      final repo = ref.read(topicRepositoryProvider);
+      final initResult = await repo.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to initialize topics box', initResult.error);
+        return Result.failure(
+          initResult.error,
+          errorKind: initResult.errorKind,
+        );
+      }
       final result = await repo.getBySubject(subjectId);
-      return (result.data ?? []).map((t) => t.id).toList();
+      if (result.isFailure) {
+        _logger.w('Failed to get subject topic IDs', result.error);
+        return Result.failure(result.error, errorKind: result.errorKind);
+      }
+      return Result.success((result.data ?? []).map((t) => t.id).toList());
     } catch (e) {
       _logger.w('Failed to get subject topic IDs', e);
-      return [];
+      return Result.failure(e.toString(), errorKind: classifyResultError(e));
     }
+  }
+
+  /// Loads the topics of [subjectIds] and runs the prerequisite gate.
+  ///
+  /// Returns false when a topic read or prerequisite check fails (an error
+  /// is shown) or the student cancels the gate dialog, so a failed read is
+  /// never mistaken for "no topics, no prerequisites" (#3969).
+  Future<bool> _canLaunchForSubjects(List<String> subjectIds) async {
+    final topicIds = <String>[];
+    for (final subjectId in subjectIds) {
+      final result = await _getSubjectTopicIds(subjectId);
+      if (result.isFailure) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+          );
+        }
+        return false;
+      }
+      topicIds.addAll(result.data!);
+    }
+    return _checkPrerequisitesForTopicIds(topicIds);
   }
 
   Future<bool> _checkPrerequisitesForTopicIds(List<String> topicIds) async {
     if (topicIds.isEmpty) return true;
-    final prereqCheck = PrerequisiteCheckService();
     final allUnmetTopics = <String, Topic>{};
     for (final topicId in topicIds) {
-      final result = await prereqCheck.checkPrerequisites(
+      final result = await _prereqCheck.checkPrerequisites(
         topicId: topicId,
         studentId: _studentIdService.getStudentId().data ?? '',
       );
-      if (result.isSuccess &&
-          !result.data!.isReady &&
+      if (result.isFailure) {
+        _logger.w('Failed to check prerequisites for $topicId', result.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+          );
+        }
+        return false;
+      }
+      if (!result.data!.isReady &&
           result.data!.unmetPrerequisiteTopics.isNotEmpty) {
         for (final t in result.data!.unmetPrerequisiteTopics) {
           allUnmetTopics[t.id] = t;
@@ -406,39 +530,96 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
     if (allUnmetTopics.isEmpty) return true;
     if (!mounted) return false;
+    // #1196: "Practice Prerequisites" must launch practice for the unmet
+    // topics, not silently abort the launch. The dialog returns true for
+    // that button and false for "Continue Anyway".
+    var practicePrerequisitesRequested = false;
     final dialogResult = await PrerequisiteCheckService.showPrerequisiteDialog(
       context,
       unmetTopics: allUnmetTopics.values.toList(),
+      onPracticePrerequisites: () => practicePrerequisitesRequested = true,
     );
+    if (practicePrerequisitesRequested) {
+      await _launchPracticeForTopics(allUnmetTopics.values.toList());
+      return false;
+    }
     return dialogResult != true;
+  }
+
+  /// Starts a practice session over [topics] (used by the prerequisite
+  /// dialog's "Practice Prerequisites" action, #1196).
+  Future<void> _launchPracticeForTopics(List<Topic> topics) async {
+    final topicIds = topics.map((t) => t.id).toSet();
+    final allQuestionsResult = await _dataService.fetchAllQuestions();
+    if (allQuestionsResult.isFailure) {
+      _logger.w(
+        'Failed to load prerequisite questions',
+        allQuestionsResult.error,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+      );
+      return;
+    }
+    final prerequisiteQuestions =
+        (allQuestionsResult.data ?? const <Question>[])
+            .where((q) => topicIds.contains(q.topicId))
+            .toList();
+    if (prerequisiteQuestions.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.noQuestionsAvailable),
+        ),
+      );
+      return;
+    }
+    final scorer = ref.read(readinessScorerProvider);
+    final scoredResult = await scorer.scoreQuestions(prerequisiteQuestions);
+    if (scoredResult.isFailure) {
+      _logger.w('Failed to score prerequisite questions', scoredResult.error);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+      );
+      return;
+    }
+    final scored = scoredResult.data!;
+    final orderedIds = scored.map((s) => s.question.id).toList();
+    if (!mounted) return;
+    final result = await Navigator.pushNamed(
+      context,
+      AppRoutes.practiceSession,
+      arguments: PracticeSessionArgs(
+        subjectId: prerequisiteQuestions.first.subjectId,
+        orderedQuestionIds: orderedIds,
+        questionCount: orderedIds.length,
+      ),
+    ) as PracticeSessionResult?;
+    _onSessionResult(result);
   }
 
   Future<void> _startTopicPractice(String topicId) async {
     if (_isStarting) return;
     _isStarting = true;
     try {
-      final prereqCheck = PrerequisiteCheckService();
-      final prereqResult = await prereqCheck.checkPrerequisites(
-        topicId: topicId,
-        studentId: _studentIdService.getStudentId().data ?? '',
-      );
-      if (prereqResult.isSuccess &&
-          !prereqResult.data!.isReady &&
-          prereqResult.data!.unmetPrerequisiteTopics.isNotEmpty) {
-        if (mounted) {
-          final dialogResult =
-              await PrerequisiteCheckService.showPrerequisiteDialog(
-                context,
-                unmetTopics: prereqResult.data!.unmetPrerequisiteTopics,
-              );
-          if (dialogResult == true) return;
-        } else {
-          return;
-        }
-      }
+      final canProceed = await _checkPrerequisitesForTopicIds([topicId]);
+      if (!canProceed) return;
 
-      final allQuestionsResult = await _questionRepo.getAll();
-      final allQuestions = allQuestionsResult.data ?? [];
+      final allQuestionsResult = await _dataService.fetchAllQuestions();
+      if (allQuestionsResult.isFailure) {
+        _logger.w(
+          'Failed to load questions for topic practice',
+          allQuestionsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+        return;
+      }
+      final allQuestions = allQuestionsResult.data ?? const <Question>[];
       final topicQuestions = allQuestions
           .where((q) => q.topicId == topicId)
           .toList();
@@ -451,7 +632,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score topic questions', scoredResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       if (!mounted) return;
       final tResult =
@@ -489,8 +679,20 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     final l10n = AppLocalizations.of(context)!;
     try {
       final studentId = _studentIdService.getStudentId().data ?? '';
-      final allQuestionsResult = await _questionRepo.getAll();
-      final allQuestions = allQuestionsResult.data ?? [];
+      final allQuestionsResult = await _dataService.fetchAllQuestions();
+      if (allQuestionsResult.isFailure) {
+        _logger.w(
+          'Failed to load questions for weak-areas practice',
+          allQuestionsResult.error,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.errorOccurred)),
+          );
+        }
+        return;
+      }
+      final allQuestions = allQuestionsResult.data ?? const <Question>[];
       final subjectQuestions = allQuestions
           .where((q) => q.subjectId == subject.id)
           .toList();
@@ -498,6 +700,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final attemptRepo = ref.read(attemptRepositoryProvider);
       final attemptResult = await attemptRepo.getByStudent(studentId);
+      if (attemptResult.isFailure) {
+        _logger.w(
+          'Failed to load attempts for weak-areas practice',
+          attemptResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
       final allAttempts = attemptResult.data ?? [];
       final subjectAttempts = allAttempts
           .where((a) => a.subjectId == subject.id)
@@ -516,9 +729,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final insufficientData = allAttempts.length < minAttempts * 3;
       final weakTopicsResult = await masteryService.getWeakTopics(studentId);
-      if (weakTopicsResult.isFailure ||
-          weakTopicsResult.data == null ||
-          weakTopicsResult.data!.isEmpty) {
+      if (weakTopicsResult.isFailure) {
+        _logger.w(
+          'Failed to load weak topics for weak-areas practice',
+          weakTopicsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (weakTopicsResult.data == null || weakTopicsResult.data!.isEmpty) {
         if (!mounted) return;
         if (insufficientData) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -558,7 +780,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       }
 
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(weakQuestions);
+      final scoredResult = await scorer.scoreQuestions(weakQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score weak-area questions', scoredResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedQuestionIds = scored.map((s) => s.question.id).toList();
 
       if (!mounted) return;
@@ -595,14 +826,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       _questionsToday += result.questionsAnswered;
     }
     _loadDueCounts();
+    // This screen is kept alive, so accuracy / weekly activity / streak /
+    // mastery chips / recent sessions (loaded by _loadActivity) would
+    // otherwise stay stale until pull-to-refresh.
+    unawaited(_loadActivity());
   }
 
   void _startSpacedRepetitionSession(Subject subject) async {
     if (_isStarting) return;
     _isStarting = true;
     try {
-      final topicIds = await _getSubjectTopicIds(subject.id);
-      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      final canProceed = await _canLaunchForSubjects([subject.id]);
       if (!canProceed) return;
       final result = await _srService.getPracticeQuestions(subject.id);
       if (result.isFailure) {
@@ -655,8 +889,35 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
+  /// Says so before a page opens that has nothing to show.
+  bool _isMissingQuestions() {
+    if (_subjects.isEmpty ||
+        _totalQuestionCount != 0 ||
+        _questionCountLoadFailed) {
+      return false;
+    }
+    final l10n = AppLocalizations.of(context)!;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        // The page of the 1999 interface says the rest already.
+        content: Text(
+          R99Style.maybeOf(context) == null
+              ? l10n.noQuestionsPracticeHint
+              : l10n.noQuestionsAvailable,
+        ),
+        action: SnackBarAction(
+          label: l10n.uploadMaterials,
+          onPressed: () {
+            if (mounted) Navigator.pushNamed(context, AppRoutes.upload);
+          },
+        ),
+      ),
+    );
+    return true;
+  }
+
   void _startExamMode() {
-    if (_subjects.isEmpty) return;
+    if (_subjects.isEmpty || _isMissingQuestions()) return;
     if (_subjects.length == 1) {
       _navigateToExam(_subjects.first);
     } else {
@@ -669,7 +930,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startAtRiskPractice() async {
-    if (_isStarting) return;
+    if (_isStarting || _isMissingQuestions()) return;
     _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
@@ -677,21 +938,35 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       await masteryService.init();
       final studentId = _studentIdService.getStudentId().data ?? '';
       if (_subjects.isNotEmpty) {
-        final allTopicIds = <String>[];
-        for (final subject in _subjects) {
-          allTopicIds.addAll(await _getSubjectTopicIds(subject.id));
-        }
-        final canProceed = await _checkPrerequisitesForTopicIds(allTopicIds);
+        final canProceed = await _canLaunchForSubjects(
+          _subjects.map((s) => s.id).toList(),
+        );
         if (!canProceed) return;
       }
       final atRiskResult = await masteryService.getAtRiskQuestions(studentId);
-      if (atRiskResult.isFailure ||
-          atRiskResult.data == null ||
-          atRiskResult.data!.isEmpty) {
+      if (atRiskResult.isFailure) {
+        _logger.w(
+          'Failed to load at-risk questions for at-risk practice',
+          atRiskResult.error,
+        );
         if (!mounted) return;
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (atRiskResult.data == null || atRiskResult.data!.isEmpty) {
+        // Praise needs a reason: without an answer nothing is known yet.
+        final states = await masteryService.getAllTopicMastery(studentId);
+        final unknown = states.data?.isEmpty ?? false;
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              unknown ? l10n.noAnswersForWeakAreas : l10n.noWeakAreasFound,
+            ),
+          ),
+        );
         return;
       }
       final atRiskQuestionIds = atRiskResult.data!
@@ -724,7 +999,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(atRiskQuestions);
+      final scoredResult = await scorer.scoreQuestions(atRiskQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score at-risk questions', scoredResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       if (!mounted) return;
       final result =
@@ -755,8 +1039,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_isStarting) return;
     _isStarting = true;
     try {
-      final topicIds = await _getSubjectTopicIds(subject.id);
-      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      final canProceed = await _canLaunchForSubjects([subject.id]);
       if (!canProceed) return;
       if (!mounted) return;
       await Navigator.pushNamed(
@@ -851,15 +1134,24 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     final l10n = AppLocalizations.of(context)!;
     try {
       if (_subjects.isNotEmpty) {
-        final allTopicIds = <String>[];
-        for (final subject in _subjects) {
-          allTopicIds.addAll(await _getSubjectTopicIds(subject.id));
-        }
-        final canProceed = await _checkPrerequisitesForTopicIds(allTopicIds);
+        final canProceed = await _canLaunchForSubjects(
+          _subjects.map((s) => s.id).toList(),
+        );
         if (!canProceed) return;
       }
-      final allQuestionsResult = await _questionRepo.getAll();
-      final allQuestions = allQuestionsResult.data ?? [];
+      final allQuestionsResult = await _dataService.fetchAllQuestions();
+      if (allQuestionsResult.isFailure) {
+        _logger.w(
+          'Failed to load questions for source practice',
+          allQuestionsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.errorOccurred)),
+        );
+        return;
+      }
+      final allQuestions = allQuestionsResult.data ?? const <Question>[];
       final sourceMap = <String, Set<String>>{};
       for (final q in allQuestions) {
         for (final sourceId in q.sourceIds) {
@@ -898,8 +1190,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
               .toList();
           if (sourceQuestions.isNotEmpty) {
             final sourceSubjectId = sourceQuestions.first.subjectId;
-            final topicIds = await _getSubjectTopicIds(sourceSubjectId);
-            final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+            final canProceed = await _canLaunchForSubjects([sourceSubjectId]);
             if (!canProceed) return;
             if (!mounted) return;
             Navigator.pushNamed(
@@ -907,6 +1198,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
               AppRoutes.practiceSession,
               arguments: PracticeSessionArgs(
                 subjectId: sourceSubjectId,
+                sourceId: sourceId,
                 questionCount: sourceQuestions.length,
               ),
             ).then((r) => _onSessionResult(r as PracticeSessionResult?));
@@ -946,9 +1238,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
   Future<List<Source>> _getAllSources() async {
     try {
-      final repo = SourceRepository();
+      final repo = ref.read(sourceRepositoryProvider);
       await repo.init();
       final result = await repo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load sources for practice screen', result.error);
+        return [];
+      }
       return result.data ?? [];
     } catch (e) {
       _logger.w('Failed to load sources for practice screen', e);
@@ -974,10 +1270,89 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
+  /// Opens the review of uncorrected mistakes from earlier sessions
+  /// (#2898): with one subject go straight in, otherwise ask which subject.
+  void _openPendingMistakeReview() {
+    if (_subjects.isEmpty) return;
+    if (_subjects.length == 1) {
+      unawaited(_reviewPendingMistakes(_subjects.first));
+      return;
+    }
+    unawaited(SubjectSelectionSheet.show(
+      context,
+      subjects: _subjects,
+      onSubjectSelected: _reviewPendingMistakes,
+    ));
+  }
+
+  Future<void> _reviewPendingMistakes(Subject subject) async {
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    final result = await _mistakeReviewService.getPendingMistakes(
+      studentId: studentId,
+      subjectId: subject.id,
+    );
+    if (!mounted) return;
+    if (result.isFailure) {
+      _logger.w('Failed to load pending mistakes', result.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      return;
+    }
+    final mistakes = result.data ?? [];
+    if (mistakes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.noMistakesToReview)),
+      );
+      return;
+    }
+    unawaited(MistakeReviewWidget.show(
+      context,
+      mistakes: mistakes,
+      onRedo: () {
+        Navigator.pop(context);
+        _startPendingMistakeRedo(subject, mistakes);
+      },
+      onDismiss: () => Navigator.pop(context),
+    ));
+  }
+
+  /// Launches a focused redo session with the questions behind [mistakes],
+  /// so mistakes from earlier sessions become practice instead of dead ends.
+  void _startPendingMistakeRedo(Subject subject, List<MistakeEntry> mistakes) {
+    final redoQuestions = _mistakeReviewService.extractRedoQuestions(mistakes);
+    if (redoQuestions.isEmpty) return;
+    unawaited(Navigator.pushNamed(
+      context,
+      AppRoutes.practiceSession,
+      arguments: PracticeSessionArgs(
+        subjectId: subject.id,
+        orderedQuestionIds: redoQuestions.map((q) => q.id).toList(),
+        questionCount: redoQuestions.length,
+      ),
+    ).then((result) => _onSessionResult(result as PracticeSessionResult?)));
+  }
+
   Future<void> _showTopicSelector() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      final topics = await _dataService.loadTopicsWithNames(_questionRepo);
+      final topicsResult =
+          await _dataService.loadTopicsWithNames(_questionRepo);
+      if (topicsResult.isFailure) {
+        _logger.w('Failed to load practice topics', topicsResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.practiceLoadFailed),
+            action: SnackBarAction(
+              label: l10n.retry,
+              onPressed: _showTopicSelector,
+            ),
+          ),
+        );
+        return;
+      }
+      final topics = topicsResult.data ?? const <String, String>{};
       if (topics.isEmpty) {
         if (!mounted) return;
         showDialog(
@@ -1052,8 +1427,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       final subjectId = customQuestions.first.subjectId;
-      final topicIds = await _getSubjectTopicIds(subjectId);
-      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      final canProceed = await _canLaunchForSubjects([subjectId]);
       if (!canProceed) return;
       if (!mounted) return;
       final result =
@@ -1087,8 +1461,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       await masteryService.init();
       if (_subjects.isEmpty) return;
       if (_subjects.length == 1) {
-        final topicIds = await _getSubjectTopicIds(_subjects.first.id);
-        final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+        final canProceed = await _canLaunchForSubjects([_subjects.first.id]);
         if (!canProceed) return;
         await _launchWeakAreasForSubject(masteryService, _subjects.first);
         return;
@@ -1098,8 +1471,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         context,
         subjects: _subjects,
         onSubjectSelected: (subject) async {
-          final topicIds = await _getSubjectTopicIds(subject.id);
-          final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+          final canProceed = await _canLaunchForSubjects([subject.id]);
           if (!canProceed) return;
           await _launchWeakAreasForSubject(masteryService, subject);
         },
@@ -1114,6 +1486,14 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     }
   }
 
+  /// "Start practice" means the start of the page, and so does its own tab.
+  void _showTop(ShellTabRequest? previous, ShellTabRequest? request) {
+    final page = PrimaryScrollController.maybeOf(context);
+    if (request?.tab == ShellTab.practice && (page?.hasClients ?? false)) {
+      page!.jumpTo(0);
+    }
+  }
+
   bool get _useLargePhoneLayout =>
       ResponsiveUtils.breakpointOf(context).isXs &&
       MediaQuery.textScalerOf(context).scale(16) > 20;
@@ -1122,15 +1502,27 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget build(BuildContext context) {
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
+    ref.listen(subjectsRevisionProvider, (_, _) => _loadSubjects());
+    ref.listen<ShellTabRequest?>(shellTabRequestProvider, _showTop);
+    ref.listen<ShellTabRequest?>(shellTabReselectedProvider, _showTop);
+    final button = _buildFloatingActionButton();
     return Scaffold(
       appBar: ScreenAppBar(toolbarHeight: ScreenAppBar.heightFor(context),title: Text(l10n.practice), actions: const []),
       // Keep every card inside a viewport that ends above the floating action.
-      body: _subjects.isEmpty
+      body: button == null
           ? _buildBody()
-          : Padding(
-              padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
-              child: _buildBody(),
-            ),
+          : switch (R99Style.maybeOf(context)) {
+              // Here the list goes on below the button, and its end can still
+              // be scrolled clear of it.
+              final archive? => R99FootFade(
+                ground: archive.background,
+                child: _buildBody(foot: 96),
+              ),
+              null => Padding(
+                padding: EdgeInsets.only(bottom: 80 + MediaQuery.paddingOf(context).bottom),
+                child: _buildBody(),
+              ),
+            },
       floatingActionButton: Padding(
         padding: EdgeInsetsDirectional.only(
           end: ResponsiveUtils.columnInset(
@@ -1138,7 +1530,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             ResponsiveUtils.flowMaxWidth,
           ),
         ),
-        child: _buildFloatingActionButton(),
+        child: button,
       ),
     );
   }
@@ -1156,6 +1548,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_subjects.isEmpty) return null;
 
     final needsMaterials = _totalQuestionCount == 0;
+    // The empty page has the same button in its middle, and one is enough.
+    if (needsMaterials && R99Style.maybeOf(context) != null) return null;
     final label = needsMaterials ? l10n.uploadMaterials : l10n.practice;
     final icon = Icon(needsMaterials ? Icons.upload : Icons.play_arrow);
     void activate() {
@@ -1169,12 +1563,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         final colors = Theme.of(context).colorScheme;
+        final archive = R99Style.maybeOf(context);
+        final background = archive?.accent ?? colors.primary;
+        final foreground = archive?.onAccent ?? colors.onPrimary;
         if (constraints.maxWidth < 360) {
           return FloatingActionButton(
             onPressed: activate,
             tooltip: label,
-            backgroundColor: colors.primary,
-            foregroundColor: colors.onPrimary,
+            backgroundColor: background,
+            foregroundColor: foreground,
             child: icon,
           );
         }
@@ -1182,8 +1579,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           constraints: const BoxConstraints(maxWidth: 360),
           child: FloatingActionButton.extended(
             onPressed: activate,
-            backgroundColor: colors.primary,
-            foregroundColor: colors.onPrimary,
+            backgroundColor: background,
+            foregroundColor: foreground,
             icon: icon,
             label: Flexible(
               child: Text(label, overflow: TextOverflow.ellipsis),
@@ -1197,36 +1594,117 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget _buildSummaryRow() {
     final l10n = AppLocalizations.of(context)!;
     final totalDue = _dueCounts.values.fold(0, (a, b) => a + b);
+    // Below xs the cards are narrow enough that left-aligned content fills
+    // them; from sm up each card owns a full column, so center the KPI ink
+    // instead of stranding it against the left edge (#227).
+    final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
     return _metrics([
           MetricCard(accent: Theme.of(context).colorScheme.primary,
             icon: Icons.today,
             label: l10n.questionsToday,
             value: formatCompactNumber(_questionsToday, l10n.localeName),
+            startAligned: startAligned,
           ),
           MetricCard(accent: Theme.of(context).colorScheme.tertiary,
             icon: Icons.schedule,
             label: l10n.dueForReview,
             value: formatCompactNumber(totalDue, l10n.localeName),
+            startAligned: startAligned,
           ),
           MetricCard(accent: Theme.of(context).colorScheme.secondary,
             icon: Icons.book,
             label: l10n.subjects,
             value: formatCompactNumber(_subjects.length, l10n.localeName),
+            startAligned: startAligned,
           ),
     ]);
   }
 
-  Widget _metrics(List<MetricCard> tiles) => ResponsiveUtils.cardRows(
-    tiles,
-    columns: ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2,
-    gap: ResponsiveUtils.verticalSpacing(context),
+  /// Lays the KPI cards out in rows and gives every value in the section one
+  /// shared scale, so a long value no longer shrinks alone while its siblings
+  /// keep the full size (#229).
+  Widget _metrics(List<MetricCard> tiles) {
+    if (tiles.isEmpty) return const SizedBox.shrink();
+    final archive = R99Style.maybeOf(context);
+    // Figures without a frame need less room than cards.
+    final columns =
+        ResponsiveUtils.breakpointOf(context).isLg ||
+            archive != null && MediaQuery.textScalerOf(context).scale(16) < 21
+        ? 3
+        : 2;
+    final gap = ResponsiveUtils.verticalSpacing(context);
+    final valueStyle = archive == null
+        ? AppTheme.kpiStyle(context)
+        : R99Figure.valueStyle(context, archive);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final perRow = math.min(columns, tiles.length);
+        final cardWidth =
+            (constraints.maxWidth - gap * (perRow - 1)) / perRow;
+        var innerWidth = cardWidth;
+        for (final tile in tiles) {
+          final padding = tile.padding ?? ResponsiveUtils.cardPadding(context);
+          innerWidth = math.min(innerWidth, cardWidth - padding.horizontal);
+        }
+        var widestValue = 0.0;
+        for (final tile in tiles) {
+          final painter = TextPainter(
+            text: TextSpan(text: tile.value, style: valueStyle),
+            textDirection: textDirection,
+            textScaler: textScaler,
+            maxLines: 1,
+          )..layout();
+          widestValue = math.max(widestValue, painter.width);
+        }
+        final scale =
+            widestValue > innerWidth && innerWidth > 0 && widestValue > 0
+            ? innerWidth / widestValue
+            : 1.0;
+        return ResponsiveUtils.cardRows(
+          [for (final tile in tiles) _withValueScale(tile, scale)],
+          columns: columns,
+          gap: gap,
+        );
+      },
+    );
+  }
+
+  MetricCard _withValueScale(MetricCard tile, double scale) => MetricCard(
+    key: tile.key,
+    icon: tile.icon,
+    value: tile.value,
+    unit: tile.unit,
+    label: tile.label,
+    accent: tile.accent,
+    valueColor: tile.valueColor,
+    minLabelHeight: tile.minLabelHeight,
+    padding: tile.padding,
+    valueScale: scale,
+    startAligned: tile.startAligned,
   );
 
   Widget _buildActivitySection() {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final detail = theme.textTheme.labelLarge?.copyWith(
-        color: theme.colorScheme.onSurface,fontWeight: FontWeight.w600);
+    final cs = theme.colorScheme;
+    // Recent Sessions row hierarchy (#231): the subject is the primary label,
+    // the date is secondary metadata in a lighter ink, and the score is the
+    // emphasised result with tabular figures so percentages keep a stable
+    // width across rows.
+    final subjectStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: cs.onSurface,
+    );
+    final dateStyle = theme.textTheme.labelMedium?.copyWith(
+      color: cs.onSurfaceVariant,
+    );
+    final scoreStyle = theme.textTheme.labelMedium?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final isXs = ResponsiveUtils.breakpointOf(context).isXs;
     if (_activityLoadFailed) {
       return ErrorRetryWidget(
         title: l10n.practiceLoadFailed,
@@ -1244,13 +1722,14 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       return Card(
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
-          child: const LinearProgressIndicator(
+          child: LinearProgressIndicator(
             minHeight: AppTheme.regularProgressHeight,
             borderRadius: AppTheme.progressRadius,
           ),
         ),
       );
     }
+    final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
     return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1262,16 +1741,22 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                   _weeklyAccuracy.toDouble(),
                   l10n.localeName,
                 ),
+                startAligned: startAligned,
               ),
               MetricCard(accent: Theme.of(context).colorScheme.tertiary,
                 icon: Icons.calendar_today,
                 label: l10n.thisWeek,
-                value: l10n.questionsCountLabel(_weeklyActivity),
+                // Without a frame three figures share a line of a phone.
+                value: R99Style.maybeOf(context) == null
+                    ? l10n.questionsCountLabel(_weeklyActivity)
+                    : formatCompactNumber(_weeklyActivity, l10n.localeName),
+                startAligned: startAligned,
               ),
               MetricCard(accent: Theme.of(context).colorScheme.secondary,
                 icon: Icons.local_fire_department,
                 label: l10n.currentStreak,
                 value: l10n.daysCount(_practiceStreak),
+                startAligned: startAligned,
               ),
             ]),
             if (_weakTopicCount > 0 ||
@@ -1344,15 +1829,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                subject.name,
-                                style: theme.textTheme.bodyMedium,
-                              ),
+                              Text(subject.name, style: subjectStyle),
                               Wrap(
                                 spacing: 12,
                                 children: [
-                                  Text(date, style: detail),
-                                  Text(score, style: detail),
+                                  Text(date, style: dateStyle),
+                                  Text(score, style: scoreStyle),
                                 ],
                               ),
                             ],
@@ -1366,21 +1848,35 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                             Icon(
                               Icons.check_circle,
                               size: AppIconSize.small,
-                              color: theme.colorScheme.onSurfaceVariant,
+                              color: cs.onSurfaceVariant,
                             ),
                             const SizedBox(width: 6),
                             if (subject != null)
-                              Expanded(
-                                child: Text(
-                                  subject.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: detail,
-                                ),
-                              ),
-                            Text(date, style: detail),
+                              // Phones keep the right-aligned metadata edge;
+                              // from sm up the row stays one visual group, so
+                              // the metadata follows the subject instead of
+                              // being pushed to the opposite edge (#231).
+                              isXs
+                                  ? Expanded(
+                                      child: Text(
+                                        subject.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: subjectStyle,
+                                      ),
+                                    )
+                                  : Flexible(
+                                      child: Text(
+                                        subject.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: subjectStyle,
+                                      ),
+                                    ),
                             const SizedBox(width: 8),
-                            Text(score, style: detail),
+                            Text(date, style: dateStyle),
+                            const SizedBox(width: 8),
+                            Text(score, style: scoreStyle),
                           ],
                         ),
                       );
@@ -1393,11 +1889,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Widget _buildMasteryChip(BuildContext context, String label, Color color) {
+    final theme = Theme.of(context);
     return StatusBadge(
       label: label,
       emphasis: true,
-      foreground: Theme.of(context).colorScheme.onSurface,
-      background: color.withValues(alpha: 0.09),
+      foreground: theme.colorScheme.onSurface,
+      indicatorColor: color,
     );
   }
 
@@ -1434,7 +1931,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody({double foot = 0}) {
     final sectionGap = SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2);
     final l10n = AppLocalizations.of(context)!;
     if (_isLoading) return const LoadingScreen();
@@ -1454,9 +1951,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     return RefreshIndicator(
       onRefresh: _loadSubjects,
       child: SingleChildScrollView(
+        primary: true,
         padding: ResponsiveUtils.centeredPadding(
           context,
-          ResponsiveUtils.listPadding(context),
+          ResponsiveUtils.listPadding(context) + EdgeInsets.only(bottom: foot),
           ResponsiveUtils.flowMaxWidth,
         ),
         physics: const AlwaysScrollableScrollPhysics(),
@@ -1540,6 +2038,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         onTap: _startAtRiskPractice,
       ),
       _ExtraModeCard(
+        icon: Icons.refresh,
+        iconColor: Theme.of(context).colorScheme.error,
+        title: l10n.reviewPendingMistakes,
+        description: l10n.reviewPendingMistakesDescription,
+        onTap: _openPendingMistakeReview,
+      ),
+      _ExtraModeCard(
         icon: Icons.quiz_outlined,
         iconColor: Theme.of(context).colorScheme.tertiary,
         title: l10n.questionBankLink,
@@ -1573,6 +2078,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           (subject) => SubjectPracticeCard(
             subject: subject,
             dueCount: _dueCounts[subject.id] ?? 0,
+            hasQuestions: _totalQuestionCount > 0,
             onTap: () => _startPractice(subject),
           ),
         ),
@@ -1605,7 +2111,7 @@ class _ExtraModeCard extends StatelessWidget {
           button: true,
           label: '$title, $description',
           child: InkWell(
-            borderRadius: BorderRadius.circular(AppRadius.md),
+            borderRadius: AppRadius.circularMd,
             onTap: onTap,
             child: Padding(
               padding: ResponsiveUtils.cardPadding(context),

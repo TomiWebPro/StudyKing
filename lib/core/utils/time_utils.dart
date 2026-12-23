@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
+import '../data/adapters/datetime_codec.dart';
 import '../../l10n/generated/app_localizations.dart';
 
 String _getDurationDays(int count, AppLocalizations l10n) {
@@ -61,7 +62,9 @@ String _durationPart(int count, AppLocalizations? l10n, String Function(int, App
 String formatDate(DateTime? date, {AppLocalizations? l10n, DateTime? now}) {
   // covariant: l10n is always non-null in production (AppLocalizations.of(context) is called upstream)
   final unknown = l10n?.unknown ?? 'Unknown';
-  if (date == null) return unknown;
+  // A persisted timestamp that was missing when restored decodes to the
+  // shared epoch sentinel - show the unknown label, never a 1970 date.
+  if (date == null || DateTimeCodec.isUnknown(date)) return unknown;
   final today = (now ?? DateTime.now()).dateOnly;
   final sessionDate = date.dateOnly;
   if (sessionDate.isSameDay(today)) {
@@ -86,7 +89,8 @@ String formatDurationFromContext(BuildContext context, Duration duration, {bool 
 
 String formatTimer(Duration duration, {AppLocalizations? l10n}) {
   if (duration.isNegative) return formatTimer(-duration, l10n: l10n);
-  final sep = _getDurationSeparator(l10n);
+  // A clock, not a list of parts like [formatDuration].
+  const sep = ':';
   final localeName = l10n?.localeName ?? 'en';
   final h = duration.inHours;
   final m = duration.inMinutes.remainder(60);
@@ -107,6 +111,15 @@ String formatDateFromContext(BuildContext context, DateTime? date) {
   final l10n = AppLocalizations.of(context);
   return formatDate(date, l10n: l10n);
 }
+
+/// Serializes a timestamp for data exports (CSV/JSON/backup artifacts).
+///
+/// Exports are data, not display: they always carry an explicit UTC
+/// offset (`Z`) so an artifact shared off-device stays unambiguous,
+/// regardless of the device timezone it was produced in. Localized
+/// rendering (PDF, UI) must keep using [formatDate]/[localizedDateTime].
+String formatExportTimestamp(DateTime value) =>
+    value.toUtc().toIso8601String();
 
 /// Adds [days] calendar days to [date] using local wall-clock
 /// arithmetic, so the result names the calendar day that is
@@ -167,4 +180,47 @@ extension DateTimeX on DateTime {
       year == other.year && month == other.month && day == other.day;
 
   DateTime get dateOnly => DateTime(year, month, day);
+
+  /// This instant's local calendar day as a date-only [DateTime].
+  ///
+  /// Persisted instants can be UTC (ISO-Z strings from restore/import, Hive
+  /// round-trips) while the student experiences local days. Day-boundary
+  /// decisions must normalize here instead of comparing raw
+  /// year/month/day fields of possibly-UTC values (#807).
+  DateTime get localCalendarDay => toLocal().dateOnly;
+
+  /// Whether [other] falls on the same local calendar day as this instant.
+  ///
+  /// Prefer this over [isSameDay] whenever either value may be UTC.
+  bool isSameLocalCalendarDay(DateTime other) =>
+      localCalendarDay == other.localCalendarDay;
+}
+/// ISO 8601 week-year and week number (1-53) of the week containing
+/// [date].
+///
+/// Weeks run Monday-Sunday and week 1 is the week containing the
+/// year's first Thursday, so the ISO week-year is the calendar year
+/// of that Thursday: Monday 2025-12-29 is 2026-W01, not 2025-W01.
+/// This is the single implementation every feature should use
+/// instead of re-deriving week labels from months or calendar years.
+///
+/// The arithmetic runs on UTC midnights: [DateTime.difference]
+/// measures elapsed time, and between the year's first Thursday and
+/// a later Thursday a DST transition makes the span 7k days ± 1h,
+/// which truncates to 7k-1 and yields a week number one too few.
+/// UTC has no DST, so the day count is exact in every timezone.
+({int year, int week}) isoWeekYearAndNumber(DateTime date) {
+  final utcDate = DateTime.utc(date.year, date.month, date.day);
+  final thursday =
+      utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
+  // 4 January is always in ISO week 1, so the Thursday of its week
+  // is the week-1 anchor even when 1 January itself is a Friday or
+  // Saturday (whose Thursday falls in the previous year).
+  final jan4 = DateTime.utc(thursday.year, 1, 4);
+  final firstThursday =
+      jan4.add(Duration(days: DateTime.thursday - jan4.weekday));
+  return (
+    year: thursday.year,
+    week: 1 + thursday.difference(firstThursday).inDays ~/ 7,
+  );
 }

@@ -1,14 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/presentation/content_library_screen.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show contentPipelineProvider;
+import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -26,7 +34,7 @@ class _FakeSubjectRepo extends SubjectRepository {
   void setFailureOnGetAll(bool shouldFail) => _failGetAllWithResult = shouldFail;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async {
@@ -59,7 +67,7 @@ class _FakeSourceRepo extends SourceRepository {
   set createShouldFail(bool v) => _createShouldFail = v;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async {
@@ -105,7 +113,7 @@ class _FakeQuestionRepo extends QuestionRepository {
       : questions = seed ?? <String, Question>{};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Question?>> get(String key) async {
@@ -130,6 +138,53 @@ class _FakeQuestionRepo extends QuestionRepository {
   }
 }
 
+class _FakeLlmService extends LlmService {
+  _FakeLlmService()
+      : super(
+          config: LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test',
+          ),
+        );
+}
+
+/// Pipeline fake simulating in-flight runs that persist their in-memory
+/// source copy by id at the end of a stage unless that source's run was
+/// cancelled. Used to prove the library's swipe-delete cancels only the
+/// deleted source's run first (#2602, #484).
+class _MidRunPipeline extends ContentPipeline {
+  final _FakeSourceRepo repo;
+  final Completer<void> finishRun = Completer<void>();
+  final List<String> cancelledSourceIds = [];
+  final List<String> savedSourceIds = [];
+  int cancelCalls = 0;
+
+  _MidRunPipeline(this.repo)
+      : super(
+          llmService: _FakeLlmService(),
+          sourceRepository: repo,
+          topicRepository: TopicRepository(),
+          questionRepository: _FakeQuestionRepo(),
+          transcriptionModelId: 'test-model',
+          localeName: 'en',
+        );
+
+  @override
+  void cancelForSource(String sourceId) {
+    cancelCalls++;
+    cancelledSourceIds.add(sourceId);
+    super.cancelForSource(sourceId);
+  }
+
+  Future<void> runToNextStageSave(Source source) async {
+    await finishRun.future;
+    if (cancelledSourceIds.contains(source.id)) return;
+    savedSourceIds.add(source.id);
+    repo._sources.removeWhere((s) => s.id == source.id);
+    repo._sources.add(source);
+  }
+}
+
 Question _question(String id) => Question(
       id: id,
       text: 'Question $id',
@@ -147,6 +202,7 @@ Widget _buildWidget({
   TestNavigatorObserver? navigatorObserver,
   WidgetBuilder? sourceDetailBuilder,
   WidgetBuilder? uploadBuilder,
+  ContentPipeline? pipeline,
   String? preselectedSubjectId,
 }) {
   final effectiveQuestionRepo = questionRepo ?? _FakeQuestionRepo();
@@ -155,6 +211,7 @@ Widget _buildWidget({
       if (sourceRepo != null) sourceRepositoryProvider.overrideWithValue(sourceRepo),
       questionRepositoryProvider.overrideWithValue(effectiveQuestionRepo),
       if (subjectRepo != null) subjectRepositoryProvider.overrideWithValue(subjectRepo),
+      if (pipeline != null) contentPipelineProvider.overrideWithValue(pipeline),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -394,6 +451,75 @@ void main() {
       expect(find.text('Physics Textbook'), findsOneWidget);
     });
 
+    testWidgets(
+        'swipe delete cancels only the deleted source\'s pipeline run',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      final pipeline = _MidRunPipeline(sourceRepo);
+      // Two runs in flight: one owns the source being deleted, the other
+      // processes an unrelated source and must not be aborted (#484).
+      final deletedRun = pipeline.runToNextStageSave(mockSources[0]);
+      final unrelatedRun = pipeline.runToNextStageSave(mockSources[1]);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        pipeline: pipeline,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(pipeline.cancelCalls, 1);
+      expect(pipeline.cancelledSourceIds, ['src1']);
+      expect(sourceRepo._sources.where((s) => s.id == 'src1'), isEmpty);
+
+      // The deleted source's stage save must not resurrect it, while the
+      // unrelated run for src2 still completes its save.
+      pipeline.finishRun.complete();
+      await deletedRun;
+      await unrelatedRun;
+      expect(sourceRepo._sources.where((s) => s.id == 'src1'), isEmpty);
+      expect(pipeline.savedSourceIds, isNot(contains('src1')));
+      expect(pipeline.savedSourceIds, contains('src2'));
+    });
+
+    testWidgets('undo does not clobber a source re-created after the delete',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      // Another writer (e.g. a pipeline stage) re-created the record.
+      await sourceRepo.create(
+        mockSources.first.copyWith(title: 'Resurrected Textbook'),
+      );
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      final live = sourceRepo._sources.where((s) => s.id == 'src1').toList();
+      expect(live, hasLength(1));
+      expect(live.single.title, 'Resurrected Textbook');
+      expect(find.text('Undo skipped: this source already exists again.'),
+          findsOneWidget);
+    });
+
     testWidgets('undo does not restore source when recreate write fails', (tester) async {
       final sourceRepo = _FakeSourceRepo(List.of(mockSources));
       await tester.pumpWidget(_buildWidget(
@@ -612,6 +738,94 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       expect(find.text('Physics Textbook'), findsOneWidget);
       expect(find.text('Source deleted'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  // #3904: deleting a source must not require the swipe gesture - the row
+  // carries an explicit, focusable delete button that reuses the same
+  // confirmation/delete flow, while the swipe stays available as a shortcut.
+  group('ContentLibraryScreen delete affordance (#3904)', () {
+    Future<void> pumpLibrary(WidgetTester tester, {_FakeSourceRepo? sourceRepo}) async {
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo ?? _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    Finder deleteButtonFor(String sourceId) => find.descendant(
+          of: find.byKey(ValueKey(sourceId)),
+          matching: find.widgetWithIcon(IconButton, Icons.delete_outline),
+        );
+
+    testWidgets('row exposes a focusable delete button and keeps the swipe', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpLibrary(tester);
+
+      expect(find.byType(Dismissible), findsNWidgets(mockSources.length));
+      expect(
+        find.widgetWithIcon(IconButton, Icons.delete_outline),
+        findsNWidgets(mockSources.length),
+      );
+      expect(
+        tester.getSemantics(deleteButtonFor('src1')),
+        isSemantics(
+          tooltip: 'Delete Source',
+          isButton: true,
+          isFocusable: true,
+          hasTapAction: true,
+        ),
+      );
+
+      await tester.tap(deleteButtonFor('src1'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Source deleted'), findsNothing);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('delete button confirms and removes the row', (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await pumpLibrary(tester, sourceRepo: sourceRepo);
+
+      await tester.tap(deleteButtonFor('src1'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Physics Textbook'), findsNothing);
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+      expect(find.text('Source deleted'), findsOneWidget);
+      expect(sourceRepo._sources.any((s) => s.id == 'src1'), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('delete button is keyboard focusable and activatable', (tester) async {
+      await pumpLibrary(tester);
+
+      final focusNode = Focus.of(tester.element(
+        find.descendant(
+          of: deleteButtonFor('src1'),
+          matching: find.byIcon(Icons.delete_outline),
+        ),
+      ));
+      focusNode.requestFocus();
+      await tester.pump();
+      expect(focusNode.hasFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -7,15 +7,18 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/subjects/presentation/subject_detail_screen.dart';
-import 'package:studyking/features/subjects/services/subject_deletion_service.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_stats_tab.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
@@ -26,16 +29,37 @@ class _FakeSubjectRepository extends SubjectRepository {
   bool _shouldThrowOnDelete = false;
   bool _shouldFailOnDelete = false;
   bool _shouldFailOnGet = false;
+  bool _shouldFailOnDependents = false;
+  SubjectDependents _dependents = const SubjectDependents();
 
   void addSubject(Subject subject) => _subjects[subject.id] = subject;
   void setThrowOnDelete(bool value) => _shouldThrowOnDelete = value;
   void setFailOnDelete(bool value) => _shouldFailOnDelete = value;
   void setFailOnGet(bool value) => _shouldFailOnGet = value;
+  void setFailOnDependents(bool value) => _shouldFailOnDependents = value;
+  void setDependents(SubjectDependents value) => _dependents = value;
 
   @override
   Future<Result<Subject?>> get(String key) async {
     if (_shouldFailOnGet) return Result.failure('Hive read failed');
     return Result.success(_subjects[key]);
+  }
+
+  @override
+  Future<Result<SubjectDependents>> getDependents(String subjectId) async {
+    if (_shouldFailOnDependents) return Result.failure('Hive read failed');
+    return Result.success(_dependents);
+  }
+
+  @override
+  Future<Result<SubjectDeletionReport>> deleteSubject(
+    String subjectId, {
+    SubjectDeletePolicy policy = SubjectDeletePolicy.cascadeContent,
+  }) async {
+    if (_shouldThrowOnDelete) throw Exception('Delete failed');
+    if (_shouldFailOnDelete) return Result.failure('Hive write failed');
+    _subjects.remove(subjectId);
+    return Result.success(const SubjectDeletionReport());
   }
 
   @override
@@ -56,18 +80,6 @@ class _FakeSubjectsNotifier extends SubjectsRepositoryNotifier {
   Future<SubjectRepository> build() async {
     buildCount++;
     return _repo;
-  }
-}
-
-class _FakeSubjectDeletionService implements SubjectDeletionService {
-  int calls = 0;
-  bool shouldFail = false;
-
-  @override
-  Future<Result<void>> deleteDependents(Subject subject) async {
-    calls++;
-    if (shouldFail) return Result.failure('Hive write failed');
-    return Result.success(null);
   }
 }
 
@@ -98,7 +110,7 @@ class _FakeSourceRepository extends SourceRepository {
   void setSources(List<Source> sources) => _sources = sources;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
@@ -106,6 +118,29 @@ class _FakeSourceRepository extends SourceRepository {
     if (_fail) return Result.failure('Failed to load sources');
     return Result.success(_sources);
   }
+}
+
+class _TrackingSourceRepository extends SourceRepository {
+  int initCalls = 0;
+  int getBySubjectCalls = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Source>>> getBySubject(String subjectId) async {
+    getBySubjectCalls++;
+    return Result.success([]);
+  }
+}
+
+class _FakeLessonRepository extends LessonRepository {
+  @override
+  Future<Result<List<Lesson>>> getBySubject(String subjectId) async =>
+      Result.success(const []);
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -185,14 +220,19 @@ final _testSubjectMinimal = Subject(
   createdAt: DateTime(2024, 1, 1),
 );
 
-Widget _buildTestApp() {
+Widget _buildTestApp({ThemeData? theme}) {
   return ProviderScope(
+    overrides: [
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
+    ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -206,6 +246,7 @@ Widget _buildTestAppMinimal() {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubjectMinimal,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -220,6 +261,7 @@ Widget _buildTestAppWithObserver(TestNavigatorObserver observer) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -234,6 +276,7 @@ Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
       home: SubjectDetailScreen(
         sessionRepository: sessionRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -241,6 +284,9 @@ Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
 
 Widget _buildTestAppWithSourceRepo(SourceRepository sourceRepo) {
   return ProviderScope(
+    overrides: [
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
+    ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -248,6 +294,7 @@ Widget _buildTestAppWithSourceRepo(SourceRepository sourceRepo) {
       home: SubjectDetailScreen(
         sourceRepository: sourceRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -257,6 +304,7 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+      lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -264,18 +312,51 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
 }
 
-final _deletionService = _FakeSubjectDeletionService();
+/// Upload route that adds a source to [sourceRepo] before popping, so tests
+/// can assert what the detail screen shows after returning from upload.
+Widget _buildTestAppWithUploadingSourceRepo(_FakeSourceRepository sourceRepo) {
+  return ProviderScope(
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      onGenerateRoute: (settings) {
+        if (settings.name == AppRoutes.upload) {
+          return MaterialPageRoute(
+            settings: settings,
+            builder: (routeContext) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  sourceRepo.setSources([
+                    Source(
+                      id: 's-uploaded',
+                      title: 'Uploaded Notes',
+                      type: SourceType.textbook,
+                    ),
+                  ]);
+                  Navigator.pop(routeContext);
+                },
+                child: const Text('Finish Upload'),
+              ),
+            ),
+          );
+        }
+        return _testRoute(settings);
+      },
+      home: SubjectDetailScreen(
+        subject: _testSubject,
+        sourceRepository: sourceRepo,
+      ),
+    ),
+  );
+}
 
 void main() {
-  setUp(() {
-    _deletionService.calls = 0;
-    _deletionService.shouldFail = false;
-  });
   group('SubjectDetailScreen', () {
     testWidgets('renders subject name in sliver header', (tester) async {
       await tester.pumpWidget(_buildTestApp());
@@ -322,6 +403,40 @@ void main() {
 
       expect(find.byIcon(Icons.more_vert), findsOneWidget);
     });
+
+    for (final wide in [true, false]) {
+      testWidgets(
+        'the 1999 menu opens ${wide ? 'below its button' : 'at the foot'}',
+        (tester) async {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = wide ? const Size(1440, 900) : const Size(390, 844);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            _buildTestApp(
+              theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final button = tester.getRect(find.byIcon(Icons.more_vert));
+
+          await tester.tap(find.byIcon(Icons.more_vert));
+          await tester.pumpAndSettle();
+          final entry = tester.getRect(find.byType(ListTile).first);
+          if (wide) {
+            expect(entry.top - button.bottom, inInclusiveRange(0, 60));
+            expect(entry.right, closeTo(button.right, 40));
+          } else {
+            expect(find.byType(BottomSheet), findsOneWidget);
+          }
+
+          await tester.tapAt(const Offset(20, 20));
+          await tester.pumpAndSettle();
+          expect(find.byIcon(Icons.more_vert), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets('tab labels are present on TabBar', (tester) async {
       await tester.pumpWidget(_buildTestApp());
@@ -389,7 +504,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      await tester.tap(find.text('Practice Mode').last);
+      await tester.tap(find.text('Spaced Repetition'));
       await tester.pumpAndSettle();
 
       expect(observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.practiceSession), isTrue);
@@ -406,6 +521,7 @@ void main() {
               sessionRepository: _FakeSessionRepository([
                 _session(id: 's1', subjectId: 'test-id'),
               ]),
+              fixedStudentId: 'student-1',
             ),
           ),
         ),
@@ -487,7 +603,7 @@ void main() {
     });
 
     testWidgets('delete option in bottom sheet shows confirmation dialog', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(_FakeSubjectRepository()));
       await tester.pump();
 
       final iconButtons = find.byType(IconButton);
@@ -515,7 +631,7 @@ void main() {
     });
 
     testWidgets('delete dialog cancel button dismisses dialog', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(_FakeSubjectRepository()));
       await tester.pump();
 
       final iconButtons = find.byType(IconButton);
@@ -543,6 +659,71 @@ void main() {
       expect(find.text('Are you sure you want to delete this subject? This will also delete all associated lessons and questions.'), findsNothing);
     });
 
+    testWidgets('delete dialog lists dependent counts', (tester) async {
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.addSubject(Subject(id: 'test-id', name: 'Mathematics', color: '#2196F3'));
+      subjectRepo.setDependents(const SubjectDependents(
+        topics: 2,
+        lessons: 1,
+        questions: 3,
+        sources: 4,
+        masteryStates: 5,
+        sessions: 6,
+        attempts: 7,
+      ));
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(subjectRepo));
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Delete Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.textContaining('topics: 2'), findsOneWidget);
+      expect(find.textContaining('lessons: 1'), findsOneWidget);
+      expect(find.textContaining('questions: 3'), findsOneWidget);
+      expect(find.textContaining('sources: 4'), findsOneWidget);
+      expect(find.textContaining('mastery records: 5'), findsOneWidget);
+      expect(find.textContaining('sessions: 6'), findsOneWidget);
+      expect(find.textContaining('attempts: 7'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
+    });
+
+    testWidgets('delete dependents read failure shows error and no dialog',
+        (tester) async {
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.addSubject(Subject(id: 'test-id', name: 'Mathematics', color: '#2196F3'));
+      subjectRepo.setFailOnDependents(true);
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(subjectRepo));
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Delete Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // A failed count read is shown as an error, never as "nothing to
+      // delete", and the confirmation dialog is not offered.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Delete'), findsNothing);
+      expect((await subjectRepo.get('test-id')).data, isNotNull);
+    });
+
     testWidgets('delete dialog delete button pops back', (tester) async {
       final subjectRepo = _FakeSubjectRepository();
       subjectRepo.addSubject(Subject(
@@ -556,6 +737,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -563,7 +745,6 @@ void main() {
             navigatorObservers: [observer],
             onGenerateRoute: _testRoute,
             home: SubjectDetailScreen(
-              deletionService: _deletionService,
               subject: Subject(
                 id: 'test-id', name: 'Mathematics',
                 color: '#2196F3', topicIds: [],
@@ -599,71 +780,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect((await subjectRepo.get('test-id')).data, isNull);
-      expect(_deletionService.calls, 1);
-    });
-
-    testWidgets('delete keeps the subject when dependent cleanup fails',
-        (tester) async {
-      _deletionService.shouldFail = true;
-      final subjectRepo = _FakeSubjectRepository();
-      subjectRepo.addSubject(Subject(
-        id: 'test-id',
-        name: 'Mathematics',
-        color: '#2196F3',
-      ));
-      final observer = TestNavigatorObserver();
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
-          ],
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            navigatorObservers: [observer],
-            onGenerateRoute: _testRoute,
-            home: SubjectDetailScreen(
-              deletionService: _deletionService,
-              subject: Subject(
-                id: 'test-id', name: 'Mathematics',
-                color: '#2196F3', topicIds: [],
-                createdAt: DateTime(2024, 1, 1),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
-      final iconButtons = find.byType(IconButton);
-      IconButton? moreVert;
-      for (final el in iconButtons.evaluate()) {
-        final btn = el.widget as IconButton;
-        if (btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert) {
-          moreVert = btn;
-          break;
-        }
-      }
-
-      moreVert!.onPressed!.call();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      await tester.tap(find.text('Delete Subject'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      await tester.tap(find.text('Delete'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      // The cleanup failure must surface as an error and leave the subject
-      // in place instead of deleting it with its data still behind (#1322).
-      expect(_deletionService.calls, 1);
-      expect(find.text('Something went wrong'), findsOneWidget);
-      expect(observer.poppedRoutes.whereType<PageRoute>(), isEmpty);
-      expect((await subjectRepo.get('test-id')).data, isNotNull);
     });
 
     testWidgets('upload content in bottom sheet navigates to upload', (tester) async {
@@ -805,6 +921,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -935,6 +1052,32 @@ void main() {
       expect(find.byIcon(Icons.refresh), findsOneWidget);
     });
 
+    testWidgets('sources tab uses the shared ingestion source repository', (tester) async {
+      final trackingRepo = _TrackingSourceRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ingestionSourceRepositoryProvider.overrideWithValue(trackingRepo),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(subject: _testSubject),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+
+      // The tab must reuse the provider's instance (one per tab) instead of
+      // constructing a fresh SourceRepository on every access.
+      expect(trackingRepo.initCalls, 1);
+      expect(trackingRepo.getBySubjectCalls, 1);
+    });
+
     testWidgets('topics tab renders content', (tester) async {
       await tester.pumpWidget(_buildTestApp());
       await tester.pump();
@@ -977,13 +1120,13 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             onGenerateRoute: _testRoute,
             home: SubjectDetailScreen(
-              deletionService: _deletionService,
               subject: Subject(
                 id: 'test-id', name: 'Mathematics',
                 color: '#2196F3', topicIds: [],
@@ -1031,6 +1174,7 @@ void main() {
         ProviderScope(
           overrides: [
             subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1038,7 +1182,6 @@ void main() {
             navigatorObservers: [observer],
             onGenerateRoute: _testRoute,
             home: SubjectDetailScreen(
-              deletionService: _deletionService,
               subject: Subject(
                 id: 'test-id', name: 'Mathematics',
                 color: '#2196F3', topicIds: [],
@@ -1127,6 +1270,60 @@ void main() {
       expect(find.byIcon(Icons.error_outline), findsNothing);
     });
 
+    // #513: returning from upload must re-read the sources tab list and the
+    // header count instead of keeping the pre-upload snapshot.
+    testWidgets('sources tab re-reads after returning from upload',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository();
+      await tester.pumpWidget(
+          _buildTestAppWithUploadingSourceRepo(sourceRepo));
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      expect(find.text('No sources for this subject'), findsOneWidget);
+
+      await tester.tap(find.text('Upload Materials'));
+      await tester.pumpAndSettle();
+      expect(find.text('Finish Upload'), findsOneWidget);
+
+      await tester.tap(find.text('Finish Upload'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Uploaded Notes'), findsOneWidget);
+      expect(find.text('1 source'), findsOneWidget);
+    });
+
+    testWidgets('menu source count refreshes after returning from upload',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository();
+      await tester.pumpWidget(
+          _buildTestAppWithUploadingSourceRepo(sourceRepo));
+      await tester.pump();
+
+      Future<void> openMenu() async {
+        final moreVert = tester
+            .widgetList<IconButton>(find.byType(IconButton))
+            .firstWhere((btn) =>
+                btn.icon is Icon &&
+                (btn.icon as Icon).icon == Icons.more_vert);
+        moreVert.onPressed!.call();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await openMenu();
+      expect(find.text('1 Source'), findsNothing);
+
+      await tester.tap(find.text('Upload Content'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish Upload'));
+      await tester.pumpAndSettle();
+
+      await openMenu();
+      expect(find.text('1 Source'), findsOneWidget);
+    });
+
     testWidgets('dashboard shows error and does not navigate when student id read fails',
         (tester) async {
       final observer = TestNavigatorObserver();
@@ -1136,6 +1333,7 @@ void main() {
             studentIdServiceProvider.overrideWithValue(
               _FakeStudentIdService(Result.failure('Hive read failed')),
             ),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1179,6 +1377,7 @@ void main() {
           overrides: [
             subjectsRepositoryProvider
                 .overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+            lessonRepositoryProvider.overrideWithValue(_FakeLessonRepository()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
