@@ -384,11 +384,10 @@ class _FakeExerciseEvaluator extends ExerciseEvaluator {
 class _FakeMasteryGraphService extends MasteryGraphService {
   _FakeMasteryGraphService()
       : super(
-          masteryStateRepo: null,
-          questionMasteryRepo: null,
-          topicDependencyRepo: null,
-          questionEvaluationRepo: null,
-          calculationService: null,
+          masteryStateRepo: FakeMasteryStateRepository(),
+          questionMasteryRepo: FakeQuestionMasteryStateRepository(),
+          topicDependencyRepo: FakeTopicDependencyRepository(),
+          questionEvaluationRepo: FakeQuestionEvaluationRepository(),
         );
 
   @override

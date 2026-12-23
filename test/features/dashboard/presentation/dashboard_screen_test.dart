@@ -54,6 +54,7 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import '../../../helpers/fakes.dart';
 
 MasteryState _masteryState({
   required String topicId,
@@ -85,7 +86,12 @@ class FakeMasteryGraphService extends MasteryGraphService {
     this.snapshot,
     this.failGetAllMastery = false,
     this.failGetSnapshot = false,
-  });
+  }) : super(
+          masteryStateRepo: FakeMasteryStateRepository(),
+          questionMasteryRepo: FakeQuestionMasteryStateRepository(),
+          topicDependencyRepo: FakeTopicDependencyRepository(),
+          questionEvaluationRepo: FakeQuestionEvaluationRepository(),
+        );
 
   @override
   Future<Result<void>> init() async => Result.success(null);

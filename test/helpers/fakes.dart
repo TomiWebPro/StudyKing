@@ -17,7 +17,13 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
+import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
+import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
+import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -27,12 +33,16 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 import 'package:studyking/features/teaching/services/conversation_intent_resolver.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
-import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
-import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
-import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
 
 class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _storage = {};
@@ -238,6 +248,15 @@ class FakeTutorSessionRepository extends TutorSessionRepository {
           .toList(),
     );
   }
+
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
+    return Result.success(
+      _storage.values
+          .where((s) => s.studentId == studentId)
+          .toList(),
+    );
+  }
 }
 
 class FakePendingActionRepository extends PendingActionRepository {
@@ -364,6 +383,9 @@ class FakeSessionRepository extends SessionRepository {
       sessions.addAll(seed);
     }
   }
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Session>>> getAll() async {
@@ -610,6 +632,55 @@ class FakeQuestionRepository extends QuestionRepository {
     return Result.success(null);
   }
 }
+
+class FakeLessonRepository extends LessonRepository {}
+
+class FakeSubjectRepository extends SubjectRepository {}
+
+class FakeConversationRepository extends ConversationRepository {}
+
+class FakeFlashcardRepository extends FlashcardRepository {
+  @override
+  Future<Result<List<Flashcard>>> getAll() async => Result.success(const []);
+}
+
+class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getAll() async =>
+      Result.success(const []);
+}
+
+/// [DatabaseService] wired to null-object fakes so widget tests never
+/// construct real Hive-backed repositories (#1644).
+DatabaseService fakeDatabaseService({
+  TutorSessionRepository? tutorSessionRepository,
+}) =>
+    DatabaseService(
+      topicRepository: FakeTopicRepository(),
+      questionRepository: FakeQuestionRepository(),
+      attemptRepository: FakeAttemptRepository(),
+      lessonRepository: FakeLessonRepository(),
+      sessionRepository: FakeSessionRepository(),
+      subjectRepository: FakeSubjectRepository(),
+      conversationRepository: FakeConversationRepository(),
+      tutorSessionRepository:
+          tutorSessionRepository ?? FakeTutorSessionRepository(),
+    );
+
+/// Null-object repositories so services with nullable constructor
+/// parameters (e.g. [MasteryGraphService]) can be built in tests without
+/// silently constructing real Hive-backed repositories (#1644).
+class FakeMasteryStateRepository extends MasteryStateRepository {}
+
+class FakeQuestionMasteryStateRepository extends QuestionMasteryStateRepository {}
+
+class FakeTopicDependencyRepository extends TopicDependencyRepository {}
+
+class FakeQuestionEvaluationRepository extends QuestionEvaluationRepository {}
+
+class FakePlanAdherenceRepository extends PlanAdherenceRepository {}
+
+class FakePlanContextRepository extends PlanContextRepository {}
 
 /// Fake for PlannerService used across mentor and planner tests.
 class FakeStudentIdService extends StudentIdService {

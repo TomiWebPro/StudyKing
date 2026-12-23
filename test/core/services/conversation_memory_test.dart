@@ -301,7 +301,12 @@ void main() {
 
       test('does not persist when repository is null', () async {
         final memory = ConversationMemory(sessionId: 'sess1');
-        await memory.addUserMessage('no persist');
+        final result = await memory.addUserMessage('no persist');
+        // The null-repository guard keeps the write path a no-op instead of
+        // throwing: the message still lands in memory and the call succeeds.
+        expect(result.isSuccess, isTrue);
+        expect(memory.messages, hasLength(1));
+        expect(memory.messages.single.content, equals('no persist'));
       });
 
       test('persists summary message via repository', () async {

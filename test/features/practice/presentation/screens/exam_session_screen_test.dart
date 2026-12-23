@@ -9,10 +9,10 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
-import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -30,6 +30,7 @@ import 'package:studyking/features/practice/data/models/session_draft.dart';
 import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/clock.dart';
+import '../../../../helpers/fakes.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
 import '../shared_test_helpers.dart' show FakeSessionDraftRepository;
 
@@ -195,10 +196,15 @@ class _ControllableQuestionRepository extends QuestionRepository {
 
 class _FakeMasteryRecorder extends MasteryRecorder {
   _FakeMasteryRecorder() : super(
-    attemptRepo: AttemptRepository(),
-    masteryGraphService: MasteryGraphService(),
+    attemptRepo: FakeAttemptRepository(),
+    masteryGraphService: MasteryGraphService(
+      masteryStateRepo: FakeMasteryStateRepository(),
+      questionMasteryRepo: FakeQuestionMasteryStateRepository(),
+      topicDependencyRepo: FakeTopicDependencyRepository(),
+      questionEvaluationRepo: FakeQuestionEvaluationRepository(),
+    ),
     srEngine: SpacedRepetitionEngine(),
-    questionRepo: QuestionRepository(),
+    questionRepo: FakeQuestionRepository(),
   );
 
   @override
@@ -249,10 +255,15 @@ class _CapturingMasteryRecorder extends MasteryRecorder {
 
 class _FailingMasteryRecorder extends MasteryRecorder {
   _FailingMasteryRecorder() : super(
-    attemptRepo: AttemptRepository(),
-    masteryGraphService: MasteryGraphService(),
+    attemptRepo: FakeAttemptRepository(),
+    masteryGraphService: MasteryGraphService(
+      masteryStateRepo: FakeMasteryStateRepository(),
+      questionMasteryRepo: FakeQuestionMasteryStateRepository(),
+      topicDependencyRepo: FakeTopicDependencyRepository(),
+      questionEvaluationRepo: FakeQuestionEvaluationRepository(),
+    ),
     srEngine: SpacedRepetitionEngine(),
-    questionRepo: QuestionRepository(),
+    questionRepo: FakeQuestionRepository(),
   );
 
   bool shouldFail = true;
@@ -280,10 +291,15 @@ class _FailingMasteryRecorder extends MasteryRecorder {
 /// can exit the exam while a submit is in flight and then release it.
 class _PendingMasteryRecorder extends MasteryRecorder {
   _PendingMasteryRecorder() : super(
-    attemptRepo: AttemptRepository(),
-    masteryGraphService: MasteryGraphService(),
+    attemptRepo: FakeAttemptRepository(),
+    masteryGraphService: MasteryGraphService(
+      masteryStateRepo: FakeMasteryStateRepository(),
+      questionMasteryRepo: FakeQuestionMasteryStateRepository(),
+      topicDependencyRepo: FakeTopicDependencyRepository(),
+      questionEvaluationRepo: FakeQuestionEvaluationRepository(),
+    ),
     srEngine: SpacedRepetitionEngine(),
-    questionRepo: QuestionRepository(),
+    questionRepo: FakeQuestionRepository(),
   );
 
   final Completer<Result<void>> completer = Completer<Result<void>>();

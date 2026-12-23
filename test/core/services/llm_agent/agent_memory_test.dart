@@ -27,11 +27,12 @@ void main() {
       expect(store.getStudentProfile('student-1'), isNull);
     });
 
-    test('rememberFact and recallFact roundtrip', () async {
+    test('rememberFact before init fails loudly', () async {
       final store = AgentMemoryStore();
-      await store.rememberFact('student-1', 'preferred_style', 'visual');
-      // Note: recallFact reads from Hive which needs initialization
-      // Without Hive init, it will return null
+      final result =
+          await store.rememberFact('student-1', 'preferred_style', 'visual');
+      expect(result.isFailure, isTrue);
+      // Nothing was persisted behind the caller's back.
       expect(store.recallFact('student-1', 'preferred_style'), isNull);
     });
 
@@ -155,6 +156,13 @@ void main() {
       await box.clear();
       store = AgentMemoryStore();
       await store.init();
+    });
+
+    test('rememberFact and recallFact roundtrip through Hive', () async {
+      final result =
+          await store.rememberFact('student-1', 'preferred_style', 'visual');
+      expect(result.isSuccess, isTrue);
+      expect(store.recallFact('student-1', 'preferred_style'), equals('visual'));
     });
 
     test('sessionId containing commas roundtrips without splitting',
