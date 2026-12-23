@@ -103,7 +103,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
             result.error ?? 'Failed to read adherence records');
       }
       return Result.success(
-        (result.data ?? [])
+        (result.requireData())
             .where((m) => matchesPlan(m, planId))
             .toList(),
       );
@@ -127,7 +127,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
             result.error ?? 'Failed to read adherence records');
       }
       return Result.success(
-        (result.data ?? [])
+        (result.requireData())
             .where((m) => !m.date.isBefore(start) && m.date.isBefore(end))
             .toList(),
       );
@@ -160,7 +160,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       return Result.failure(
           metricsResult.error ?? 'Failed to read adherence records');
     }
-    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    final metrics = metricsResult.requireData();
     final aggregator = AdherenceDayAggregator(clock: _clock);
     final days = aggregator.aggregate(sessions: metrics.map(_toSession));
     return Result.success(aggregator.averageScore(days));
@@ -301,7 +301,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       // on one day counting as a single low day, and rest-day records
       // are dropped because a rest day is neutral in the walk
       // (#520/#3372).
-      final dayScores = meanScoreByDay((metricsResult.data ?? [])
+      final dayScores = meanScoreByDay((metricsResult.requireData()
           .where((m) => !rest.contains(m.date.dateOnly))
           .map((m) => (date: m.date, score: m.adherenceScore)));
       final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),

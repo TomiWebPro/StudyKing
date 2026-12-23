@@ -410,7 +410,7 @@ class PlanAdherenceOrchestrator {
             factorResult.error ?? 'Failed to calculate adjustment factor',
           );
         }
-        adjustedFactor = factorResult.data ?? 1.0;
+        adjustedFactor = factorResult.requireData();
       }
 
       // Regeneration must update the plan the student already has, not
@@ -589,7 +589,7 @@ class PlanAdherenceOrchestrator {
           metricsResult.error ?? 'Failed to read adherence records',
         );
       }
-      final metrics = metricsResult.data ?? [];
+      final metrics = metricsResult.requireData();
       if (metrics.isEmpty) {
         return Result.success({
           'totalDays': 0,
@@ -624,7 +624,7 @@ class PlanAdherenceOrchestrator {
           weeklyResult.error ?? 'Failed to read weekly adherence',
         );
       }
-      final weekly = weeklyResult.data ?? [];
+      final weekly = weeklyResult.requireData();
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
 
       return Result.success({
