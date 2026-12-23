@@ -173,7 +173,7 @@ void main() {
 
   group('AppTheme.bottomSheetShape', () {
     test('has correct border radius', () {
-      const shape = AppTheme.bottomSheetShape;
+      final shape = AppTheme.bottomSheetShape;
       expect(shape.borderRadius, BorderRadius.vertical(top: Radius.circular(16)));
     });
 
