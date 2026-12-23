@@ -728,7 +728,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
 
-    if (recordResult.isFailure) await discardCheckpoint();
+    // Only a retryable failure persisted nothing. A partialNonRetryable
+    // result already committed mastery/SM-2, so the checkpoint must stay:
+    // discarding it would drop a committed answer from the draft and let the
+    // student answer it again (double-advancing mastery).
+    if (recordResult.masteryOutcome == MasteryRecordOutcome.retryableFailure) {
+      await discardCheckpoint();
+    }
 
     // The mastery write performs several sequential repository
     // writes, so the screen may be disposed (parent pop, routed

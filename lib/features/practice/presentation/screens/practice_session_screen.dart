@@ -920,8 +920,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       confidence: _currentConfidence,
       userAnswer: historyAnswer,
     );
-    if (recordResult.isFailure) {
-      // Nothing was committed, so take the checkpoint back.
+    if (recordResult.masteryOutcome == MasteryRecordOutcome.retryableFailure) {
+      // Nothing was committed, so take the checkpoint back. A
+      // partialNonRetryable result did commit mastery/SM-2 - rolling the
+      // answer back would let the student re-submit and advance twice.
       if (isCorrect) _correctAnswers--;
       _answerRecords.removeWhere((r) => r.questionId == question.id);
       _mistakeQuestionIds.remove(question.id);

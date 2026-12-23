@@ -26,6 +26,7 @@ import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -95,6 +96,32 @@ class _DraftProbeRecorder extends FakeMasteryRecorder {
     answersInDraft
         .add(drafts.drafts.isEmpty ? 0 : drafts.drafts.single.answeredCount);
     return Result.success(null);
+  }
+}
+
+/// Returns the committed-but-partial failure the recorder produces when the
+/// mastery write succeeded and a follow-up write failed (#3044): retrying
+/// the answer would advance mastery/SM-2 a second time.
+class _PartialMasteryRecorder extends FakeMasteryRecorder {
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    return Result.failure(
+      '${MasteryRecordErrorCode.partialWriteNonRetryable.name}: '
+      'attempt write failed after mastery commit',
+    );
   }
 }
 
@@ -252,6 +279,81 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(recorder.answersInDraft, [1]);
+  });
+
+  testWidgets(
+      'a committed-but-partial mastery write keeps the answer (#3044)',
+      (tester) async {
+    final drafts = FakeSessionDraftRepository();
+    final recorder = _PartialMasteryRecorder();
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+        question(
+          id: 'q2',
+          text: 'Q2',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ]),
+      masteryRecorder: recorder,
+      draftRepo: drafts,
+      orderedQuestionIds: ['q1', 'q2'],
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('a'));
+    await tester.pump();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+
+    expect(recorder.attempts, 1);
+    // Warned, not retried: feedback is up and Submit is gone.
+    expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+    expect(find.text(_l10n.submitAnswer), findsNothing);
+    // The committed answer stays in the draft and is not restored as a
+    // pending answer that could be submitted again.
+    expect(drafts.drafts, hasLength(1));
+    expect(
+      drafts.drafts.single.answers.map((a) => a.questionId),
+      contains('q1'),
+    );
+    expect(drafts.drafts.single.pendingAnswers.containsKey('q1'), isFalse);
+
+    // Revisiting the question restores its submitted state, not an editable
+    // one, so the student cannot advance mastery/SM-2 a second time.
+    // Let the warning SnackBar expire first: it covers the nav buttons.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, _l10n.next));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, _l10n.next));
+    await tester.pumpAndSettle();
+
+    // Answer q2 as well so the Previous button is available, then go back.
+    await tester.tap(find.text('a').last);
+    await tester.pump();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, _l10n.previous));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, _l10n.previous));
+    await tester.pumpAndSettle();
+
+    // q1 is restored as already submitted, not as a fresh editable answer.
+    expect(find.text('Q1'), findsOneWidget);
+    expect(find.text(_l10n.submitAnswer), findsNothing);
+    expect(find.text(_l10n.next), findsOneWidget);
   });
 
   testWidgets('an ordered session loads a question with no subject (#3956)',
