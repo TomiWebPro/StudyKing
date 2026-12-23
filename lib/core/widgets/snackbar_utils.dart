@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 
 /// Semantic meaning of a snackbar message.
 ///
@@ -13,6 +14,9 @@ enum AppSnackBarKind { success, error, info }
 /// Material container/on-container color pair, an optional [action] and a
 /// width capped at 420 logical pixels on wide windows (centered by the
 /// [SnackBar] itself when [SnackBar.width] is set).
+///
+/// Inside an R99 archive the message renders as the paper strip with the
+/// kind's mark instead of the Material container colors.
 void showAppSnackBar(
   BuildContext context,
   String message, {
@@ -21,46 +25,67 @@ void showAppSnackBar(
   Duration? duration,
 }) {
   final colorScheme = Theme.of(context).colorScheme;
-  final (background, foreground, icon) = switch (kind) {
+  final (background, foreground, icon, markColor) = switch (kind) {
     AppSnackBarKind.success => (
       colorScheme.primaryContainer,
       colorScheme.onPrimaryContainer,
       Icons.check_circle_outline,
+      R99Style.paperDay.positive,
     ),
     AppSnackBarKind.error => (
       colorScheme.errorContainer,
       colorScheme.onErrorContainer,
       Icons.error_outline,
+      R99Style.paperDay.alarm,
     ),
     AppSnackBarKind.info => (
       colorScheme.tertiaryContainer,
       colorScheme.onTertiaryContainer,
       Icons.info_outline,
+      R99Style.rustOnPaper,
     ),
   };
+  final width = MediaQuery.sizeOf(context).width > 452 ? 420.0 : null;
+  final archive = R99Style.maybeOf(context);
+  final recoloredAction = action == null
+      ? null
+      : SnackBarAction(
+          label: action.label,
+          onPressed: action.onPressed,
+          textColor: archive == null ? foreground : markColor,
+        );
   ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Row(
-        children: [
-          Icon(icon, color: foreground),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(message, style: TextStyle(color: foreground)),
-          ),
-        ],
-      ),
-      backgroundColor: background,
-      behavior: SnackBarBehavior.floating,
-      width: MediaQuery.sizeOf(context).width > 452 ? 420 : null,
-      action: action == null
-          ? null
-          : SnackBarAction(
-              label: action.label,
-              onPressed: action.onPressed,
-              textColor: foreground,
+    archive == null
+        ? SnackBar(
+            content: Row(
+              children: [
+                Icon(icon, color: foreground),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(message, style: TextStyle(color: foreground)),
+                ),
+              ],
             ),
-      duration: duration ?? const Duration(seconds: 4),
-    ),
+            backgroundColor: background,
+            behavior: SnackBarBehavior.floating,
+            width: width,
+            action: recoloredAction,
+            duration: duration ?? const Duration(seconds: 4),
+          )
+        // Every message is the same strip of paper; the mark tells them apart.
+        : SnackBar(
+            content: Row(
+              spacing: 12,
+              children: [
+                Icon(icon, color: markColor, size: 20),
+                Expanded(child: Text(message)),
+              ],
+            ),
+            behavior: SnackBarBehavior.floating,
+            width: width,
+            action: recoloredAction,
+            duration: duration ?? const Duration(seconds: 4),
+          ),
   );
 }
 

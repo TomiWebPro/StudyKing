@@ -154,6 +154,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
         : '${remainingDays < 0 ? 0 : remainingDays}';
     var selectedSubjectId = existing?.subjectId ?? '';
     var daysError = '';
+    var goalMissing = false;
 
     final result = await showDialog<Map<String, String>>(
       context: context,
@@ -168,8 +169,14 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
               children: [
                 TextFormField(
                   initialValue: goalText,
-                  onChanged: (value) => goalText = value,
+                  onChanged: (value) {
+                    goalText = value;
+                    if (goalMissing) {
+                      setDialogState(() => goalMissing = false);
+                    }
+                  },
                   decoration: InputDecoration(
+                    errorText: goalMissing ? l10n.requiredField : null,
                     labelText: l10n.roadmapGoal,
                     hintText: l10n.roadmapGoalHint,
                     border: const OutlineInputBorder(),
@@ -259,7 +266,10 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             FilledButton(
               onPressed: () {
                 final goal = goalText.trim();
-                if (goal.isEmpty) return;
+                if (goal.isEmpty) {
+                  setDialogState(() => goalMissing = true);
+                  return;
+                }
                 final daysStr = daysText.trim();
                 final days = int.tryParse(daysStr);
                 if (daysStr.isNotEmpty && days == null) {
