@@ -55,6 +55,8 @@ import 'package:studyking/features/planner/data/models/student_availability_mode
     show StudentAvailabilityModel;
 import 'package:studyking/features/planner/data/models/task_model.dart'
     show TaskModel;
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart'
+    show PlanContextRepository;
 import 'package:studyking/features/settings/data/models/settings_box.dart'
     show SettingsBox;
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
@@ -152,7 +154,10 @@ class DataBackupService {
   DataBackupService({
     this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
     this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
-  }) : assert(
+    PlanContextRepository? planContextRepository,
+  }) : _planContextRepository =
+           planContextRepository ?? PlanContextRepository(),
+       assert(
          maxCompressedBackupBytes > 0,
          'Compressed backup size limit must be positive',
        ),
@@ -160,6 +165,10 @@ class DataBackupService {
          maxDecompressedBackupBytes > 0,
          'Decompressed backup size limit must be positive',
        );
+
+  /// Owner of the `plan_context` box writes; used to reconcile restored
+  /// active-plan pointers (#3341).
+  final PlanContextRepository _planContextRepository;
 
   /// Envelope marker added at export to records whose restore type cannot be
   /// derived from the box name alone. The settings box mixes a SettingsBox
@@ -1136,33 +1145,26 @@ class DataBackupService {
         !Hive.isBoxOpen(HiveBoxNames.learningPlans)) {
       return;
     }
+    final initResult = await _planContextRepository.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'Could not reconcile restored plan context',
+        initResult.error,
+      );
+      return;
+    }
     try {
-      final planContext = Hive.box<String>(HiveBoxNames.planContext);
       final planIds =
           Hive.box<PersonalLearningPlan>(HiveBoxNames.learningPlans)
               .keys
+              .map((key) => key.toString())
               .toSet();
-      for (final studentId in planContext.keys.toList()) {
-        final planId = planContext.get(studentId);
-        if (planId == null || planId.isEmpty || planIds.contains(planId)) {
-          continue;
-        }
-        final fallback = previous?[studentId];
-        if (fallback != null &&
-            fallback.isNotEmpty &&
-            planIds.contains(fallback)) {
-          await planContext.put(studentId, fallback);
-          _logger.w(
-            'Restored active plan $planId for ${redactIdentifier(studentId)} '
-            'does not exist; kept previous plan $fallback',
-          );
-        } else {
-          await planContext.delete(studentId);
-          _logger.w(
-            'Dropped restored active plan $planId for '
-            '${redactIdentifier(studentId)}: plan does not exist after restore',
-          );
-        }
+      final result = await _planContextRepository.reconcileActivePlanIds(
+        existingPlanIds: planIds,
+        previous: previous,
+      );
+      if (result.isFailure) {
+        _logger.w('Could not reconcile restored plan context', result.error);
       }
     } catch (e, stackTrace) {
       _logger.w('Could not reconcile restored plan context', e, stackTrace);
