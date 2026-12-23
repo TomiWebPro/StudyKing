@@ -478,18 +478,22 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
 
 class _FakeSourceRepo extends SourceRepository {
   final bool _throwOnGetByStudent;
+  final List<Source> _sources;
   bool used = false;
   int calls = 0;
 
-  _FakeSourceRepo({bool throwOnGetByStudent = false})
-      : _throwOnGetByStudent = throwOnGetByStudent;
+  _FakeSourceRepo({
+    bool throwOnGetByStudent = false,
+    List<Source> sources = const [],
+  }) : _throwOnGetByStudent = throwOnGetByStudent,
+       _sources = sources;
 
   @override
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     used = true;
     calls++;
     if (_throwOnGetByStudent) throw Exception('getByStudent error');
-    return Result.success([]);
+    return Result.success([..._sources]);
   }
 }
 
@@ -1710,6 +1714,35 @@ void main() {
       final result = await container.read(dashboardChecklistProgressProvider('s1').future);
       expect(result, isA<ChecklistProgress>());
       expect(result.isEmpty, isTrue);
+    });
+
+    test('tells material without questions from material with some', () async {
+      final now = DateTime(2026, 12, 23);
+      for (final questions in [
+        <Question>[],
+        [
+          Question(
+            id: 'q1', text: 'Q1', type: QuestionType.singleChoice,
+            subjectId: 'subj1', topicId: 't1',
+            createdAt: now, updatedAt: now,
+          ),
+        ],
+      ]) {
+        final container = _createContainer(
+          subjectRepo: _FakeSubjectRepo(),
+          sourceRepo: _FakeSourceRepo(sources: [
+            Source(id: 'src', title: 'Notes', type: SourceType.values.first),
+          ]),
+          sessionRepo: _FakeSessionRepo(),
+          questionRepo: _FakeQuestionRepository(questions: questions),
+        );
+        addTearDown(container.dispose);
+
+        final result = await container
+            .read(dashboardChecklistProgressProvider('s1').future);
+        expect(result.hasSources, isTrue);
+        expect(result.hasQuestions, questions.isNotEmpty);
+      }
     });
   });
 

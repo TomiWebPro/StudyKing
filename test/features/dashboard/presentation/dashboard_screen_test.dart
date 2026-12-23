@@ -13,12 +13,14 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal, PersonalLearningPlan;
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/export_section.dart';
@@ -484,6 +486,7 @@ Widget _buildTestApp(
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
   List<Override> extraOverrides = const [],
+  ThemeData? theme,
   Locale locale = const Locale('en'),
   double textScale = 1.0,
 }) {
@@ -534,6 +537,7 @@ Widget _buildTestApp(
       ),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: locale,
@@ -839,6 +843,56 @@ void main() {
     });
 
     group('header', () {
+      testWidgets('the 1999 interface opens with its cover', (tester) async {
+        Widget app(ThemeData? theme) => _buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          theme: theme,
+        );
+
+        await tester.pumpWidget(app(null));
+        await tester.pumpAndSettle();
+        expect(find.byType(ArchiveCover), findsNothing);
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: app(
+              AppTheme.archive1999Theme(
+                brightness: Brightness.dark,
+                fontSize: 16,
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(ArchiveCover), findsOneWidget);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DashboardScreen)),
+        );
+        // Its tab brings the page back to the cover.
+        final page = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byType(RefreshIndicator),
+            matching: find.byType(Scrollable),
+          ).first,
+        ).position;
+        page.jumpTo(400);
+        container.read(shellTabReselectedProvider.notifier).state =
+            ShellTabRequest(ShellTab.home);
+        await tester.pump();
+        expect(page.pixels, 0);
+
+        await tester.tap(find.text('Start Practice'));
+        expect(
+          container.read(shellTabRequestProvider)?.tab,
+          ShellTab.practice,
+        );
+      });
+
       testWidgets('shows dashboard title', (tester) async {
         final masteryService = FakeMasteryGraphService();
         final tracker = FakeStudyProgressTracker();
