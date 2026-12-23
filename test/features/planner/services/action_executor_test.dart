@@ -1081,7 +1081,7 @@ void main() {
           final result = await executor.execute(action);
 
           expect(result.isSuccess, isTrue);
-          expect(result.data, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
           expect(plannerService.lastActivePlanId, regenerated.planId,
               reason: 'the regenerated plan must be made active, not dropped');
         });
