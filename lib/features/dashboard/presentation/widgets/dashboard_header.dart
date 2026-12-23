@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -10,9 +11,13 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onExportTap;
   final double toolbarHeight;
 
+  /// Width of the page below, whose edges the bar lines up with.
+  final double maxWidth;
+
   const DashboardHeader({
     super.key,
     this.toolbarHeight = kToolbarHeight,
+    this.maxWidth = ResponsiveUtils.dashboardMaxWidth,
     required this.onExportTap,
   });
 
@@ -21,7 +26,7 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
     final l10n = AppLocalizations.of(context)!;
     return ScreenAppBar(
       toolbarHeight: toolbarHeight,
-      maxWidth: ResponsiveUtils.dashboardMaxWidth,
+      maxWidth: maxWidth,
       title: Semantics(headingLevel: 1, child: Text(l10n.studyDashboard)),
       commands: [
         AppBarAction(
@@ -33,9 +38,10 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
         AppBarAction(
           Icons.settings_outlined,
           l10n.settings,
+          // In the 1999 interface no page leaves the room.
           () => Navigator.of(
             context,
-            rootNavigator: true,
+            rootNavigator: R99Style.maybeOf(context) == null,
           ).pushNamed(AppRoutes.settings),
           primary: true,
         ),

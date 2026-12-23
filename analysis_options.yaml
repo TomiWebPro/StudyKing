@@ -16,6 +16,7 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    - tool/r99_plates/**
 include: package:flutter_lints/flutter.yaml
 
 linter:

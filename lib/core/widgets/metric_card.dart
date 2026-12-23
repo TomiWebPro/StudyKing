@@ -1,5 +1,7 @@
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'gradient_container.dart';
@@ -37,26 +39,37 @@ class MetricCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final unitText = unit;
+    final archive = R99Style.maybeOf(context);
     return Semantics(
       container: true,
       label: unitText == null ? '$label $value' : '$label $value$unitText',
       excludeSemantics: true,
-      child: GradientContainer(
-        accent: accent,
-        borderRadius: borderRadius,
-        padding: padding ?? ResponsiveUtils.cardPadding(context),
-        child: StatTile(
-          icon: icon,
-          label: label,
-          minLabelHeight: minLabelHeight,
-          value: value,
-          unit: unitText,
-          accent: accent,
-          valueColor: valueColor ?? accent,
-          valueScale: valueScale,
-          startAligned: startAligned,
-        ),
-      ),
+      child: archive != null
+          ? R99Figure(
+              style: archive,
+              value: value,
+              unit: unitText,
+              label: label,
+              color: valueColor,
+              scale: valueScale ?? 1,
+              minLabelHeight: minLabelHeight,
+            )
+          : GradientContainer(
+              accent: accent,
+              borderRadius: borderRadius,
+              padding: padding ?? ResponsiveUtils.cardPadding(context),
+              child: StatTile(
+                icon: icon,
+                label: label,
+                minLabelHeight: minLabelHeight,
+                value: value,
+                unit: unitText,
+                accent: accent,
+                valueColor: valueColor ?? accent,
+                valueScale: valueScale,
+                startAligned: startAligned,
+              ),
+            ),
     );
   }
 }
