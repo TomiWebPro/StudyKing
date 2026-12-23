@@ -329,25 +329,33 @@ class DocumentExtractor {
   /// the URI path as `extractedText`.
   static bool _isFileUri(String value) => value.startsWith('file://');
 
-  /// Rejects a local file above [maxInputBytes] before any of its bytes are
-  /// buffered (#494, #3355). Returns null when the file is within the ceiling.
+  /// Rejects a local file above the effective ceiling before any of its
+  /// bytes are buffered (#494, #3355, #4140). The effective ceiling is the
+  /// smaller of [maxInputBytes] and the optional [formatCeiling]: a parser
+  /// limit (e.g. [PdfExtractor.maxFileBytes]) must never be widened by the
+  /// generic ingestion ceiling, and a stricter configured ceiling keeps
+  /// winning. Returns null when the file is within the ceiling.
   /// The caller must have checked that [file] exists; a stat failure
   /// propagates to the caller's error handling.
   Future<ExtractionResult?> _rejectOversizedFile(
     File file,
-    String filePath,
-  ) async {
+    String filePath, {
+    int? formatCeiling,
+  }) async {
     final fileLength = await file.length();
-    if (fileLength <= maxInputBytes) return null;
+    final limit = formatCeiling != null && formatCeiling < maxInputBytes
+        ? formatCeiling
+        : maxInputBytes;
+    if (fileLength <= limit) return null;
     _logger.w(
       'Rejecting "$filePath": $fileLength bytes exceeds the '
-      '$maxInputBytes-byte ingestion ceiling',
+      '$limit-byte ingestion ceiling',
     );
     return ExtractionResult(
       text: '',
       extractionMethod: 'file_too_large',
       errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
-          'the ${_formatBytes(maxInputBytes)} limit for a single '
+          'the ${_formatBytes(limit)} limit for a single '
           'source. Split or compress it and try again.',
     );
   }
@@ -906,8 +914,16 @@ class DocumentExtractor {
       if (await file.exists()) {
         try {
           // #494: reject oversized inputs before buffering the whole file
-          // (and before the PDF parser makes its second full copy).
-          final oversized = await _rejectOversizedFile(file, filePath);
+          // (and before the PDF parser makes its second full copy). A .pdf
+          // also honors the parser's stricter ceiling (#4140): a 50-100 MB
+          // PDF used to be buffered here only to be rejected as unreadable.
+          final oversized = await _rejectOversizedFile(
+            file,
+            filePath,
+            formatCeiling: _extensionOf(filePath) == 'pdf'
+                ? PdfExtractor.maxFileBytes
+                : null,
+          );
           if (oversized != null) return oversized;
           final bytes = await file.readAsBytes();
           final isZip = bytes.length >= 4 &&
@@ -1073,6 +1089,27 @@ class DocumentExtractor {
                 errorKind: pdfErrorKind,
                 errorMessage: pdfResult.error ??
                     'The PDF is password-protected and cannot be read.',
+              );
+            }
+            // A known PDF that could not be read (over the parser ceiling,
+            // corrupt, or unreadable bytes) must surface the typed failure
+            // instead of the binary-container gate's "scanned or image-only"
+            // advice, which can never help (#4140). Scoped to .pdf: the
+            // probe above also runs for non-ZIP unknown extensions, which
+            // legitimately fall back to plain text below.
+            if (pdfErrorKind == ResultErrorKind.unreadableFile &&
+                extension == 'pdf') {
+              _logger.w(
+                'PDF extraction reported an unreadable document; '
+                'not falling back to raw file text',
+              );
+              return ExtractionResult(
+                text: '',
+                extractionMethod: 'pdf',
+                errorKind: pdfErrorKind,
+                errorMessage: pdfResult.error ??
+                    'The PDF could not be read. It may be corrupt, '
+                        'password-protected, or too large.',
               );
             }
             if (pdfErrorKind == ResultErrorKind.noTextFound) {

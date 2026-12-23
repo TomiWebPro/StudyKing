@@ -86,6 +86,22 @@ class FailingPdfExtractor extends PdfExtractor {
   }
 }
 
+/// PDF extractor fake that records invocations and returns a canned
+/// [Result], so tests can prove a file was rejected before the parser was
+/// reached and that a typed failure survives the PDF branch (#4140).
+class RecordingPdfExtractor extends PdfExtractor {
+  final Result<PdfExtractionResult> result;
+  int callCount = 0;
+
+  RecordingPdfExtractor(this.result);
+
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
+    callCount++;
+    return result;
+  }
+}
+
 /// Parses PNG chunks into (type, data) pairs for structural assertions.
 List<(String, Uint8List)> parsePngChunks(Uint8List png) {
   const signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -690,6 +706,175 @@ void main() {
         )).data!;
 
         expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, content);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
+  // --- #4140: the PDF parser ceiling applies before the file is buffered. ---
+  group('DocumentExtractor PDF size ceiling (#4140)', () {
+    Future<void> writeSparseFile(String path, int length) async {
+      final raf = await File(path).open(mode: FileMode.write);
+      try {
+        await raf.truncate(length);
+      } finally {
+        await raf.close();
+      }
+    }
+
+    DocumentExtractor extractorWithPdf(
+      PdfExtractor pdfExtractor, {
+      int? maxInputBytes,
+    }) =>
+        DocumentExtractor(
+          modelId: 'm',
+          localeName: 'en',
+          ocrExtractor: FakeOcrExtractor(
+            const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          ),
+          pdfExtractor: pdfExtractor,
+          transcriptionExtractor: FakeTranscriptionExtractor(),
+          maxInputBytes: maxInputBytes,
+        );
+
+    test('rejects a .pdf above the parser ceiling before it is read',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140');
+      try {
+        final path = '${dir.path}/big.pdf';
+        await writeSparseFile(path, PdfExtractor.maxFileBytes + 1);
+        final pdf = RecordingPdfExtractor(
+          Result.success(
+            const PdfExtractionResult(text: 'never', extractionMethod: 'fake'),
+          ),
+        );
+        final extractor = extractorWithPdf(pdf);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        )).data!;
+
+        expect(pdf.callCount, 0, reason: 'the parser must not be reached');
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('50 MB'));
+        expect(result.errorMessage, isNot(contains('scanned')));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('keeps a stricter configured ceiling for .pdf files', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140_min');
+      try {
+        final path = '${dir.path}/small.pdf';
+        await writeSparseFile(path, 1025);
+        final pdf = RecordingPdfExtractor(
+          Result.success(
+            const PdfExtractionResult(text: 'never', extractionMethod: 'fake'),
+          ),
+        );
+        final extractor = extractorWithPdf(pdf, maxInputBytes: 1024);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        )).data!;
+
+        expect(pdf.callCount, 0);
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.errorMessage, contains('1 KB'));
+        expect(result.errorMessage, isNot(contains('50 MB')));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('parses a .pdf exactly at the effective ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140_eq');
+      try {
+        final path = '${dir.path}/at-limit.pdf';
+        await writeSparseFile(path, 1024);
+        final pdf = RecordingPdfExtractor(
+          Result.success(
+            const PdfExtractionResult(
+              text: 'At the limit.',
+              extractionMethod: 'fake',
+            ),
+          ),
+        );
+        final extractor = extractorWithPdf(pdf, maxInputBytes: 1024);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        )).data!;
+
+        expect(pdf.callCount, 1);
+        expect(result.isError, isFalse);
+        expect(result.text, 'At the limit.');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('surfaces a typed unreadableFile failure without scan advice',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140_kind');
+      try {
+        final path = '${dir.path}/broken.pdf';
+        await File(path).writeAsString('%PDF-1.4 broken body');
+        final pdf = RecordingPdfExtractor(
+          Result.failure(
+            'file_too_large: PDF file exceeds the 52428800-byte limit',
+            errorKind: ResultErrorKind.unreadableFile,
+          ),
+        );
+        final extractor = extractorWithPdf(pdf);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        )).data!;
+
+        expect(result.errorKind, ResultErrorKind.unreadableFile);
+        expect(result.extractionMethod, 'pdf');
+        expect(result.errorMessage, contains('file_too_large'));
+        expect(result.errorMessage, isNot(contains('scanned')));
+        expect(result.errorMessage, isNot(contains('image-only')));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('unknown-extension text still falls back when the probe is unreadable',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_4140_fb');
+      try {
+        final path = '${dir.path}/notes.xyz';
+        const content =
+            'Plain text notes that are not a PDF, long enough to decode.';
+        await File(path).writeAsString(content);
+        final pdf = RecordingPdfExtractor(
+          Result.failure(
+            'not a PDF document',
+            errorKind: ResultErrorKind.unreadableFile,
+          ),
+        );
+        final extractor = extractorWithPdf(pdf);
+
+        final result = (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        )).data!;
+
+        expect(pdf.callCount, 1);
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.extractionMethod, 'file_read');
         expect(result.text, content);
       } finally {
         await dir.delete(recursive: true);
@@ -4316,7 +4501,8 @@ void main() {
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
         expect(result.errorMessage, isNotNull);
-        expect(result.extractionMethod, 'pdf_no_text');
+        expect(result.extractionMethod, 'pdf');
+        expect(result.errorKind, ResultErrorKind.unreadableFile);
       } finally {
         await dir.delete(recursive: true);
       }
@@ -4464,7 +4650,8 @@ void main() {
 
           expect(result.isError, isTrue);
           expect(result.text, isEmpty);
-          expect(result.extractionMethod, 'pdf_no_text');
+          expect(result.extractionMethod, 'pdf');
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
         } finally {
           await dir.delete(recursive: true);
         }
@@ -4496,7 +4683,8 @@ void main() {
 
           expect(result.isError, isTrue);
           expect(result.text, isEmpty);
-          expect(result.extractionMethod, 'pdf_no_text');
+          expect(result.extractionMethod, 'pdf');
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
         } finally {
           await dir.delete(recursive: true);
         }
@@ -4568,7 +4756,8 @@ void main() {
 
           expect(result.isError, isTrue);
           expect(result.text, isEmpty);
-          expect(result.extractionMethod, 'pdf_no_text');
+          expect(result.extractionMethod, 'pdf');
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
         } finally {
           await dir.delete(recursive: true);
         }
