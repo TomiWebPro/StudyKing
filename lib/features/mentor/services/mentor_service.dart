@@ -146,6 +146,15 @@ class MentorService {
       masteryService: _masteryService,
       localeName: _localeName,
       studentId: _studentId,
+      restDaysLoader: () async {
+        final planResult = await _plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(planResult.error);
+        }
+        return Result.success(
+          planResult.data?.restDays ?? const <DateTime>{},
+        );
+      },
     );
     _scheduleHandler = MentorScheduleHandler(
       database: _database,
@@ -253,7 +262,17 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    { final memResult = await _memory.addUserMessage(safeMessage); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
+    // A retry of a turn that never got a reply is already stored (#3674).
+    final turns = _memory.getHistory().where((m) => m.role != MessageRole.system);
+    final unanswered = turns.isNotEmpty &&
+        turns.last.role == MessageRole.student &&
+        turns.last.content == safeMessage;
+    if (!unanswered) {
+      final memResult = await _memory.addUserMessage(safeMessage);
+      if (memResult.isFailure) {
+        _logger.w('Failed to persist mentor message: ${memResult.error}');
+      }
+    }
 
     final memoryContext = await _buildLongTermMemoryContext();
 
@@ -272,7 +291,11 @@ class MentorService {
         _logger.w('Failed to build mentor context: ${contextResult.error}');
       }
       final context = contextResult.data ?? '';
-      final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
+      // #2559: the localized scheduling suffix promises a system
+      // confirmation dialog after the reply. Agent mode has no such dialog
+      // (tool proposals are confirmed in-chat), so appending both would
+      // contradict the agent rules below.
+      final systemPrompt = '${_mentorSystemPrompt(includeSchedulingConfirmation: false)}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
       // Canonical converter: student→user, tutor/mentor→assistant,
       // system→system (tool results, reschedule notices, compression
       // summaries), and streaming placeholders are skipped (#1744).
@@ -404,11 +427,16 @@ class MentorService {
       'student agrees, call the same tool again with the same arguments plus '
       'the confirmationToken.';
 
-  String _mentorSystemPrompt() {
+  /// Base mentor system prompt. [includeSchedulingConfirmation] appends the
+  /// localized scheduling suffix that promises a system confirmation dialog
+  /// after the reply; that promise only holds on the non-agent path, where
+  /// the dialog really appears. Agent mode passes `false` and relies on
+  /// [_agentSchedulingRule]/[_agentPlanMutationRule] instead (#2559).
+  String _mentorSystemPrompt({bool includeSchedulingConfirmation = true}) {
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final base = l10n.mentorSystemPrompt;
-    final l10nSuffix = lookupAppLocalizations(Locale(_localeName)).mentorSystemPromptScheduling;
-    return '$base\n\n$l10nSuffix';
+    if (!includeSchedulingConfirmation) return base;
+    return '$base\n\n${l10n.mentorSystemPromptScheduling}';
   }
 
   /// LLM-facing guidance injected into the system prompt for first-time students

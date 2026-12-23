@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -60,10 +62,10 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
 
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
+  bool _userPickedColor = false;
   double _currentStrokeWidth = 2.0;
 
   static const List<Color> _presetColors = [
-    Colors.black,
     Colors.red,
     Colors.blue,
     Colors.green,
@@ -75,6 +77,17 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
   void initState() {
     super.initState();
     _loadInitialDrawing();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The graph canvas paints colorScheme.surface, so the default ink must be
+    // the matching onSurface colour: a fixed black stroke is invisible on the
+    // dark-theme canvas (1.21:1 contrast).
+    if (!_userPickedColor) {
+      _currentColor = Theme.of(context).colorScheme.onSurface;
+    }
   }
 
   @override
@@ -119,7 +132,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
                   // buttons are chrome and must stay out of the saved PNG.
                   Positioned.fill(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                       child: RepaintBoundary(
                         key: _paintKey,
                         child: Stack(
@@ -176,7 +189,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
                                 : Theme.of(context).colorScheme.outline,
                             width: _isDrawing ? 2 : 1,
                           ),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: AppRadius.circularSm,
                         ),
                       ),
                     ),
@@ -186,8 +199,8 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             ),
           ),
         ),
+        // Not a live region: it changes with every stroke (#3863).
         Semantics(
-          liveRegion: true,
           child: Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
@@ -233,7 +246,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             const SizedBox(width: 4),
             _buildToolButton(l10n.toolEraser, DrawingTool.eraser, Icons.auto_fix_high),
             const SizedBox(width: 12),
-            ..._presetColors.map((color) => Padding(
+            ..._swatchColors(Theme.of(context).colorScheme).map((color) => Padding(
               padding: const EdgeInsetsDirectional.only(end: 4),
               child: _buildColorButton(color),
             )),
@@ -256,10 +269,10 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       label: label,
       child: Material(
         color: isSelected ? Theme.of(context).colorScheme.primaryContainer : Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         child: InkWell(
           onTap: () => setState(() => _currentTool = tool),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: const EdgeInsets.all(8),
             child: Icon(icon, size: 20,
@@ -277,10 +290,10 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       button: true,
       child: Material(
         color: isSelected ? Theme.of(context).colorScheme.primaryContainer : Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         child: InkWell(
           onTap: () => setState(() => _currentStrokeWidth = width),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: const EdgeInsets.all(8),
             child: Icon(icon, size: 20,
@@ -292,12 +305,24 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     );
   }
 
+  /// The default ink first, then every preset that stays visible on the
+  /// canvas background (>= 3:1, the WCAG non-text minimum).
+  List<Color> _swatchColors(ColorScheme scheme) {
+    return [
+      scheme.onSurface,
+      ...ColorUtils.contrastingPalette(_presetColors, scheme.surface),
+    ];
+  }
+
   Widget _buildColorButton(Color color) {
     final isSelected = _currentColor == color;
     return Semantics(
       button: true,
       child: GestureDetector(
-        onTap: () => setState(() => _currentColor = color),
+        onTap: () => setState(() {
+          _userPickedColor = true;
+          _currentColor = color;
+        }),
         child: Container(
           width: 24,
           height: 24,
@@ -339,11 +364,11 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       label: label,
       child: Material(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         elevation: 2,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.circularSm,
           child: Padding(
             padding: EdgeInsets.all(effectivePadding),
             child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),

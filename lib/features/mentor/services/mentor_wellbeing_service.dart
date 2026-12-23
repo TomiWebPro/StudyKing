@@ -23,17 +23,24 @@ class MentorWellbeingService {
   final String _localeName;
   final String _studentId;
 
+  /// Loads the active plan's rest days for the streak nudge (#3958).
+  /// Optional: null keeps the plain walk, and a failed read is logged
+  /// and falls back to no rest days - never to a zeroed streak.
+  final Future<Result<Set<DateTime>>> Function()? _restDaysLoader;
+
   MentorWellbeingService({
     required SessionRepository sessionRepository,
     required EngagementNudgeRepository nudgeRepo,
     required MasteryGraphService masteryService,
     required String localeName,
     required String studentId,
+    Future<Result<Set<DateTime>>> Function()? restDaysLoader,
   })  : _sessionRepository = sessionRepository,
         _nudgeRepo = nudgeRepo,
         _masteryService = masteryService,
         _localeName = localeName,
-        _studentId = studentId;
+        _studentId = studentId,
+        _restDaysLoader = restDaysLoader;
 
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
     return Result.capture(() => _checkWellbeingInner(), context: 'checkWellbeingAndGenerateNudges');
@@ -291,6 +298,19 @@ class MentorWellbeingService {
   }
 
   Future<Result<int>> _getConsecutiveStudyDays() async {
-    return _sessionRepository.getConsecutiveStudyDays();
+    var restDays = const <DateTime>{};
+    final loader = _restDaysLoader;
+    if (loader != null) {
+      final restResult = await loader();
+      if (restResult.isSuccess) {
+        restDays = restResult.data ?? const <DateTime>{};
+      } else {
+        _logger.w(
+          'Failed to load rest days for streak nudge; using none',
+          restResult.error,
+        );
+      }
+    }
+    return _sessionRepository.getConsecutiveStudyDays(restDays: restDays);
   }
 }
