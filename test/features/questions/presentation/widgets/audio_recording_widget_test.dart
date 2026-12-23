@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:record/record.dart';
@@ -15,6 +16,26 @@ Widget buildApp(Widget widget) {
     home: Scaffold(body: widget),
   );
 }
+
+/// Flattens the whole semantics tree into a list of node data.
+List<SemanticsData> allSemanticsData(WidgetTester tester) {
+  final result = <SemanticsData>[];
+  void visit(SemanticsNode node) {
+    result.add(node.getSemanticsData());
+    node.visitChildren((child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+  return result;
+}
+
+/// Every node exposed to assistive technologies as a button.
+List<SemanticsData> buttonNodes(WidgetTester tester) => allSemanticsData(tester)
+    .where((data) => data.flagsCollection.isButton == true)
+    .toList();
 
 /// Hand-written fake that keeps permission/start/stop in flight until the
 /// test completes them, so tests can dispose the widget mid-call.
@@ -228,6 +249,37 @@ void main() {
         );
 
         expect(find.text('recording_12345.m4a'), findsOneWidget);
+      });
+    });
+
+    group('semantics (#3784)', () {
+      testWidgets('exposes exactly one button node labelled by the visible text',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(
+          buildApp(
+            AudioRecordingWidget(
+              currentAnswer: null,
+              isSubmitted: false,
+              onAnswerChanged: (_) {},
+            ),
+          ),
+        );
+
+        final nodes = allSemanticsData(tester);
+        final buttons = buttonNodes(tester);
+        expect(buttons, hasLength(1), reason: 'no nested duplicate button node');
+        expect(buttons.single.label, 'Start recording');
+        expect(buttons.single.hasAction(SemanticsAction.tap), isTrue);
+        expect(
+          nodes.where((data) => data.hasAction(SemanticsAction.tap)),
+          hasLength(1),
+        );
+
+        // Unmount inside the test so the recorder's queued calls drain.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        handle.dispose();
       });
     });
 
