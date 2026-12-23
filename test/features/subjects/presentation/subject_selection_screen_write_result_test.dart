@@ -44,7 +44,7 @@ class _FakeTopicRepository extends TopicRepository {
   // the widget test exercises the screen flow without a Hive box.
   @override
   Future<Result<List<Topic>>> getAll() async =>
-      Result.success(_topics.values.toList());
+      Result.success(storage.values.toList());
 
   @override
   Future<Result<void>> putAllAtomically(List<Topic> topics) async {
