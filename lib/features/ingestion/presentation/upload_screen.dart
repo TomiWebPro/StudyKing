@@ -76,6 +76,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   bool _userCancelled = false;
   _UploadError? _error;
   String _errorDetail = '';
+
+  /// Set when a submit found an empty field. Every required field that is
+  /// still empty then says so itself, until it is filled in.
+  bool _showMissing = false;
+  final FocusNode _titleFocus = FocusNode();
+  final FocusNode _contentFocus = FocusNode();
   bool _uploadSucceeded = false;
   _InputSource _source = _InputSource.paste;
   bool _isFetchingUrl = false;
@@ -144,6 +150,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     _titleController.dispose();
     _contentController.dispose();
     _urlController.dispose();
+    _titleFocus.dispose();
+    _contentFocus.dispose();
     super.dispose();
   }
 
@@ -523,6 +531,23 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
+  /// Marks the empty fields and goes to [first], which may be far above the
+  /// button that was tapped.
+  void _askFor(FocusNode first) {
+    setState(() {
+      _showMissing = true;
+      _error = null;
+    });
+    first.requestFocus();
+  }
+
+  String? _missing(TextEditingController field, AppLocalizations l10n) =>
+      _showMissing && field.text.normalized.isEmpty ? l10n.requiredField : null;
+
+  void _answered(String _) {
+    if (_showMissing) setState(() {});
+  }
+
   Future<void> _submitContent({bool fullPipeline = false}) async {
     if (_isUploading) return;
     // A new submit supersedes the previous outcome: clear the stale error
@@ -544,7 +569,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     // The title is required on every path, including bulk file upload,
     // which returns before the legacy required-fields guard below.
     if (title.normalized.isEmpty) {
-      setState(() => _error = _UploadError.fillRequiredFields);
+      _askFor(_titleFocus);
       return;
     }
 
@@ -572,9 +597,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       // No bulk service — fall through to legacy single-file processing.
     }
 
-    if (title.isEmpty ||
-        (!_useFilePicker && content.isEmpty)) {
-      setState(() => _error = _UploadError.fillRequiredFields);
+    if (!_useFilePicker && content.isEmpty) {
+      _askFor(_contentFocus);
       return;
     }
 
@@ -587,6 +611,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _processingStageIndex = 0;
       _processingTotalStages = 6;
       _error = null;
+      _showMissing = false;
       _uploadSucceeded = false;
       _lastSourceId = null;
     });
@@ -805,7 +830,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             showCloseIcon: true,
           ),
         );
-        if (sourceId != null && mounted) {
+        // Only what was generated can be practised.
+        if (sourceId != null && fullPipeline && _generateQuestions) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(l10n.postUploadGuidance),
@@ -1001,10 +1027,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 order: const NumericFocusOrder(1),
                 child: TextField(
                   controller: _titleController,
+                  focusNode: _titleFocus,
+                  onChanged: _answered,
                   decoration: InputDecoration(
                     labelText: l10n.titleRequired,
                     hintText: l10n.titleHint,
                     border: const OutlineInputBorder(),
+                    errorText: _missing(_titleController, l10n),
                   ),
                 ),
               ),
@@ -1090,7 +1119,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                         .colorScheme
                         .primaryContainer
                         .withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: AppRadius.circularSm,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1141,10 +1170,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                           children: [
                             TextField(
                               controller: _urlController,
+                              focusNode: _contentFocus,
+                              onChanged: _answered,
                               decoration: InputDecoration(
                                 labelText: l10n.urlRequired,
                                 hintText: l10n.urlHint,
                                 border: const OutlineInputBorder(),
+                                errorText: _missing(_urlController, l10n),
                               ),
                               keyboardType: TextInputType.url,
                             ),
@@ -1174,10 +1206,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                         )
                       : TextField(
                           controller: _contentController,
+                          focusNode: _contentFocus,
+                          onChanged: _answered,
                           decoration: InputDecoration(
                             labelText: l10n.contentRequired,
                             hintText: l10n.contentHint,
                             border: const OutlineInputBorder(),
+                            errorText: _missing(_contentController, l10n),
                             alignLabelWithHint: true,
                           ),
                           maxLines: 8,
@@ -1246,7 +1281,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: Theme.of(context).colorScheme.errorContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       children: [
@@ -1273,7 +1308,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                           .colorScheme
                           .primaryContainer
                           .withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       children: [
@@ -1358,7 +1393,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (service == null) return const SizedBox.shrink();
 
     final jobs = service.jobs;
-    if (jobs.isEmpty) return const SizedBox.shrink();
+    final persistenceFailed =
+        service.persistenceInitResult?.isFailure ?? false;
+    if (jobs.isEmpty && !persistenceFailed) return const SizedBox.shrink();
 
     final l10n = AppLocalizations.of(context)!;
     return Container(
@@ -1366,20 +1403,62 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            l10n.backgroundQueue,
-            style: Theme.of(context).textTheme.titleMedium,
+          if (persistenceFailed) ...[
+            _buildPersistenceWarning(service),
+            if (jobs.isNotEmpty) const SizedBox(height: 8),
+          ],
+          if (jobs.isNotEmpty) ...[
+            Text(
+              l10n.backgroundQueue,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: jobs.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final job = jobs[index];
+                return _buildJobTile(job);
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Persistent warning shown while the durable job list could not be
+  /// opened (#4120): queued jobs still run, but they will not survive a
+  /// restart. Retry re-attempts the box open without rebuilding the service.
+  Widget _buildPersistenceWarning(BulkIngestionService service) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final foreground = theme.colorScheme.onErrorContainer;
+    return Container(
+      key: const Key('bulk-ingestion-persistence-warning'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.errorContainer,
+        borderRadius: AppRadius.circularSm,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber, color: foreground),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              l10n.bulkQueuePersistenceWarning,
+              style: theme.textTheme.bodySmall?.copyWith(color: foreground),
+            ),
           ),
-          const SizedBox(height: 8),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: jobs.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final job = jobs[index];
-              return _buildJobTile(job);
+          TextButton(
+            onPressed: () async {
+              await service.retryPersistenceInit();
             },
+            child: Text(l10n.retry),
           ),
         ],
       ),
@@ -1429,7 +1508,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
