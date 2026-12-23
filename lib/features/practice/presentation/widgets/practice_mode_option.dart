@@ -25,11 +25,11 @@ class PracticeModeOption extends StatelessWidget {
       label: subtitle != null ? '$title, $subtitle' : title,
       button: true,
       child: FocusRing(
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: AppRadius.circularMd,
         child: InkWell(
           focusColor: Colors.transparent,
           onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: MergeSemantics(
@@ -39,7 +39,7 @@ class PracticeModeOption extends StatelessWidget {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Icon(
                     icon,

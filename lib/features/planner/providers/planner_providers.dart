@@ -147,6 +147,7 @@ class PlannerState {
           ? this.adherenceDeviation
           : adherenceDeviation as AdherenceDeviation?,
       activeTab: activeTab,
+      acceptingActionIds: acceptingActionIds,
     );
   }
 
@@ -214,7 +215,19 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       }
       final notifier = _ref?.read(activePlanIdProvider.notifier);
       notifier?.state = planId;
+      // #3759: these fields are scoped to the previously active plan. Clear
+      // them before reloading so a failed read leaves empty state instead of
+      // the old plan's adherence minutes (the banner's Redistribute action
+      // forwards them to the newly active plan). Done before the reloads so
+      // the old deviation cannot be acted on while they run.
+      state = state.clearDeviation().copyWith(
+            pendingActions: const [],
+            scheduledLessons: const [],
+            missedLessons: const [],
+            missedLessonsFailed: false,
+          );
       await loadExistingPlan();
+      await loadAdditionalData();
       _ref?.invalidate(planProgressProvider);
       _ref?.invalidate(plansProvider);
       _ref?.invalidate(syllabusProgressProvider(_service.studentId));
@@ -374,6 +387,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final deviationResult = await _service.planOrchestrator.checkAdherence(_service.studentId);
       if (deviationResult.isFailure) {
         _logger.w('Failed to check adherence', deviationResult.error);
+        // #3759: never keep a stale deviation on a failed read - it may
+        // belong to another plan and drives the Redistribute action.
+        state = state.clearDeviation();
         return;
       }
       final deviation = deviationResult.data;
@@ -382,6 +398,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           : state.copyWith(adherenceDeviation: deviation);
     } catch (e) {
       _logger.w('Failed to check adherence', e);
+      state = state.clearDeviation();
     }
   }
 

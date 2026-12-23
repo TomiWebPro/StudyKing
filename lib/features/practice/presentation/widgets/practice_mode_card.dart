@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/focus_ring.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -19,6 +21,9 @@ class PracticeModeCard extends StatelessWidget {
   final VoidCallback? onTapDisabled;
   final int? badge;
 
+  /// Place in the list of modes, where the interface numbers them.
+  final int? order;
+
   const PracticeModeCard({
     super.key,
     required this.icon,
@@ -29,6 +34,7 @@ class PracticeModeCard extends StatelessWidget {
     this.onTap,
     this.onTapDisabled,
     this.badge,
+    this.order,
   });
 
   static TextStyle titleStyle(BuildContext context) =>
@@ -47,6 +53,34 @@ class PracticeModeCard extends StatelessWidget {
     final semanticLabel = badgeLabel != null
         ? '$title, $subtitle, $badgeLabel'
         : '$title, $subtitle';
+    if (R99Style.maybeOf(context) case final archive?) {
+      final activate = isAvailable ? onTap : onTapDisabled;
+      return Semantics(
+        excludeSemantics: true,
+        button: true,
+        label: semanticLabel,
+        enabled: isAvailable,
+        onTap: activate,
+        child: R99LedgerRow(
+          style: archive,
+          order: order,
+          icon: icon,
+          title: title,
+          subtitle: Text(subtitle),
+          enabled: isAvailable,
+          onTap: activate,
+          trailing: badgeLabel == null
+              ? null
+              : Text(
+                  badgeLabel,
+                  style: R99Figure.valueStyle(
+                    context,
+                    archive,
+                  ).apply(color: archive.accentText, fontSizeFactor: 0.76),
+                ),
+        ),
+      );
+    }
     final statusBadge = badgeLabel == null
         ? null
         : StatusBadge(
@@ -64,11 +98,11 @@ class PracticeModeCard extends StatelessWidget {
     );
     return Card(
       child: FocusRing(
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: AppRadius.circularMd,
         child: InkWell(
           focusColor: Colors.transparent,
           onTap: isAvailable ? onTap : onTapDisabled,
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
         child: Semantics(
           excludeSemantics: true,
           button: true,
@@ -81,7 +115,7 @@ class PracticeModeCard extends StatelessWidget {
                 width: double.infinity,
                 padding: ResponsiveUtils.cardPadding(context),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  borderRadius: AppRadius.circularMd,
                   color: isAvailable
                       ? AppTheme.surfaceTint(
                           Theme.of(context).colorScheme,
