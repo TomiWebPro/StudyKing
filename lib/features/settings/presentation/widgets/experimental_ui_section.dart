@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/r99/r99_stage.dart';
@@ -26,21 +27,18 @@ class ExperimentalUiSection extends StatelessWidget {
   final ValueChanged<bool> onEnabledChanged;
   final ValueChanged<AppUiStyle> onStyleSelected;
 
-  bool get _showing1999 =>
-      enabled && selected == AppUiStyle.archive1999 && !highContrast;
+  /// The style that is on screen.
+  AppUiStyle get _shown =>
+      enabled && !highContrast ? selected : AppUiStyle.standard;
 
-  /// Runs [change], behind the rewind if it is what brings the 1999
-  /// interface on screen.
-  void _apply(
-    BuildContext context,
-    VoidCallback change, {
-    required bool enters1999,
-  }) {
+  /// Runs [change], behind the way into [next] if that is what it brings on
+  /// screen.
+  void _apply(BuildContext context, VoidCallback change, AppUiStyle next) {
     final stage = R99Stage.maybeOf(context);
-    if (enters1999 && !highContrast && !_showing1999 && stage != null) {
-      stage.rewind(onCovered: change);
-    } else {
+    if (highContrast || next == _shown || stage == null) {
       change();
+    } else {
+      stage.enter(next, onCovered: change);
     }
   }
 
@@ -59,7 +57,7 @@ class ExperimentalUiSection extends StatelessWidget {
           onChanged: (value) => _apply(
             context,
             () => onEnabledChanged(value),
-            enters1999: value && selected == AppUiStyle.archive1999,
+            value ? selected : AppUiStyle.standard,
           ),
         ),
         if (enabled)
@@ -89,11 +87,12 @@ class ExperimentalUiSection extends StatelessWidget {
                     ],
                   ),
                 ],
-                if (_showing1999 && !MediaQuery.disableAnimationsOf(context))
+                if (_shown != AppUiStyle.standard &&
+                    !MediaQuery.disableAnimationsOf(context))
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: TextButton.icon(
-                      onPressed: () => R99Stage.maybeOf(context)?.rewind(),
+                      onPressed: () => R99Stage.maybeOf(context)?.enter(_shown),
                       icon: const Icon(Icons.replay),
                       label: Text(l10n.interfaceStyleReplay),
                     ),
@@ -113,34 +112,52 @@ class ExperimentalUiSection extends StatelessWidget {
       preview: const CustomPaint(painter: _StandardPreviewPainter()),
       onTap: () => onStyleSelected(AppUiStyle.standard),
     );
+    final brightness = Theme.of(context).brightness;
     final archive = _StyleCard(
       name: l10n.interfaceStyle1999,
       description: l10n.interfaceStyle1999Description,
       selected: selected == AppUiStyle.archive1999,
       preview: _ArchivePreview(
-        style: R99Style.forBrightness(Theme.of(context).brightness),
+        style: R99Style.forBrightness(brightness),
       ),
       onTap: () => _apply(
         context,
         () => onStyleSelected(AppUiStyle.archive1999),
-        enters1999: true,
+        AppUiStyle.archive1999,
+      ),
+    );
+    final city = _StyleCard(
+      name: l10n.interfaceStyle2077,
+      description: l10n.interfaceStyle2077Description,
+      selected: selected == AppUiStyle.city2077,
+      preview: _CityPreview(style: N77Style.forBrightness(brightness)),
+      onTap: () => _apply(
+        context,
+        () => onStyleSelected(AppUiStyle.city2077),
+        AppUiStyle.city2077,
       ),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
         final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-        if (constraints.maxWidth / scale < 300) {
-          return Column(spacing: 12, children: [standard, archive]);
+        final width = constraints.maxWidth / scale;
+        if (width < 300) {
+          return Column(spacing: 12, children: [standard, archive, city]);
         }
-        return IntrinsicHeight(
+        Widget row(List<Widget> cards) => IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 12,
-            children: [
-              Expanded(child: standard),
-              Expanded(child: archive),
-            ],
+            children: [for (final card in cards) Expanded(child: card)],
           ),
+        );
+        if (width >= 540) return row([standard, archive, city]);
+        return Column(
+          spacing: 12,
+          children: [
+            row([standard, archive]),
+            city,
+          ],
         );
       },
     );
@@ -333,6 +350,38 @@ class _ArchivePreview extends StatelessWidget {
               weight: FontWeight.w600,
               height: 1,
             ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The 2077 interface in miniature: its own room with the year on the wall.
+class _CityPreview extends StatelessWidget {
+  const _CityPreview({required this.style});
+
+  final N77Style style;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: style.ground,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.asset(
+          'assets/n77/preview_${style.isDark ? 'night' : 'day'}.jpg',
+          fit: BoxFit.cover,
+          alignment: const Alignment(0, -0.5),
+          filterQuality: FilterQuality.medium,
+        ),
+        Positioned(
+          left: 14,
+          bottom: 10,
+          child: Text(
+            '2077',
+            textScaler: TextScaler.noScaling,
+            style: N77Type.style(size: 32, color: style.text, height: 1),
           ),
         ),
       ],

@@ -36,6 +36,9 @@ import 'package:studyking/features/teaching/data/models/conversation_message_mod
 import 'package:studyking/features/mentor/presentation/widgets/reported_feedback_panel.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart'
     show reportedLessonFeedbackProvider;
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_extent.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
@@ -977,7 +980,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         toolbarHeight: ScreenAppBar.heightFor(context, titleLines: 1),
         titleLines: 1,
         maxWidth: ResponsiveUtils.formMaxWidth,
-        title: Text(l10n.mentorGreeting),
+        title: N77Head(l10n.mentorGreeting),
         commands: [
           AppBarAction(
             Icons.analytics_outlined,
@@ -1070,8 +1073,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   if (!_isLoadingUpcoming && _upcomingLessons.isNotEmpty)
                     _buildRescheduleSection(l10n),
                   _buildReportedFeedbackSection(),
-                  Expanded(
-                    child: _messages.isEmpty
+                  _talk(
+                    _messages.isEmpty
                         ? MentorWelcome(
                             onSchedule: () {
                               _textController.text = l10n.mentorHelpScheduleHint;
@@ -1556,16 +1559,56 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     });
   }
 
+  /// Writes what the mentor offered into the field. The student sends it, as it
+  /// is or with more to it.
+  void _suggest(String words) {
+    _textController.value = TextEditingValue(
+      text: words,
+      selection: TextSelection.collapsed(offset: words.length),
+    );
+    _inputFocusNode.requestFocus();
+  }
+
+  /// Whether nothing has been said but the first words.
+  bool get _isFresh =>
+      _messages.length == 1 && _messages.single.message.id == 'welcome';
+
+  /// The room for what is said. Beside the room of 2077 the words of a new talk
+  /// take what they need, and the field to answer in stands right below them; it
+  /// goes down to the foot of the page when the talk begins.
+  Widget _talk(Widget said) {
+    if (!N77Extent.of(context)) return Expanded(child: said);
+    final still =
+        ref.watch(settingsProvider).reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
+    return Flexible(
+      // It cannot take no time at all: it would be laid out while it is.
+      child: still
+          ? said
+          : AnimatedSize(
+              duration: N77Motion.panel,
+              curve: N77Motion.curve,
+              alignment: Alignment.topCenter,
+              child: said,
+            ),
+    );
+  }
+
   Widget _buildMessageList(bool reduceMotion) {
     final l10n = _localizations(context);
     final errorText = l10n.errorWithResponse;
     return Align(
       alignment: Alignment.topCenter,
+      heightFactor: _isFresh && N77Extent.of(context) ? 1 : null,
       child: ListView.builder(
         controller: _scrollController,
         reverse: true,
         shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        // There is room enough below a large title.
+        padding: EdgeInsets.only(
+          top: N77Head.of(context) == null ? 8 : 0,
+          bottom: 8,
+        ),
         itemCount: _messages.length,
         itemBuilder: (context, offset) {
           final index = _messages.length - offset - 1;
@@ -1586,6 +1629,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                       message: chatMsg.message,
                       bubble: true,
                       reduceMotion: reduceMotion,
+                      onAsk: _isInitialized ? _suggest : null,
                       onSpeak:
                           chatMsg.message.role == MessageRole.mentor &&
                               _voiceOutputEnabled &&

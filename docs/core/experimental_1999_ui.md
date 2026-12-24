@@ -1,13 +1,13 @@
 # Experimental mode and the 1999 interface
 
-Settings > Interface Style has an **Experimental Mode** switch. While it is on, the user can pick an interface style: **Standard**, or **1999**, one lamp-lit study room at the end of the century, seen by night or by day. Only the presentation changes. No study data, routes, names or behaviour depend on the style.
+Settings > Interface Style has an **Experimental Mode** switch. While it is on, the user can pick an interface style: **Standard**, **2077** ([experimental_2077_ui.md](experimental_2077_ui.md)), or **1999**, one lamp-lit study room at the end of the century, seen by night or by day. Only the presentation changes. No study data, routes, names or behaviour depend on the style.
 
 ## Settings
 
 | Field | Type | Meaning |
 |---|---|---|
 | `SettingsBox.experimentalModeEnabled` | `bool` | Shows the style choices and lets them take effect |
-| `SettingsBox.uiStyle` | `String` | `AppUiStyle.storageKey`: `standard` or `1999` |
+| `SettingsBox.uiStyle` | `String` | `AppUiStyle.storageKey`: `standard`, `1999` or `2077` |
 
 Read `SettingsBox.effectiveUiStyle`, not `uiStyle`: it returns `standard` while experimental mode is off. The picked style is kept, so turning the mode back on restores it. Unknown stored values fall back to `standard`. Both fields are part of the backup format.
 

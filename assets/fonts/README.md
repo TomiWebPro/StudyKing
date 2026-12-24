@@ -25,3 +25,9 @@ not use them.
 |---|---|---|
 | `BodoniModa-400.ttf`, `BodoniModa-600.ttf` | Bodoni Moda (The Bodoni Moda Project Authors) | SIL Open Font License 1.1 (`OFL-BodoniModa.txt`) |
 | `NotoSerifText.ttf` | Noto Serif SC 2.002 (Adobe, Google), Latin subset, weight axis kept | SIL Open Font License 1.1 (`OFL-NotoSerif.txt`) |
+
+Used by the experimental 2077 interface (`docs/core/experimental_2077_ui.md`):
+
+| File | Source | License |
+|---|---|---|
+| `N77Cut-500.ttf`, `N77Cut-700.ttf` | drawn for StudyKing by `tool/n77_type` | that of this repository |

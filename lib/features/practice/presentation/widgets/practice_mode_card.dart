@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -23,6 +25,10 @@ class PracticeModeCard extends StatelessWidget {
   /// Place in the list of modes, where the interface numbers them.
   final int? order;
 
+  /// What its key says if this is what the page is for, where the interface
+  /// shows it.
+  final String? action;
+
   const PracticeModeCard({
     super.key,
     required this.icon,
@@ -34,6 +40,7 @@ class PracticeModeCard extends StatelessWidget {
     this.onTapDisabled,
     this.badge,
     this.order,
+    this.action,
   });
 
   static TextStyle titleStyle(BuildContext context) =>
@@ -77,6 +84,34 @@ class PracticeModeCard extends StatelessWidget {
                     archive,
                   ).apply(color: archive.accentText, fontSizeFactor: 0.76),
                 ),
+        ),
+      );
+    }
+    if (N77Style.maybeOf(context) case final city?) {
+      final activate = isAvailable ? onTap : onTapDisabled;
+      return Semantics(
+        excludeSemantics: true,
+        button: true,
+        label: semanticLabel,
+        enabled: isAvailable,
+        onTap: activate,
+        child: N77Row(
+          style: city,
+          action: action,
+          margin: EdgeInsets.zero,
+          leading: N77Tile(
+            style: city,
+            icon: icon,
+            color: isAvailable ? null : city.textFaint,
+          ),
+          title: title,
+          subtitle: Text(subtitle),
+          enabled: isAvailable,
+          onTap: activate,
+          // Beside its key it says in words how many there are.
+          trailing: badgeLabel == null || action != null
+              ? null
+              : N77Count(style: city, value: badgeLabel),
         ),
       );
     }

@@ -421,6 +421,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             child: Text(l10n.delete),
           ),

@@ -4291,10 +4291,46 @@ abstract class AppLocalizations {
   /// **'Rain, film grain and a clock tower'**
   String get interfaceStyle1999Description;
 
+  /// No description provided for @interfaceStyle2077.
+  ///
+  /// In en, this message translates to:
+  /// **'2077'**
+  String get interfaceStyle2077;
+
+  /// No description provided for @interfaceStyle2077Description.
+  ///
+  /// In en, this message translates to:
+  /// **'A city at the window, light on the desk'**
+  String get interfaceStyle2077Description;
+
+  /// No description provided for @cityArrivalCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Time is running forward'**
+  String get cityArrivalCaption;
+
+  /// Stands under a very large number, the reviews that are due
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{review is due} other{reviews are due}}'**
+  String cityCoverDue(int count);
+
+  /// No description provided for @cityCoverClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is due'**
+  String get cityCoverClear;
+
+  /// No description provided for @cityCoverClearNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Practice something new, or go back to a topic you like.'**
+  String get cityCoverClearNote;
+
   /// No description provided for @interfaceStyleHighContrastNote.
   ///
   /// In en, this message translates to:
-  /// **'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.'**
+  /// **'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the other styles.'**
   String get interfaceStyleHighContrastNote;
 
   /// No description provided for @interfaceStyleReplay.
@@ -4716,6 +4752,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 correct} other{{count} correct}}'**
   String correctCountLabel(int count);
+
+  /// Label of the number of questions due in a subject
+  ///
+  /// In en, this message translates to:
+  /// **'Due'**
+  String get subjectDue;
+
+  /// Label of the day a subject was studied last
+  ///
+  /// In en, this message translates to:
+  /// **'Last studied'**
+  String get subjectLastStudied;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'What should I study next?'**
+  String get mentorAskNext;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'Plan my week'**
+  String get mentorAskWeek;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'How am I doing?'**
+  String get mentorAskProgress;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'Move one of my lessons'**
+  String get mentorAskMove;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'Set a goal for this term'**
+  String get mentorAskGoal;
+
+  /// Something a student may ask the mentor, in the student's words
+  ///
+  /// In en, this message translates to:
+  /// **'Cheer me on'**
+  String get mentorAskMotivation;
 
   /// Welcome message body in mentor screen
   ///
@@ -8656,6 +8740,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Focus Mode has two modes: Practice (study hub with inline and full practice sessions) and Timer (silent focus timer). Session types (Quick Practice, Spaced Repetition, Weak Areas, Free Focus) affect which questions appear in inline practice. Timer mode is for distraction-free focus without questions. Session stats appear below.'**
   String get focusFirstVisitHelp;
+
+  /// The help of focus mode in one short line, before it is opened. Keep it under 34 letters.
+  ///
+  /// In en, this message translates to:
+  /// **'Study runs a timer, Practice asks questions'**
+  String get focusFirstVisitShort;
 
   /// Section title for content management settings
   ///

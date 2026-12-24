@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
 enum ScreenBreakpoint {
@@ -94,11 +95,16 @@ class ResponsiveUtils {
   static double columnInset(BuildContext context, double width) =>
       math.max(0, (MediaQuery.sizeOf(context).width - width) / 2);
 
+  /// How far everything stays from the edge of a phone. In 2077 titles, text
+  /// and keys share one line with what the toolbar of the system keeps to.
+  static double _edge(BuildContext context) =>
+      N77Style.maybeOf(context) == null ? 12 : 16;
+
   static EdgeInsets screenPadding(BuildContext context) {
     final bp = breakpointOf(context);
     switch (bp) {
       case ScreenBreakpoint.xs:
-        return const EdgeInsets.all(12);
+        return EdgeInsets.all(_edge(context));
       case ScreenBreakpoint.sm:
         return const EdgeInsets.all(16);
       case ScreenBreakpoint.md:
@@ -120,7 +126,7 @@ class ResponsiveUtils {
     final bp = breakpointOf(context);
     switch (bp) {
       case ScreenBreakpoint.xs:
-        return const EdgeInsets.symmetric(horizontal: 12, vertical: 8);
+        return EdgeInsets.symmetric(horizontal: _edge(context), vertical: 8);
       case ScreenBreakpoint.sm:
         return const EdgeInsets.symmetric(horizontal: 16, vertical: 8);
       case ScreenBreakpoint.md:

@@ -9,6 +9,9 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart'
+    show SubjectDigest, subjectDigestProvider;
 import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
@@ -135,6 +138,7 @@ Widget _buildTestApp(
   SessionRepository? sessionRepo,
   ThemeData? theme,
   ThemeData? darkTheme,
+  Map<String, SubjectDigest>? digest,
 }) {
   return ProviderScope(
     overrides: [
@@ -142,6 +146,7 @@ Widget _buildTestApp(
       sessionRepositoryProvider.overrideWithValue(
         sessionRepo ?? _FakeSessionRepository(),
       ),
+      if (digest != null) subjectDigestProvider.overrideWith((_) => digest),
     ],
     child: MaterialApp(
       theme: theme,
@@ -160,6 +165,56 @@ Subject _subject({required String id, required String name, String? code, String
 }
 
 void main() {
+  group('in 2077', () {
+    final theme = AppTheme.city2077Theme(brightness: Brightness.dark);
+    final digest = <String, SubjectDigest>{
+      's1': (due: 12, last: DateTime(2026, 12, 21)),
+      's2': (due: 0, last: null),
+    };
+
+    Future<void> open(WidgetTester tester, Size size) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = size;
+      addTearDown(tester.view.reset);
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: 's1', name: 'Physics', code: 'PHY'))
+        ..addSubject(_subject(id: 's2', name: 'Biology'));
+      await tester.pumpWidget(
+        _buildTestApp(
+          _FakeSubjectRepository(box),
+          theme: theme,
+          digest: digest,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    testWidgets('a subject is a plate that tells what is due', (tester) async {
+      await open(tester, const Size(1200, 900));
+      final first = tester.getRect(find.text('Physics'));
+      final second = tester.getRect(find.text('Biology'));
+      expect(first.top, second.top, reason: 'beside each other');
+      expect(find.text('12'), findsOneWidget);
+      await tester.tap(find.text('Physics'));
+      await tester.pumpAndSettle();
+      expect(find.text('Detail Mock'), findsOneWidget);
+    });
+
+    testWidgets('on a phone it is a row, with a mark if something is due', (
+      tester,
+    ) async {
+      await open(tester, const Size(375, 812));
+      expect(
+        tester.getRect(find.text('Biology')).top,
+        greaterThan(tester.getRect(find.text('Physics')).bottom),
+      );
+      expect(find.byType(N77Count), findsOneWidget);
+      expect(find.text('12 due'), findsOneWidget);
+    });
+  });
+
   group('SubjectListScreen', () {
     testWidgets('shows empty state when no subjects', (tester) async {
       final box = _FakeSubjectBox();

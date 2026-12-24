@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -38,6 +40,14 @@ abstract final class RowLeading {
   static Widget tile(BuildContext context, IconData glyph, Color color) {
     if (R99Style.maybeOf(context) case final archive?) {
       return SizedBox(width: 40, child: icon(glyph, color: archive.camel));
+    }
+    if (N77Style.maybeOf(context) case final city?) {
+      final off = color == Theme.of(context).colorScheme.onSurfaceVariant;
+      return N77Tile(
+        style: city,
+        icon: glyph,
+        color: off ? city.textFaint : null,
+      );
     }
     final size = MediaQuery.sizeOf(context).width >= 768 ? 56.0 : 48.0;
     return Container(

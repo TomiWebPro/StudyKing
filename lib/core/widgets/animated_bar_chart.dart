@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/theme/r99_shapes.dart';
+import 'package:studyking/core/theme/n77_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -55,7 +57,9 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
   Widget _buildBar(BuildContext context, double height, String day, int count, int maxCount, ThemeData theme, double barWidth, Color accentColor) {
     final isGap = widget.gapWeeks.contains(day);
     final archive = R99Style.maybeOf(context);
-    if (archive != null && !isGap) {
+    final city = N77Style.maybeOf(context);
+    final rest = archive?.textFaint ?? city?.lineStrong;
+    if (rest != null && !isGap) {
       // A stroke for a day with work, a dash on the line for one without.
       return SizedBox(
         height: height,
@@ -64,9 +68,9 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
           child: AnimatedContainer(
             duration: widget.reduceMotion ? Duration.zero : Timeouts.barChartAnimation,
             curve: Curves.easeOutCubic,
-            width: 14,
+            width: city == null ? 14 : 22,
             height: count > 0 ? height : 2,
-            color: count > 0 ? accentColor : archive.textFaint,
+            color: count > 0 ? accentColor : rest,
           ),
         ),
       );
@@ -143,11 +147,20 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
         : 0;
     final maxCount = rawMax > 0 ? rawMax : 1;
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
 
     return Container(
       padding: ResponsiveUtils.cardPadding(context),
       decoration: archive != null
           ? ShapeDecoration(shape: R99RuleBorder(color: archive.lineStrong))
+          : city != null
+          ? ShapeDecoration(
+              color: city.panel,
+              shape: N77CutBorder(
+                side: BorderSide(color: city.line),
+                cuts: const N77Cuts.end(12),
+              ),
+            )
           : BoxDecoration(
               color: theme.colorScheme.surfaceContainerHighest,
               borderRadius: AppRadius.circularSm,

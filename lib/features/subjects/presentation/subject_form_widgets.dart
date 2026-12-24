@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
@@ -81,6 +82,7 @@ class SubjectColorSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -111,7 +113,9 @@ class SubjectColorSelector extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.2),
                   border: Border.all(
-                    color: isSelected ? color : Theme.of(context).colorScheme.outlineVariant,
+                    color: isSelected
+                        ? city?.signal ?? color
+                        : Theme.of(context).colorScheme.outlineVariant,
                     width: isSelected ? 2 : 1,
                   ),
                   borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
@@ -131,7 +135,7 @@ class SubjectColorSelector extends StatelessWidget {
                     Text(
                       ColorUtils.getColorLabel(colorString, l10n: l10n),
                       style: TextStyle(
-                        color: isSelected && archive == null
+                        color: isSelected && archive == null && city == null
                             ? color
                             : Theme.of(context).colorScheme.onSurface,
                         fontWeight:

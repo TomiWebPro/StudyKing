@@ -4,6 +4,7 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -685,7 +686,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         }
       },
       child: Scaffold(
-      appBar: AppBar(title: Text(l10n.apiConfiguration)),
+      appBar: AppBar(title: N77Head(l10n.apiConfiguration)),
       body: SingleChildScrollView(
         padding: ResponsiveUtils.screenPadding(context),
         physics: const AlwaysScrollableScrollPhysics(),

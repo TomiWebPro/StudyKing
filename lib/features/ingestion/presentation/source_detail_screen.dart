@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -576,11 +577,11 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     final theme = Theme.of(context);
 
     if (_isLoading) {
-      return Scaffold(appBar: AppBar(title: Text(l10n.loading)), body: const LoadingScreen());
+      return Scaffold(appBar: AppBar(title: N77Head(l10n.loading)), body: const LoadingScreen());
     }
     if (_error != null || _source == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.sourceDetail)),
+        appBar: AppBar(title: N77Head(l10n.sourceDetail)),
         body: Center(
           child: ErrorRetryWidget(
             message: _error == _SourceLoadError.somethingWentWrong
@@ -614,7 +615,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(source.title),
+        title: N77Head(source.title),
         actions: [
           if (status == ProcessingStatus.failed)
             IconButton(
@@ -885,6 +886,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.tonalIcon(
+                    style: AppTheme.tonalButtonStyle(context),
                     onPressed: _isGeneratingGuide ? null : _generateStudyGuide,
                     icon: _isGeneratingGuide
                         ? const SizedBox(

@@ -1,7 +1,13 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
+import 'package:studyking/core/widgets/n77/n77_carry.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -74,12 +80,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   /// What the student picked, or null for what the page opens with.
   bool? _pickedStudyMode;
 
-  /// Practice instead of the timer. In 1999 the page opens with the timer,
+  /// Practice instead of the timer. With a room the page opens with the timer,
   /// which is what the hourglass beside it promises, unless a lesson sent the
   /// student here to practice.
   bool get _studyMode =>
       _pickedStudyMode ??
-      (R99Style.maybeOf(context) == null || widget.preselectedTopicId != null);
+      (!hasRoomBehind(context) || widget.preselectedTopicId != null);
 
   FocusSessionType _sessionType = FocusSessionType.spacedRepetition;
   Map<String, double> _masteryBeforeValues = {};
@@ -1007,12 +1013,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
     if (!_initialized) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.focusMode)),
+        appBar: AppBar(title: N77Head(l10n.focusMode)),
         body: const LoadingIndicator(),
       );
     }
 
-    final archive = R99Style.maybeOf(context);
+    final roomy = hasRoomBehind(context);
 
     return PopScope(
       // An in-flight start must not be popped: startSession would keep
@@ -1028,11 +1034,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       },
       child: Scaffold(
       appBar: AppBar(
-        titleSpacing: archive == null
-            ? null
-            : ResponsiveUtils.screenPadding(context).left,
+        titleSpacing: roomy ? ResponsiveUtils.screenPadding(context).left : null,
         // The page goes by the name its tab has.
-        title: Text(archive == null ? l10n.focusMode : l10n.focusTab),
+        title: N77Head(roomy ? l10n.focusTab : l10n.focusMode),
         actions: [
           IconButton(
             icon: const Icon(Icons.help_outline),
@@ -1070,10 +1074,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               _buildOnboardingCard(l10n),
               const SizedBox(height: 12),
             ],
-            if (archive == null)
-              _buildModeToggle(cs, l10n)
-            else
-              _buildModeTabs(l10n),
+            if (roomy) _buildModeTabs(l10n) else _buildModeToggle(cs, l10n),
             if (widget.preselectedTopicId != null || widget.preselectedSubjectId != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -1104,7 +1105,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               ),
             const SizedBox(height: 12),
             _changing(
-              archive != null,
+              roomy,
               _inBreak && _completedSession != null
                   ? ('break', _buildBreakView(theme, cs, l10n))
                   : _service.hasActiveSession
@@ -1182,7 +1183,69 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  /// The help in one line, which opens when somebody wants to read it: the
+  /// page is for starting.
+  Widget _buildHelpLine(N77Style style, AppLocalizations l10n) {
+    final text = Theme.of(context).textTheme;
+    return N77Panel(
+      style: style,
+      color: style.signal.withValues(alpha: 0.08),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: _helpOpen,
+              child: InkWell(
+                onTap: () => setState(() => _helpOpen = !_helpOpen),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(14, 14, 0, 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 10,
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        size: 20,
+                        color: style.signalText,
+                      ),
+                      Expanded(
+                        child: Text(
+                          _helpOpen
+                              ? l10n.focusFirstVisitHelp
+                              : l10n.focusFirstVisitShort,
+                          maxLines: _helpOpen ? null : 1,
+                          overflow: _helpOpen ? null : TextOverflow.ellipsis,
+                          style: text.bodyMedium?.copyWith(height: 1.45),
+                        ),
+                      ),
+                      Icon(
+                        _helpOpen ? Icons.expand_less : Icons.expand_more,
+                        size: 20,
+                        color: style.textSoft,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close, size: 18),
+            tooltip: l10n.gotIt,
+            onPressed: _dismissOnboarding,
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _helpOpen = false;
+
   Widget _buildOnboardingCard(AppLocalizations l10n) {
+    if (N77Style.maybeOf(context) case final city?) {
+      return _buildHelpLine(city, l10n);
+    }
     return Card(
       margin: EdgeInsets.zero,
       color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
@@ -1217,6 +1280,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: FilledButton.tonalIcon(
+                style: AppTheme.tonalButtonStyle(context),
                 onPressed: _dismissOnboarding,
                 icon: const Icon(Icons.check, size: 18),
                 label: Text(l10n.gotIt),
@@ -1362,14 +1426,15 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
     final totalDue = _dueCounts.values.fold(0, (a, b) => a + b);
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (archive != null)
+        if (archive != null || city != null)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 24,
+            spacing: city == null ? 24 : 10,
             children: [
               for (final (value, label) in [
                 ('$totalDue', l10n.dueForReview),
@@ -1377,11 +1442,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               ])
                 Expanded(
                   child: MergeSemantics(
-                    child: R99Figure(
-                      style: archive,
-                      value: value,
-                      label: label,
-                    ),
+                    child: archive != null
+                        ? R99Figure(style: archive, value: value, label: label)
+                        : N77Figure(style: city!, value: value, label: label),
                   ),
                 ),
             ],
@@ -1433,6 +1496,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         if (archive != null)
           for (final (index, subject) in _subjects.indexed)
             _buildSubjectEntry(archive, l10n, index + 1, subject)
+        else if (city != null)
+          for (final subject in _subjects) _buildSubjectKey(city, l10n, subject)
         else
           ..._subjects.map((subject) => _buildSubjectPracticeCard(theme, cs, l10n, subject)),
         const SizedBox(height: 12),
@@ -1585,6 +1650,31 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  Widget _buildSubjectKey(
+    N77Style style,
+    AppLocalizations l10n,
+    Subject subject,
+  ) {
+    final due = _dueCounts[subject.id] ?? 0;
+    final color = ColorUtils.stringToColor(subject.color);
+    return Semantics(
+      button: true,
+      child: N77Row(
+        style: style,
+        leading: N77Tile(
+          style: style,
+          icon: subject.icon,
+          fill: color,
+          color: ColorUtils.contrastingTextColor(color),
+        ),
+        title: subject.name,
+        subtitle: Text(_practiceState(l10n, subject)),
+        trailing: due == 0 ? null : N77Count(style: style, value: '$due'),
+        onTap: () => _showPracticeOptions(subject),
+      ),
+    );
+  }
+
   String _practiceState(AppLocalizations l10n, Subject subject) {
     final due = _dueCounts[subject.id] ?? 0;
     if (due > 0) return l10n.dueQuestionsCount(due);
@@ -1659,11 +1749,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _showPracticeOptions(Subject subject) async {
     final l10n = AppLocalizations.of(context)!;
-    final archive = R99Style.maybeOf(context);
+    final roomy = hasRoomBehind(context);
     // Some may have been made elsewhere since the last look.
-    if (archive != null && _lacksQuestions(subject)) await _loadDueCounts();
+    if (roomy && _lacksQuestions(subject)) await _loadDueCounts();
     if (!mounted) return;
-    if (archive != null && _lacksQuestions(subject)) {
+    if (roomy && _lacksQuestions(subject)) {
       // Every way from here would end on an empty page.
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1692,9 +1782,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               leading: const Icon(Icons.quickreply),
               // The kind that is chosen above is the one that starts.
               title: Text(
-                archive == null
-                    ? l10n.quickPractice
-                    : _labelForSessionType(_sessionType, l10n),
+                roomy
+                    ? _labelForSessionType(_sessionType, l10n)
+                    : l10n.quickPractice,
               ),
               subtitle: Text(l10n.inlinePracticeSubtitle),
               onTap: () {
@@ -2100,6 +2190,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   Widget _buildSetupView(ThemeData theme, AppLocalizations l10n) {
     final presets = [10, 15, 25, 30, 45, 60];
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
+    // On a phone in 2077 the length and the key come first, so that nobody has
+    // to scroll to begin.
+    final short = city != null && ResponsiveUtils.breakpointOf(context).isXs;
+    final start = SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: N77Token(
+                tag: 'act',
+                child: FilledButton.icon(
+                  onPressed: _starting ? null : _startFocus,
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(
+                    l10n.focusForMinutes(_selectedMinutes),
+                    style: const TextStyle(fontSize: 16),
+                  ),
+                ),
+              ),
+            );
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -2107,6 +2216,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (!short) ...[
             Row(
               children: [
                 Icon(Icons.timer_outlined, color: theme.colorScheme.primary),
@@ -2132,22 +2242,30 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               ),
             ),
             const SizedBox(height: 12),
-            if (archive != null)
+            ],
+            if (archive != null || city != null)
               // The slider and the button say it to assistive technology.
               ExcludeSemantics(
                 child: Text(
                   l10n.durationMinutes(_selectedMinutes),
-                  style: R99Figure.valueStyle(
-                    context,
-                    archive,
-                  ).apply(fontSizeFactor: 1.8),
+                  style: archive != null
+                      ? R99Figure.valueStyle(
+                          context,
+                          archive,
+                        ).apply(fontSizeFactor: 1.8)
+                      : AppTheme.kpiStyle(
+                          context,
+                          color: city!.text,
+                        )?.apply(fontSizeFactor: 2.6),
                 ),
               ),
             FocusTraversalGroup(
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   // Two even rows on a phone, so that no chip is left over.
-                  final width = archive != null && constraints.maxWidth < 440
+                  final width =
+                      (archive != null || city != null) &&
+                          constraints.maxWidth < 440
                       ? (constraints.maxWidth - 16) / 3
                       : null;
                   return Wrap(
@@ -2193,19 +2311,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               label: l10n.minutesValue(_selectedMinutes),
               onChanged: (v) => setState(() => _selectedMinutes = v.round()),
             ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: FilledButton.icon(
-                onPressed: _starting ? null : _startFocus,
-                icon: const Icon(Icons.play_arrow),
-                label: Text(
-                  l10n.focusForMinutes(_selectedMinutes),
-                  style: const TextStyle(fontSize: 16),
-                ),
-              ),
-            ),
+            SizedBox(height: short ? 8 : 24),
+            if (city == null) start else N77Key(child: start),
+            // It need not be chosen, and stands below the key there.
+            if (short) ...[const SizedBox(height: 16), _buildSubjectPicker()],
           ],
         ),
       ),

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/widgets/r99/r99_cover.dart';
 import 'package:studyking/core/widgets/r99/r99_dusk.dart';
 
@@ -37,9 +37,9 @@ class _TabNavigatorState extends State<TabNavigator> {
   Widget build(BuildContext context) {
     final navigatorKey = widget.navigatorKey;
     final observers = widget.observers;
-    // Only the 1999 interface has things that go along to the next page.
+    // Only where there is a room do things go along to the next page.
     final flies =
-        R99Style.maybeOf(context) != null &&
+        hasRoomBehind(context) &&
         !MediaQuery.disableAnimationsOf(context);
     // Let system back pop a route pushed inside this tab instead of
     // exiting the app (#2074): the root Navigator only holds the tab

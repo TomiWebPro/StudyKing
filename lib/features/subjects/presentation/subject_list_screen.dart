@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' show DateFormat;
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,7 +67,7 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
-        title: Text(l10n.mySubjects),
+        title: N77Head(l10n.mySubjects, fact: _fact(l10n)),
         actions: [
           Semantics(
             label: l10n.topics,
@@ -151,6 +158,10 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
         // Asked for out here: what an entry reads from the context of the lazy
         // list is not read again when the light changes.
         final archive = R99Style.maybeOf(context);
+        final city = N77Style.maybeOf(context);
+        if (city != null) {
+          return _keys(context, city, subjects, sessionCountsAsync);
+        }
         return ListView.builder(
           padding: ResponsiveUtils.listPadding(context),
           itemCount: subjects.length,
@@ -211,6 +222,234 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
     );
   }
 
+  /// How many there are and how much is due, as far as it is known.
+  String? _fact(AppLocalizations l10n) {
+    if (N77Style.maybeOf(context) == null) return null;
+    final digests = ref.watch(subjectDigestProvider).value?.values;
+    if (digests == null || digests.isEmpty) return null;
+    final due = digests.fold(0, (sum, digest) => sum + digest.due);
+    return [
+      l10n.subjectsCount(digests.length),
+      if (due > 0) l10n.dueQuestionsCount(due),
+    ].join(' · ');
+  }
+
+  /// Plates in two columns, or keys below each other on a phone.
+  Widget _keys(
+    BuildContext context,
+    N77Style style,
+    List<Subject> subjects,
+    AsyncValue<Map<String, int>> sessionCountsAsync,
+  ) => LayoutBuilder(
+    builder: (_, constraints) {
+      final columns = constraints.maxWidth >= 620 ? 2 : 1;
+      const gap = 12.0;
+      return ListView.builder(
+        padding: ResponsiveUtils.listPadding(context),
+        itemCount: (subjects.length / columns).ceil(),
+        itemBuilder: (_, row) {
+          final first = row * columns;
+          if (columns == 1) {
+            return _buildSubjectKey(
+              context,
+              style,
+              subjects[first],
+              sessionCountsAsync,
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.only(bottom: gap),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: gap,
+                children: [
+                  for (var i = first; i < first + columns; i++)
+                    Expanded(
+                      child: i < subjects.length
+                          ? _buildSubjectPlate(
+                              context,
+                              style,
+                              subjects[i],
+                              sessionCountsAsync,
+                            )
+                          : const SizedBox(),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+
+  /// The subject as a plate: its mark, its name, and what there is of it.
+  Widget _buildSubjectPlate(
+    BuildContext context,
+    N77Style style,
+    Subject subject,
+    AsyncValue<Map<String, int>> sessionCountsAsync,
+  ) {
+    final l10n = AppLocalizations.of(context)!;
+    final text = Theme.of(context).textTheme;
+    final soft = text.bodySmall?.copyWith(color: style.textSoft);
+    final digest = ref.watch(subjectDigestProvider);
+    final known = digest.value?[subject.id];
+    final failed = digest.hasError ? l10n.somethingWentWrong : '…';
+    return Semantics(
+      label: subject.name,
+      button: true,
+      child: Card(
+        child: InkWell(
+          onTap: () => _openSubject(context, subject),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 260),
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                spacing: 18,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      N77Tile(
+                        style: style,
+                        icon: subject.icon,
+                        size: 48,
+                        color: style.inkOf(
+                          ColorUtils.stringToColor(subject.color),
+                        ),
+                      ),
+                      const Spacer(),
+                      const DirectionalChevron(size: 20),
+                    ],
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 6,
+                    children: [
+                      Text(subject.name, style: text.headlineMedium),
+                      Wrap(
+                        spacing: 16,
+                        runSpacing: 4,
+                        children: [
+                          if (subject.code case final code?)
+                            Text(code, style: soft),
+                          _sessionCount(context, subject, sessionCountsAsync),
+                        ],
+                      ),
+                    ],
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: style.line)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 14),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 12,
+                        children: [
+                          for (final (flex, label, value) in [
+                            (
+                              3,
+                              l10n.topics,
+                              formatCompactNumber(
+                                subject.topicIds.length,
+                                l10n.localeName,
+                              ),
+                            ),
+                            (
+                              3,
+                              l10n.subjectDue,
+                              known == null
+                                  ? failed
+                                  : formatCompactNumber(
+                                      known.due,
+                                      l10n.localeName,
+                                    ),
+                            ),
+                            (
+                              5,
+                              l10n.subjectLastStudied,
+                              known == null
+                                  ? failed
+                                  : known.last == null
+                                  ? '–'
+                                  : _day(known.last!, l10n),
+                            ),
+                          ])
+                            Expanded(
+                              flex: flex,
+                              child: N77Figure(
+                                style: style,
+                                label: label,
+                                value: value,
+                                framed: false,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Without the year, which a figure on a plate has no room for.
+  static String _day(DateTime time, AppLocalizations l10n) =>
+      DateTime.now().dateOnly.difference(time.dateOnly).inDays < 2
+      ? formatDate(time, l10n: l10n)
+      : DateFormat.MMMd(l10n.localeName).format(time);
+
+  /// The subject as a key with its own colour on it.
+  Widget _buildSubjectKey(
+    BuildContext context,
+    N77Style style,
+    Subject subject,
+    AsyncValue<Map<String, int>> sessionCountsAsync,
+  ) {
+    final wide = MediaQuery.sizeOf(context).width >= 560;
+    final count = _sessionCount(context, subject, sessionCountsAsync);
+    final code = subject.code;
+    final l10n = AppLocalizations.of(context)!;
+    final due = ref.watch(subjectDigestProvider).value?[subject.id]?.due ?? 0;
+    return Semantics(
+      label: subject.name,
+      button: true,
+      child: N77Row(
+        style: style,
+        leading: N77Tile(
+          style: style,
+          icon: subject.icon,
+          size: 48,
+          color: style.inkOf(ColorUtils.stringToColor(subject.color)),
+        ),
+        title: subject.name,
+        subtitle: code == null && wide
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [if (code != null) Text(code), if (!wide) count],
+              ),
+        trailing: wide
+            ? count
+            : due > 0
+            ? N77Count(style: style, value: l10n.dueQuestionsCount(due))
+            : null,
+        onTap: () => _openSubject(context, subject),
+      ),
+    );
+  }
+
   Widget _sessionCount(
     BuildContext context,
     Subject subject,
@@ -231,9 +470,9 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
             ? l10n.somethingWentWrong
             : count > 0
             ? l10n.sessionsCount(count)
-            : R99Style.maybeOf(context) == null
-            ? l10n.practiceSessions
-            : l10n.noSessionsYet;
+            : hasRoomBehind(context)
+            ? l10n.noSessionsYet
+            : l10n.practiceSessions;
         return Text(label, style: style);
       },
       loading: () => Text(

@@ -1,0 +1,5 @@
+name: n77_type
+description: Draws the display face of the 2077 interface.
+publish_to: none
+environment:
+  sdk: ^3.10.0

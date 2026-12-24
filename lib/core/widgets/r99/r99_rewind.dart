@@ -161,6 +161,7 @@ class R99Rewind extends StatefulWidget {
     required this.skipLabel,
     required this.onCovered,
     required this.onDone,
+    this.year,
     this.landing,
     this.place,
   });
@@ -169,6 +170,9 @@ class R99Rewind extends StatefulWidget {
   static const int targetYear = 1999;
 
   final DateTime now;
+
+  /// The year it starts in, which is the one of [now] if there is none.
+  final int? year;
 
   /// What happens, for those who cannot see it.
   final String caption;
@@ -343,6 +347,7 @@ class _R99RewindState extends State<R99Rewind> with TickerProviderStateMixin {
       pixelRatio: pixelRatio,
       brightness: _brightness,
       now: widget.now,
+      year: widget.year ?? widget.now.year,
       place: place,
     );
   }
@@ -473,6 +478,7 @@ class _Set {
     required double pixelRatio,
     required this.brightness,
     required DateTime now,
+    required int year,
     required this.place,
   }) : hour = R99Hour.of(
          R99Plate.home,
@@ -482,7 +488,7 @@ class _Set {
        // As large as the screen lets a whole dial be.
        reach = math.min(size.height * 0.355, size.width * 0.47),
        clock = Offset(size.width / 2, size.height * 0.46),
-       year = now.year.toDouble(),
+       year = year.toDouble(),
        hours = DialTime.of(now).minute {
     tower = R99Tower(
       brightness: brightness,

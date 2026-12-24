@@ -3174,7 +3174,13 @@
   "interfaceStyleStandardDescription": "El aspecto habitual de StudyKing",
   "interfaceStyle1999": "1999",
   "interfaceStyle1999Description": "Lluvia, grano de película y una torre del reloj",
-  "interfaceStyleHighContrastNote": "El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.",
+  "interfaceStyle2077": "2077",
+  "interfaceStyle2077Description": "Una ciudad en la ventana, luz sobre la mesa",
+  "cityArrivalCaption": "El tiempo corre hacia adelante",
+  "cityCoverDue": "{count, plural, =1{repaso pendiente} other{repasos pendientes}}",
+  "cityCoverClear": "Nada pendiente",
+  "cityCoverClearNote": "Practique algo nuevo o vuelva a un tema que le guste.",
+  "interfaceStyleHighContrastNote": "El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver los demás estilos.",
   "interfaceStyleReplay": "Repetir la apertura",
   "archiveRewindCaption": "La lluvia vuelve a subir",
   "archiveCoverTitle": "Antes de que cese la lluvia",
@@ -3447,6 +3453,38 @@
         "type": "int"
       }
     }
+  },
+  "subjectDue": "Pendientes",
+  "@subjectDue": {
+    "description": "Label of the number of questions due in a subject"
+  },
+  "subjectLastStudied": "Último estudio",
+  "@subjectLastStudied": {
+    "description": "Label of the day a subject was studied last"
+  },
+  "mentorAskNext": "¿Qué debo estudiar ahora?",
+  "@mentorAskNext": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskWeek": "Planifica mi semana",
+  "@mentorAskWeek": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskProgress": "¿Cómo voy?",
+  "@mentorAskProgress": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskMove": "Cambia una de mis lecciones",
+  "@mentorAskMove": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskGoal": "Fija una meta para este trimestre",
+  "@mentorAskGoal": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskMotivation": "Dame ánimo",
+  "@mentorAskMotivation": {
+    "description": "Something a student may ask the mentor, in the student's words"
   },
   "mentorWelcomeBody": "Puedo ayudar con:\n• Programar y reprogramar lecciones\n• Revisar su progreso de estudio\n• Planificar objetivos de estudio a largo plazo\n• Motivación y ánimo\n• Decidir qué estudiar a continuación\n\n¿Cómo puedo ayudarle hoy?",
   "@mentorWelcomeBody": {
@@ -6717,6 +6755,10 @@
     "description": "Button to proceed despite warning"
   },
   "focusFirstVisitHelp": "El Modo de Enfoque tiene dos modos: Práctica (centro de estudio con sesiones de práctica integradas y completas) y Temporizador (temporizador de enfoque silencioso). Los tipos de sesión (Práctica Rápida, Repetición Espaciada, Áreas Débiles, Enfoque Libre) afectan qué preguntas aparecen en la práctica integrada. El modo Temporizador es para enfoque sin distracciones sin preguntas. Las estadísticas de sesión aparecen abajo.",
+  "focusFirstVisitShort": "Estudio mide el tiempo, Práctica pregunta",
+  "@focusFirstVisitShort": {
+    "description": "The help of focus mode in one short line, before it is opened. Keep it under 34 letters."
+  },
   "@focusFirstVisitHelp": {
     "description": "Help text shown on first visit to focus mode explaining the dual-mode design"
   },

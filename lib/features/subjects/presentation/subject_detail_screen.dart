@@ -2,7 +2,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -131,28 +135,60 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     final l10n = AppLocalizations.of(context)!;
     final highContrast = MediaQuery.highContrastOf(context);
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
+    final roomy = hasRoomBehind(context);
+    final head = N77Head.of(context);
 
     return Scaffold(
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: archive != null
+            expandedHeight: roomy
                 ? null
                 : (MediaQuery.sizeOf(context).height * 0.25).clamp(100.0, 200.0),
             floating: false,
             pinned: true,
-            backgroundColor: archive?.background ?? color.withValues(alpha: 0.1),
+            backgroundColor:
+                archive?.background ??
+                city?.ground ??
+                color.withValues(alpha: 0.1),
             // The volume itself: its binding, its title, its shelf mark.
-            toolbarHeight: archive == null
+            toolbarHeight: !roomy
                 ? kToolbarHeight
+                : head != null
+                ? head.height
                 : MediaQuery.textScalerOf(context).scale(92).clamp(92.0, 168.0),
-            titleSpacing: archive == null
+            titleSpacing: !roomy || head != null
                 ? null
                 : Navigator.canPop(context)
                 ? 4
                 : 24,
-            title: archive == null ? null : _volume(theme, archive, color),
-            actions: archive == null
+            title: archive != null
+                ? _volume(
+                    theme,
+                    R99Spine(
+                      color: color,
+                      width: 18,
+                      height: 66,
+                      tag: _subject.id,
+                    ),
+                    archive.textMuted,
+                  )
+                : head != null
+                ? N77Head(_subject.name, fact: _subject.code)
+                : city != null
+                ? _volume(
+                    theme,
+                    N77Tile(
+                      style: city,
+                      icon: _subject.icon,
+                      size: 56,
+                      color: city.inkOf(color),
+                    ),
+                    city.textSoft,
+                  )
+                : null,
+            actions: !roomy
                 ? null
                 : [
                     Semantics(
@@ -166,7 +202,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                     ),
                     const SizedBox(width: 8),
                   ],
-            flexibleSpace: archive != null ? null : FlexibleSpaceBar(
+            flexibleSpace: roomy ? null : FlexibleSpaceBar(
               title: Text(
                                     _subject.name,
                 style: theme.textTheme.headlineMedium?.copyWith(
@@ -273,6 +309,12 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             bottom: TabBar(
               controller: _tabController,
               isScrollable: true,
+              tabAlignment: head == null ? null : TabAlignment.start,
+              padding: head == null
+                  ? null
+                  : EdgeInsets.symmetric(
+                      horizontal: ResponsiveUtils.screenPadding(context).left,
+                    ),
               // Indicator and label colours come from AppTheme.tabBarTheme:
               // the solid pill indicator needs the onPrimary label, and a
               // widget-level indicatorColor is ignored when the theme defines
@@ -329,10 +371,10 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     );
   }
 
-  Widget _volume(ThemeData theme, R99Style style, Color cloth) => Row(
+  Widget _volume(ThemeData theme, Widget mark, Color soft) => Row(
     spacing: 18,
     children: [
-      R99Spine(color: cloth, width: 18, height: 66, tag: _subject.id),
+      mark,
       Expanded(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -343,7 +385,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.headlineMedium?.copyWith(
-                color: style.text,
+                color: theme.colorScheme.onSurface,
                 height: 1.12,
               ),
             ),
@@ -353,7 +395,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: style.textMuted,
+                  color: soft,
                 ),
               ),
           ],
@@ -377,7 +419,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
   final _menuButton = GlobalKey();
 
   /// Shows [entries] in a sheet. On a wide window the foot of it is far from
-  /// the button, so there the 1999 interface opens them right below that.
+  /// the button, so with a room they open right below that.
   void _openMenu(WidgetBuilder entries) {
     final button = _menuButton.currentContext?.findRenderObject();
     if (button is! RenderBox || MediaQuery.sizeOf(context).width < 700) {

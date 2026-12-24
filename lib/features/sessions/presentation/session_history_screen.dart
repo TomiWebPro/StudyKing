@@ -1,6 +1,10 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -18,6 +22,7 @@ import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/badge_service.dart';
@@ -621,7 +626,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.sessionHistory),
+        title: N77Head(
+          l10n.sessionHistory,
+          fact: _isLoading || _hasError
+              ? null
+              : l10n.sessionsCount(_filteredSessions.length),
+        ),
         actions: [
           if (_selectedDate != null || _selectedSubject != null)
             Semantics(
@@ -650,7 +660,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
               children: [
                 Container(
                   padding: ResponsiveUtils.screenPadding(context),
-                  color: R99Style.maybeOf(context) != null
+                  color: hasRoomBehind(context)
                       ? null
                       : theme.colorScheme.primary.withValues(alpha: 0.05),
                   child: Column(
@@ -712,13 +722,13 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                   child: Padding(
                   padding: ResponsiveUtils.screenPadding(context),
                   child: SizedBox(
-                  width: R99Style.maybeOf(context) == null ? null : double.infinity,
+                  width: hasRoomBehind(context) ? double.infinity : null,
                   child: Wrap(
                     spacing: R99Style.maybeOf(context) == null ? 12 : 36,
                     runSpacing: 12,
-                    alignment: R99Style.maybeOf(context) == null
-                        ? WrapAlignment.spaceEvenly
-                        : WrapAlignment.start,
+                    alignment: hasRoomBehind(context)
+                        ? WrapAlignment.start
+                        : WrapAlignment.spaceEvenly,
                     children: [
                       _buildSummaryStat(context, l10n.sessionsLabel, formatDecimal(_filteredSessions.length.toDouble(), l10n.localeName), Icons.history),
                       _buildSummaryStat(context, l10n.totalTime, formatDurationFromContext(context, Duration(milliseconds: totalMs)), Icons.access_time),
@@ -754,11 +764,24 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
   }
 
   Widget _buildSummaryStat(BuildContext context, String label, String value, IconData icon) {
-    return MetricCard(
+    final card = MetricCard(
       label: label,
       value: value,
       icon: icon,
       accent: Theme.of(context).colorScheme.primary,
+    );
+    if (N77Style.maybeOf(context) == null) return card;
+    final wide = MediaQuery.textScalerOf(context).scale(148);
+    // On a phone two of them are as wide as the page.
+    final half = (MediaQuery.sizeOf(context).width -
+            ResponsiveUtils.screenPadding(context).horizontal -
+            12) /
+        2;
+    return SizedBox(
+      width: ResponsiveUtils.breakpointOf(context).isXs
+          ? math.max(wide, half)
+          : wide,
+      child: card,
     );
   }
 
@@ -885,9 +908,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     final l10n = AppLocalizations.of(context)!;
     return ListView.separated(
       itemCount: _filteredSessions.length,
-      separatorBuilder: (context, index) => R99Style.maybeOf(context) == null
-          ? const Divider(height: 1)
-          : const SizedBox.shrink(),
+      separatorBuilder: (context, index) => hasRoomBehind(context)
+          ? const SizedBox.shrink()
+          : const Divider(height: 1),
       itemBuilder: (context, index) {
         final session = _filteredSessions[index];
         final position = _allSessions.indexOf(session);
@@ -909,8 +932,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
             color: Theme.of(context).colorScheme.error,
             child: Icon(Icons.delete, color: Theme.of(context).colorScheme.onError),
           ),),
-          child: R99Style.maybeOf(context) != null
-              ? _buildLedgerEntry(session, _allSessions.length - position)
+          child: hasRoomBehind(context)
+              ? _buildEntry(session, _allSessions.length - position)
               : Card(
             margin: EdgeInsets.symmetric(horizontal: ResponsiveUtils.horizontalSpacing(context), vertical: 4),
             child: ListTile(
@@ -1018,52 +1041,76 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     ];
   }
 
-  /// The entry as a line of the 1999 ledger.
-  Widget _buildLedgerEntry(Session session, int number) {
+  /// The entry as a line of the 1999 ledger, or as a key.
+  Widget _buildEntry(Session session, int number) {
     final l10n = AppLocalizations.of(context)!;
-    final style = R99Style.maybeOf(context)!;
+    final style = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
     final stale = _isStale(session);
+    final icon = stale ? Icons.error_outline : sessionIcon(session.type);
+    final title = l10n.sessionNumber(number);
+    // That it was not finished is no danger.
+    final alarm = style?.alarm ?? city!.low;
+    final facts = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (stale) Text(l10n.staleSessionLabel, style: TextStyle(color: alarm)),
+        ..._sessionFacts(session),
+        if (stale)
+          // Beside the title there is no room for it on a phone.
+          TextButton.icon(
+            onPressed: () => _dismissStaleSession(session),
+            style: const ButtonStyle(
+              padding: WidgetStatePropertyAll(
+                EdgeInsetsDirectional.only(end: 12),
+              ),
+            ),
+            icon: const Icon(Icons.close, size: 16),
+            label: Text(l10n.dismissSession),
+          ),
+      ],
+    );
+    final time = stale
+        ? null
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                formatDurationFromContext(context, session.actualDuration),
+                style: style != null
+                    ? R99Figure.valueStyle(
+                        context,
+                        style,
+                      ).apply(fontSizeFactor: 0.62)
+                    : N77Type.style(size: 17, color: city!.text),
+              ),
+              const SizedBox(width: 8),
+              _sessionControl(session),
+            ],
+          );
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: ResponsiveUtils.screenPadding(context).left,
       ),
-      child: R99LedgerRow(
-        style: style,
-        icon: stale ? Icons.error_outline : sessionIcon(session.type),
-        title: l10n.sessionNumber(number),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (stale)
-              Text(l10n.staleSessionLabel, style: TextStyle(color: style.alarm)),
-            ..._sessionFacts(session),
-            if (stale)
-              // Beside the title there is no room for it on a phone.
-              TextButton.icon(
-                onPressed: () => _dismissStaleSession(session),
-                style: const ButtonStyle(
-                  padding: WidgetStatePropertyAll(EdgeInsetsDirectional.only(end: 12)),
-                ),
-                icon: const Icon(Icons.close, size: 16),
-                label: Text(l10n.dismissSession),
+      child: style != null
+          ? R99LedgerRow(
+              style: style,
+              icon: icon,
+              title: title,
+              subtitle: facts,
+              trailing: time,
+            )
+          : N77Row(
+              style: city!,
+              leading: N77Tile(
+                style: city,
+                icon: icon,
+                color: stale ? alarm : null,
               ),
-          ],
-        ),
-        trailing: stale
-            ? null
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    formatDurationFromContext(context, session.actualDuration),
-                    style: R99Figure.valueStyle(context, style)
-                        .apply(fontSizeFactor: 0.62),
-                  ),
-                  const SizedBox(width: 8),
-                  _sessionControl(session),
-                ],
-              ),
-      ),
+              title: title,
+              subtitle: facts,
+              trailing: time,
+            ),
     );
   }
 

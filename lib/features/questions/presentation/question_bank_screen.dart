@@ -2,6 +2,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
@@ -2167,15 +2169,22 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final filtered = _filteredQuestions;
+    final city = N77Style.maybeOf(context) != null;
 
     return Scaffold(
-      floatingActionButton: FloatingActionButton(
-        onPressed: _showCreateQuestionDialog,
-        tooltip: l10n.createQuestion,
-        child: const Icon(Icons.add),
-      ),
+      // In the interface of 2077 it is with the other things one can do here.
+      floatingActionButton: city
+          ? null
+          : FloatingActionButton(
+              onPressed: _showCreateQuestionDialog,
+              tooltip: l10n.createQuestion,
+              child: const Icon(Icons.add),
+            ),
       appBar: AppBar(
-        title: Text(l10n.questionBankScreen),
+        title: N77Head(
+          l10n.questionBankScreen,
+          fact: l10n.questionsCountMetric(filtered.length),
+        ),
         actions: [
           if (_selectionMode) ...[
             IconButton(
@@ -2192,6 +2201,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               onPressed: _selectedIds.isNotEmpty ? _deleteSelected : null,
             ),
           ] else ...[
+            if (city)
+              IconButton(
+                icon: const Icon(Icons.add),
+                tooltip: l10n.createQuestion,
+                onPressed: _showCreateQuestionDialog,
+              ),
             PopupMenuButton<String>(
               tooltip: l10n.exportBackup,
               onSelected: (v) {
@@ -2231,7 +2246,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               children: [
                 _buildSearchAndFilter(l10n),
                 const Divider(height: 1),
-                Padding(
+                // There the number is with the title.
+                if (!city) Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 4,
@@ -2497,14 +2513,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
   }
 
   Widget _buildSearchAndFilter(AppLocalizations l10n) {
+    final city = N77Style.maybeOf(context) != null;
+    final margin = city ? ResponsiveUtils.screenPadding(context).left : 16.0;
     return Padding(
-      padding: const EdgeInsetsDirectional.only(
-        start: 16,
+      padding: EdgeInsetsDirectional.only(
+        start: margin,
         top: 8,
-        end: 16,
-        bottom: 4,
+        end: margin,
+        bottom: city ? 12 : 4,
       ),
       child: Column(
+        crossAxisAlignment: city
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
         children: [
           TextField(
             controller: _searchController,

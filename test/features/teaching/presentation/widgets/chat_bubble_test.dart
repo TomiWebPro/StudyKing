@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -16,7 +18,64 @@ Widget wrapApp(Widget child) {
   );
 }
 
+Widget _mentor({ThemeData? theme, ValueChanged<String>? onAsk}) => MaterialApp(
+  theme: theme,
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  home: Scaffold(
+    body: SingleChildScrollView(
+      child: ChatBubble(
+        onAsk: onAsk,
+        message: ConversationMessage(
+          id: 'welcome',
+          sessionId: 'mentor',
+          role: MessageRole.mentor,
+          type: MessageType.text,
+          content: lookupAppLocalizations(const Locale('en')).mentorGreeting,
+          timestamp: DateTime(2026),
+        ),
+      ),
+    ),
+  ),
+);
+
 void main() {
+  testWidgets('in 2077 the mentor offers what a student may ask', (
+    tester,
+  ) async {
+    final asked = <String>[];
+    await tester.pumpWidget(
+      _mentor(
+        theme: AppTheme.city2077Theme(brightness: Brightness.dark),
+        onAsk: asked.add,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(N77Row), findsNWidgets(6));
+    await tester.tap(find.byType(N77Row).at(1));
+    expect(asked, [
+      lookupAppLocalizations(const Locale('en')).mentorAskWeek,
+    ]);
+    // The first two stand beside each other.
+    expect(
+      tester.getTopLeft(find.byType(N77Row).at(0)).dy,
+      tester.getTopLeft(find.byType(N77Row).at(1)).dy,
+    );
+  });
+
+  testWidgets('elsewhere, or where nothing can be asked, it only says it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_mentor(onAsk: (_) {}));
+    await tester.pumpAndSettle();
+    expect(find.byType(N77Row), findsNothing);
+    await tester.pumpWidget(
+      _mentor(theme: AppTheme.city2077Theme(brightness: Brightness.dark)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(N77Row), findsNothing);
+  });
+
   testWidgets('malformed evaluation without app localizations', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(

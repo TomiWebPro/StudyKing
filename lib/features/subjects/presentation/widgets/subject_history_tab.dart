@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -128,6 +129,7 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
                     Text(l10n.errorOccurred, style: Theme.of(context).textTheme.bodyMedium),
                     const SizedBox(height: 12),
                     FilledButton.tonalIcon(
+                      style: AppTheme.tonalButtonStyle(context),
                       onPressed: _retry,
                       icon: const Icon(Icons.refresh),
                       label: Text(l10n.retry),

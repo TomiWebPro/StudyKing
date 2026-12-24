@@ -8,7 +8,10 @@ enum AppUiStyle {
   standard('standard'),
 
   /// Rain, paper, hairlines and Didone type: the 1999 archive interface.
-  archive1999('1999');
+  archive1999('1999'),
+
+  /// Cut corners, one cyan and one yellow: the same room in the city of 2077.
+  city2077('2077');
 
   const AppUiStyle(this.storageKey);
 

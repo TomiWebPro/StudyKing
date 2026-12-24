@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_nav.dart';
 import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'loading_indicator.dart';
@@ -8,8 +11,8 @@ import 'loading_indicator.dart';
 class SplashScreen extends StatelessWidget {
   final String? message;
 
-  /// The app will open in the 1999 interface.
-  final bool archive;
+  /// The interface the app will open in.
+  final AppUiStyle interface;
 
   /// Nobody knows yet how the app will look, so the page stays empty for a
   /// moment instead of showing the wrong face.
@@ -18,7 +21,7 @@ class SplashScreen extends StatelessWidget {
   const SplashScreen({
     super.key,
     this.message,
-    this.archive = false,
+    this.interface = AppUiStyle.standard,
     this.pending = false,
   });
 
@@ -30,15 +33,25 @@ class SplashScreen extends StatelessWidget {
     // `loading` string so the splash path never hardcodes English once
     // localization delegates are installed (#2273).
     final displayMessage = message ?? l10n?.loading ?? 'Loading...';
-    if (archive) {
-      // The dark before the lamp is lit; the room comes out of it.
-      final style = R99Style.forBrightness(theme.brightness);
+    // The dark before the lamp is lit; the room comes out of it.
+    final (ground, mark) = switch (interface) {
+      AppUiStyle.archive1999 => (
+        R99Style.forBrightness(theme.brightness).background,
+        R99Wordmark(style: R99Style.forBrightness(theme.brightness), size: 34),
+      ),
+      AppUiStyle.city2077 => (
+        N77Style.forBrightness(theme.brightness).ground,
+        N77Wordmark(style: N77Style.forBrightness(theme.brightness), size: 32),
+      ),
+      AppUiStyle.standard => (null, null),
+    };
+    if (mark != null) {
       return Scaffold(
-        backgroundColor: style.background,
+        backgroundColor: ground,
         body: Center(
           child: Semantics(
             label: '${l10n?.appTitle ?? 'StudyKing'}, $displayMessage',
-            child: R99Wordmark(style: style, size: 34),
+            child: mark,
           ),
         ),
       );

@@ -45,12 +45,12 @@ class R99Sheet extends StatelessWidget {
 class R99CoverBar extends StatelessWidget implements PreferredSizeWidget {
   const R99CoverBar({
     super.key,
-    required this.style,
+    required this.ground,
     required this.offset,
     required this.child,
   });
 
-  final R99Style style;
+  final Color ground;
   final ValueNotifier<double> offset;
   final PreferredSizeWidget child;
 
@@ -69,7 +69,7 @@ class R99CoverBar extends StatelessWidget implements PreferredSizeWidget {
       return Theme(
         data: theme.copyWith(
           appBarTheme: theme.appBarTheme.copyWith(
-            backgroundColor: style.background.withValues(alpha: shade),
+            backgroundColor: ground.withValues(alpha: shade),
           ),
         ),
         child: child,

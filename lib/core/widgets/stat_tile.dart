@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 
 class StatTile extends StatelessWidget {
@@ -119,6 +121,18 @@ class StatTile extends StatelessWidget {
         scale: valueScale ?? 1,
         minLabelHeight: minLabelHeight,
         ruled: false,
+      );
+    }
+    if (N77Style.maybeOf(context) case final city?) {
+      return N77Figure(
+        style: city,
+        value: value,
+        unit: unit,
+        label: label,
+        color: valueColor,
+        scale: valueScale,
+        minLabelHeight: minLabelHeight,
+        framed: false,
       );
     }
     final theme = Theme.of(context);

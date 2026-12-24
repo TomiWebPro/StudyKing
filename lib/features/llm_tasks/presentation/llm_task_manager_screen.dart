@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -14,7 +16,7 @@ import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/features/llm_tasks/services/prep_queue_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/theme/app_theme.dart';
-import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -151,19 +153,26 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.llmTaskManager),
+        // The names of the filters stand on their upper edges.
+        toolbarHeight:
+            hasRoomBehind(context) &&
+                !useCompactFilterLayout &&
+                N77Head.of(context) == null
+            ? 68
+            : null,
+        title: N77Head(l10n.llmTaskManager),
         actions: useCompactFilterLayout
             ? const []
             : [
                 // Task-type filter dropdown (Vision Next-Term section 4.2)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
+                  child: SizedBox(width: _filterWidth(context), child: _buildTaskTypeFilter(tasks)),
                 ),
                 // Session filter dropdown (Vision Next-Term section 0 steerability)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: SizedBox(width: 140, child: _buildSessionFilter(tasks)),
+                  child: SizedBox(width: _filterWidth(context), child: _buildSessionFilter(tasks)),
                 ),
                 if (activeTasks.isNotEmpty)
                   Padding(
@@ -288,14 +297,19 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     return Container(
       width: double.infinity,
       color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-      padding: const EdgeInsets.all(12),
+      padding: N77Style.maybeOf(context) == null
+          ? const EdgeInsets.all(12)
+          : EdgeInsets.symmetric(
+              horizontal: ResponsiveUtils.screenPadding(context).left,
+              vertical: 12,
+            ),
       child: Wrap(
         spacing: 8,
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
-          SizedBox(width: 140, child: _buildSessionFilter(tasks)),
+          SizedBox(width: _filterWidth(context), child: _buildTaskTypeFilter(tasks)),
+          SizedBox(width: _filterWidth(context), child: _buildSessionFilter(tasks)),
           if (activeTasks.isNotEmpty) _buildActiveChip(context, l10n, activeTasks),
         ],
       ),
@@ -1203,10 +1217,19 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 }
 
-/// The 1999 type is wider: there the name of the filter needs the room.
-Widget? _filterIcon(BuildContext context) => R99Style.maybeOf(context) == null
-    ? const Icon(Icons.filter_alt, size: 20)
-    : null;
+/// On a sheet beside the room the name of the filter needs the space of its icon,
+/// and a little more.
+double _filterWidth(BuildContext context) => hasRoomBehind(context) ? 166 : 140;
+
+/// In 2077 the words are a little smaller, so that all of them can be read.
+TextStyle? _filterText(BuildContext context) =>
+    N77Style.maybeOf(context) == null
+    ? null
+    : Theme.of(context).textTheme.bodyMedium;
+
+Widget? _filterIcon(BuildContext context) => hasRoomBehind(context)
+    ? null
+    : const Icon(Icons.filter_alt, size: 20);
 
 /// Dropdown to filter the task list by [LlmTask.taskType].
 /// Shows "All types" plus one entry per distinct taskType present in [allTasks].
@@ -1250,6 +1273,7 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
       leadingIcon: _filterIcon(context),
+      textStyle: _filterText(context),
     );
   }
 }
@@ -1311,6 +1335,7 @@ class _SessionFilterDropdown extends StatelessWidget {
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
       leadingIcon: _filterIcon(context),
+      textStyle: _filterText(context),
     );
   }
 }

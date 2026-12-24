@@ -188,7 +188,6 @@ abstract final class R99Theme {
           shape: WidgetStatePropertyAll(
             R99PrintBorder(mark: style.onAccent.withValues(alpha: 0.62)),
           ),
-          textStyle: WidgetStatePropertyAll(text.labelLarge),
           overlayColor: sink,
           backgroundColor: WidgetStateProperty<Color?>.fromMap({
             WidgetState.disabled: disabledFill,
@@ -279,7 +278,6 @@ abstract final class R99Theme {
             WidgetState.disabled: hairline,
             WidgetState.any: strong,
           }),
-          textStyle: WidgetStatePropertyAll(text.labelLarge),
           overlayColor: wash,
           foregroundColor: WidgetStateProperty<Color?>.fromMap({
             WidgetState.disabled: disabledText,
@@ -290,7 +288,6 @@ abstract final class R99Theme {
       textButtonTheme: TextButtonThemeData(
         style: base.textButtonTheme.style?.copyWith(
           shape: const WidgetStatePropertyAll(RoundedRectangleBorder()),
-          textStyle: WidgetStatePropertyAll(text.labelLarge),
           overlayColor: wash,
           foregroundColor: WidgetStateProperty<Color?>.fromMap({
             WidgetState.disabled: disabledText,

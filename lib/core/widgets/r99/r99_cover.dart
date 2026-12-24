@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 
 /// Connects the tab that lies on the open room with the room behind it.
 ///
@@ -28,6 +29,19 @@ class R99Cover extends StatefulWidget {
 class R99CoverState extends State<R99Cover> {
   /// How far the tab is scrolled over the room.
   final ValueNotifier<double> sunk = ValueNotifier(0);
+
+  /// How the thing in the room stands, and from where it is seen, so that a
+  /// line can be drawn to it.
+  final ValueNotifier<({Offset gaze, double turn})> pose = ValueNotifier((
+    gaze: Offset.zero,
+    turn: 0,
+  ));
+
+  /// Where the room of 2077 stands, or null before it is there.
+  final ValueNotifier<N77Stand?> stand = ValueNotifier(null);
+
+  /// Where the sheet in it can end, or null if the page needs all of it.
+  final ValueNotifier<double?> foot = ValueNotifier(null);
 
   late final _Pages _pages = _Pages(_update);
   bool _entered = false;
@@ -58,6 +72,9 @@ class R99CoverState extends State<R99Cover> {
   @override
   void dispose() {
     sunk.dispose();
+    pose.dispose();
+    stand.dispose();
+    foot.dispose();
     super.dispose();
   }
 

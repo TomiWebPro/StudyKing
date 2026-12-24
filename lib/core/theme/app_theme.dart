@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/n77_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/theme/n77_theme.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/theme/r99_theme.dart';
 import 'llm_task_status.dart';
@@ -674,6 +677,20 @@ class AppTheme {
     R99Style.forBrightness(brightness),
   );
 
+  /// The experimental 2077 interface: the same room above a city.
+  static ThemeData city2077Theme({
+    required Brightness brightness,
+    double fontSize = 16,
+    bool largeTouchTargets = false,
+  }) => N77Theme.apply(
+    _baseTheme(
+      colorScheme: N77Theme.scheme(brightness),
+      fontSize: fontSize,
+      largeTouchTargets: largeTouchTargets,
+    ),
+    N77Style.forBrightness(brightness),
+  );
+
   static ThemeData highContrastLightTheme({
     double fontSize = 16,
     bool largeTouchTargets = false,
@@ -772,6 +789,10 @@ class AppTheme {
       if (value >= 0.8) return archive.positive;
       return value >= 0.6 ? archive.middling : archive.pending;
     }
+    if (N77Style.maybeOf(context) case final city?) {
+      if (value >= 0.8) return city.good;
+      return value >= 0.6 ? city.fair : city.low;
+    }
     final cs = Theme.of(context).colorScheme;
     if (value >= 0.8) return cs.primary;
     if (value >= 0.6) return cs.tertiary;
@@ -809,6 +830,7 @@ class AppTheme {
     final effectiveLargeTouchTargets = largeTouchTargets ??
         Theme.of(context).extension<AppTouchTargetsExtension>()?.largeTouchTargets ??
         false;
+    final city = N77Style.maybeOf(context) != null;
     return FilledButton.styleFrom(
       backgroundColor: cs.error,
       foregroundColor: cs.onError,
@@ -818,9 +840,37 @@ class AppTheme {
       minimumSize: effectiveLargeTouchTargets
           ? const Size(_largeTargetMin, _largeTargetMin)
           : const Size(_defaultTargetMin, _defaultTargetMin),
-      shape: RoundedRectangleBorder(
-        borderRadius: AppRadius.circularSm,
+      side: city ? BorderSide.none : null,
+      shape: city
+          ? const N77CutBorder()
+          : RoundedRectangleBorder(borderRadius: AppRadius.circularSm),
+    );
+  }
+
+  /// For a tonal button. In the 2077 interface the theme paints every filled
+  /// button as the one thing to do next, and these are not that.
+  static ButtonStyle? tonalButtonStyle(BuildContext context) {
+    final city = N77Style.maybeOf(context);
+    if (city == null) return null;
+    final off = city.text.withValues(alpha: 0.42);
+    return ButtonStyle(
+      backgroundColor: WidgetStatePropertyAll(
+        city.signal.withValues(alpha: 0.12),
       ),
+      foregroundColor: WidgetStateProperty<Color?>.fromMap({
+        WidgetState.disabled: off,
+        WidgetState.any: city.signalText,
+      }),
+      iconColor: WidgetStateProperty<Color?>.fromMap({
+        WidgetState.disabled: off,
+        WidgetState.any: city.signalText,
+      }),
+      overlayColor: WidgetStatePropertyAll(city.signal.withValues(alpha: 0.1)),
+      side: WidgetStateProperty<BorderSide?>.fromMap({
+        WidgetState.disabled: BorderSide(color: city.line),
+        WidgetState.focused: BorderSide(color: city.focus, width: 2),
+        WidgetState.any: BorderSide(color: city.signal.withValues(alpha: 0.5)),
+      }),
     );
   }
 
@@ -828,7 +878,9 @@ class AppTheme {
     final cs = Theme.of(context).colorScheme;
     return switch (status) {
       LlmTaskStatus.running => cs.secondary,
-      LlmTaskStatus.done => R99Style.maybeOf(context)?.positive ?? cs.primary,
+      LlmTaskStatus.done => R99Style.maybeOf(context)?.positive ??
+          N77Style.maybeOf(context)?.good ??
+          cs.primary,
       LlmTaskStatus.failed => cs.error,
       LlmTaskStatus.cancelled => cs.tertiary,
       LlmTaskStatus.queued => cs.onSurfaceVariant,

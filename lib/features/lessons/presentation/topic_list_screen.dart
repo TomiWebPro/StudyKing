@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -57,7 +58,15 @@ class _TopicListScreenState extends ConsumerState<TopicListScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.topics)),
+      appBar: AppBar(
+        title: N77Head(
+          l10n.topics,
+          fact: switch (_topicsResult?.data) {
+            final topics? => l10n.topicCount(topics.length),
+            null => null,
+          },
+        ),
+      ),
       body: ResultStateView<List<Topic>>(
         result: _topicsResult,
         isEmpty: (topics) => topics.isEmpty,

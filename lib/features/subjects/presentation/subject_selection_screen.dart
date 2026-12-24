@@ -1,5 +1,6 @@
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -404,7 +405,7 @@ class _SubjectSelectionScreenState
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.isEditing ? l10n.editSubject : l10n.addSubject),
+        title: N77Head(widget.isEditing ? l10n.editSubject : l10n.addSubject),
         actions: [
           if (_isLoading)
             Semantics(

@@ -3,9 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/reader_place_service.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/sun.dart';
+import 'package:studyking/core/widgets/n77/n77_arrival.dart';
+import 'package:studyking/core/widgets/n77/n77_room.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
 import 'package:studyking/core/widgets/r99/r99_depth.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
@@ -45,7 +49,12 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
   static final Logger _logger = const Logger('R99Stage');
 
   VoidCallback? _onCovered;
-  DateTime? _rewindFrom;
+
+  /// The interface that is on its way in, since when, and the year of the one
+  /// it takes the place of.
+  AppUiStyle? _entering;
+  DateTime? _since;
+  int? _year;
   String? _firstPlate;
 
   /// True while the way into the interface lies over it.
@@ -53,7 +62,7 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
   GeoPlace? _place;
   bool _sought = false;
 
-  bool get isRewinding => _rewindFrom != null;
+  bool get isEntering => _entering != null;
 
   @override
   void initState() {
@@ -81,11 +90,14 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// Plays the rewind and calls [onCovered] while the screen is hidden, so
-  /// the interface can change unseen. Without animations, or while a rewind
-  /// is already running, the change just happens.
-  void rewind({VoidCallback? onCovered}) {
-    if (isRewinding || MediaQuery.disableAnimationsOf(context)) {
+  /// Plays the way into [style] and calls [onCovered] while the screen is
+  /// hidden, so the interface can change unseen. The standard interface has no
+  /// way in: there the change just happens, as it does without animations and
+  /// while another way in is running.
+  void enter(AppUiStyle style, {VoidCallback? onCovered}) {
+    if (style == AppUiStyle.standard ||
+        isEntering ||
+        MediaQuery.disableAnimationsOf(context)) {
       onCovered?.call();
       return;
     }
@@ -93,7 +105,23 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
     _hidden.value = true;
     setState(() {
       _onCovered = onCovered;
-      _rewindFrom = widget.clock();
+      _entering = style;
+      _since = widget.clock();
+      _year = switch (style) {
+        AppUiStyle.archive1999 when N77Style.maybeOf(context) != null =>
+          N77Arrival.targetYear,
+        AppUiStyle.city2077 when R99Style.maybeOf(context) != null =>
+          R99Rewind.targetYear,
+        _ => null,
+      };
+    });
+  }
+
+  void _entered() {
+    _hidden.value = false;
+    setState(() {
+      _entering = null;
+      _onCovered = null;
     });
   }
 
@@ -103,8 +131,9 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final style = R99Style.maybeOf(context);
-    if (style == null) return;
+    if (style == null && N77Style.maybeOf(context) == null) return;
     if (!_sought) unawaited(_seek());
+    if (style == null) return;
     final plate = R99Plate.home.asset(style.brightness);
     if (plate == _firstPlate) return;
     _firstPlate = plate;
@@ -118,13 +147,13 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
     );
   }
 
-  /// Finds the room of the new interface, so that the rewind can end in it.
-  /// Null if there is none, or if a page lies over the whole of it.
-  R99Landing? _landing() {
+  /// Finds the room of the interface that is there now, and where it stands on
+  /// the screen. Null if there is none, or if a page lies over the whole of it.
+  ({Widget room, Size size, Offset place})? _room() {
     Element? found;
     void look(Element element) {
       if (found != null) return;
-      if (element.widget is R99Room) {
+      if (element.widget is R99Room || element.widget is N77Room) {
         found = element;
       } else {
         element.visitChildElements(look);
@@ -132,67 +161,114 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
     }
 
     context.visitChildElements(look);
-    final stage = context.findRenderObject();
-    final box = found?.renderObject;
-    if (found?.widget case final R99Room room
-        when stage is RenderBox &&
-            box is RenderBox &&
-            box.hasSize &&
-            !(found!.findAncestorStateOfType<NavigatorState>()?.canPop() ??
-                false)) {
-      final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final room = found;
+    final stage = context.findRenderObject(), box = room?.renderObject;
+    if (room == null ||
+        stage is! RenderBox ||
+        box is! RenderBox ||
+        !box.hasSize ||
+        (room.findAncestorStateOfType<NavigatorState>()?.canPop() ?? false)) {
+      return null;
+    }
+    return (
+      room: room.widget,
+      size: box.size,
+      place: box.localToGlobal(Offset.zero, ancestor: stage),
+    );
+  }
+
+  bool get _typing => MediaQuery.viewInsetsOf(context).bottom > 0;
+
+  /// The picture of a room, for an eye in the middle.
+  Rect _frame(Size size, Offset place, R99Page page, double railWidth) =>
+      R99Room.frameIn(
+        size,
+        page: page,
+        railWidth: railWidth,
+        inset: MediaQuery.paddingOf(context).top,
+        typing: _typing,
+      ).shift(place);
+
+  /// Where the rewind can end.
+  R99Landing? _landing() {
+    if (_room() case (
+      room: R99Room(:final page, :final railWidth),
+      :final size,
+      :final place,
+    )) {
+      final sheet = page == R99Page.sheet;
+      final aside = R99Room.asideIn(size, railWidth);
+      final band = R99Room.bandIn(size, railWidth, typing: _typing);
       final inset = MediaQuery.paddingOf(context).top;
-      final sheet = room.page == R99Page.sheet;
-      final aside = R99Room.asideIn(box.size, room.railWidth);
-      final band = R99Room.bandIn(box.size, room.railWidth, typing: typing);
-      final place = box.localToGlobal(Offset.zero, ancestor: stage);
-      final frame = R99Room.frameIn(
-        box.size,
-        page: room.page,
-        railWidth: room.railWidth,
-        inset: inset,
-        typing: typing,
-      );
       return (
-        // The rewind ends in the picture that an eye in the middle sees.
-        frame: R99Depth.held(frame.shift(place)),
-        beside: sheet && aside > 0 ? place.dx + room.railWidth + aside : null,
+        frame: R99Depth.held(_frame(size, place, page, railWidth)),
+        beside: sheet && aside > 0 ? place.dx + railWidth + aside : null,
         below: sheet && band > 0 ? place.dy + inset + band : null,
       );
     }
     return null;
   }
 
+  /// Where the way to 2077 can begin, in the room of 1999, and end.
+  N77Landing? _arrival() => switch (_room()) {
+    (
+      room: N77Room(:final page, :final railWidth, :final thing),
+      :final size,
+      :final place,
+    ) =>
+      (
+        frame: _frame(size, place, page, railWidth),
+        thing: thing,
+        aside: N77Room.aside(size, page: page, railWidth: railWidth),
+      ),
+    (room: R99Room(:final page, :final railWidth), :final size, :final place) =>
+      (
+        frame: _frame(size, place, page, railWidth),
+        thing: 0,
+        aside: N77Room.aside(size, page: page, railWidth: railWidth),
+      ),
+    _ => null,
+  };
+
   @override
   Widget build(BuildContext context) {
     final style = R99Style.maybeOf(context);
-    final from = _rewindFrom;
+    final city = N77Style.maybeOf(context);
     final l10n = AppLocalizations.of(context);
     return Stack(
       fit: StackFit.expand,
       children: [
         if (style != null) R99Ground(style: style),
+        if (city != null) N77Ground(style: city),
         R99Surroundings(
           key: _appKey,
           place: _place,
           hidden: _hidden,
           child: widget.child,
         ),
-        if (from != null)
+        if (_entering == AppUiStyle.city2077)
+          N77Arrival(
+            now: _since!,
+            year: _year,
+            caption: l10n?.cityArrivalCaption ?? 'Time is running forward',
+            skipLabel: l10n?.skip ?? 'Skip',
+            onCovered: () => _onCovered?.call(),
+            landing: _arrival,
+            place: _place,
+            // The room goes on where the picture of it leaves off.
+            onLeaving: () => _hidden.value = false,
+            onDone: _entered,
+          )
+        else if (_entering != null)
           R99Rewind(
-            now: from,
+            now: _since!,
+            year: _year,
             caption: l10n?.archiveRewindCaption ?? 'The rain is going back up',
             skipLabel: l10n?.skip ?? 'Skip',
             onCovered: () => _onCovered?.call(),
             landing: _landing,
             place: _place,
-            onDone: () {
-              _hidden.value = false;
-              setState(() {
-                _rewindFrom = null;
-                _onCovered = null;
-              });
-            },
+            onDone: _entered,
           ),
       ],
     );

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -1280,7 +1281,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         appBar: ScreenAppBar(
           toolbarHeight: ScreenAppBar.heightFor(context),
           maxWidth: ResponsiveUtils.formMaxWidth,
-          title: Text(widget.topicTitle),
+          title: N77Head(widget.topicTitle),
           commands: [
             if (_isInitialized && _manager != null) ...[
               if (_lessonBlocks.isNotEmpty)

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:intl/intl.dart';
@@ -89,7 +90,7 @@ class SessionSummaryCard extends StatelessWidget {
                     valueScale: scale,
                     // Beside the time that was saved, "0/11" would read as if
                     // nothing had counted.
-                    value: archive != null
+                    value: hasRoomBehind(context)
                         ? formatDecimal(total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)
                         : '${formatDecimal(completed.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}',
                     label: l10n.sessionsLabel,

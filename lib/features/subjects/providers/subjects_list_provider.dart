@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show spacedRepetitionServiceProvider;
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -24,6 +26,38 @@ final subjectListProvider = FutureProvider<List<Subject>>((ref) async {
     _subjectListLogger.w('Failed to load subject list', e, st);
     rethrow;
   }
+});
+
+/// What there is to know about a subject at a glance: how much of it is due,
+/// and when it was studied last.
+typedef SubjectDigest = ({int due, DateTime? last});
+
+/// Fails as a whole when any of it cannot be read, so that nothing is told to
+/// be zero that is not.
+final subjectDigestProvider = FutureProvider<Map<String, SubjectDigest>>((
+  ref,
+) async {
+  final subjects = await ref.watch(subjectListProvider.future);
+  final sessions = ref.watch(sessionRepositoryProvider);
+  final reviews = ref.watch(spacedRepetitionServiceProvider);
+  T read<T>(Result<T> result, String what) =>
+      result.requireData(logger: _subjectListLogger, context: what);
+  return {
+    for (final subject in subjects)
+      subject.id: (
+        due: read(
+          await reviews.getSubjectDueCount(subject.id),
+          'Failed to load what is due in a subject',
+        ),
+        last: read(
+          await sessions.getBySubject(subject.id),
+          'Failed to load the sessions of a subject',
+        ).map((session) => session.startTime).fold<DateTime?>(
+          null,
+          (last, time) => last == null || time.isAfter(last) ? time : last,
+        ),
+      ),
+  };
 });
 
 final subjectSessionCountsProvider = FutureProvider<Map<String, int>>((ref) async {

@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -180,7 +181,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
       return Scaffold(
         appBar: ScreenAppBar(
           toolbarHeight: ScreenAppBar.heightFor(context),
-          title: Text(widget.args.topicTitle),
+          title: N77Head(widget.args.topicTitle),
         ),
         body: const LessonListLoading(),
       );
@@ -189,7 +190,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
       return Scaffold(
         appBar: ScreenAppBar(
           toolbarHeight: ScreenAppBar.heightFor(context),
-          title: Text(widget.args.topicTitle),
+          title: N77Head(widget.args.topicTitle),
         ),
         body: ErrorRetryWidget(
           title: l10n.lessonsLoadFailed,
@@ -202,7 +203,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
       return Scaffold(
         appBar: ScreenAppBar(
           toolbarHeight: ScreenAppBar.heightFor(context),
-          title: Text(widget.args.topicTitle),
+          title: N77Head(widget.args.topicTitle),
         ),
         body: EmptyStateWidget(
           icon: Icons.school_outlined,
@@ -215,7 +216,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
-        title: Text(widget.args.topicTitle),
+        title: N77Head(widget.args.topicTitle),
         commands: [
           AppBarAction(
             Icons.smart_toy_outlined,

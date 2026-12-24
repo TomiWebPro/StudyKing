@@ -1,6 +1,10 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -200,6 +204,55 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   /// Trust surface for AI-generated lessons: marks the lesson as unreviewed and
   /// offers the only path to approve it (vision_next_term.md §4.3).
+  /// The text of a lesson is there to be read, and is larger than that of a
+  /// list.
+  Widget _reading(N77Style? city, Widget block) {
+    if (city == null) return block;
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        textTheme: theme.textTheme.copyWith(
+          bodyLarge: theme.textTheme.bodyLarge?.copyWith(
+            fontSize: ResponsiveUtils.breakpointOf(context).isXs ? 20 : 22,
+            height: 1.6,
+          ),
+        ),
+      ),
+      child: block,
+    );
+  }
+
+  /// The two ways to go on: with the tutor in writing, or by voice.
+  Widget _buildAsking(AppLocalizations l10n) {
+    final phone = ResponsiveUtils.breakpointOf(context).isXs;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      child: Flex(
+        direction: phone ? Axis.vertical : Axis.horizontal,
+        crossAxisAlignment: phone
+            ? CrossAxisAlignment.stretch
+            : CrossAxisAlignment.center,
+        mainAxisSize: phone ? MainAxisSize.min : MainAxisSize.max,
+        spacing: 12,
+        children: [
+          SizedBox(
+            width: phone ? null : N77Key.width,
+            child: FilledButton.icon(
+              onPressed: _openTutorMode,
+              icon: const Icon(Icons.smart_toy, size: AppIconSize.inline),
+              label: Text(l10n.aiTutor),
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _openTutorMode(byCall: true),
+            icon: const Icon(Icons.call_outlined, size: AppIconSize.inline),
+            label: Text(l10n.lessonByCall),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildReviewBanner(BuildContext context, AppLocalizations l10n) {
     final theme = Theme.of(context);
     return Container(
@@ -303,7 +356,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     final l10n = AppLocalizations.of(context)!;
     if (_loadError) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.args.topicTitle)),
+        appBar: AppBar(title: N77Head(widget.args.topicTitle)),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -348,13 +401,14 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     }
     if (_lesson == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.args.topicTitle)),
+        appBar: AppBar(title: N77Head(widget.args.topicTitle)),
         body: SingleChildScrollView(padding: ResponsiveUtils.screenPadding(context), child: const CardListSkeleton()),
       );
     }
     final lesson = _lesson!;
     // Ordered slide deck for the full-screen viewer (#950): only slide
     // blocks participate, in lesson order.
+    final city = N77Style.maybeOf(context);
     final slideBlocks = lesson.blocks
         .where((b) => b.type == LessonBlockType.slide)
         .toList();
@@ -363,7 +417,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
     if (lesson.blocks.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: Text(lesson.title)),
+        appBar: AppBar(title: N77Head(lesson.title)),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -420,9 +474,22 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       },
       child: Scaffold(
       appBar: AppBar(
-        title: Text(lesson.title),
+        title: N77Head(
+          lesson.title,
+          fact: widget.args.topicTitle == lesson.title
+              ? null
+              : widget.args.topicTitle,
+        ),
         actions: [
-          IconButton(
+          if (city != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 12),
+              child: Text(
+                formatTimer(_elapsed, l10n: l10n),
+                style: N77Type.style(size: 17, color: city.textSoft),
+              ),
+            )
+          else ...[IconButton(
             tooltip: l10n.lessonByCall,
             icon: const Icon(Icons.call_outlined),
             onPressed: () => _openTutorMode(byCall: true),
@@ -436,6 +503,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
               onPressed: _openTutorMode,
             ),
           ),
+          ],
         ],
       ),
       body: FocusTraversalGroup(
@@ -445,8 +513,17 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
             Expanded(
               child: ListView.builder(
                 padding: ResponsiveUtils.listPadding(context),
-                itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
+                itemCount:
+                    lesson.blocks.length +
+                    (_recap != null ? 1 : 0) +
+                    (city != null ? 1 : 0),
                 itemBuilder: (context, i) {
+                  // Whoever has read it all asks, and does not have to look
+                  // for how at the foot of the page.
+                  if (city != null &&
+                      i == lesson.blocks.length + (_recap != null ? 1 : 0)) {
+                    return _buildAsking(l10n);
+                  }
                   if (i < lesson.blocks.length) {
                     final block = lesson.blocks[i];
                     final slideIndex = block.type == LessonBlockType.slide
@@ -454,13 +531,13 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                         : -1;
                     return Semantics(
                       label: block.content,
-                      child: LessonBlockCard(
+                      child: _reading(city, LessonBlockCard(
                         block: block,
                         allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
                         blockIndex: slideIndex >= 0 ? slideIndex : null,
                         onStartTutor: _openTutorMode,
                         onAnswered: _onBlockAnswered,
-                      ),
+                      )),
                     );
                   }
                   return _LessonRecapCard(
@@ -473,7 +550,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: BottomAppBar(
+      bottomNavigationBar: city != null ? null : BottomAppBar(
         child: FocusTraversalGroup(
           child: Padding(
             // The bar has its own space above and below: more of it would
@@ -590,6 +667,7 @@ class _LessonRecapCard extends StatelessWidget {
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: FilledButton.tonalIcon(
+                  style: AppTheme.tonalButtonStyle(context),
                   onPressed: onPractice,
                   icon: const Icon(Icons.quiz_outlined, size: AppIconSize.inline),
                   label: Text(l10n.recapPracticeCta),

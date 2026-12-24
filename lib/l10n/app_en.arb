@@ -3202,7 +3202,19 @@
   "interfaceStyleStandardDescription": "The regular StudyKing look",
   "interfaceStyle1999": "1999",
   "interfaceStyle1999Description": "Rain, film grain and a clock tower",
-  "interfaceStyleHighContrastNote": "High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.",
+  "interfaceStyle2077": "2077",
+  "interfaceStyle2077Description": "A city at the window, light on the desk",
+  "cityArrivalCaption": "Time is running forward",
+  "cityCoverDue": "{count, plural, =1{review is due} other{reviews are due}}",
+  "@cityCoverDue": {
+    "description": "Stands under a very large number, the reviews that are due",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "cityCoverClear": "Nothing is due",
+  "cityCoverClearNote": "Practice something new, or go back to a topic you like.",
+  "interfaceStyleHighContrastNote": "High Contrast Mode is on, so the standard interface is shown. Turn it off to see the other styles.",
   "interfaceStyleReplay": "Replay the opening",
   "archiveRewindCaption": "The rain is going back up",
   "archiveCoverTitle": "Before the rain stops",
@@ -3487,6 +3499,38 @@
         "type": "int"
       }
     }
+  },
+  "subjectDue": "Due",
+  "@subjectDue": {
+    "description": "Label of the number of questions due in a subject"
+  },
+  "subjectLastStudied": "Last studied",
+  "@subjectLastStudied": {
+    "description": "Label of the day a subject was studied last"
+  },
+  "mentorAskNext": "What should I study next?",
+  "@mentorAskNext": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskWeek": "Plan my week",
+  "@mentorAskWeek": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskProgress": "How am I doing?",
+  "@mentorAskProgress": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskMove": "Move one of my lessons",
+  "@mentorAskMove": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskGoal": "Set a goal for this term",
+  "@mentorAskGoal": {
+    "description": "Something a student may ask the mentor, in the student's words"
+  },
+  "mentorAskMotivation": "Cheer me on",
+  "@mentorAskMotivation": {
+    "description": "Something a student may ask the mentor, in the student's words"
   },
   "mentorWelcomeBody": "I can help with:\n• Scheduling and rescheduling lessons\n• Reviewing your study progress\n• Planning long-term study goals\n• Motivation and encouragement\n• Deciding what to study next\n\nHow can I help you today?",
   "@mentorWelcomeBody": {
@@ -6788,6 +6832,10 @@
     "description": "Button to proceed despite warning"
   },
   "focusFirstVisitHelp": "Focus Mode has two modes: Practice (study hub with inline and full practice sessions) and Timer (silent focus timer). Session types (Quick Practice, Spaced Repetition, Weak Areas, Free Focus) affect which questions appear in inline practice. Timer mode is for distraction-free focus without questions. Session stats appear below.",
+  "focusFirstVisitShort": "Study runs a timer, Practice asks questions",
+  "@focusFirstVisitShort": {
+    "description": "The help of focus mode in one short line, before it is opened. Keep it under 34 letters."
+  },
   "@focusFirstVisitHelp": {
     "description": "Help text shown on first visit to focus mode explaining the dual-mode design"
   },

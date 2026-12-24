@@ -17,8 +17,12 @@ import 'core/utils/date_utils.dart';
 import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_ui_style.dart';
+import 'core/theme/n77_style.dart';
 import 'core/theme/r99_style.dart';
+import 'core/theme/room_behind.dart';
 import 'core/widgets/app_messenger.dart';
+import 'core/widgets/n77/n77_nav.dart';
+import 'core/widgets/n77/n77_room.dart';
 import 'core/widgets/r99/r99_conductor.dart';
 import 'core/widgets/r99/r99_cover.dart';
 import 'core/widgets/r99/r99_nav.dart';
@@ -1188,10 +1192,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         locale: locale,
         home: SplashScreen(
           pending: _splashSettings == null && widget.startupInitializer == null,
-          archive:
-              _splashSettings?.effectiveUiStyle == AppUiStyle.archive1999 &&
-              !_splashSettings!.highContrastEnabled &&
-              !MediaQuery.highContrastOf(context),
+          interface:
+              (_splashSettings?.highContrastEnabled ?? true) ||
+                  MediaQuery.highContrastOf(context)
+              ? AppUiStyle.standard
+              : _splashSettings!.effectiveUiStyle,
         ),
         themeMode: _splashSettings?.themeModeEnum ?? ThemeMode.system,
       );
@@ -1290,12 +1295,35 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final useHighContrast = systemHighContrast || settings.highContrastEnabled;
     // High contrast wins: an accessibility setting must not lose to a
     // decorative one.
-    final use1999 =
-        !useHighContrast &&
-        settings.effectiveUiStyle == AppUiStyle.archive1999;
+    final uiStyle = useHighContrast
+        ? AppUiStyle.standard
+        : settings.effectiveUiStyle;
     // Radii are read outside ThemeData too, so the switch is set before the
     // tree below rebuilds with the new theme.
-    AppRadius.squareCorners = use1999;
+    AppRadius.squareCorners = uiStyle != AppUiStyle.standard;
+
+    ThemeData themeFor(Brightness brightness) => switch (uiStyle) {
+      AppUiStyle.archive1999 => AppTheme.archive1999Theme(
+        brightness: brightness,
+        fontSize: effectiveFontSize,
+        largeTouchTargets: settings.largeTouchTargets,
+      ),
+      AppUiStyle.city2077 => AppTheme.city2077Theme(
+        brightness: brightness,
+        fontSize: effectiveFontSize,
+        largeTouchTargets: settings.largeTouchTargets,
+      ),
+      AppUiStyle.standard =>
+        brightness == Brightness.light
+            ? AppTheme.lightTheme(
+                fontSize: effectiveFontSize,
+                largeTouchTargets: settings.largeTouchTargets,
+              )
+            : AppTheme.darkTheme(
+                fontSize: effectiveFontSize,
+                largeTouchTargets: settings.largeTouchTargets,
+              ),
+    };
 
     return MaterialApp(
       locale: locale,
@@ -1338,31 +1366,13 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             )
-          : use1999
-          ? AppTheme.archive1999Theme(
-              brightness: Brightness.light,
-              fontSize: effectiveFontSize,
-              largeTouchTargets: settings.largeTouchTargets,
-            )
-          : AppTheme.lightTheme(
-              fontSize: effectiveFontSize,
-              largeTouchTargets: settings.largeTouchTargets,
-            ),
+          : themeFor(Brightness.light),
       darkTheme: useHighContrast
           ? AppTheme.highContrastDarkTheme(
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             )
-          : use1999
-          ? AppTheme.archive1999Theme(
-              brightness: Brightness.dark,
-              fontSize: effectiveFontSize,
-              largeTouchTargets: settings.largeTouchTargets,
-            )
-          : AppTheme.darkTheme(
-              fontSize: effectiveFontSize,
-              largeTouchTargets: settings.largeTouchTargets,
-            ),
+          : themeFor(Brightness.dark),
       themeMode: settings.themeModeEnum,
       home: MainScreen(
         restoreBackupPrompt: _restoreEntryPending,
@@ -1904,22 +1914,23 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // animation for stack preservation.
     final bodyContent = Builder(
       builder: (context) {
-        // In the 1999 interface the old tab stays until it is turned away.
-        final shown = R99PageTurn.pageOf(context) ?? selectedIndex;
+        // Where there is a room the old tab stays until it is turned away.
+        final shown = R99PageTurn.shownOf(context) ?? {selectedIndex};
         return Stack(
           fit: StackFit.expand,
           children: [
             for (var i = 0; i < _tabNavigators.length; i++)
               Offstage(
-                offstage: i != shown,
+                offstage: !shown.contains(i),
                 child: TickerMode(
-                  enabled: i == shown,
+                  enabled: shown.contains(i),
                   child: ExcludeFocus(
                     excluding: i != selectedIndex,
                     child: IgnorePointer(
                       ignoring: i != selectedIndex,
                       child: R99Place(
                         cover: i == ShellTab.home.index,
+                        page: i,
                         // Per-tab error boundary (#856): a build error
                         // inside a tab shows the retryable fallback in the
                         // tab body while the shell navigation keeps working.
@@ -1947,9 +1958,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         }
       },
       bodyContent: bodyContent,
-      focusRemaining: R99Style.maybeOf(context) == null
-          ? null
-          : ref.watch(focusCountdownProvider),
+      focusRemaining: hasRoomBehind(context)
+          ? ref.watch(focusCountdownProvider)
+          : null,
       banner: _apiKeyBannerEligible &&
               !_apiKeyBannerDismissed &&
               !providerConfig.canUseProvider
@@ -1989,12 +2000,18 @@ class StudyKingShell extends StatelessWidget {
   final Widget bodyContent;
   final Widget? banner;
 
-  /// What is left of a running focus session. Only the 1999 interface shows
-  /// it outside the page of the timer.
+  /// What is left of a running focus session. Only an interface with a room
+  /// shows it outside the page of the timer.
   final Countdown? focusRemaining;
 
   @override
   Widget build(BuildContext context) => R99Cover(builder: _build);
+
+  /// The names of the destinations with their icons.
+  static List<N77Item> _keys(List<DestinationData> destinations) => [
+    for (final d in destinations)
+      (icon: d.icon, selectedIcon: d.selectedIcon, label: d.label),
+  ];
 
   /// `entered` says whether a page lies over home.
   Widget _build(BuildContext context, bool entered) {
@@ -2004,13 +2021,23 @@ class StudyKingShell extends StatelessWidget {
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
+    final roomy = hasRoomBehind(context);
     final destinations = _buildDestinations(l10n);
     // Only home is a cover. The other tabs are read, beside their figure, and
     // so are the pages opened on home.
     final page = selectedIndex == ShellTab.home.index && !entered
         ? R99Page.cover
         : R99Page.sheet;
-    final railWidth = isWideScreen ? R99Rail.widthIn(context) : 0.0;
+    final railWidth = !isWideScreen
+        ? 0.0
+        : city != null
+        ? N77Rail.widthIn(context)
+        : R99Rail.widthIn(context);
+    final running = switch (focusRemaining) {
+      final left? => (ShellTab.focus.index, left),
+      null => null,
+    };
     final media = MediaQuery.of(context);
     final aside = R99Room.asideIn(media.size, railWidth);
     final band = R99Room.bandIn(
@@ -2020,11 +2047,12 @@ class StudyKingShell extends StatelessWidget {
     );
     // The banner lies on the sheet as well, so then it makes the space.
     final tab = R99Plan(
-      active: archive != null,
+      active: roomy,
+      rail: railWidth,
       aside: aside,
       band: band == 0 || banner != null ? 0 : band + media.padding.top,
       child: R99PageTurn(
-        page: archive == null ? null : selectedIndex,
+        page: roomy ? selectedIndex : null,
         cover: entered ? null : ShellTab.home.index,
         aside: aside,
         child: bodyContent,
@@ -2047,7 +2075,7 @@ class StudyKingShell extends StatelessWidget {
             children: [
               if (banner != null) ...[
                 SizedBox(
-                  height: archive == null || page == R99Page.cover ? 0 : band,
+                  height: !roomy || page == R99Page.cover ? 0 : band,
                 ),
                 banner!,
               ],
@@ -2061,11 +2089,16 @@ class StudyKingShell extends StatelessWidget {
                               selectedIndex: selectedIndex,
                               onSelected: onSelected,
                               year: DateTime.now().year,
-                              running: switch (focusRemaining) {
-                                final left? => (ShellTab.focus.index, left),
-                                null => null,
-                              },
+                              running: running,
                               items: [for (final d in destinations) d.label],
+                            )
+                          else if (city != null)
+                            N77Rail(
+                              style: city,
+                              selectedIndex: selectedIndex,
+                              onSelected: onSelected,
+                              running: running,
+                              items: _keys(destinations),
                             )
                           else
                             NavigationRail(
@@ -2095,7 +2128,7 @@ class StudyKingShell extends StatelessWidget {
                               }).toList(),
                             ),
                           // Nothing divides the rail from the room it is in.
-                          if (archive == null)
+                          if (!roomy)
                             VerticalDivider(
                               width: thickness,
                               thickness: thickness,
@@ -2139,8 +2172,10 @@ class StudyKingShell extends StatelessWidget {
                 // Labels are capped, so they can all stay (#266).
                 child: MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.35,
-                  child: R99Touch(
-                    child: NavigationBar(
+                  child: _withLight(
+                    city,
+                    destinations.length,
+                    NavigationBar(
                       selectedIndex: selectedIndex,
                       onDestinationSelected: onSelected,
                       labelBehavior:
@@ -2164,6 +2199,7 @@ class StudyKingShell extends StatelessWidget {
       ),
     );
     // The page keeps its place in the tree when the interface changes.
+    final sunk = R99Cover.maybeOf(context)?.sunk;
     return R99Conductor(
       child: Stack(
         fit: StackFit.expand,
@@ -2175,13 +2211,37 @@ class StudyKingShell extends StatelessWidget {
               page: page,
               railWidth: railWidth,
               remaining: focusRemaining,
-              sunk: R99Cover.maybeOf(context)?.sunk,
+              sunk: sunk,
+            )
+          else if (city != null)
+            N77Room(
+              style: city,
+              thing: selectedIndex,
+              page: page,
+              railWidth: railWidth,
+              remaining: focusRemaining,
+              sunk: sunk,
+              pose: R99Cover.maybeOf(context)?.pose,
+              stand: R99Cover.maybeOf(context)?.stand,
+              foot: R99Cover.maybeOf(context)?.foot,
             ),
           KeyedSubtree(key: const ValueKey('shell-chrome'), child: chrome),
         ],
       ),
     );
   }
+
+  /// The bottom bar, which tells the room when a finger lies on it.
+  Widget _withLight(N77Style? city, int count, Widget bar) => R99Touch(
+    child: city == null
+        ? bar
+        : N77BarLight(
+            style: city,
+            index: selectedIndex,
+            count: count,
+            child: bar,
+          ),
+  );
 
   /// The minutes that are left, on the icon of the focus tab.
   Widget _withRemaining(int index, Widget icon) {
@@ -2190,11 +2250,12 @@ class StudyKingShell extends StatelessWidget {
     return ValueListenableBuilder(
       valueListenable: focusRemaining,
       builder: (context, left, child) {
-        final style = R99Style.maybeOf(context);
-        if (left == null || style == null) return child!;
+        final archive = R99Style.maybeOf(context);
+        final city = N77Style.maybeOf(context);
+        if (left == null || archive == null && city == null) return child!;
         return Badge(
-          backgroundColor: style.accent,
-          textColor: style.onAccent,
+          backgroundColor: archive?.accent ?? city?.signal,
+          textColor: archive?.onAccent ?? city?.onSignal,
           // Beside the icon, which stays whole.
           alignment: AlignmentDirectional.topEnd,
           offset: const Offset(16, -5),

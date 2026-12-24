@@ -5,10 +5,13 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -249,7 +252,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
         maxWidth: ResponsiveUtils.formMaxWidth,
-        title: Text(l10n.settings),
+        title: N77Head(l10n.settings),
       ),
       body: ListView(
           padding: ResponsiveUtils.centeredPadding(context, ResponsiveUtils.listPadding(context), ResponsiveUtils.formMaxWidth),
@@ -617,7 +620,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
         maxWidth: ResponsiveUtils.formMaxWidth,
-        title: Text(l10n.settings),
+        title: N77Head(l10n.settings),
       ),
       body: Center(
         child: Column(
@@ -657,16 +660,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               top: ResponsiveUtils.verticalSpacing(context) * 1.5,
               bottom: ResponsiveUtils.verticalSpacing(context),
             ),
-            child: switch (R99Style.maybeOf(context)) {
-              final style? => R99Heading(style: style, title: title),
-              null => Text(title,
+            child: switch ((R99Style.maybeOf(context), N77Style.maybeOf(context))) {
+              (final style?, _) => R99Heading(style: style, title: title),
+              (_, final city?) => N77Heading(style: city, title: title),
+              _ => Text(title,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: AppWeight.emphasis,
                 )),
             },
           ),
           ...children,
-          const Divider(height: 1),
+          if (N77Style.maybeOf(context) == null) const Divider(height: 1),
         ],
       );
 

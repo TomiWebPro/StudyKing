@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/features/questions/presentation/widgets/single_answer_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -15,8 +16,10 @@ Widget buildWidget({
   bool reduceMotion = false,
   Locale locale = const Locale('en'),
   double textScale = 1.0,
+  ThemeData? theme,
 }) {
   return MaterialApp(
+    theme: theme,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: locale,
@@ -41,6 +44,27 @@ Widget buildWidget({
 }
 
 void main() {
+  testWidgets('in 2077 right and wrong differ by more than their colour', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      buildWidget(
+        theme: AppTheme.city2077Theme(brightness: Brightness.dark),
+        correctAnswer: 'Option B',
+        selectedAnswer: 'Option C',
+        isSubmitted: true,
+        isCorrect: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsOneWidget);
+    expect(
+      tester.getCenter(find.byIcon(Icons.check)).dy,
+      closeTo(tester.getCenter(find.text('Option B').first).dy, 12),
+    );
+  });
+
   group('SingleAnswerWidget', () {
     const testOptions = ['Option A', 'Option B', 'Option C', 'Option D'];
 

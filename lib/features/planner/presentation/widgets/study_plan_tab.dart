@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
-import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -297,9 +299,9 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     if (state.plan == null && !ResponsiveUtils.breakpointOf(context).isXs) {
       // Beside the figure every page begins at the same height.
       return Align(
-        alignment: R99Style.maybeOf(context) == null
-            ? Alignment.center
-            : Alignment.topCenter,
+        alignment: hasRoomBehind(context)
+            ? Alignment.topCenter
+            : Alignment.center,
         child: SingleChildScrollView(
           padding: padding,
           child: _buildPlanHeader(context, state, l10n),
@@ -574,14 +576,16 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           ),
         ),
         SizedBox(
-          height: R99Style.maybeOf(context) == null
-              ? ResponsiveUtils.verticalSpacing(context)
-              : 20,
+          height: hasRoomBehind(context)
+              ? 20
+              : ResponsiveUtils.verticalSpacing(context),
         ),
         SizedBox(
           width: ResponsiveUtils.breakpointOf(context).isXs
               ? double.infinity
-              : null,
+              : N77Style.maybeOf(context) == null
+              ? null
+              : N77Key.width,
           child: FilledButton.icon(
             onPressed: state.isGenerating ? null : _generatePlan,
             icon: state.isGenerating

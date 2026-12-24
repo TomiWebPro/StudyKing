@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -463,7 +464,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.quickGuide),
+        title: N77Head(l10n.quickGuide),
         actions: [
           if (_hasInteracted)
             Semantics(

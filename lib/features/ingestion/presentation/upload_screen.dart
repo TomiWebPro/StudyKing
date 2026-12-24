@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/utils/media_url_utils.dart';
@@ -1025,7 +1026,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(l10n.uploadContent),
+          title: N77Head(l10n.uploadContent),
         ),
       body: SingleChildScrollView(
         padding: ResponsiveUtils.screenPadding(context),

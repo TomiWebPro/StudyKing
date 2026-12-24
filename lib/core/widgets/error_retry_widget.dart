@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -83,7 +85,9 @@ class ErrorRetryWidget extends StatelessWidget {
                     );
                     if (secondaryAction == null || constraints.maxWidth < 400) {
                       return SizedBox(
-                        width: 320,
+                        width: N77Style.maybeOf(context) == null
+                            ? 320
+                            : N77Key.width,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           spacing: 8,

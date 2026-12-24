@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/core/utils/sun.dart';
+import 'package:studyking/core/widgets/n77/n77_arrival.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
@@ -119,7 +121,7 @@ void main() {
   ) async {
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
     var covered = 0;
-    _stage(tester).rewind(onCovered: () => covered++);
+    _stage(tester).enter(AppUiStyle.archive1999, onCovered: () => covered++);
     await tester.pump();
     await tester.pump();
     expect(find.byType(R99Rewind), findsOneWidget);
@@ -139,7 +141,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
-    _stage(tester).rewind();
+    _stage(tester).enter(AppUiStyle.archive1999);
     await tester.pump();
     for (var i = 0; i < 50; i++) {
       await tester.pump(R99Rewind.length ~/ 49);
@@ -154,7 +156,7 @@ void main() {
   ) async {
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
     var covered = 0;
-    _stage(tester).rewind(onCovered: () => covered++);
+    _stage(tester).enter(AppUiStyle.archive1999, onCovered: () => covered++);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
 
@@ -179,7 +181,7 @@ void main() {
   ) async {
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
     var covered = 0;
-    _stage(tester).rewind(onCovered: () => covered++);
+    _stage(tester).enter(AppUiStyle.archive1999, onCovered: () => covered++);
     await tester.pump();
     await tester.pump(R99Rewind.length * 0.5);
     expect(covered, 1);
@@ -378,7 +380,7 @@ void main() {
         tester.element(find.byType(_Counter)),
       )!.hidden;
       expect(hidden().value, isFalse);
-      _stage(tester).rewind();
+      _stage(tester).enter(AppUiStyle.archive1999);
       await tester.pump();
       await tester.pump();
       expect(tester.widget<R99Rewind>(find.byType(R99Rewind)).place, shanghai);
@@ -391,10 +393,70 @@ void main() {
     });
   });
 
+  group('into 2077', () {
+    final city = AppTheme.city2077Theme(brightness: Brightness.dark);
+
+    Future<void> enter(WidgetTester tester, VoidCallback onCovered) async {
+      _stage(tester).enter(AppUiStyle.city2077, onCovered: onCovered);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await tester.pump();
+    }
+
+    Future<void> run(WidgetTester tester, int frames) async {
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+    }
+
+    testWidgets('hands over once, under cover, then leaves', (tester) async {
+      await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
+      var covered = 0;
+      await enter(tester, () => covered++);
+      expect(find.byType(N77Arrival), findsOneWidget);
+      expect(_stage(tester).isEntering, isTrue);
+      expect(covered, 0, reason: 'the old screen is still visible');
+
+      await run(tester, 20);
+      expect(covered, 1);
+      await run(tester, 130);
+      expect(find.byType(N77Arrival), findsNothing);
+      expect(_stage(tester).isEntering, isFalse);
+      expect(covered, 1);
+      expect(find.text('taps 0'), findsOneWidget);
+    });
+
+    testWidgets('the years begin where the reader is', (tester) async {
+      await tester.pumpWidget(_app(theme: _archive));
+      await tester.pumpAndSettle();
+      await enter(tester, () {});
+      expect(tester.widget<N77Arrival>(find.byType(N77Arrival)).year, 1999);
+      await run(tester, 150);
+
+      await tester.pumpWidget(_app(theme: city));
+      _stage(tester).enter(AppUiStyle.archive1999);
+      await tester.pump();
+      expect(tester.widget<R99Rewind>(find.byType(R99Rewind)).year, 2077);
+      await tester.pump(R99Rewind.length * 1.1);
+      await tester.pump();
+      expect(find.byType(R99Rewind), findsNothing);
+    });
+
+    testWidgets('the standard interface needs no way in', (tester) async {
+      await tester.pumpWidget(_app(theme: city));
+      var covered = 0;
+      _stage(tester).enter(AppUiStyle.standard, onCovered: () => covered++);
+      expect(covered, 1);
+      expect(_stage(tester).isEntering, isFalse);
+    });
+  });
+
   testWidgets('without animations the change is immediate', (tester) async {
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme(), still: true));
     var covered = 0;
-    _stage(tester).rewind(onCovered: () => covered++);
+    _stage(tester).enter(AppUiStyle.archive1999, onCovered: () => covered++);
     await tester.pump();
 
     expect(covered, 1);
@@ -407,8 +469,8 @@ void main() {
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
     final calls = <String>[];
     _stage(tester)
-      ..rewind(onCovered: () => calls.add('first'))
-      ..rewind(onCovered: () => calls.add('second'));
+      ..enter(AppUiStyle.archive1999, onCovered: () => calls.add('first'))
+      ..enter(AppUiStyle.archive1999, onCovered: () => calls.add('second'));
     expect(calls, ['second']);
 
     await tester.pump();
@@ -423,7 +485,7 @@ void main() {
   ) async {
     final handle = tester.ensureSemantics();
     await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
-    _stage(tester).rewind();
+    _stage(tester).enter(AppUiStyle.archive1999);
     await tester.pump();
 
     expect(

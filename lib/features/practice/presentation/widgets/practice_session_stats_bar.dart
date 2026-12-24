@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/r99_shapes.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -82,6 +83,61 @@ class PracticeSessionStatsBar extends StatelessWidget {
                     scale: 0.8,
                     ruled: false,
                   ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+    if (N77Style.maybeOf(context) case final city?) {
+      final text = Theme.of(context).textTheme;
+      return Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: EdgeInsets.symmetric(
+          horizontal: ResponsiveUtils.screenPadding(context).left,
+          vertical: 8,
+        ),
+        decoration: BoxDecoration(
+          color: city.panel,
+          border: Border(bottom: BorderSide(color: city.line)),
+        ),
+        alignment: AlignmentDirectional.centerStart,
+        // One line: the question is what the page is for.
+        child: Wrap(
+          spacing: 28,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final (label, value, icon) in [
+              (l10n.time, elapsedTime ?? '0:00', Icons.access_time),
+              (l10n.score, scoreValue, Icons.percent),
+              (
+                l10n.correct,
+                formatDecimal(correctAnswers.toDouble(), l10n.localeName),
+                Icons.check,
+              ),
+            ])
+              Semantics(
+                label: '$label: $value',
+                excludeSemantics: true,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 7,
+                  children: [
+                    Icon(icon, size: 17, color: city.signalText),
+                    Text(
+                      label,
+                      style: text.bodySmall?.copyWith(color: city.textSoft),
+                    ),
+                    Text(
+                      value,
+                      style: N77Type.style(
+                        size: 18,
+                        color: city.text,
+                        height: 1.1,
+                      ),
+                    ),
+                  ],
                 ),
               ),
           ],

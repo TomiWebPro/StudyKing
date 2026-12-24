@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/n77/n77_turn.dart';
 import 'package:studyking/core/widgets/r99/r99_page_turn.dart';
 
 class _Counter extends StatefulWidget {
@@ -20,17 +21,24 @@ class _CounterState extends State<_Counter> {
   );
 }
 
-Widget _page(int? page, {bool still = false, int? cover}) => MaterialApp(
-  theme: AppTheme.archive1999Theme(brightness: Brightness.dark),
-  home: Builder(
-    builder: (context) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(disableAnimations: still),
-      child: Scaffold(
-        body: R99PageTurn(page: page, cover: cover, child: const _Counter()),
+Widget _page(int? page, {bool still = false, int? cover, bool city = false}) =>
+    MaterialApp(
+      theme: city
+          ? AppTheme.city2077Theme(brightness: Brightness.dark)
+          : AppTheme.archive1999Theme(brightness: Brightness.dark),
+      home: Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: still),
+          child: Scaffold(
+            body: R99PageTurn(
+              page: page,
+              cover: cover,
+              child: const _Counter(),
+            ),
+          ),
+        ),
       ),
-    ),
-  ),
-);
+    );
 
 double _opacity(WidgetTester tester) => tester
     .widget<FadeTransition>(
@@ -53,7 +61,52 @@ Matrix4 _leaf(WidgetTester tester) => tester
     )
     .transform;
 
+Set<int>? _shown(WidgetTester tester) =>
+    R99PageTurn.shownOf(tester.element(find.byType(_Counter)));
+
 void main() {
+  group('in 2077', () {
+    testWidgets('both pages are there until the edge has gone over them', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_page(1, city: true));
+      await tester.tap(find.byType(TextButton));
+      await tester.pumpAndSettle();
+      expect(_shown(tester), {1});
+
+      await tester.pumpWidget(_page(3, city: true));
+      await tester.pump();
+      await tester.pump(N77Turn.wipe ~/ 2);
+      expect(_shown(tester), {1, 3});
+      expect(_opacity(tester), 1, reason: 'nothing is faded here');
+      expect(_leaf(tester).isIdentity(), isTrue, reason: 'or turned');
+
+      await tester.pumpAndSettle();
+      expect(_shown(tester), {3});
+      expect(find.text('taps 1 on 3'), findsOneWidget);
+    });
+
+    testWidgets('without animations there is only the next one', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_page(1, city: true, still: true));
+      await tester.pumpWidget(_page(3, city: true, still: true));
+      expect(_shown(tester), {3});
+      expect(tester.hasRunningAnimations, isFalse);
+    });
+
+    testWidgets('the state of a page outlives a change of the interface', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_page(1, city: true));
+      await tester.tap(find.byType(TextButton));
+      await tester.pumpWidget(_page(1));
+      await tester.pumpAndSettle();
+      expect(find.text('taps 1 on 1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets('turns one page away and then the next one in', (tester) async {
     await tester.pumpWidget(_page(0));
     expect(_opacity(tester), 1, reason: 'the first page is simply there');

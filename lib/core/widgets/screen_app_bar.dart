@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
-import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 
 /// An action can move into the overflow menu without losing its label,
 /// disabled state, or callback.
@@ -45,6 +47,7 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// (and the same value to [ScreenAppBar.titleLines]) so the toolbar does
   /// not reserve a second line it never uses.
   static double heightFor(BuildContext context, {int titleLines = 2}) {
+    if (N77Head.of(context)?.height case final height?) return height;
     final scaler = MediaQuery.textScalerOf(context);
     if (_largeMobile(context)) {
       final title = Theme.of(context).textTheme.titleLarge!;
@@ -81,7 +84,7 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
     if (visible.isNotEmpty &&
         menu.length == 1 &&
         !menu.single.destructive &&
-        R99Style.maybeOf(context) != null) {
+        hasRoomBehind(context)) {
       visible.add(menu.removeLast());
     }
     return [
@@ -134,14 +137,22 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
         );
         final route = ModalRoute.of(context);
         final canPop = route?.impliesAppBarDismissal ?? false;
-        // The icon has air around it. In the 1999 interface that air is in the
-        // margin, so that the arrow stands above the text.
-        final start = R99Style.maybeOf(context) == null ? inset : inset - 12;
+        // The icon has air around it. On a sheet in the room that air is in
+        // the margin, so that the arrow stands above the text.
+        final city = N77Style.maybeOf(context) != null;
+        final start = hasRoomBehind(context) ? inset - 12 : inset;
         return AppBar(
           leadingWidth: canPop ? start + 48 : null,
           leading: canPop
               ? Padding(
-                  padding: EdgeInsetsDirectional.only(start: start),
+                  padding: EdgeInsetsDirectional.only(
+                    // There the icon has been moved already.
+                    start: city
+                        ? start -
+                              ResponsiveUtils.screenPadding(context).left +
+                              N77Margin.bar
+                        : start,
+                  ),
                   child: route is PageRoute && route.fullscreenDialog
                       ? const CloseButton()
                       : const BackButton(),
@@ -163,8 +174,13 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
               child: title,
             ),
           ),
-          titleTextStyle: Theme.of(context).textTheme.titleLarge,
-          actionsPadding: EdgeInsetsDirectional.only(end: inset),
+          titleTextStyle: N77Head.of(context) == null
+              ? Theme.of(context).textTheme.titleLarge
+              : AppBarTheme.of(context).titleTextStyle,
+          actionsPadding: EdgeInsetsDirectional.only(
+            end: city ? inset - 12 : inset,
+            bottom: 2 * (N77Head.of(context)?.up ?? 0),
+          ),
           actions: _actions(context),
           bottom: bottom,
         );
