@@ -702,7 +702,7 @@
   "interfaceStyle2077Description": "窗外是城市，桌上有光",
   "cityArrivalCaption": "时间正向前奔去",
   "cityCoverDue": "{count, plural, other{项复习到期}}",
-  "cityCoverClear": "今天没有到期的复习",
+  "cityCoverClear": "今天没有\n到期的复习",
   "cityCoverClearNote": "练点新内容，或者重温一个你喜欢的主题。",
   "interfaceStyleHighContrastNote": "高对比度模式已开启，因此显示标准界面。关闭后即可看到其他风格。",
   "interfaceStyleReplay": "重播开场",

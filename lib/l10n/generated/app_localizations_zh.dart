@@ -2486,7 +2486,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get cityCoverClear => '今天没有到期的复习';
+  String get cityCoverClear => '今天没有\n到期的复习';
 
   @override
   String get cityCoverClearNote => '练点新内容，或者重温一个你喜欢的主题。';

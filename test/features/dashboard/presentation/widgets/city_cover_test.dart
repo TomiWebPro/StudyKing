@@ -118,6 +118,24 @@ void main() {
     });
   }
 
+  testWidgets('a Chinese headline turns the line between words', (
+    tester,
+  ) async {
+    const zh = Locale('zh');
+    await _pump(tester, locale: zh);
+    final wide = tester.widget<Text>(find.text('今天没有\n到期的复习'));
+    final box = tester.getSize(find.byWidget(wide));
+    // Two lines, and no third because a character was taken for narrower
+    // than it is: the print of the web comes later than the first picture.
+    final size = wide.style!.fontSize!;
+    expect(size * 5, lessThanOrEqualTo(box.width + 1));
+    expect(size, greaterThan(40));
+
+    await _pump(tester, locale: zh, size: _phone);
+    final phone = tester.widget<Text>(find.text('今天没有到期的复习'));
+    expect(phone.style!.fontSize! * 9, lessThanOrEqualTo(_phone.width));
+  });
+
   testWidgets('shows the week the locale knows, and the days used', (
     tester,
   ) async {

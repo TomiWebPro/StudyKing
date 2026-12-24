@@ -238,13 +238,17 @@ class CityCover extends StatelessWidget {
       context,
     ).textTheme.headlineMedium?.copyWith(color: style.text);
     if (dueReviews <= 0) {
+      // Chinese has no blanks, so its words say where they turn the line.
+      final clear = line
+          ? l10n.cityCoverClear.replaceAll('\n', '')
+          : l10n.cityCoverClear;
       return [
         Text(
-          l10n.cityCoverClear,
+          clear,
           textScaler: TextScaler.noScaling,
           style: N77Type.style(
             size: _fit(
-              l10n.cityCoverClear,
+              clear,
               width,
               math.min(size * 0.42, 76),
               line: line,
@@ -310,14 +314,18 @@ class CityCover extends StatelessWidget {
   }) {
     final painter = TextPainter(textDirection: TextDirection.ltr);
     var widest = 0.0;
-    for (final word in line && text.length <= 20 ? [text] : text.split(' ')) {
+    for (final word
+        in line && text.length <= 20 ? [text] : text.split(RegExp(r'\s'))) {
       painter
         ..text = TextSpan(
           text: word,
           style: N77Type.style(size: 100, color: const Color(0xFF000000)),
         )
         ..layout();
-      widest = math.max(widest, painter.width);
+      // A Han character is as wide as it is high. On the web its print may
+      // still be on the way, and what stands in for it is narrower.
+      final han = word.runes.where((rune) => rune >= 0x4E00 && rune <= 0x9FFF);
+      widest = math.max(widest, math.max(painter.width, han.length * 100));
     }
     painter.dispose();
     return widest == 0 ? most : math.min(most, width / widest * 99);
