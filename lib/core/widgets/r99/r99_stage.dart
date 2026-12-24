@@ -12,6 +12,7 @@ import 'package:studyking/core/widgets/n77/n77_arrival.dart';
 import 'package:studyking/core/widgets/n77/n77_room.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
 import 'package:studyking/core/widgets/r99/r99_depth.dart';
+import 'package:studyking/core/widgets/r99/r99_cloth.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/r99/r99_surroundings.dart';
@@ -70,6 +71,10 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
   }
 
+  /// The cloth of the buttons is ready before the first of them is seen.
+  void _weave() =>
+      unawaited(R99Weave.load(MediaQuery.devicePixelRatioOf(context)));
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // The reader may have travelled.
@@ -102,6 +107,7 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
       return;
     }
     if (!_sought) unawaited(_seek());
+    if (style == AppUiStyle.archive1999) _weave();
     _hidden.value = true;
     setState(() {
       _onCovered = onCovered;
@@ -134,6 +140,7 @@ class R99StageState extends State<R99Stage> with WidgetsBindingObserver {
     if (style == null && N77Style.maybeOf(context) == null) return;
     if (!_sought) unawaited(_seek());
     if (style == null) return;
+    _weave();
     final plate = R99Plate.home.asset(style.brightness);
     if (plate == _firstPlate) return;
     _firstPlate = plate;

@@ -782,7 +782,7 @@
   "mentorAskMove": "Verschiebe eine meiner Lektionen",
   "mentorAskGoal": "Setze ein Ziel für dieses Halbjahr",
   "mentorAskMotivation": "Feuere mich an",
-  "mentorWelcomeBody": "Ich kann dir helfen bei:\n• Lektionen planen und verschieben\n• Lernfortschritt ansehen\n• langfristigen Lernzielen\n• Motivation und Zuspruch\n• der Frage, was du als Nächstes lernst\n\nWomit fangen wir heute an?",
+  "mentorWelcomeBody": "So kann ich dir helfen:\n• Lektionen planen und verschieben\n• Lernfortschritt ansehen\n• Langfristige Lernziele verfolgen\n• Motivation und Zuspruch\n• Vorschläge, was du als Nächstes lernst\n\nWomit fangen wir heute an?",
   "readyToLearnAbout": "Ich möchte etwas über {topic} lernen. Bitte bring es mir bei!",
   "scheduledLessonGreeting": "Willkommen zu meiner geplanten Lektion über {topic}. Ich bin bereit!",
   "scheduledLessonSystemContext": "Hinweis: Der Lernende hat diese Lektion vorab geplant. Die Dauer steht im Lernplan fest. Geh passend darauf ein, dass es ein Termin ist, und halte das Zeitlimit ein.",

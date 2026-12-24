@@ -11,6 +11,7 @@ import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/core/utils/sun.dart';
 import 'package:studyking/core/widgets/n77/n77_arrival.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
+import 'package:studyking/core/widgets/r99/r99_cloth.dart';
 import 'package:studyking/core/widgets/r99/r99_rewind.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/core/widgets/r99/r99_stage.dart';
@@ -89,6 +90,25 @@ void main() {
     await tester.pumpWidget(_app(theme: _archive));
     expect(find.byType(R99Room), findsNothing);
     expect(imageCache.statusForKey(key).tracked, isTrue);
+  });
+
+  testWidgets('has the cloth of the buttons woven before one is seen', (
+    tester,
+  ) async {
+    // A screen of its own, whose threads no other test has asked for.
+    tester.view.devicePixelRatio = 6;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app(theme: AppTheme.lightTheme()));
+    final before = R99Weave.ready.value;
+    // Nothing on this page is made of cloth.
+    await tester.pumpWidget(_app(theme: _archive));
+    for (var i = 0; i < 200 && R99Weave.ready.value == before; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(R99Weave.ready.value, before + 1);
   });
 
   testWidgets('changing the interface keeps the open page and its state', (

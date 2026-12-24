@@ -2866,7 +2866,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get mentorWelcomeBody =>
-      'Ich kann dir helfen bei:\n• Lektionen planen und verschieben\n• Lernfortschritt ansehen\n• langfristigen Lernzielen\n• Motivation und Zuspruch\n• der Frage, was du als Nächstes lernst\n\nWomit fangen wir heute an?';
+      'So kann ich dir helfen:\n• Lektionen planen und verschieben\n• Lernfortschritt ansehen\n• Langfristige Lernziele verfolgen\n• Motivation und Zuspruch\n• Vorschläge, was du als Nächstes lernst\n\nWomit fangen wir heute an?';
 
   @override
   String readyToLearnAbout(String topic) {

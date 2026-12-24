@@ -165,6 +165,8 @@ class R99Lamp {
     required this.sink,
     required this.press,
     required this.gap,
+    required this.catchLip,
+    required this.catchLine,
   });
 
   factory R99Lamp.of(R99Style style) => style.isDark ? _night : _day;
@@ -193,6 +195,11 @@ class R99Lamp {
   /// it goes down.
   final double gap;
 
+  /// How much more the far edge of a plate catches of the lamp when it goes
+  /// deeper. By night its floor is black already and cannot tell.
+  final double catchLip;
+  final double catchLine;
+
   static const _night = R99Lamp._(
     edge: Color(0x6BFFD9B0),
     contact: Color(0x80050504),
@@ -205,6 +212,8 @@ class R99Lamp {
     sink: 0.25,
     press: 0.14,
     gap: 0.75,
+    catchLip: 0.2,
+    catchLine: 0.16,
   );
 
   static const _day = R99Lamp._(
@@ -219,6 +228,8 @@ class R99Lamp {
     sink: 0.18,
     press: 0.07,
     gap: 0.6,
+    catchLip: 0,
+    catchLine: 0,
   );
 }
 

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart' show kTouchSlop;
@@ -331,7 +332,9 @@ class _BodyPainter extends CustomPainter {
       tall ? const Offset(4, 7) : const Offset(3, 5),
       close,
     )!;
-    final blur = lerpDouble(tall ? 5 : 3, tall ? 6.5 : 4.5, close)!;
+    // At night the wider one would be a haze on paper on the side of the lamp.
+    final wide = style.isDark ? 3.5 : 5.0;
+    final blur = lerpDouble(tall ? wide : 3, tall ? wide + 1.5 : 4.5, close)!;
     void shadow(Offset by, double sigma, Color color, double strength) {
       if (strength <= 0) return;
       canvas.drawRRect(
@@ -414,7 +417,8 @@ class _BodyPainter extends CustomPainter {
       )
       ..drawRRect(
         whole.shift(const Offset(0.75, 0.75)),
-        Paint()..color = lamp.lip,
+        Paint()
+          ..color = lamp.lip.withValues(alpha: lamp.lip.a + lamp.catchLip * down),
       )
       ..restore()
       ..drawRRect(whole, Paint()..color = cloth ?? Colors.transparent)
@@ -442,7 +446,12 @@ class _BodyPainter extends CustomPainter {
               ? [ink, ink]
               : [
                   ink.withValues(alpha: lamp.lineFrom + lift),
-                  ink.withValues(alpha: lamp.lineTo + lift),
+                  ink.withValues(
+                    alpha: math.min(
+                      1,
+                      lamp.lineTo + lift + lamp.catchLine * down,
+                    ),
+                  ),
                 ],
         ).createShader(rect),
     );
