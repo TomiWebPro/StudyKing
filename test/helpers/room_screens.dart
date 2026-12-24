@@ -68,20 +68,12 @@ Future<void> loadAppFonts({bool? device}) async {
   for (final pixelRatio in [1.0, 3.0]) {
     await R99Weave.load(pixelRatio);
   }
-  final sdk = Platform.environment['FLUTTER_ROOT'];
-  if (!(device ?? exportingScreenshots) || sdk == null) return;
-  final roboto = FontLoader('Roboto');
+  if (!(device ?? exportingScreenshots)) return;
   if (Platform.environment['STUDYKING_DEVICE_FONT'] case final own?) {
-    roboto.addFont(File(own).readAsBytes().then(ByteData.sublistView));
-    return roboto.load();
+    final font = File(own).readAsBytes().then(ByteData.sublistView);
+    return (FontLoader('Roboto')..addFont(font)).load();
   }
-  for (final weight in ['regular', 'medium', 'bold']) {
-    final file = File(
-      '$sdk/bin/cache/artifacts/material_fonts/roboto-$weight.ttf',
-    );
-    roboto.addFont(file.readAsBytes().then(ByteData.sublistView));
-  }
-  await roboto.load();
+  await loadScreenshotFonts();
 }
 
 Widget roomApp(
