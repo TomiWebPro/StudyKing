@@ -1,7 +1,7 @@
 # Changelog
 
 - 2026-12-24: Simplified Chinese and German, the 2077 interface, and buttons with a material:
-  - **Languages:** the whole app in Simplified Chinese and German, in all three interface styles; the difficulty lists in Practice and in the question bank follow the language as well
+  - **Languages:** the whole app in Simplified Chinese and German, in all three interface styles; the difficulty lists in Practice and in the question bank follow the language as well; a saved language is still there after a restart (#3339)
   - **2077 style:** a third choice under Settings > Interface Style, the same room 78 years later above a city; see `docs/core/experimental_2077_ui.md`
   - **1999 style:** the window follows sunrise and sunset, the week ruler moves with the day, and the way in is one shot; buttons are book cloth on board or pressed into the page, and give way under a finger
   - **Session history:** the whole page scrolls, so long words no longer push the list off a phone

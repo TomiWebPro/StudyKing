@@ -441,7 +441,12 @@ Future<void> pumpAndSettleSafe(WidgetTester tester) async {
 }
 
 /// Pumps the root app past a successful startup, with [settings] loaded.
-Future<void> _pumpRootApp(WidgetTester tester, {SettingsBox? settings}) async {
+/// [duringStartup] is run while the splash is shown.
+Future<void> _pumpRootApp(
+  WidgetTester tester, {
+  SettingsBox? settings,
+  VoidCallback? duringStartup,
+}) async {
   final mentor = MentorService(
     database: DatabaseService(
       topicRepository: TopicRepository(),
@@ -492,7 +497,10 @@ Future<void> _pumpRootApp(WidgetTester tester, {SettingsBox? settings}) async {
         ),
       ],
       child: StudyKingApp(
-        startupInitializer: () async => Result<void>.success(null),
+        startupInitializer: () async {
+          duringStartup?.call();
+          return Result<void>.success(null);
+        },
       ),
     ),
   );
@@ -1171,6 +1179,31 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    for (final language in ['de', 'es', 'zh']) {
+      testWidgets('a saved language is back after a restart: $language (#3339)', (
+        tester,
+      ) async {
+        // The device speaks English, and the splash is built before the profile
+        // is read.
+        addTearDown(() => setInitialLanguageCode(''));
+        await _pumpRootApp(
+          tester,
+          duringStartup: () => setInitialLanguageCode(language),
+        );
+        final context = tester.element(find.byType(MainScreen));
+        expect(Localizations.localeOf(context).languageCode, language);
+        expect(AppLocalizations.of(context)!.localeName, language);
+      });
+    }
+
+    testWidgets('without a saved language the app speaks like the device', (
+      tester,
+    ) async {
+      await _pumpRootApp(tester);
+      final context = tester.element(find.byType(MainScreen));
+      expect(Localizations.localeOf(context).languageCode, 'en');
+    });
 
     for (final (name, highContrast, experimental, expected) in [
       ('a stored 1999 style dresses the whole app', false, true, true),

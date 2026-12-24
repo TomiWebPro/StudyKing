@@ -258,6 +258,9 @@ void setInitialLanguageCode(String code) {
   _initialLanguageCode = code;
 }
 
+/// The language the startup resolved, or null while it has not.
+String? get initialLanguageCode => _initialLanguageCode;
+
 final _localeLogger = const Logger('localeProvider');
 
 /// Sanitises a persisted language tag at the locale boundary so every

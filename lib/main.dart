@@ -930,6 +930,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         () => _runAppInitialization(
               onSettingsLoaded: (settings) {
                 if (!mounted) return;
+                _applySavedLanguage();
                 setState(() => _splashSettings = settings);
                 ref
                     .read(settingsProvider.notifier)
@@ -972,6 +973,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               });
               return;
             }
+            _applySavedLanguage();
             _startupStateNotifier.value = AppStartupState.ready;
             setState(() {
               _initialized = true;
@@ -989,6 +991,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             });
           }),
     );
+  }
+
+  /// The splash is built before the profile is read, and with it
+  /// [localeProvider], from the language of the device. A saved language has
+  /// to be handed over, or it is forgotten at every start (#3339).
+  void _applySavedLanguage() {
+    final code = initialLanguageCode;
+    if (code == null || code.isEmpty) return;
+    ref.read(localeProvider.notifier).state =
+        AppLocale.resolveSupportedLocale(code);
   }
 
   void _retryStartup() {
