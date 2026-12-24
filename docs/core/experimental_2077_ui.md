@@ -97,17 +97,28 @@ All three fragment shaders run in `precision highp float` (FP32) at native physi
 - **2077 city window:** 4 depth layers × 3 textures plus procedural `cars()`, `flyers()`, and `clock()`.
 - **1999:** roughly 1/3–1/4 of 2077's cost (`r99_outside.frag` covers only the window; `r99_lamp.frag` runs only at night and exits early on unlit wall pixels).
 
-### Recommended minimum chip for steady 60 fps
+### Mobile baseline for steady 60 fps
 
-Using **Apple A-series** chips as a single reference baseline (for sustained 60 fps without noticeable drops while the scene animates or tilts):
+Using **Apple A-series** chips as the primary reference baseline (for sustained **60 fps** without noticeable drops while the scene animates or tilts), with rough **Snapdragon** and **Dimensity** GPU-tier equivalents in parentheses:
 
-| Mode | 1080p @ 60 fps (`~156M px/s`) | 2K @ 60 fps (`~276M px/s`) |
-|---|---|---|
-| **1999** | **A11** minimum / **A12** comfortable (4 GB RAM) | **A12** minimum / **A13** comfortable (4 GB RAM) |
-| **2077** | **A13** minimum / **A14** comfortable (4–6 GB RAM) | **A15** minimum / **A16** comfortable (6 GB+ RAM) |
+| Mode | Tier | **1080p @ 60 fps** (`~156M px/s`) | **2K @ 60 fps** (`~276M px/s`) |
+|---|---|---|---|
+| **1999** | Minimum | **A11** (≈ Snapdragon 730G / 750G · Dimensity 800 / 810), 4 GB RAM | **A12** (≈ Snapdragon 778G / 855 · Dimensity 1100 / 1200), 4 GB RAM |
+| **1999** | Recommended | **A12** (≈ Snapdragon 778G / 855 · Dimensity 1100 / 1200), 4 GB RAM | **A13** (≈ Snapdragon 865 / 870 · Dimensity 1200 / 8000), 4–6 GB RAM |
+| **2077** | Minimum | **A13** (≈ Snapdragon 865 / 870 · Dimensity 1200 / 8000), 4–6 GB RAM | **A15** (≈ Snapdragon 8+ Gen 1 / 8 Gen 2 · Dimensity 9000 / 9200), 6 GB+ RAM |
+| **2077** | Recommended | **A14** (≈ Snapdragon 888 / 7+ Gen 2 · Dimensity 8100 / 8200), 6 GB+ RAM | **A16** (≈ Snapdragon 8 Gen 2 / 8 Gen 3 · Dimensity 9200+ / 9300), 6–8 GB+ RAM |
 
-- **Android rough equivalents** (GPU tier only, not exact): A12 ≈ Snapdragon 778G; A13 ≈ Snapdragon 865 / 870; A14 ≈ Snapdragon 888; A15/A16 ≈ Snapdragon 8+ Gen 1 / 8 Gen 2. Real-world frame times should still be checked on target phones.
-- **Desktop / Web:** CanvasKit + WebGL/ANGLE adds ~25–40% overhead. At **1080p @ 60 fps**, Intel Iris Xe / AMD Radeon 680M / Apple M1 or better should stay smooth; at **2K–4K @ 60 fps**, Apple M1 Pro or a discrete GPU (GTX 1650 / RTX 2060 class or above) is recommended. Reducing browser window size or enabling reduced motion cuts the sustained load immediately.
+*Notes:* Chip mappings compare rough sustained GPU shader/bandwidth class only, not CPU or single-core scores. Older entry-level chips (e.g., Snapdragon 4xx, Helio G-series, <4 GB RAM) will likely drop frames in 2077. High-refresh **120 fps** modes double the pixel throughput requirement.
+
+### Desktop / PC baseline for steady 60 fps (Native & Web)
+
+| Tier | **1080p @ 60 fps** (`~124M px/s`) | **2K @ 60 fps** (`~221M px/s`) | **4K @ 60 fps** (`~498M px/s`) |
+|---|---|---|---|
+| **Minimum (2077)** | Intel **UHD 620 / 630** or AMD **Vega 8** (1080p windowed; expect ~30–60 fps fullscreen), 8 GB RAM | Intel **Iris Xe** or AMD **Radeon 660M / 680M**, 8–16 GB RAM | **Apple M1 Pro** or discrete **GTX 1650 / RTX 3050**, 16 GB RAM |
+| **Recommended (2077)** | **Apple M1** · Intel **Iris Xe / Arc** · AMD **Radeon 680M / 780M** · **GTX 1050 Ti / 1650+**, 8–16 GB RAM | **Apple M1 / M2** · **GTX 1650 / RTX 2060+**, 16 GB RAM | **Apple M1 Pro / M2 Pro+** · **RTX 2060 / 3060+**, 16 GB RAM |
+
+- **1999 on desktop** runs smoothly at 60 fps on essentially any modern integrated GPU (Intel UHD 620 / Vega 8 / Apple M1 and newer) at 1080p–2K.
+- **Web overhead:** CanvasKit + WebGL/ANGLE typically adds ~**25–40%** GPU/CPU overhead compared with a native build. On 4K monitors, shrinking the browser window to ~1280–1920 px wide or enabling reduced motion cuts the sustained load by 3–4×.
 
 ## Making the assets again
 
