@@ -80,6 +80,35 @@ Off at once and there at once: a relay, not a feather. The curve is `N77Motion.c
 
 If a plate or the shader cannot be loaded, the pages stand on a plain ground and everything still works.
 
+## Rendering load and baseline hardware (estimated)
+
+The figures below are derived from the shaders (`shaders/n77_scene.frag`, `shaders/r99_lamp.frag`, `shaders/r99_outside.frag`) and decoded RGBA8 texture sizes. They have not yet been benchmarked on physical devices; treat them as a baseline reference until on-device frame timings are measured.
+
+### Decoded texture footprint (RGBA8)
+
+- **2077** (`n77_scene.frag`, 8 samplers resident at once): ~**104.2 MB** (`room_light`/`room_more`/`room_even` at 2560×1415 = 41.5 MB; `city_light`/`city_lamps`/`city_more` at 1560×3120 = 55.7 MB; `city_tower` at 640×2784 = 6.8 MB; `city_glow` at 390×195 = 0.3 MB), plus ~1.3 MB for `objects.body` / `objects.scan`.
+- **1999** (`r99_outside.frag`, `r99_lamp.frag`, per active tab): ~**30 MB** (`town.png` + `town_glow.png` ~13.5 MB; active plate 1920×1080 ~7.9 MB; active `lamp/*.jpg` 1280×1830 ~8.9 MB).
+
+### Main shader cost
+
+All three fragment shaders run in `precision highp float` (FP32) at native physical pixels with no DPR cap. The 2077 room dominates the frame budget:
+
+- **2077 wet-floor reflection (`mirror()`):** a 4×4 nested loop sampling 2 city textures per tap (**32+ texture fetches per pixel** on top of room/city shading).
+- **2077 city window:** 4 depth layers × 3 textures plus procedural `cars()`, `flyers()`, and `clock()`.
+- **1999:** roughly 1/3–1/4 of 2077's cost (`r99_outside.frag` covers only the window; `r99_lamp.frag` runs only at night and exits early on unlit wall pixels).
+
+### Recommended minimum chip for steady 60 fps
+
+Using **Apple A-series** chips as a single reference baseline (for sustained 60 fps without noticeable drops while the scene animates or tilts):
+
+| Mode | 1080p @ 60 fps (`~156M px/s`) | 2K @ 60 fps (`~276M px/s`) |
+|---|---|---|
+| **1999** | **A11** minimum / **A12** comfortable (4 GB RAM) | **A12** minimum / **A13** comfortable (4 GB RAM) |
+| **2077** | **A13** minimum / **A14** comfortable (4–6 GB RAM) | **A15** minimum / **A16** comfortable (6 GB+ RAM) |
+
+- **Android rough equivalents** (GPU tier only, not exact): A12 ≈ Snapdragon 778G; A13 ≈ Snapdragon 865 / 870; A14 ≈ Snapdragon 888; A15/A16 ≈ Snapdragon 8+ Gen 1 / 8 Gen 2. Real-world frame times should still be checked on target phones.
+- **Desktop / Web:** CanvasKit + WebGL/ANGLE adds ~25–40% overhead. At **1080p @ 60 fps**, Intel Iris Xe / AMD Radeon 680M / Apple M1 or better should stay smooth; at **2K–4K @ 60 fps**, Apple M1 Pro or a discrete GPU (GTX 1650 / RTX 2060 class or above) is recommended. Reducing browser window size or enabling reduced motion cuts the sustained load immediately.
+
 ## Making the assets again
 
 ```sh
