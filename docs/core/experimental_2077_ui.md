@@ -27,7 +27,7 @@ Everything on the screen is real. There is no made-up telemetry, no code that ru
 | Cover of the dashboard | `CityCover`, with `N77Pointers` and `N77Week` |
 
 - Corners are cut by 8, 12 or 16 px and never rounded. A panel loses the corner where its text ends; a button loses two, across from each other, as the letters do.
-- The display face **N77Cut** is our own. `tool/n77_type` draws it from strokes with cut corners and writes the font files. It says what a thing is: titles, figures, the words on a button. Whatever has to be read is in the face of the device. Its figures are all of one width.
+- The display face **N77Cut** is our own. `tool/n77_type` draws it from strokes with cut corners and writes the font files. It says what a thing is: titles, figures, the words on a button. Whatever has to be read is in the face of the device. Its figures are all of one width. It has the letters of the Latin languages, German ones among them; Chinese headings are in the face of the device, in a heavy weight.
 - Night and day change places at once (`N77Style.lerp`). Halfway between the two, text would fall below its contrast. `test/core/theme/n77_theme_test.dart` holds text to 4.5:1 (body text to 7:1) and edges and focus to 3:1 on every ground.
 
 - **One left edge.** The arrow of a page, its title and everything below it begin at the same margin (`N77Margin`). The main key of a page is as wide as a phone and begins there too: use `N77Key.or(context, button)`, which gives other interfaces the full width.

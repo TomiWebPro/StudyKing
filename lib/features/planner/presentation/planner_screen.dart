@@ -581,7 +581,10 @@ class _PlanSwitcher extends ConsumerWidget {
           constraints: const BoxConstraints(maxWidth: 140),
           child: Tooltip(
             message: l10n.switchStudyPlan,
-            child: DropdownButtonHideUnderline(
+            // Apart from the title, which may be a long word.
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 12),
+              child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
                 value: dropdown.value,
                 isExpanded: true,
@@ -594,7 +597,7 @@ class _PlanSwitcher extends ConsumerWidget {
                 },
                 items: dropdown.items,
               ),
-            ),
+            )),
           ),
         );
       },

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -256,7 +257,7 @@ class _ThumbButton extends StatelessWidget {
             onPressed: onTap,
             icon: Icon(icon, color: color),
             label: Text(label, style: TextStyle(color: color)),
-            style: OutlinedButton.styleFrom(
+            style: R99Press.on(context, outlined: true, OutlinedButton.styleFrom(
               backgroundColor: selected
                   ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
                   : null,
@@ -265,7 +266,7 @@ class _ThumbButton extends StatelessWidget {
                     ? theme.colorScheme.primary
                     : theme.colorScheme.outline,
               ),
-            ),
+            )),
           ),
         ),
       ),

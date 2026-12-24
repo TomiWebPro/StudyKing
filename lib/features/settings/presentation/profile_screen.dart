@@ -27,6 +27,8 @@ extension _AppLocaleLabel on AppLocale {
   String localizedLabel(AppLocalizations l10n) => switch (this) {
     AppLocale.en => l10n.localeEn,
     AppLocale.es => l10n.localeEs,
+    AppLocale.zh => l10n.localeZh,
+    AppLocale.de => l10n.localeDe,
   };
 }
 

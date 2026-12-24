@@ -2,6 +2,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
@@ -1722,6 +1724,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       // that is the answer.
       floatingActionButton: city
           ? null
+          : R99Style.maybeOf(context) != null
+          ? R99Floating(
+              onPressed: _showCreateQuestionDialog,
+              tooltip: l10n.createQuestion,
+              small: true,
+              icon: const Icon(Icons.add),
+            )
           : FloatingActionButton.small(
               onPressed: _showCreateQuestionDialog,
               tooltip: l10n.createQuestion,
@@ -2127,9 +2136,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
               fallback: QuestionType.singleChoice.name,
             );
             final difficultyDropdown = safeDropdown<String>(
-              items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
-                value: d,
-                child: Text(d[0].toUpperCase() + d.substring(1)),
+              items: ['easy', 'medium', 'hard'].indexed.map((level) => DropdownMenuItem(
+                value: level.$2,
+                child: Text(difficultyWord(level.$1 + 1, l10n)),
               )),
               current: selectedDifficulty,
               fallback: 'easy',

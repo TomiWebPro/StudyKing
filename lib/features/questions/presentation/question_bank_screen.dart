@@ -2,6 +2,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -853,11 +855,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
   }
 
   SafeDropdown<String> _difficultyDropdown(String selected) {
+    final l10n = AppLocalizations.of(context)!;
     return safeDropdown<String>(
-      items: ['easy', 'medium', 'hard'].map(
-        (d) => DropdownMenuItem(
-          value: d,
-          child: Text(d[0].toUpperCase() + d.substring(1)),
+      items: ['easy', 'medium', 'hard'].indexed.map(
+        (level) => DropdownMenuItem(
+          value: level.$2,
+          child: Text(difficultyWord(level.$1 + 1, l10n)),
         ),
       ),
       current: selected,
@@ -2175,6 +2178,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       // In the interface of 2077 it is with the other things one can do here.
       floatingActionButton: city
           ? null
+          : R99Style.maybeOf(context) != null
+          ? R99Floating(
+              onPressed: _showCreateQuestionDialog,
+              tooltip: l10n.createQuestion,
+              icon: const Icon(Icons.add),
+            )
           : FloatingActionButton(
               onPressed: _showCreateQuestionDialog,
               tooltip: l10n.createQuestion,

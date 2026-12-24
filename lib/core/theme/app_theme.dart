@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/n77_shapes.dart';
@@ -831,7 +832,7 @@ class AppTheme {
         Theme.of(context).extension<AppTouchTargetsExtension>()?.largeTouchTargets ??
         false;
     final city = N77Style.maybeOf(context) != null;
-    return FilledButton.styleFrom(
+    return R99Press.on(context, FilledButton.styleFrom(
       backgroundColor: cs.error,
       foregroundColor: cs.onError,
       disabledBackgroundColor: cs.onSurface.withValues(alpha: 0.12),
@@ -844,7 +845,7 @@ class AppTheme {
       shape: city
           ? const N77CutBorder()
           : RoundedRectangleBorder(borderRadius: AppRadius.circularSm),
-    );
+    ));
   }
 
   /// For a tonal button. In the 2077 interface the theme paints every filled

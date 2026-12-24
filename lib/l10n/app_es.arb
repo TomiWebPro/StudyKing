@@ -5484,6 +5484,14 @@
   "@localeEs": {
     "description": "Label for Spanish language option"
   },
+  "localeZh": "简体中文",
+  "@localeZh": {
+    "description": "Label for the Simplified Chinese language option, in Chinese in every language"
+  },
+  "localeDe": "Deutsch",
+  "@localeDe": {
+    "description": "Label for the German language option, in German in every language"
+  },
   "welcomeToStudyKing": "Bienvenido a StudyKing",
   "@welcomeToStudyKing": {
     "description": "Onboarding dialog title"

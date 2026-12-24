@@ -4381,6 +4381,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get localeEs => 'Español';
 
   @override
+  String get localeZh => '简体中文';
+
+  @override
+  String get localeDe => 'Deutsch';
+
+  @override
   String get welcomeToStudyKing => 'Bienvenido a StudyKing';
 
   @override

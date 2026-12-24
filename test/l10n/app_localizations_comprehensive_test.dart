@@ -795,7 +795,7 @@ void main() {
     test('delegate.isSupported for invalid locales', () {
       final delegate = AppLocalizations.delegate;
       expect(delegate.isSupported(const Locale('fr')), isFalse);
-      expect(delegate.isSupported(const Locale('de')), isFalse);
+      expect(delegate.isSupported(const Locale('it')), isFalse);
       expect(delegate.isSupported(const Locale('en', 'US')), isTrue);
     });
 

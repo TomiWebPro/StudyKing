@@ -167,12 +167,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 // Task-type filter dropdown (Vision Next-Term section 4.2)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: SizedBox(width: _filterWidth(context), child: _buildTaskTypeFilter(tasks)),
+                  child: SizedBox(width: _filterWidth, child: _buildTaskTypeFilter(tasks)),
                 ),
                 // Session filter dropdown (Vision Next-Term section 0 steerability)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: SizedBox(width: _filterWidth(context), child: _buildSessionFilter(tasks)),
+                  child: SizedBox(width: _filterWidth, child: _buildSessionFilter(tasks)),
                 ),
                 if (activeTasks.isNotEmpty)
                   Padding(
@@ -308,8 +308,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          SizedBox(width: _filterWidth(context), child: _buildTaskTypeFilter(tasks)),
-          SizedBox(width: _filterWidth(context), child: _buildSessionFilter(tasks)),
+          SizedBox(width: _filterWidth, child: _buildTaskTypeFilter(tasks)),
+          SizedBox(width: _filterWidth, child: _buildSessionFilter(tasks)),
           if (activeTasks.isNotEmpty) _buildActiveChip(context, l10n, activeTasks),
         ],
       ),
@@ -1217,19 +1217,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 }
 
-/// On a sheet beside the room the name of the filter needs the space of its icon,
-/// and a little more.
-double _filterWidth(BuildContext context) => hasRoomBehind(context) ? 166 : 140;
+/// Two of them fill the line of a phone. The label says that they filter, and
+/// the choice needs the space an icon would take.
+const double _filterWidth = 170;
 
-/// In 2077 the words are a little smaller, so that all of them can be read.
+/// A little smaller, so that all of the words can be read.
 TextStyle? _filterText(BuildContext context) =>
-    N77Style.maybeOf(context) == null
-    ? null
-    : Theme.of(context).textTheme.bodyMedium;
-
-Widget? _filterIcon(BuildContext context) => hasRoomBehind(context)
-    ? null
-    : const Icon(Icons.filter_alt, size: 20);
+    Theme.of(context).textTheme.bodyMedium;
 
 /// Dropdown to filter the task list by [LlmTask.taskType].
 /// Shows "All types" plus one entry per distinct taskType present in [allTasks].
@@ -1272,7 +1266,6 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
       initialSelection: taskType ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: _filterIcon(context),
       textStyle: _filterText(context),
     );
   }
@@ -1334,7 +1327,6 @@ class _SessionFilterDropdown extends StatelessWidget {
       initialSelection: sessionId ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: _filterIcon(context),
       textStyle: _filterText(context),
     );
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/services.dart';
@@ -105,14 +106,14 @@ class _ConversationInputState extends State<ConversationInput> {
           ? _debouncedSend
           : null,
       tooltip: label,
-      style: IconButton.styleFrom(
+      style: R99Press.on(context, IconButton.styleFrom(
         disabledBackgroundColor: colorScheme.onSurface.withValues(alpha: 0.12),
         disabledForegroundColor: colorScheme.onSurface.withValues(alpha: 0.38),
         backgroundColor: archive?.accent ?? city?.act ?? colorScheme.primary,
         foregroundColor:
             archive?.onAccent ?? city?.onAct ?? colorScheme.onPrimary,
         minimumSize: const Size(48, 48),
-      ),
+      )),
     );
     return widget.isLoading && !canStop
         ? Semantics(

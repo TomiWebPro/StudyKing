@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -94,12 +95,12 @@ class CatchUpSheet extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
+                  style: R99Press.on(context, outlined: true, OutlinedButton.styleFrom(
                     foregroundColor: Theme.of(context).colorScheme.error,
                     side: BorderSide(
                       color: Theme.of(context).colorScheme.error,
                     ),
-                  ),
+                  )),
                   onPressed: () {
                     Navigator.pop(context);
                     onStrategy('regenerate');

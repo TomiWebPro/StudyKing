@@ -2,6 +2,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -458,10 +459,10 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
   Widget _gradeButton(String label, int grade, Color color) {
     return OutlinedButton(
       onPressed: _isSaving ? null : () => _grade(grade),
-      style: OutlinedButton.styleFrom(
+      style: R99Press.on(context, outlined: true, OutlinedButton.styleFrom(
         foregroundColor: color,
         side: BorderSide(color: color),
-      ),
+      )),
       child: Text(label),
     );
   }

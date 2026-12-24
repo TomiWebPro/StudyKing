@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/theme/r99_shapes.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_cloth.dart';
 import 'package:studyking/core/widgets/r99/r99_page_transitions.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 
 /// Ink of a chip label. Changing the theme blends it like any other colour,
 /// which `WidgetStateColor.fromMap` does not survive.
@@ -166,33 +168,34 @@ abstract final class R99Theme {
   static ThemeData apply(ThemeData base, R99Style style) {
     final colors = base.colorScheme;
     final text = _textTheme(base.textTheme);
-    final hairline = BorderSide(color: style.line);
     final strong = BorderSide(color: style.lineStrong);
 
-    // Pressing pushes a control into the page: states darken, never glow.
-    final sink = WidgetStateProperty<Color?>.fromMap({
-      WidgetState.pressed: Colors.black.withValues(alpha: 0.22),
-      WidgetState.focused: style.text.withValues(alpha: 0.1),
-      WidgetState.hovered: Colors.black.withValues(alpha: 0.08),
-    });
+    final lamp = R99Lamp.of(style);
+
     final wash = WidgetStateProperty<Color?>.fromMap({
       WidgetState.pressed: style.text.withValues(alpha: 0.1),
       WidgetState.focused: style.text.withValues(alpha: 0.1),
       WidgetState.hovered: style.text.withValues(alpha: 0.045),
     });
-    final disabledFill = style.text.withValues(alpha: 0.1);
+    // What has a body of its own answers with that, and shows a ring when it
+    // has the focus. See [R99Press].
+    const none = WidgetStatePropertyAll(Colors.transparent);
+    const reach = WidgetStatePropertyAll<OutlinedBorder>(R99ReachBorder());
+    final ink = WidgetStateProperty<Color?>.fromMap({
+      WidgetState.pressed: style.text.withValues(alpha: 0.1),
+      WidgetState.hovered: style.text.withValues(alpha: 0.045),
+      WidgetState.any: Colors.transparent,
+    });
     final disabledText = style.text.withValues(alpha: 0.4);
 
     ButtonStyle filled(ButtonStyle? from) =>
         (from ?? const ButtonStyle()).copyWith(
-          shape: WidgetStatePropertyAll(
-            R99PrintBorder(mark: style.onAccent.withValues(alpha: 0.62)),
-          ),
-          overlayColor: sink,
-          backgroundColor: WidgetStateProperty<Color?>.fromMap({
-            WidgetState.disabled: disabledFill,
-            WidgetState.any: style.accent,
-          }),
+          shape: reach,
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          elevation: const WidgetStatePropertyAll(0),
+          overlayColor: none,
+          backgroundColor: none,
+          backgroundBuilder: R99Press.board,
           foregroundColor: WidgetStateProperty<Color?>.fromMap({
             WidgetState.disabled: disabledText,
             WidgetState.any: style.onAccent,
@@ -256,8 +259,9 @@ abstract final class R99Theme {
       ),
       iconButtonTheme: IconButtonThemeData(
         style: base.iconButtonTheme.style?.copyWith(
-          shape: const WidgetStatePropertyAll(RoundedRectangleBorder()),
-          overlayColor: wash,
+          shape: reach,
+          overlayColor: ink,
+          backgroundBuilder: R99Press.ink,
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -268,17 +272,10 @@ abstract final class R99Theme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: base.outlinedButtonTheme.style?.copyWith(
-          shape: WidgetStatePropertyAll(
-            R99PrintBorder(
-              mark: style.text.withValues(alpha: 0.45),
-              triangles: 1,
-            ),
-          ),
-          side: WidgetStateProperty<BorderSide?>.fromMap({
-            WidgetState.disabled: hairline,
-            WidgetState.any: strong,
-          }),
-          overlayColor: wash,
+          shape: reach,
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          overlayColor: none,
+          backgroundBuilder: R99Press.plate,
           foregroundColor: WidgetStateProperty<Color?>.fromMap({
             WidgetState.disabled: disabledText,
             WidgetState.any: style.text,
@@ -287,8 +284,9 @@ abstract final class R99Theme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: base.textButtonTheme.style?.copyWith(
-          shape: const WidgetStatePropertyAll(RoundedRectangleBorder()),
-          overlayColor: wash,
+          shape: reach,
+          overlayColor: ink,
+          backgroundBuilder: R99Press.ink,
           foregroundColor: WidgetStateProperty<Color?>.fromMap({
             WidgetState.disabled: disabledText,
             WidgetState.any: style.accentText,
@@ -297,13 +295,18 @@ abstract final class R99Theme {
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: base.segmentedButtonTheme.style?.copyWith(
-          shape: const WidgetStatePropertyAll(RoundedRectangleBorder()),
+          shape: WidgetStatePropertyAll(
+            R99TrayBorder(
+              shade: lamp.hollow.withValues(alpha: lamp.hollow.a / 2),
+            ),
+          ),
           side: WidgetStatePropertyAll(strong),
           textStyle: WidgetStatePropertyAll(text.labelLarge),
           overlayColor: wash,
           backgroundColor: WidgetStateProperty<Color?>.fromMap({
             WidgetState.disabled: null,
-            WidgetState.selected: style.text.withValues(alpha: 0.1),
+            // Not grey: that is what is out of use.
+            WidgetState.selected: style.accent.withValues(alpha: 0.14),
           }),
           foregroundColor: WidgetStateProperty<Color?>.fromMap({
             WidgetState.disabled: null,
@@ -323,7 +326,11 @@ abstract final class R99Theme {
       ),
       chipTheme: base.chipTheme.copyWith(
         // A choice is underlined, not boxed.
-        shape: LinearBorder.bottom(),
+        shape: R99TabBorder(
+          light: style.isDark
+              ? const Color(0x1AFFD9B0)
+              : const Color(0x8CFFFFFF),
+        ),
         side: WidgetStateBorderSide.fromMap({
           WidgetState.selected: BorderSide(color: style.accentText, width: 2),
           WidgetState.any: BorderSide(color: style.lineStrong),
@@ -359,9 +366,10 @@ abstract final class R99Theme {
         }),
         thumbColor: WidgetStateProperty<Color?>.fromMap({
           WidgetState.disabled: null,
-          WidgetState.selected: style.onAccent,
+          WidgetState.selected: R99Style.night.paper,
           WidgetState.any: style.textMuted,
         }),
+        trackOutlineWidth: const WidgetStatePropertyAll(1.25),
         trackOutlineColor: WidgetStateProperty<Color?>.fromMap({
           WidgetState.selected: style.accent,
           WidgetState.any: colors.outline,
@@ -438,7 +446,9 @@ abstract final class R99Theme {
         focusElevation: 0,
         hoverElevation: 0,
         highlightElevation: 0,
-        shape: R99PrintBorder(mark: style.onAccent.withValues(alpha: 0.62)),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(2)),
+        ),
         backgroundColor: style.accent,
         foregroundColor: style.onAccent,
         extendedTextStyle: text.labelLarge,

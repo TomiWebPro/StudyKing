@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/live_voice.dart';
@@ -260,10 +261,10 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
                   label: Text(session.muted ? l.liveUnmute : l.liveMute),
                 ),
               FilledButton.icon(
-                style: FilledButton.styleFrom(
+                style: R99Press.on(context, FilledButton.styleFrom(
                   backgroundColor: colors.error,
                   foregroundColor: colors.onError,
-                ),
+                )),
                 onPressed: _hangUp,
                 icon: const Icon(Icons.call_end),
                 label: Text(active ? l.liveEnd : l.close),

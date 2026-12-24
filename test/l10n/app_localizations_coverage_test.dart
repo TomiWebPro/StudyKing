@@ -668,10 +668,10 @@ void main() {
   });
 
   group('Additional AppLocalizations Static Tests', () {
-    test('supportedLocales contains only en and es', () {
-      expect(AppLocalizations.supportedLocales.length, 2);
+    test('supportedLocales contains only en, es, zh and de', () {
+      expect(AppLocalizations.supportedLocales.length, 4);
       for (final locale in AppLocalizations.supportedLocales) {
-        expect(['en', 'es'], contains(locale.languageCode));
+        expect(['en', 'es', 'zh', 'de'], contains(locale.languageCode));
       }
     });
 

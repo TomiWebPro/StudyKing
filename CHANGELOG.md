@@ -1,5 +1,11 @@
 # Changelog
 
+- 2026-12-24: Simplified Chinese and German, the 2077 interface, and buttons with a material:
+  - **Languages:** the whole app in Simplified Chinese and German, in all three interface styles; the difficulty lists in Practice and in the question bank follow the language as well
+  - **2077 style:** a third choice under Settings > Interface Style, the same room 78 years later above a city; see `docs/core/experimental_2077_ui.md`
+  - **1999 style:** the window follows sunrise and sunset, the week ruler moves with the day, and the way in is one shot; buttons are book cloth on board or pressed into the page, and give way under a finger
+  - **Session history:** the whole page scrolls, so long words no longer push the list off a phone
+
 - 2026-12-22: Experimental mode and the 1999 interface:
   - **Settings > Interface Style:** an Experimental Mode switch with a choice between the standard interface and a new `1999` style (off by default; stored in settings and in backups)
   - **1999 style:** one lamp-lit study room by night and by day, with a different object on the plinth for each tab; a tower clock that tells the real time; practice, flashcards and questions on paper; lists as ledgers; results with a stamp; and a rewind from the current year to 1999 when it is turned on (tap to skip)

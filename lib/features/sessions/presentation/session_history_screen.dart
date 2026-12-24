@@ -656,9 +656,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
           : _hasError
               ? _buildErrorState(theme)
               : FocusTraversalGroup(
-            child: Column(
-              children: [
-                Container(
+            // One page: with long words or large text the summary may be
+            // higher than a phone.
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(child: Container(
                   padding: ResponsiveUtils.screenPadding(context),
                   color: hasRoomBehind(context)
                       ? null
@@ -716,9 +718,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                       ),
                     ],
                   ),
-                ),
+                )),
 
-                MergeSemantics(
+                SliverToBoxAdapter(child: MergeSemantics(
                   child: Padding(
                   padding: ResponsiveUtils.screenPadding(context),
                   child: SizedBox(
@@ -750,13 +752,15 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                   ),
                   ),
                 ),
-                ),
+                )),
 
-                Expanded(
-                  child: _filteredSessions.isEmpty
-                      ? _buildEmptyState(theme)
-                      : _buildSessionsList(theme),
-                ),
+                if (_filteredSessions.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _buildEmptyState(theme),
+                  )
+                else
+                  _buildSessionsList(theme),
               ],
             ),
             ),
@@ -906,7 +910,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
 
   Widget _buildSessionsList(ThemeData theme) {
     final l10n = AppLocalizations.of(context)!;
-    return ListView.separated(
+    final phone = ResponsiveUtils.breakpointOf(context).isMobile;
+    return SliverList.separated(
       itemCount: _filteredSessions.length,
       separatorBuilder: (context, index) => hasRoomBehind(context)
           ? const SizedBox.shrink()
@@ -946,7 +951,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                 child: Icon(isStale ? Icons.error_outline : icon,
                     color: isStale ? theme.colorScheme.error : color),
               ),
-              title: Row(
+              title: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     l10n.sessionNumber(_allSessions.length - position),
@@ -954,10 +962,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                       fontWeight: AppWeight.title,
                     ),
                   ),
-                  const SizedBox(width: 8),
                   Icon(icon, size: 14, color: color),
-                  if (isStale) ...[
-                    const SizedBox(width: 8),
+                  if (isStale)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
@@ -969,7 +975,6 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                             color: theme.colorScheme.onErrorContainer,
                           )),
                     ),
-                  ],
                 ],
               ),
               subtitle: Column(
@@ -977,17 +982,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                 children: [
                   const SizedBox(height: 4),
                   ..._sessionFacts(session),
+                  if (isStale && phone) _dismissButton(session),
                 ],
               ),
-              trailing: Row(
+              trailing: isStale && phone ? null : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (isStale)
-                    TextButton.icon(
-                      onPressed: () => _dismissStaleSession(session),
-                      icon: const Icon(Icons.close, size: 16),
-                      label: Text(l10n.dismissSession),
-                    )
+                    _dismissButton(session, flush: false)
                   else ...[
                     Text(
                       formatDurationFromContext(context, session.actualDuration),
@@ -1009,6 +1011,22 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
       },
     );
   }
+
+  /// On a phone it stands under the facts: beside the title there is no room
+  /// for it.
+  Widget _dismissButton(Session session, {bool flush = true}) =>
+      TextButton.icon(
+        onPressed: () => _dismissStaleSession(session),
+        style: !flush
+            ? null
+            : const ButtonStyle(
+                padding: WidgetStatePropertyAll(
+                  EdgeInsetsDirectional.only(end: 12),
+                ),
+              ),
+        icon: const Icon(Icons.close, size: 16),
+        label: Text(AppLocalizations.of(context)!.dismissSession),
+      );
 
   /// What is known about [session], one line each.
   List<Widget> _sessionFacts(Session session) {
@@ -1056,18 +1074,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
       children: [
         if (stale) Text(l10n.staleSessionLabel, style: TextStyle(color: alarm)),
         ..._sessionFacts(session),
-        if (stale)
-          // Beside the title there is no room for it on a phone.
-          TextButton.icon(
-            onPressed: () => _dismissStaleSession(session),
-            style: const ButtonStyle(
-              padding: WidgetStatePropertyAll(
-                EdgeInsetsDirectional.only(end: 12),
-              ),
-            ),
-            icon: const Icon(Icons.close, size: 16),
-            label: Text(l10n.dismissSession),
-          ),
+        if (stale) _dismissButton(session),
       ],
     );
     final time = stale

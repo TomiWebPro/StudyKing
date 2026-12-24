@@ -18,6 +18,7 @@ import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_ui_style.dart';
 import 'core/theme/n77_style.dart';
+import 'core/theme/r99_han.dart';
 import 'core/theme/r99_style.dart';
 import 'core/theme/room_behind.dart';
 import 'core/widgets/app_messenger.dart';
@@ -1301,6 +1302,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     // Radii are read outside ThemeData too, so the switch is set before the
     // tree below rebuilds with the new theme.
     AppRadius.squareCorners = uiStyle != AppUiStyle.standard;
+    if (settings.experimentalModeEnabled &&
+        locale.languageCode == AppLocale.zh.locale.languageCode) {
+      unawaited(R99Han.load());
+    }
 
     ThemeData themeFor(Brightness brightness) => switch (uiStyle) {
       AppUiStyle.archive1999 => AppTheme.archive1999Theme(

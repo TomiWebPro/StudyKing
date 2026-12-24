@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/n77_style.dart';
@@ -694,7 +695,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                           onPressed: _isTrackingSession ? null : _startSession,
                           icon: const Icon(Icons.play_arrow),
                           label: Text(l10n.start),
-                          style: ElevatedButton.styleFrom(
+                          style: R99Press.on(context, ElevatedButton.styleFrom(
                             backgroundColor: archive?.accent ?? city?.act ?? (_isTrackingSession ? theme.disabledColor : theme.colorScheme.primary),
                             foregroundColor: archive?.onAccent ?? city?.onAct ?? theme.colorScheme.onPrimary,
                             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -703,19 +704,19 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                                 : ResponsiveUtils.breakpointOf(context).isXs
                                 ? const Size.fromHeight(48)
                                 : const Size(N77Key.width, 48),
-                          ),
+                          )),
                         ),
                         if (_isTrackingSession)
                           ElevatedButton.icon(
                             onPressed: _isEndingSession ? null : _endSession,
                             icon: const Icon(Icons.stop),
                             label: Text(l10n.end),
-                            style: ElevatedButton.styleFrom(
+                            style: R99Press.on(context, ElevatedButton.styleFrom(
                               backgroundColor: theme.colorScheme.error,
                               foregroundColor: theme.colorScheme.onError,
                               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                               minimumSize: const Size(48, 48),
-                            ),
+                            )),
                           ),
                       ],
                     ),

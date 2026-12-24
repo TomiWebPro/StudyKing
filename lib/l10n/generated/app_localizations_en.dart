@@ -4327,6 +4327,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localeEs => 'Español';
 
   @override
+  String get localeZh => '简体中文';
+
+  @override
+  String get localeDe => 'Deutsch';
+
+  @override
   String get welcomeToStudyKing => 'Welcome to StudyKing';
 
   @override

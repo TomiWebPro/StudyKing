@@ -362,13 +362,21 @@ Map<String, Letter> letters(double weight) {
       ..line([(h, cap), (h, cap - 200)])
       ..line([(w - h, cap), (w - h, cap - 200)]));
   }
+  put('„', weight * 2.7, 44, 44, (p, w) => p
+    ..line([(h, 100), (h, -100)])
+    ..line([(w - h, 100), (w - h, -100)]));
+  put('‚', weight, 44, 44, (p, w) => p.line([(h, 100), (h, -100)]));
   put('-', 280, 44, 44, (p, w) => p.line([(0, 290), (w, 290)]));
+  // The hyphen that does not break the line.
+  put('\u2011', 280, 44, 44, (p, w) => p.line([(0, 290), (w, 290)]));
   put('–', 440, 40, 40, (p, w) => p.line([(0, 290), (w, 290)]));
   put('—', 760, 30, 30, (p, w) => p.line([(0, 290), (w, 290)]));
   put('_', 500, 0, 0, (p, w) => p.line([(0, -80), (w, -80)]));
   put('+', 440, 50, 50, (p, w) => p
     ..line([(0, 330), (w, 330)])
     ..line([(w / 2, 110), (w / 2, 550)]));
+  put('~', 460, 44, 44, (p, w) => p
+    ..line([(10, 250), (120, 360), (w - 120, 250), (w - 10, 360)]));
   put('=', 440, 50, 50, (p, w) => p
     ..line([(0, 440), (w, 440)])
     ..line([(0, 220), (w, 220)]));
@@ -443,6 +451,18 @@ Map<String, Letter> letters(double weight) {
   put('ß', 500, ss, sr, (p, w) => p
     ..line([(h, 0), (h, a - h - c), (h + c, a - h), (w - h - 40 - e, a - h), (w - h - 40, a - h - e), (w - h - 40, 470), (w - h - 100, 410), (w - h - e, 410), (w - h, 410 - e), (w - h, h + c), (w - h - c, h), (h + 110, h)]));
   put(' ', 230, 0, 0, (p, w) {});
+  // The spaces that do not break the line.
+  put('\u00a0', 230, 0, 0, (p, w) {});
+  put('\u202f', 130, 0, 0, (p, w) {});
+
+  for (final (slashed, plain) in [('Ø', 'O'), ('ø', 'o')]) {
+    final (w, l, r, draw) = map[plain]!;
+    final top = plain == 'O' ? cap : small;
+    put(slashed, w, l, r, (p, w) {
+      draw(p, w);
+      p.line([(34, -26), (w - 34, top + 26)], wide: weight * 0.6);
+    });
+  }
 
   // Letters with marks: the mark sits in the middle of the letter.
   void acute(Pen p, double x, double y) => p.line(
@@ -536,7 +556,7 @@ Uint8List font(double weight, int heavy) {
   ];
   for (final code in codes) {
     final (w, l, r, draw) = map[String.fromCharCode(code)]!;
-    final wide = w == weight || code == 32 ? w : w + wider;
+    final wide = w == weight || const {0x20, 0xa0, 0x202f}.contains(code) ? w : w + wider;
     final glyph = Glyph(wide, l, r);
     draw(Pen(weight, glyph), wide);
     for (final (i, c) in glyph.contours.indexed) {

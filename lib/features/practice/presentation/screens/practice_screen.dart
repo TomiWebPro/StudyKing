@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/widgets/n77/n77_parts.dart';
@@ -1572,9 +1573,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         final colors = Theme.of(context).colorScheme;
         final archive = R99Style.maybeOf(context);
         final city = N77Style.maybeOf(context);
-        final background = archive?.accent ?? city?.act ?? colors.primary;
-        final foreground =
-            archive?.onAccent ?? city?.onAct ?? colors.onPrimary;
+        final background = city?.act ?? colors.primary;
+        final foreground = city?.onAct ?? colors.onPrimary;
+        if (archive != null) {
+          final narrow = constraints.maxWidth < 360;
+          return R99Floating(
+            onPressed: activate,
+            tooltip: narrow ? label : null,
+            icon: icon,
+            label: narrow ? null : Text(label, overflow: TextOverflow.ellipsis),
+          );
+        }
         if (constraints.maxWidth < 360) {
           return FloatingActionButton(
             onPressed: activate,

@@ -1,0 +1,5 @@
+name: cjk_cut
+description: Cuts the Chinese print of the 1999 interface.
+publish_to: none
+environment:
+  sdk: ^3.10.0

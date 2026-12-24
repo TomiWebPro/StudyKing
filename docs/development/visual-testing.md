@@ -979,6 +979,13 @@ light and dark themes. Filenames include the logical width, so
 `tutor_screen_es_1920_dark.png` identifies the wide desktop export. Widget
 and text-scale sweeps use their existing fixture sizes.
 
+Chinese and German have no baselines. `test/features/languages_screens_test.dart`
+lays out every registered page in both, in the three interface styles, at 375
+and 1440 px, and fails when anything overflows. With
+`STUDYKING_SCREENSHOT_OUTPUT` set it writes the pages as pictures. The controls
+of the 1999 interface in every state are written by
+`test/core/theme/r99_controls_test.dart`.
+
 When adding a screenshot suite under `test/features/`, name it
 `*_golden_test.dart`, register `setUpAll(loadScreenshotFonts)`, and submit PNGs
 through `expectVisualGolden` from `test/helpers/visual_goldens.dart`.

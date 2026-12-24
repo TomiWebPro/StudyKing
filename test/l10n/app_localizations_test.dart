@@ -44,12 +44,14 @@ void main() {
         expect(AppLocalizations.localizationsDelegates.contains(GlobalWidgetsLocalizations.delegate), isTrue);
       });
 
-      test('supportedLocales contains en and es', () {
+      test('supportedLocales contains en, es, zh and de', () {
         expect(AppLocalizations.supportedLocales, isA<List<Locale>>());
-        expect(AppLocalizations.supportedLocales.length, 2);
+        expect(AppLocalizations.supportedLocales.length, 4);
         final locales = AppLocalizations.supportedLocales;
         expect(locales.any((l) => l.languageCode == 'en'), isTrue);
         expect(locales.any((l) => l.languageCode == 'es'), isTrue);
+        expect(locales.any((l) => l.languageCode == 'zh'), isTrue);
+        expect(locales.any((l) => l.languageCode == 'de'), isTrue);
       });
 
       test('supportedLocales locales are properly formed', () {
@@ -1280,8 +1282,8 @@ void main() {
 
     test('delegate isSupported returns false for unsupported locale', () {
       expect(AppLocalizations.delegate.isSupported(const Locale('fr')), isFalse);
-      expect(AppLocalizations.delegate.isSupported(const Locale('de')), isFalse);
-      expect(AppLocalizations.delegate.isSupported(const Locale('zh')), isFalse);
+      expect(AppLocalizations.delegate.isSupported(const Locale('it')), isFalse);
+      expect(AppLocalizations.delegate.isSupported(const Locale('ja')), isFalse);
     });
 
     test('delegate shouldReload returns false', () {

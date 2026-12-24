@@ -10,6 +10,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/theme/r99_han.dart';
+import 'package:studyking/core/widgets/r99/r99_cloth.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/providers/app_providers.dart' show ShellTab;
@@ -47,7 +49,11 @@ typedef RoomLook = ({
 typedef ScreenBuild = Widget Function(Locale, ThemeMode, double);
 
 /// The fonts the app ships, so widths are the real ones.
-Future<void> loadAppFonts() async {
+///
+/// With [device] the face of the device too, which a test otherwise shows as
+/// boxes. `STUDYKING_DEVICE_FONT` names a file to use for it: on a device,
+/// Chinese comes from a face the Roboto of the SDK does not have.
+Future<void> loadAppFonts({bool? device}) async {
   final manifest =
       jsonDecode(await rootBundle.loadString('FontManifest.json'))
           as List<dynamic>;
@@ -58,21 +64,34 @@ Future<void> loadAppFonts() async {
     }
     await loader.load();
   }
-  // The face of the device, which a test otherwise shows as boxes.
+  await R99Han.load();
+  for (final pixelRatio in [1.0, 3.0]) {
+    await R99Weave.load(pixelRatio);
+  }
   final sdk = Platform.environment['FLUTTER_ROOT'];
-  if (!exportingScreenshots || sdk == null) return;
-  final device = FontLoader('Roboto');
+  if (!(device ?? exportingScreenshots) || sdk == null) return;
+  final roboto = FontLoader('Roboto');
+  if (Platform.environment['STUDYKING_DEVICE_FONT'] case final own?) {
+    roboto.addFont(File(own).readAsBytes().then(ByteData.sublistView));
+    return roboto.load();
+  }
   for (final weight in ['regular', 'medium', 'bold']) {
     final file = File(
       '$sdk/bin/cache/artifacts/material_fonts/roboto-$weight.ttf',
     );
-    device.addFont(file.readAsBytes().then(ByteData.sublistView));
+    roboto.addFont(file.readAsBytes().then(ByteData.sublistView));
   }
-  await device.load();
+  await roboto.load();
 }
 
-Widget roomApp(RoomLook look, ThemeMode mode, Widget home) => MaterialApp(
+Widget roomApp(
+  RoomLook look,
+  ThemeMode mode,
+  Widget home, [
+  Locale? locale,
+]) => MaterialApp(
   debugShowCheckedModeBanner: false,
+  locale: locale,
   theme: look.theme(mode),
   localizationsDelegates: AppLocalizations.localizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
@@ -93,6 +112,7 @@ ScreenBuild _tab(RoomLook look, int index, ScreenBuild build) =>
           child: build(locale, mode, scale),
         ),
       ),
+      locale,
     );
 
 /// A page that has been opened on a tab, as the app shows it: beside the room.
@@ -126,6 +146,7 @@ ScreenBuild _pushed(
             ),
           ),
         ),
+        locale,
       );
 
 /// The registry leaves the application widget to its runner.
@@ -265,12 +286,13 @@ Future<void> hangPictures(WidgetTester tester) => tester.runAsync(() async {
 Future<void> exportScreen(
   WidgetTester tester,
   GlobalKey key,
-  String name,
-) async {
+  String name, {
+  double pixelRatio = 1,
+}) async {
   final png = await tester.runAsync(() async {
     final boundary =
         key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     return data!.buffer.asUint8List();

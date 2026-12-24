@@ -124,7 +124,7 @@ Change the theme first, a shared widget second (`MetricCard`, `EmptyStateWidget`
 | `lib/core/theme/app_ui_style.dart` | The styles and their storage keys |
 | `lib/core/theme/r99_style.dart` | Palettes, type and motion values |
 | `lib/core/theme/r99_theme.dart` | Component themes |
-| `lib/core/theme/r99_shapes.dart` | Broken hairline, open frame, printed button, navigation mark |
+| `lib/core/theme/r99_shapes.dart` | Broken hairline, open frame, tab, tray, the printer's marks, navigation mark |
 | `lib/core/widgets/r99/r99_room.dart` | The room, its camera and its living parts |
 | `lib/core/widgets/r99/r99_anchor.dart` | Where clock, window and bars are in the plates |
 | `lib/core/widgets/r99/r99_rewind.dart` | The way into the interface |
@@ -146,12 +146,29 @@ Change the theme first, a shared widget second (`MetricCard`, `EmptyStateWidget`
 | `lib/core/widgets/r99/r99_sand.dart` | The sand of a running session |
 | `lib/core/utils/countdown.dart` | What is left of a session, for everything that shows it |
 | `lib/core/widgets/r99/r99_dusk.dart` | The shade beside a sheet |
+| `lib/core/theme/r99_han.dart` | The Chinese print, loaded when the app is in Chinese |
+| `lib/core/widgets/r99/r99_cloth.dart` | Book cloth, and what the lamp does to things that lie on the page |
+| `lib/core/widgets/r99/r99_press.dart` | What a button is made of, and how it gives way |
 | `lib/core/widgets/r99/r99_print.dart` | Poster title, ticket, star link, week ruler |
 | `lib/core/widgets/r99/r99_ledger.dart` | Numbered rows, large figures, stamp, count ring, choice mark |
 | `lib/core/widgets/r99/r99_paper.dart` | Paper sheets, the notice band |
 | `lib/core/widgets/r99/r99_nav.dart` | Navigation rail |
 | `lib/features/dashboard/presentation/widgets/archive_cover.dart` | Home cover |
 | `lib/features/settings/presentation/widgets/experimental_ui_section.dart` | The setting |
+
+## Buttons
+
+There are two materials, and most controls have none.
+
+- **Book cloth on board** for what one does next: filled and elevated buttons, floating ones and the stub of the ticket. The threads are drawn at the pixels of the screen, uneven in width and tone, and faint enough that a button is one plain colour from across the room. Below 40 px of height there are none.
+- **The mark of a printing plate** for the second choice: outlined buttons are pressed into the page, with shade under the near wall and a lit lip on the far side.
+- Text and icon buttons, links and checkboxes are ink. A tab has light on its upper edge, and a group of choices lies in a shallow tray.
+
+The lamp is up on the left for all of them: light only on the upper and left edges, shadows down to the right. No gloss, no light all round, no stitches.
+
+Under a finger the cloth goes down onto its board within 60 ms, and it stays there for at least 90 ms, so that a quick tap can be seen; then it comes back in 180 ms without overshooting. Its shadow goes and a dark gap opens over it. Nothing around it moves. Without motion the state changes and nothing travels. The focus is a ring outside the button, and what is out of use is a hatched blank.
+
+The theme puts all this into every button (`R99Press`, through `ButtonStyle.backgroundBuilder`). A button is cut out along its shape, so the shape reaches further than the button (`R99ReachBorder`), and a plain `backgroundColor` or `side` would fill that room. Give a button colours of its own with `R99Press.on(context, FilledButton.styleFrom(…))`; `test/architecture/r99_button_colour_guard_test.dart` checks this. For a floating button use `R99Floating`. `test/core/theme/r99_controls_test.dart` writes every control in every state, and a tap in steps, as pictures.
 
 ## Rules for new 1999 widgets
 
@@ -173,4 +190,4 @@ The visual rules follow the **re1999-design** skill by Wendystar, <https://githu
 
 All pictures are rendered and all marks are drawn by code written for StudyKing. No artwork, logo, name or other asset of any game is included, and StudyKing is not affiliated with one.
 
-The typefaces are Bodoni Moda and a Latin subset of Noto Serif SC, both under the SIL Open Font License 1.1. See `assets/fonts/README.md`. The italic and the small capitals come with the `flutter_math_fork` package, which the app already uses for formulas.
+The typefaces are Bodoni Moda and Noto Serif SC, both under the SIL Open Font License 1.1. Of the second there are a Latin subset and one with 3,863 Chinese characters, which is loaded only when the app is in Chinese (`R99Han`); rarer characters come from the device. See `assets/fonts/README.md`. The italic and the small capitals come with the `flutter_math_fork` package, which the app already uses for formulas.

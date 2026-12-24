@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/r99/r99_press.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -1160,7 +1161,11 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     onPressed: _isReprocessing ? null : () => _confirmDelete(),
                     icon: Icon(Icons.delete, color: theme.colorScheme.error),
                     label: Text(l10n.delete),
-                    style: OutlinedButton.styleFrom(side: BorderSide(color: theme.colorScheme.error)),
+                    style: R99Press.on(
+                      context,
+                      outlined: true,
+                      OutlinedButton.styleFrom(side: BorderSide(color: theme.colorScheme.error)),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 32),

@@ -5,8 +5,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' as intl;
 
+import 'app_localizations_de.dart';
 import 'app_localizations_en.dart';
 import 'app_localizations_es.dart';
+import 'app_localizations_zh.dart';
 
 // ignore_for_file: type=lint
 
@@ -91,8 +93,10 @@ abstract class AppLocalizations {
 
   /// A list of this localizations delegate's supported locales.
   static const List<Locale> supportedLocales = <Locale>[
+    Locale('de'),
     Locale('en'),
     Locale('es'),
+    Locale('zh'),
   ];
 
   /// No description provided for @lessonByCall.
@@ -7219,6 +7223,18 @@ abstract class AppLocalizations {
   /// **'Español'**
   String get localeEs;
 
+  /// Label for the Simplified Chinese language option, in Chinese in every language
+  ///
+  /// In en, this message translates to:
+  /// **'简体中文'**
+  String get localeZh;
+
+  /// Label for the German language option, in German in every language
+  ///
+  /// In en, this message translates to:
+  /// **'Deutsch'**
+  String get localeDe;
+
   /// Onboarding dialog title
   ///
   /// In en, this message translates to:
@@ -12794,7 +12810,7 @@ class _AppLocalizationsDelegate
 
   @override
   bool isSupported(Locale locale) =>
-      <String>['en', 'es'].contains(locale.languageCode);
+      <String>['de', 'en', 'es', 'zh'].contains(locale.languageCode);
 
   @override
   bool shouldReload(_AppLocalizationsDelegate old) => false;
@@ -12803,10 +12819,14 @@ class _AppLocalizationsDelegate
 AppLocalizations lookupAppLocalizations(Locale locale) {
   // Lookup logic when only language code is specified.
   switch (locale.languageCode) {
+    case 'de':
+      return AppLocalizationsDe();
     case 'en':
       return AppLocalizationsEn();
     case 'es':
       return AppLocalizationsEs();
+    case 'zh':
+      return AppLocalizationsZh();
   }
 
   throw FlutterError(

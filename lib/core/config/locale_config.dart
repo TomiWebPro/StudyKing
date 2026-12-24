@@ -3,7 +3,9 @@ import 'package:studyking/core/utils/string_extensions.dart';
 
 enum AppLocale {
   en(Locale('en'), 'English'),
-  es(Locale('es'), 'Español');
+  es(Locale('es'), 'Español'),
+  zh(Locale('zh'), '简体中文'),
+  de(Locale('de'), 'Deutsch');
 
   final Locale locale;
   final String displayName;

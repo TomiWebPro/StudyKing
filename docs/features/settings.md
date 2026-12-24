@@ -49,7 +49,7 @@ Provides typed access to Hive-stored settings:
 ### Profile (ProfileScreen)
 
 - User name, avatar icon, learning goal
-- Language/locale selection (English, Spanish)
+- Language/locale selection (English, Spanish, Simplified Chinese, German)
 - Notification preferences toggle
 
 ### Accessibility & Display
