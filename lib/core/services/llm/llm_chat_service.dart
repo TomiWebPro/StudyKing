@@ -61,6 +61,44 @@ extension LlmProviderSetupIssueL10n on LlmProviderSetupIssue {
       };
 }
 
+/// Why an LLM request could not start because setup is incomplete (#1824).
+enum LlmSetupReason { apiKeyMissing, modelMissing, customBaseUrlMissing }
+
+/// Raised when an LLM request cannot start because the provider is not
+/// configured (missing API key for a cloud provider, or no model selected).
+///
+/// This is a real failure, never model output (#1824): streaming callers must
+/// surface it as a setup prompt in the UI and must not persist or speak it as
+/// an assistant answer. [localizedMessage] is the single mapping from
+/// [reason] to display text, so no caller ever parses [toString].
+class LlmSetupException implements Exception {
+  final LlmSetupReason reason;
+
+  const LlmSetupException(this.reason);
+
+  /// Localized setup prompt for the UI layer.
+  String localizedMessage(AppLocalizations l10n) => switch (reason) {
+        LlmSetupReason.apiKeyMissing => l10n.errorApiKeyMissing,
+        LlmSetupReason.modelMissing => l10n.modelNotConfigured,
+        LlmSetupReason.customBaseUrlMissing => l10n.llmSetupMissingCustomBaseUrl,
+      };
+
+  @override
+  String toString() => switch (reason) {
+        LlmSetupReason.apiKeyMissing => 'API key not configured',
+        LlmSetupReason.modelMissing => 'No model selected',
+        LlmSetupReason.customBaseUrlMissing => 'Base URL not configured',
+      };
+
+  /// Maps a typed provider-setup issue to the plain-text view's reason.
+  factory LlmSetupException.fromIssue(LlmProviderSetupIssue issue) =>
+      LlmSetupException(switch (issue) {
+        LlmProviderSetupIssue.missingApiKey => LlmSetupReason.apiKeyMissing,
+        LlmProviderSetupIssue.missingCustomBaseUrl =>
+          LlmSetupReason.customBaseUrlMissing,
+      });
+}
+
 class LlmConfiguration {
   final LlmProvider provider;
   final String _inlineKey;
@@ -1193,13 +1231,20 @@ class LlmService {
     ]);
   }
 
-  /// Resolves the model id for a backup call (#1135): an empty/missing
-  /// backup model falls back to the primary model id, never `''`.
+  /// Resolves the model id for a backup call (#1135, #1920): an explicit
+  /// backup model wins; otherwise a same-provider failover may reuse the
+  /// primary id, while a cross-provider backup gets that provider's default
+  /// model id. A backup provider must never receive another provider's
+  /// model id (e.g. an OpenRouter id POSTed to Ollama → 404).
   String _resolvedBackupModelId(String primaryModelId) {
     final backupModel = config.normalizedBackupModel;
     if (backupModel != null) return backupModel;
-    if (primaryModelId.isNotEmpty) return primaryModelId;
-    return config.model;
+    final backupProvider = config.backupProvider;
+    if (backupProvider == null || backupProvider == config.provider) {
+      if (primaryModelId.isNotEmpty) return primaryModelId;
+      return config.model;
+    }
+    return defaultModelForProvider(backupProvider);
   }
 
   /// Attempt streaming with a backup provider if primary fails (B4)
@@ -1295,7 +1340,8 @@ class LlmService {
             // Failover is signalled out of band (#1140), never yielded as
             // answer content: the notice must not be persisted into
             // conversation history or re-sent to the model. Presentation
-            // layers render a localized banner from this callback.
+            // layers render a localized banner from this callback. This also
+            // satisfies #1824: no failure text is ever dressed as content.
             _dispatchProviderFailover(sessionId);
             yield* _streamBackup(
               message: message,
@@ -2136,6 +2182,13 @@ class LlmService {
     String? imageDataUrl,
     bool cacheable = true,
   }) {
+    if (modelId.isEmpty) {
+      // Setup failures are not answers (#1824): this plain-text view has no
+      // typed channel, so it fails with the typed setup error instead of
+      // yielding the setup prompt as model output that callers would persist
+      // and speak. UI callers localize [LlmSetupException] at the boundary.
+      return Stream.error(const LlmSetupException(LlmSetupReason.modelMissing));
+    }
     return chatStreamEvents(
       message: message,
       modelId: modelId,
@@ -2148,17 +2201,29 @@ class LlmService {
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
       cacheable: cacheable,
-    ).map((event) => switch (event) {
-          LlmStreamContent(:final text) => text,
-          // This view has no typed channel, so it localizes the setup
-          // reason through the ARB at the locale it already carries.
-          // Typed consumers handle LlmStreamSetupError themselves.
-          LlmStreamSetupError(:final issue) =>
-            issue.localizedMessage(lookupAppLocalizations(Locale(localeName))),
-          // An unsupported locale cannot supply localized text. Typed callers
-          // receive the error, and no diagnostic becomes answer content.
-          LlmStreamLocaleError() || LlmStreamDone() => null,
-        }).where((text) => text != null).cast<String>();
+    ).transform(
+      StreamTransformer<LlmStreamEvent, String>.fromHandlers(
+        handleData: (event, sink) {
+          switch (event) {
+            case LlmStreamContent(:final text):
+              sink.add(text);
+            // This view has no typed channel (#1824): a setup failure must
+            // surface as a typed error, never as text an existing caller
+            // would persist or speak as the assistant's answer. Typed
+            // consumers handle [LlmStreamSetupError] themselves (#1904); UI
+            // callers localize [LlmSetupException] at the boundary.
+            case LlmStreamSetupError(:final issue):
+              sink.addError(LlmSetupException.fromIssue(issue));
+            // An unsupported locale cannot supply localized text. Typed
+            // callers receive [LlmStreamLocaleError], and no diagnostic
+            // becomes answer content.
+            case LlmStreamLocaleError():
+            case LlmStreamDone():
+              break;
+          }
+        },
+      ),
+    );
   }
 
   String _cacheInput(
