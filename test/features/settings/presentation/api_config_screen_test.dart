@@ -144,9 +144,13 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<UserProfile?>> getProfileData() async => Result.success(null);
   @override
+  Future<Result<UserProfile>> updateProfileLanguage(String language, {UserProfile? fallback}) async =>
+      Result.success((fallback ?? UserProfile(id: 'default_profile', name: '')).copyWith(language: language));
+  @override
   Future<Result<void>> clearProfile() async => Result.success(null);
   @override
   Future<Result<void>> clearSettings() async => Result.success(null);
+
   @override
   Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
       Result.success(defaultValue);
@@ -198,25 +202,6 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
   Future<Result<String>> getBackupApiKey() async => Result.success('');
   @override
   Future<Result<void>> clearAll() async => Result.success(null);
-}
-
-class _TestSettingsNotifier extends SettingsController {
-  _TestSettingsNotifier() : super(fakeApiRepo);
-
-  @override
-  Future<Result<void>> updateSettings(
-    SettingsUpdate update, {
-    LlmProvider? llmProvider,
-  }) async {
-    final result = await fakeApiRepo.updateSettings(update);
-    if (result.isFailure) return result;
-    if (llmProvider != null) {
-      final providerResult = await fakeApiRepo.saveProvider(llmProvider);
-      if (providerResult.isFailure) return providerResult;
-    }
-    state = fakeApiRepo._settings;
-    return Result.success(null);
-  }
 }
 
 /// Hand-written usage-meter fake that records every `recordUsage` call, so a
@@ -274,12 +259,9 @@ Widget buildApiConfigScreen({
 }) {
   return ProviderScope(
     overrides: [
-      if (settingsRepository != null)
-        settingsProvider.overrideWith(
-          (ref) => SettingsController(settingsRepository),
-        )
-      else
-        settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
+      settingsProvider.overrideWith(
+        (ref) => SettingsController(settingsRepository ?? fakeApiRepo),
+      ),
       apiKeyProvider.overrideWith((ref) => ApiCredential(initialApiKey)),
       apiBaseUrlProvider.overrideWith((ref) => initialBaseUrl),
       llmProviderProvider.overrideWith((ref) => initialProvider),
@@ -2798,6 +2780,31 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Ollama'), findsOneWidget);
+      });
+
+      testWidgets(
+          'persists the selected provider in the settings record startup reads (#585)',
+          (tester) async {
+        final repo = FakeSettingsRepository();
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.ollama,
+          initialBaseUrl: 'http://localhost:11434',
+          initialApiKey: '',
+          initialSelectedModel: 'llama3',
+          settingsRepository: repo,
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        // main.dart seeds the provider from SettingsBox.llmProviderName at
+        // startup; the save must land in that record (together with the base
+        // URL), not in a separate raw Hive key nothing reads.
+        expect(repo.settings.llmProviderName, 'ollama');
+        expect(repo.settings.apiBaseUrl, 'http://localhost:11434');
       });
     });
 

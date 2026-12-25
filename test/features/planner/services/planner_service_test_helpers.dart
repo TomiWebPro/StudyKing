@@ -476,6 +476,7 @@ PlannerService createPlannerService({
   String? fixedStudentId,
   Clock? clock,
   int Function()? dailyCapMinutesProvider,
+  bool Function()? lessonRemindersEnabledProvider,
 }) {
   return PlannerService(
     planRepo: planRepo,
@@ -496,6 +497,7 @@ PlannerService createPlannerService({
     clock: clock,
     notificationService: notificationService,
     dailyCapMinutesProvider: dailyCapMinutesProvider,
+    lessonRemindersEnabledProvider: lessonRemindersEnabledProvider,
   );
 }
 

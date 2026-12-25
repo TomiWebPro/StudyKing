@@ -304,6 +304,11 @@ class EngagementScheduler {
   List<({String type, int hour, int minute, String zoneId})>?
       _lastAppliedWellbeingReminders;
 
+  /// The effective lesson-reminder setting last applied to the lesson OS
+  /// alarms (#314). Null until the first reconcile, so a settings box that
+  /// arrives at startup (or after a resume) always reconciles once.
+  bool? _lastAppliedLessonReminder;
+
   /// Settings-box key holding the ISO timestamp of the last delivered weekly
   /// digest. Persisting it (rather than keeping a process-local field) means a
   /// restarted app does not re-send the same week's digest on every launch.
@@ -389,9 +394,9 @@ class EngagementScheduler {
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
     final dailyResult = await _syncDailyReminderSchedule();
-    if (dailyResult.isFailure) return dailyResult;
+    await _syncLessonReminderSchedule();
     await _syncWellbeingReminderSchedule();
-    return Result.success(null);
+    return dailyResult;
   }
 
   /// Applies [settingsBox] for toggle gating without touching alarms.
@@ -748,6 +753,41 @@ class EngagementScheduler {
     return true;
   }
 
+  /// Keeps lesson OS alarms in sync with the persisted lesson-notification
+  /// setting (#314): on toggle-off the already-armed lesson alarms are
+  /// cancelled and their flags cleared, on toggle-on upcoming lessons are
+  /// re-armed.
+  ///
+  /// Runs through [updateSettings], which the app calls at startup, on every
+  /// settings change and on resume. The applied setting is tracked so
+  /// unrelated settings updates (theme, font, ...) or a resume with an
+  /// unchanged setting do not re-run the sweep;
+  /// a failed reconcile leaves the previous value so the next update retries.
+  /// The startup [init] reconcile still repairs alarms the OS dropped (#476).
+  Future<void> _syncLessonReminderSchedule() async {
+    if (_disposed) return;
+    final settings = _settingsBox;
+    if (settings == null) return;
+    final enabled =
+        settings.studyRemindersEnabled && settings.lessonNotificationsEnabled;
+    if (enabled == _lastAppliedLessonReminder) return;
+    final planner = _plannerService;
+    if (planner == null) return;
+    final result = await planner.reconcileLessonReminders();
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to reconcile lesson reminders after a settings change: '
+        '${result.error}',
+      );
+      return;
+    }
+    _lastAppliedLessonReminder = enabled;
+    _logger.i(
+      'Lesson reminders ${enabled ? 'enabled' : 'disabled'}: '
+      '${result.data} alarm(s) reconciled',
+    );
+  }
+
   Future<Result<void>> updateLocalization(AppLocalizations l10n) async {
     final localeChanged = _l10n.localeName != l10n.localeName;
     _l10n = l10n;
@@ -967,7 +1007,7 @@ class EngagementScheduler {
     if (result.isFailure) {
       _logger.w('Lesson reminder reconciliation failed: ${result.error}');
     } else if ((result.data ?? 0) > 0) {
-      _logger.i('Cleared ${result.data} stale lesson reminder flag(s)');
+      _logger.i('Reconciled ${result.data} lesson reminder(s)');
     }
   }
 

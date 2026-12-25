@@ -218,7 +218,12 @@ class RichContentRenderer extends StatelessWidget {
     );
     final scrolling = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: math,
+      child: Semantics(
+        container: true,
+        label: latex.trim(),
+        excludeSemantics: true,
+        child: math,
+      ),
     );
     if (!display) return scrolling;
     return Container(

@@ -1588,6 +1588,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get gotIt => 'Entendido';
 
   @override
+  String get addAnswerBeforeSubmitting =>
+      'Agregue una respuesta antes de enviar.';
+
+  @override
   String get type => 'Tipo';
 
   @override
@@ -2193,9 +2197,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get adjustPlan => 'Ajustar plan';
-
-  @override
-  String get dismiss => 'Descartar';
 
   @override
   String get voiceInput => 'Entrada de voz';
@@ -4706,6 +4707,9 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
 
   @override
+  String get dismiss => 'Descartar';
+
+  @override
   String get keepSession => 'Conservar sesión';
 
   @override
@@ -4941,6 +4945,9 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get recapNotAvailable =>
       'Aún no hay un resumen disponible para esta lección.';
+
+  @override
+  String get recapUnavailable => 'No se pudo cargar el resumen.';
 
   @override
   String languageInstruction(String localeName) {
@@ -6260,6 +6267,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get excludeSensitiveData => 'Excluir datos sensibles';
 
   @override
+  String get includeSensitiveData => 'Incluir datos sensibles';
+
+  @override
   String get sensitiveDataWillBeExcluded =>
       'Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.';
 
@@ -6591,10 +6601,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica';
 
   @override
-  String get fullPracticeSubtitle =>
-      'Navegar a la pantalla de práctica completa';
-
-  @override
   String get timerOnlyDescription =>
       'El modo temporizador es un temporizador de enfoque silencioso. Las preguntas y la práctica están disponibles en la pestaña Práctica.';
 
@@ -6665,9 +6671,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get fileAttached => 'Archivo adjunto';
-
-  @override
-  String get recordAudio => 'Grabar audio';
 
   @override
   String get recordingComplete => 'Grabación completa';
@@ -7044,17 +7047,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'Clave API requerida';
-
-  @override
-  String get apiKeyRequiredForUpload =>
-      'Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?';
-
-  @override
   String get configureApiKey => 'Configurar clave API';
-
-  @override
-  String get maybeLater => 'Quizás después';
 
   @override
   String get recommended => 'Recomendado';
@@ -7900,6 +7893,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get enterModelId => 'Introduzca el ID del modelo';
 
   @override
+  String get secureEndpointRequired =>
+      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
+
+  @override
   String get acceptableAnswersLabel =>
       'Respuestas aceptables (separadas por comas, opcional)';
 
@@ -8074,10 +8071,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'distinto de';
-
-  @override
-  String get secureEndpointRequired =>
-      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
 
   @override
   String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';

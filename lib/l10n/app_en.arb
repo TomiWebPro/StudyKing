@@ -1893,6 +1893,10 @@
   "@gotIt": {
     "description": "Button label to dismiss help dialog"
   },
+  "addAnswerBeforeSubmitting": "Add an answer before submitting.",
+  "@addAnswerBeforeSubmitting": {
+    "description": "Error message when answer is empty"
+  },
   "type": "Type",
   "@type": {
     "description": "Label for type field"
@@ -2712,7 +2716,7 @@
     "description": "Button to adjust study plan"
   },
   "@dismiss": {
-    "description": "Button to dismiss a nudge"
+    "description": "Button to dismiss a nudge or a stale session"
   },
   "voiceInput": "Voice Input",
   "@voiceInput": {
@@ -5927,10 +5931,6 @@
   "@dismissStaleSessionConfirmation": {
     "description": "Confirmation body when dismissing a stale session"
   },
-  "dismiss": "Dismiss",
-  "@dismiss": {
-    "description": "Affirmative button that dismisses the stale session"
-  },
   "keepSession": "Keep session",
   "@keepSession": {
     "description": "Negative button that keeps the stale session"
@@ -6231,6 +6231,10 @@
   "recapNotAvailable": "No recap is available for this lesson yet.",
   "@recapNotAvailable": {
     "description": "Message shown when no recap exists for a lesson"
+  },
+  "recapUnavailable": "The recap couldn't be loaded.",
+  "@recapUnavailable": {
+    "description": "Message shown when reading the lesson recap failed (retryable)"
   },
   "languageInstruction": "IMPORTANT: Respond in the same language as the student (locale: {localeName}). Do not use English unless the student does.",
   "@languageInstruction": {
@@ -7948,6 +7952,10 @@
   "@excludeSensitiveData": {
     "description": "Option to exclude sensitive data from backup"
   },
+  "includeSensitiveData": "Include sensitive data",
+  "@includeSensitiveData": {
+    "description": "Explicit opt-in action to keep credentials in the backup export"
+  },
   "sensitiveDataWillBeExcluded": "Sensitive data will be excluded. You will need to re-enter your API key after restore.",
   "@sensitiveDataWillBeExcluded": {
     "description": "Info about sensitive data exclusion"
@@ -8353,10 +8361,6 @@
    "@inlinePracticeSubtitle": {
      "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
-    "fullPracticeSubtitle": "Navigate to full practice session screen",
-    "@fullPracticeSubtitle": {
-      "description": "Subtitle for full practice session option in focus mode"
-    },
     "timerOnlyDescription": "Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.",
     "@timerOnlyDescription": {
       "description": "Description shown in the mode toggle when timer mode is selected"
@@ -8449,10 +8453,6 @@
     "fileAttached": "File attached",
     "@fileAttached": {
       "description": "Button label when a file is attached"
-    },
-    "recordAudio": "Record audio",
-    "@recordAudio": {
-      "description": "Semantics label for audio recording button"
     },
     "recordingComplete": "Recording complete",
     "@recordingComplete": {
@@ -8900,21 +8900,9 @@
         }
       }
     },
-    "apiKeyRequiredForUploadTitle": "API Key Required",
-    "@apiKeyRequiredForUploadTitle": {
-      "description": "Dialog title when API key is needed for upload"
-    },
-    "apiKeyRequiredForUpload": "You'll need to configure an API key first to upload and process content. Would you like to configure it now?",
-    "@apiKeyRequiredForUpload": {
-      "description": "Dialog message when user tries to upload without API key"
-    },
     "configureApiKey": "Configure API Key",
     "@configureApiKey": {
       "description": "Button label to go to API configuration"
-    },
-    "maybeLater": "Maybe Later",
-    "@maybeLater": {
-      "description": "Button label to postpone an action"
     },
     "recommended": "Recommended",
     "@recommended": {
@@ -9966,6 +9954,7 @@
   "@enterModelId": {
     "description": "Hint for the model ID input"
   },
+  "secureEndpointRequired": "Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.",
   "acceptableAnswersLabel": "Acceptable answers (comma-separated, optional)",
   "@acceptableAnswersLabel": {
     "description": "Label for the optional acceptable answers field for non-choice questions"

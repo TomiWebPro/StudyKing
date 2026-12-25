@@ -86,10 +86,9 @@ void main() {
         await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));
         await tester.pumpAndSettle();
 
-        // Choose the "exclude sensitive data" action of the first dialog.
-        await tester.tap(
-          find.widgetWithText(TextButton, 'Exclude sensitive data'),
-        );
+        // Choose the safe export action (primary since #3434) of the first
+        // dialog.
+        await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
         await tester.pumpAndSettle();
 
         // Summary + encryption dialog: export without a password.
