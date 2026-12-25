@@ -11,6 +11,8 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -21,6 +23,7 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
@@ -135,6 +138,9 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   List<TopicDependency>? injectedDependencies;
   int getMasteryStateCallCount = 0;
 
+  /// Review urgency reported by [getMasteryState] (0.0 keeps the
+  /// historical default).
+  double injectedReviewUrgency = 0.0;
   /// When true [getAllMasteryStates] fails, exercising the callers'
   /// failure branches.
   bool failOnGetAll = false;
@@ -149,6 +155,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
       accuracy: 0.8,
       currentStreak: 5,
       masteryLevel: MasteryLevel.proficient,
+      reviewUrgency: injectedReviewUrgency,
     );
     return Result.success(state);
   }
@@ -307,11 +314,13 @@ class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
   bool throwOnLoad = false;
   bool failOnLoad = false;
+  bool failOnInit = false;
   bool failOnSave = false;
   int saveCallCount = 0;
 
   @override
   Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan init failed');
     return Result.success(null);
   }
 
@@ -417,6 +426,29 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   @override
   Future<Result<RoadmapModel?>> loadRoadmap(String id) async =>
       Result.success(_roadmaps[id]);
+}
+
+class _FakeQuestionRepository extends QuestionRepository {
+  final List<Question> questions = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Question>>> getAll() async => Result.success(questions);
+}
+
+Question _questionWithDueDate(String id, String topicId, DateTime? due) {
+  return Question(
+    id: id,
+    text: 'Question $id',
+    type: QuestionType.singleChoice,
+    subjectId: 'sub-1',
+    topicId: topicId,
+    createdAt: DateTime(2026, 1, 1),
+    updatedAt: DateTime(2026, 1, 1),
+    nextReview: due,
+  );
 }
 
 /// Hand-written fake resolver that records every subject id it is
@@ -678,6 +710,58 @@ void main() {
         // 2026-03-09 00:30 EDT, skipping 2026-03-08 entirely.
         expect(dates[1].isSameDay(DateTime(2026, 3, 8)), isTrue);
         expect(dates[2].isSameDay(DateTime(2026, 3, 9)), isTrue);
+      });
+
+      test('attaches each due question to its own plan day window', () async {
+        // Issue #1265: a single `now` for every day attached future-due
+        // questions to no day and today's due question to every day.
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+              .copyWith(accuracy: 0.9, reviewUrgency: 0.9),
+        ];
+        mockRepo.injectedReviewUrgency = 0.9;
+        final base = DateTime(2026, 1, 10, 9, 0);
+        final questionRepo = _FakeQuestionRepository();
+        questionRepo.questions.addAll([
+          _questionWithDueDate(
+              'q-overdue', 'topic1', base.subtract(const Duration(days: 1))),
+          _questionWithDueDate('q-today', 'topic1', base),
+          _questionWithDueDate(
+              'q-day2', 'topic1', base.add(const Duration(days: 1))),
+          _questionWithDueDate(
+              'q-day10', 'topic1', base.add(const Duration(days: 9))),
+        ]);
+        final questionService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
+          topicRepository: mockTopicRepo,
+          planRepository: _FakePlanRepository(),
+          questionRepository: questionRepo,
+          config: PlanGenerationConfig(
+            planDurationDays: 3,
+            maxQuestionsPerTopic: 30,
+          ),
+          clock: _FixedClock(base),
+        );
+
+        final result = await questionService.generatePlan('student1');
+
+        expect(result.isSuccess, isTrue);
+        final plans = result.data!.dailyPlans;
+        expect(plans[0].priorityTopics, isNotEmpty);
+        // Overdue and today's due question are reviewed on the first
+        // study day only.
+        expect(plans[0].reviewQuestionIds,
+            containsAll(['q-overdue', 'q-today']));
+        // A question due on day 2 lands on day 2, not day 1.
+        expect(plans[0].reviewQuestionIds, isNot(contains('q-day2')));
+        expect(plans[1].reviewQuestionIds, contains('q-day2'));
+        expect(plans[1].reviewQuestionIds, isNot(contains('q-today')));
+        // Due after the horizon: attached to no day rather than every day.
+        expect(
+          plans.expand((p) => p.reviewQuestionIds),
+          isNot(contains('q-day10')),
+        );
       });
 
       test('returns failure when mastery states fail', () async {
@@ -2001,6 +2085,96 @@ void main() {
           expect(adherenceRepo.records.first.adherenceScore, greaterThanOrEqualTo(0.5));
         });
 
+        test('a half-adhered day does not complete milestones for its topics',
+            () async {
+          final now = DateTime.now();
+          PlannedTopic topic(String id) => PlannedTopic(
+                topicId: id,
+                topicTitle: id,
+                priority: 1.0,
+                reason: 'reason',
+                readinessScore: 0.5,
+                reviewUrgency: 0.1,
+                estimatedQuestions: 8,
+                estimatedMinutes: 15,
+                reasons: const [],
+              );
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [topic('topic-1'), topic('topic-2')],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 30,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15, totalMinutes: 30,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+          await roadmapRepo.saveRoadmap(RoadmapModel(
+            id: 'rm-gate',
+            studentId: 'student1',
+            goal: 'Gate',
+            createdAt: now,
+            milestones: [
+              MilestoneModel(
+                  id: 'ms-1',
+                  title: 'T1',
+                  deadline: now,
+                  topicsCovered: ['topic-1'],
+                  order: 1),
+              MilestoneModel(
+                  id: 'ms-2',
+                  title: 'T2',
+                  deadline: now,
+                  topicsCovered: ['topic-2'],
+                  order: 2),
+            ],
+          ));
+          final savesBefore = roadmapRepo.saveCount;
+
+          // 8/15 questions + 15/30 minutes scores ~0.52: past the old 0.5
+          // gate, but far from the whole day done.
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 8,
+            actualMinutes: 15,
+          );
+
+          expect(roadmapRepo.saveCount, savesBefore);
+          final half = (await roadmapRepo.loadRoadmap('rm-gate')).data!;
+          expect(half.milestones.every((m) => !m.isCompleted), isTrue);
+
+          // Topic attempts are the evidence that marks a topic studied:
+          // inject today's attempts for both planned topics, then finish
+          // the day. Only now do the planned topics count as studied.
+          masteryRepo.injectedMasteryStates = [
+            MasteryState.initial(studentId: 'student1', topicId: 'topic-1')
+                .copyWith(totalAttempts: 1, lastAttempt: now),
+            MasteryState.initial(studentId: 'student1', topicId: 'topic-2')
+                .copyWith(totalAttempts: 1, lastAttempt: now),
+          ];
+          await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 7,
+            actualMinutes: 15,
+          );
+
+          final full = (await roadmapRepo.loadRoadmap('rm-gate')).data!;
+          expect(full.milestones.every((m) => m.isCompleted), isTrue);
+        });
+
         test('persists the plan\'s own planId (not studentId) when planId is omitted', () async {
           final now = DateTime.now();
           final plan = PersonalLearningPlan(
@@ -2263,6 +2437,33 @@ void main() {
           expect(result.isFailure, isTrue);
           expect(result.error, 'plan load failed');
           expect(adherenceRepo.records, isEmpty);
+        });
+
+        test('returns failure and logs when plan repository init fails',
+            () async {
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = original);
+
+          planRepo.failOnInit = true;
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 60,
+          );
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan init failed');
+          expect(adherenceRepo.records, isEmpty);
+          expect(
+            logs.any((l) =>
+                l.contains('[W]') &&
+                l.contains('Failed to init plan repository')),
+            isTrue,
+          );
         });
 
         test('records poor adherence without redistributing the in-progress day', () async {
@@ -2922,6 +3123,192 @@ void main() {
         test('returns success when no roadmaps exist', () async {
           final result = await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
           expect(result.isSuccess, isTrue);
+        });
+
+        test('tracks partial progress without completing a milestone', () async {
+          final roadmap = RoadmapModel(
+            id: 'rm-progress',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1', 'topic-2', 'topic-3'],
+                order: 1,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+
+          final stored = (await roadmapRepo.loadRoadmap('rm-progress')).data!;
+          // One of three covered topics is 1/3 progress, never a
+          // completed milestone (the old hasAny check completed it).
+          expect(stored.milestones.single.isCompleted, isFalse);
+          expect(stored.milestones.single.progress, closeTo(1 / 3, 0.001));
+          expect(stored.completionPercentage, 0.0);
+        });
+
+        test('completes a milestone only when all covered topics are done',
+            () async {
+          final roadmap = RoadmapModel(
+            id: 'rm-all',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1', 'topic-2', 'topic-3'],
+                order: 1,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+
+          await svc.linkDailyPlanToRoadmap(
+              'student1', ['topic-1', 'topic-2', 'topic-3']);
+
+          final stored = (await roadmapRepo.loadRoadmap('rm-all')).data!;
+          expect(stored.milestones.single.isCompleted, isTrue);
+          expect(stored.milestones.single.progress, 1.0);
+          expect(stored.completionPercentage, 100.0);
+        });
+
+        test(
+            'accumulates milestone progress across separate days/calls '
+            'and completes only at the end', () async {
+          // Regression for the gate finding: the evidence of a previous day
+          // must survive the next call, or a 3-topic milestone can never
+          // pass 1/3 when the student studies one topic per day.
+          final roadmap = RoadmapModel(
+            id: 'rm-multiday',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1', 'topic-2', 'topic-3'],
+                order: 1,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+          var stored = (await roadmapRepo.loadRoadmap('rm-multiday')).data!;
+          expect(stored.milestones.single.progress, closeTo(1 / 3, 0.001));
+          expect(stored.milestones.single.isCompleted, isFalse);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-2']);
+          stored = (await roadmapRepo.loadRoadmap('rm-multiday')).data!;
+          expect(stored.milestones.single.progress, closeTo(2 / 3, 0.001));
+          expect(stored.milestones.single.isCompleted, isFalse,
+              reason: 'a partial multi-day sequence must stay incomplete');
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-3']);
+          stored = (await roadmapRepo.loadRoadmap('rm-multiday')).data!;
+          expect(stored.milestones.single.progress, 1.0);
+          expect(stored.milestones.single.isCompleted, isTrue);
+          expect(stored.completionPercentage, 100.0);
+        });
+
+        test('accumulates a split 2+1 milestone across calls', () async {
+          final roadmap = RoadmapModel(
+            id: 'rm-split',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1', 'topic-2', 'topic-3'],
+                order: 1,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-1', 'topic-2']);
+          var stored = (await roadmapRepo.loadRoadmap('rm-split')).data!;
+          expect(stored.milestones.single.progress, closeTo(2 / 3, 0.001));
+          expect(stored.milestones.single.isCompleted, isFalse);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-3']);
+          stored = (await roadmapRepo.loadRoadmap('rm-split')).data!;
+          expect(stored.milestones.single.progress, 1.0);
+          expect(stored.milestones.single.isCompleted, isTrue);
+        });
+
+        test('keeps legacy progress without regressing it', () async {
+          // Records written before completedTopicIds existed only carry a
+          // scalar progress; it must not drop when new evidence arrives.
+          final roadmap = RoadmapModel(
+            id: 'rm-legacy',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1', 'topic-2', 'topic-3'],
+                order: 1,
+                progress: 0.5,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+          var stored = (await roadmapRepo.loadRoadmap('rm-legacy')).data!;
+          expect(stored.milestones.single.progress, 0.5,
+              reason: 'legacy displayed progress must not regress');
+          expect(stored.milestones.single.completedTopicIds, ['topic-1']);
+          expect(stored.milestones.single.isCompleted, isFalse);
+
+          await svc.linkDailyPlanToRoadmap('student1', ['topic-2', 'topic-3']);
+          stored = (await roadmapRepo.loadRoadmap('rm-legacy')).data!;
+          expect(stored.milestones.single.progress, 1.0);
+          expect(stored.milestones.single.isCompleted, isTrue);
+        });
+
+        test('returns failure when the roadmap save fails', () async {
+          final roadmap = RoadmapModel(
+            id: 'rm-save-fail',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: DateTime.now(),
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: DateTime.now(),
+                topicsCovered: ['topic-1'],
+                order: 1,
+              ),
+            ],
+          );
+          await roadmapRepo.saveRoadmap(roadmap);
+          roadmapRepo.failOnSave = true;
+
+          final result =
+              await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'roadmap save failed');
         });
 
         test('marks milestone completed when topic matches', () async {
