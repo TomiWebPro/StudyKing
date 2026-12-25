@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../../../../core/services/llm_agent/agent_tool.dart';
+import '../../../../core/utils/llm_json.dart';
 import '../../../../core/utils/logger.dart';
 
 enum LessonSectionType { explanation, exercise, review, summary, quiz }
@@ -57,24 +58,52 @@ class LessonPlan {
   }) : totalDurationMinutes = sections.fold(0, (sum, s) => sum + s.durationMinutes);
 
   static LessonPlan? fromJson(String json) {
+    final decoded = LlmJson.decodeObject(json, context: 'LessonPlan.fromJson');
+    if (decoded.isFailure) {
+      // Explicit map-to-default with a log: the caller surfaces the fallback
+      // reason to the student, so a malformed reply is never a silent plan.
+      _logger.w('Dropped lesson plan: reply is not a JSON object. Raw: $json');
+      return null;
+    }
+    final data = decoded.data!;
     try {
-      final data = jsonDecode(json) as Map<String, dynamic>;
-      if (data['goals'] == null || (data['goals'] as List).isEmpty) return null;
-      if (data['sections'] == null || (data['sections'] as List).isEmpty) return null;
-      final sections = (data['sections'] as List)
-          .map((s) => LessonSection.fromJson(s as Map<String, dynamic>))
-          .toList();
-      if (sections.any((s) => s.durationMinutes <= 0)) return null;
+      final rawGoals = data['goals'];
+      if (rawGoals is! List || rawGoals.isEmpty) {
+        _logger.w('Dropped lesson plan: no goals. Raw: $json');
+        return null;
+      }
+      final rawSections = data['sections'];
+      if (rawSections is! List || rawSections.isEmpty) {
+        _logger.w('Dropped lesson plan: no sections. Raw: $json');
+        return null;
+      }
+      final sections = <LessonSection>[];
+      for (final (index, raw) in rawSections.indexed) {
+        if (raw is! Map<String, dynamic>) {
+          _logger.w(
+            'Dropped lesson plan: section $index is not an object ($raw). '
+            'Raw: $json',
+          );
+          return null;
+        }
+        final section = LessonSection.fromJson(raw);
+        if (section.durationMinutes <= 0) {
+          _logger.w(
+            'Dropped lesson plan: section $index has non-positive duration '
+            '(${raw['duration']}). Raw: $json',
+          );
+          return null;
+        }
+        sections.add(section);
+      }
       return LessonPlan(
-        goals: List<String>.from(data['goals']),
+        goals: List<String>.from(rawGoals),
         sections: sections,
         checkpoints: List<String>.from(data['checkpoints'] ?? []),
-        estimatedDifficulty: data['estimatedDifficulty'] is num
-            ? (data['estimatedDifficulty'] as num).toInt()
-            : 3,
+        estimatedDifficulty: AgentTool.intArg(data, 'estimatedDifficulty') ?? 3,
       );
     } catch (e) {
-      _logger.w('Failed to parse lesson plan JSON', e);
+      _logger.w('Dropped lesson plan: failed to decode. Raw: $json', e);
       return null;
     }
   }

@@ -55,8 +55,8 @@ import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/features/settings/presentation/about_version_resolver.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   /// Opens the Backup & Restore import picker once after the first frame.
@@ -76,6 +76,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   /// Minimum length for a backup encryption password. Shorter passwords
   /// are rejected in the export dialog before any file is written (#1503).
   static const int _minBackupPasswordLength = 8;
+
+  /// True while an import/restore is running: the import tile is disabled
+  /// and a second entry is rejected so two restores cannot interleave
+  /// (#2391).
+  bool _importInProgress = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -184,6 +189,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return true;
       }
       _logger.w('Auto-backup failed', result.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.backupExportFailedWithError(
+              result.error ?? l10n.somethingWentWrong)),
+        ));
+      }
+      return false;
     } catch (e) {
       _logger.w('Auto-backup failed', e);
     }
@@ -532,10 +544,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ]),
             _section(l10n.srSectionTitle, [
               _tile(l10n.srMinInterval,
-                  l10n.daysCount(_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)),
+                  l10n.daysCount(settings.srMinIntervalDays),
                   Icons.calendar_today, () => _showSrMinIntervalDialog()),
               _tile(l10n.srMaxInterval,
-                  l10n.daysCount(_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)),
+                  l10n.daysCount(settings.srMaxIntervalDays),
                   Icons.date_range, () => _showSrMaxIntervalDialog()),
               _tile(l10n.srDailyReviewLimit,
                   _getDailyReviewLimitLabel(l10n),
@@ -593,6 +605,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onExportBackup: _exportBackup,
                 onImportBackup: _importBackup,
                 onAutoBackup: _showAutoBackupDialog,
+                isImporting: _importInProgress,
               ),
             ]),
             _section(l10n.aboutSection, [
@@ -670,7 +683,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ],
       );
 
-  Widget _tile(String title, String subtitle, IconData icon, VoidCallback onTap) {
+  Widget _tile(String title, String subtitle, IconData icon, VoidCallback? onTap) {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
@@ -969,6 +982,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   String _getDailyCapLabel(AppLocalizations l10n) {
+    // The overwork guard reads this key through SettingsService: it parses
+    // num/String values, rejects negatives and falls back to the conservative
+    // cap for unreadable data (#1758, #2942). The typed settings record is
+    // read first, so this stays consistent with the typed channel (#414).
     final cap = _readDailyCapMinutes();
     return cap > 0 ? l10n.minutesValue(cap) : l10n.noLimit;
   }
@@ -989,20 +1006,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
                   onTap: () async {
-                      final messenger = ScaffoldMessenger.of(context);
-                      final failureText = l10n.somethingWentWrong;
-                      final saveResult = await ref
-                          .read(settingsRepositoryProvider)
-                          .saveAuxiliaryValue('dailyCapMinutes', m);
-                      if (saveResult.isFailure) {
-                        _logger.w('Failed to set daily cap', saveResult.error);
-                        if (mounted) {
-                          messenger.showSnackBar(SnackBar(content: Text(failureText)));
-                        }
-                        return;
-                      }
-                      ref.invalidate(settingsProvider);
-                      if (mounted) Navigator.pop(context);
+                      final saved = await _persistSettings(
+                          SettingsUpdate(dailyCapMinutes: m), l10n);
+                      if (saved && mounted) Navigator.pop(context);
                     },
                   ))
               .toList(),
@@ -1023,10 +1029,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      // Malformed persisted values (a double interval, a non-ISO date, a
-      // path from another device) must neither crash this dialog nor
-      // silently disable auto-backup (#1488).
-      final current = AutoBackupSettings.intervalDays(box);
+      // The interval is a typed setting now; the last-backup metadata stays
+      // raw box data. Malformed persisted values (a non-ISO date, a path
+      // from another device) must neither crash this dialog nor silently
+      // disable auto-backup (#1488).
+      final current = ref.read(settingsProvider).autoBackupIntervalDays;
       final lastBackupDate = AutoBackupSettings.lastBackupDate(box);
       final lastBackupPathRaw = AutoBackupSettings.lastBackupPath(box);
       // Never trust the persisted absolute path (it can be restored from an
@@ -1130,20 +1137,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                     : null,
                 onTap: () async {
-                  final messenger = ScaffoldMessenger.of(ctx);
-                  final failureText = l10n.somethingWentWrong;
-                  final saveResult = await ref
-                      .read(settingsRepositoryProvider)
-                      .saveAuxiliaryValue('autoBackupIntervalDays', days);
-                  if (saveResult.isFailure) {
-                    _logger.w('Failed to set auto-backup interval', saveResult.error);
-                    if (ctx.mounted) {
-                      messenger.showSnackBar(SnackBar(content: Text(failureText)));
-                    }
-                    return;
-                  }
-                  ref.invalidate(settingsProvider);
-                  if (ctx.mounted) Navigator.pop(ctx);
+                  final saved = await _persistSettings(
+                      SettingsUpdate(autoBackupIntervalDays: days), l10n);
+                  if (saved && ctx.mounted) Navigator.pop(ctx);
                 },
               );
             }),
@@ -1238,37 +1234,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  int _getSrValue(String key, int defaultValue) {
-    final result = ref
-        .read(settingsRepositoryProvider)
-        .readAuxiliaryValue<int>(key, defaultValue: defaultValue);
-    if (result.isFailure) {
-      _logger.w('Failed to read SR config value for key "$key"', result.error);
-      return defaultValue;
-    }
-    return result.data!;
-  }
-
-  Future<bool> _setSrValue(String key, int value, AppLocalizations l10n) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final failureText = l10n.somethingWentWrong;
-    final saveResult = await ref
-        .read(settingsRepositoryProvider)
-        .saveAuxiliaryValue(key, value);
-    if (saveResult.isFailure) {
-      _logger.w('Failed to set SR config', saveResult.error);
-      if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(failureText)));
-      }
-      return false;
-    }
-    ref.invalidate(settingsProvider);
-    return true;
-  }
-
   void _showSrMinIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays);
+    final current = ref.read(settingsProvider).srMinIntervalDays;
     final options = [1, 2, 3, 5, 7, 14, 30];
     showModalBottomSheet(
       context: context,
@@ -1281,7 +1249,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyMinIntervalDays, d, l10n);
+                    final saved = await _persistSettings(
+                        SettingsUpdate(srMinIntervalDays: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))
@@ -1292,7 +1261,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showSrMaxIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays);
+    final current = ref.read(settingsProvider).srMaxIntervalDays;
     final options = [30, 60, 90, 180, 365];
     showModalBottomSheet(
       context: context,
@@ -1305,7 +1274,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyMaxIntervalDays, d, l10n);
+                    final saved = await _persistSettings(
+                        SettingsUpdate(srMaxIntervalDays: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))
@@ -1315,13 +1285,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   String _getDailyReviewLimitLabel(AppLocalizations l10n) {
-    final limit = _getSrValue(SrConfig.keyDailyReviewLimit, SrConfig.defaultDailyReviewLimit);
+    final limit = ref.watch(settingsProvider).srDailyReviewLimit;
     return limit == 0 ? l10n.noLimit : l10n.questionsCount(limit);
   }
 
   void _showSrDailyReviewLimitDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyDailyReviewLimit, SrConfig.defaultDailyReviewLimit);
+    final current = ref.read(settingsProvider).srDailyReviewLimit;
     final options = [0, 5, 10, 15, 20, 30, 50];
     showModalBottomSheet(
       context: context,
@@ -1334,7 +1304,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyDailyReviewLimit, d, l10n);
+                    final saved = await _persistSettings(
+                        SettingsUpdate(srDailyReviewLimit: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))
@@ -1737,17 +1708,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           }
           return;
         }
-        late String sizeStr;
+        var sizeStr = '';
         if (kIsWeb) {
           sizeStr = '0 B';
         } else {
-          final fileSize = await XFile(filePath).length();
-          final localeName = l10n.localeName;
-          sizeStr = fileSize > 1048576
-              ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-              : fileSize > 1024
-                  ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                  : '$fileSize B';
+          try {
+            final fileSize = await XFile(filePath).length();
+            final localeName = l10n.localeName;
+            sizeStr = fileSize > 1048576
+                ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
+                : fileSize > 1024
+                    ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
+                    : '$fileSize B';
+          } catch (e) {
+            // The backup file was written; an unreadable size must neither
+            // turn the export into a failure nor block sharing (#2199).
+            _logger.w('Could not read backup file size', e);
+          }
         }
         final shareText = l10n.exportBackup;
         // The export lives in the temp directory; delete it once the
@@ -1759,7 +1736,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ShareParams(
               files: [XFile(filePath)],
               text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
-                  ' — ${l10n.recordCount(totalRecords)}, $sizeStr',
+                  ' — ${l10n.recordCount(totalRecords)}${sizeStr.isEmpty ? '' : ', $sizeStr'}',
             ),
           ),
         );
@@ -1768,9 +1745,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  l10n.backupExportFailedWithError(l10n.somethingWentWrong),
-                ),
+                // The backup file exists: report the share failure, not an
+                // export failure, and keep the path so the user can retry
+                // (#2199).
+                content: Text(l10n.backupCreatedShareFailed(filePath)),
               ),
             );
           }
@@ -1851,6 +1829,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Future<void> _importBackup() async {
+    if (_importInProgress) return;
+    setState(() => _importInProgress = true);
+    try {
+      await _runImportBackup();
+    } finally {
+      if (mounted) setState(() => _importInProgress = false);
+    }
+  }
+
+  Future<void> _runImportBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
       final pickResult = await FilePicker.pickFiles(
@@ -1923,6 +1911,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
+      // Legacy identity boxes from pre-split backups are dropped here: the
+      // device student id and schema version stay authoritative (#2358) and
+      // applyRestore also skips them if a backup reaches it directly.
       final data = backupData
         ..removeWhere((name, _) =>
             !HiveBoxNames.allBackupBoxes.contains(name) ||
@@ -1981,8 +1972,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // but whose keys embed the previous id.
       final backupStudentId =
           DataBackupService.deriveBackupStudentId(filteredData);
-      final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
-      final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
+      final studentIdResult = ref.read(studentIdServiceProvider).getStudentId();
+      if (studentIdResult.isFailure) {
+        // A failed read must never degrade to '' : the import would relabel
+        // every record (and the remap keys) under an empty student (#2390).
+        _logger.w(
+          'Could not read the current student id; aborting the import',
+          studentIdResult.error,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.importFailedWithError(
+                  studentIdResult.error ?? l10n.somethingWentWrong,
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      final currentStudentId = studentIdResult.data ?? '';
+      if (backupStudentId != null && currentStudentId.isEmpty) {
+        _logger.w('Current student id is empty; skipping the student-id remap');
+      }
+      final idMismatch = backupStudentId != null &&
+          currentStudentId.isNotEmpty &&
+          backupStudentId != currentStudentId;
 
       // Storage keys derived from the previous student id (availability and
       // plan-context entries, agent-memory keys). Passed to applyRestore so
@@ -2152,7 +2169,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<Set<String>?> _showSelectiveRestoreDialog(
       AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data) async {
     final allKeys = data.keys.toList();
-    final selected = Set<String>.from(allKeys);
+    // Legacy identity boxes only restore as no-ops: deselect them so the
+    // default selection is a real restore (#2358).
+    final selected = Set<String>.from(
+      allKeys.where((key) => !DataBackupService.legacyBackupBoxes.contains(key)),
+    );
 
     return showDialog<Set<String>>(
       context: context,
@@ -2451,19 +2472,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
 enum _SignOutResult { cancelled, signOutOnly, signOutAndClear, signOutBackupAndClear }
 
-final Logger _aboutDialogLogger = const Logger('SettingsScreen');
+final AboutVersionResolver _aboutVersionResolver = AboutVersionResolver();
 
 void _showAboutDialog(BuildContext context) async {
   final l10n = AppLocalizations.of(context)!;
-  String version = l10n.aboutVersion;
-  try {
-    final info = await getPackageInfo().timeout(const Duration(milliseconds: 200));
-    if (info.version.isNotEmpty) {
-      version = '${info.version}+${info.buildNumber}';
-    }
-  } catch (e) {
-    _aboutDialogLogger.w('Failed to get package info: $e');
-  }
+  // Never fabricate a version (#1877): the resolver shows a neutral label
+  // while package info is unavailable and caches the real value once the
+  // platform lookup completes.
+  final version = await _aboutVersionResolver.resolve(l10n.aboutVersion);
   if (!context.mounted) return;
   showDialog(
     context: context,
@@ -2474,8 +2490,6 @@ void _showAboutDialog(BuildContext context) async {
     ),
   );
 }
-
-Future<PackageInfo> getPackageInfo() => PackageInfo.fromPlatform();
 
 class _AiModelLoadingSheet extends StatefulWidget {
   final String apiKey;
@@ -2863,7 +2877,7 @@ class _PrepBudgetSection extends ConsumerWidget {
 
     if (!budget.enabled) {
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           loadErrorBanner,
           saveErrorBanner,
@@ -2891,7 +2905,7 @@ class _PrepBudgetSection extends ConsumerWidget {
     final costs = service.costByCategory();
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         loadErrorBanner,
         saveErrorBanner,
@@ -2986,85 +3000,88 @@ class _QuietHoursSection extends ConsumerWidget {
       fallback: (budget.quietHoursEnd ?? 0).clamp(0, 23).toInt(),
     );
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.quietHours,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.medium,
-                    )),
-            const SizedBox(height: 4),
-            Text(l10n.quietHoursDesc,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    )),
-            if (hasQuietHours) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: l10n.quietHoursStart,
-                        border: const OutlineInputBorder(),
-                      ),
-                      child: DropdownButton<int>(
-                        value: startHour.value,
-                        items: startHour.items,
-                        onChanged: enabled
-                            ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
-                            : null,
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: l10n.quietHoursEnd,
-                        border: const OutlineInputBorder(),
-                      ),
-                      child: DropdownButton<int>(
-                        value: endHour.value,
-                        items: endHour.items,
-                        onChanged: enabled
-                            ? (v) =>
-                                onQuietHoursChanged(budget.quietHoursStart, v)
-                            : null,
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.quietHours,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.medium,
+                      )),
+              const SizedBox(height: 4),
+              Text(l10n.quietHoursDesc,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      )),
+              if (hasQuietHours) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: l10n.quietHoursStart,
+                          border: const OutlineInputBorder(),
+                        ),
+                        child: DropdownButton<int>(
+                          value: startHour.value,
+                          items: startHour.items,
+                          onChanged: enabled
+                              ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
+                              : null,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                icon: const Icon(Icons.clear),
-                label: Text(l10n.clearQuietHours),
-                onPressed: enabled
-                    ? () => onQuietHoursChanged(null, null)
-                    : null,
-              ),
-            ],
-            if (!hasQuietHours)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: TextButton.icon(
-                  icon: const Icon(Icons.schedule),
-                  label: Text(l10n.setQuietHours),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: l10n.quietHoursEnd,
+                          border: const OutlineInputBorder(),
+                        ),
+                        child: DropdownButton<int>(
+                          value: endHour.value,
+                          items: endHour.items,
+                          onChanged: enabled
+                              ? (v) =>
+                                  onQuietHoursChanged(budget.quietHoursStart, v)
+                              : null,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  icon: const Icon(Icons.clear),
+                  label: Text(l10n.clearQuietHours),
                   onPressed: enabled
-                      ? () => _pickQuietHours(context)
+                      ? () => onQuietHoursChanged(null, null)
                       : null,
                 ),
-              ),
-          ],
+              ],
+              if (!hasQuietHours)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.schedule),
+                    label: Text(l10n.setQuietHours),
+                    onPressed: enabled
+                        ? () => _pickQuietHours(context)
+                        : null,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -3117,56 +3134,59 @@ class _PerSubjectPrepSection extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final subjectsAsync = ref.watch(subjectListProvider);
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.perSubjectPrep,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.medium,
-                    )),
-            const SizedBox(height: 4),
-            Text(l10n.perSubjectPrepDesc,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    )),
-            const SizedBox(height: 8),
-            subjectsAsync.when(
-              data: (subjects) {
-                if (subjects.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(l10n.noSubjectsAdded,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            )),
-                  );
-                }
-                return Column(
-                  children: subjects.map((subject) {
-                    final isEnabled = budget.isPrepEnabledForSubject(subject.id);
-                    return SwitchListTile(
-                      title: Text(subject.name),
-                      value: isEnabled,
-                      onChanged: onSubjectToggled == null
-                          ? null
-                          : (v) => onSubjectToggled!(subject.id, v),
-                    );
-                  }).toList(),
-                );
-              },
-              loading: () => const Center(child: LoadingIndicator()),
-              error: (e, st) => Text(l10n.failedToLoadSubjects,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.perSubjectPrep,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.medium,
                       )),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Text(l10n.perSubjectPrepDesc,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      )),
+              const SizedBox(height: 8),
+              subjectsAsync.when(
+                data: (subjects) {
+                  if (subjects.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(l10n.noSubjectsAdded,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              )),
+                    );
+                  }
+                  return Column(
+                    children: subjects.map((subject) {
+                      final isEnabled = budget.isPrepEnabledForSubject(subject.id);
+                      return SwitchListTile(
+                        title: Text(subject.name),
+                        value: isEnabled,
+                        onChanged: onSubjectToggled == null
+                            ? null
+                            : (v) => onSubjectToggled!(subject.id, v),
+                      );
+                    }).toList(),
+                  );
+                },
+                loading: () => const Center(child: LoadingIndicator()),
+                error: (e, st) => Text(l10n.failedToLoadSubjects,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        )),
+              ),
+            ],
+          ),
         ),
       ),
     );

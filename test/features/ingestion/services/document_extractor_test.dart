@@ -1503,6 +1503,44 @@ void main() {
       expect(result.errorMessage, isNotNull);
     });
 
+    test('returns error for pdf URL instead of persisting it as text (#496)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'https://example.com/notes.pdf',
+        sourceType: SourceType.pdf,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      // Master's #1393 URL guard owns this rejection; #496 only requires
+      // that the URL itself is never persisted as extracted text.
+      expect(result.extractionMethod, 'pdf_url_unsupported');
+    });
+
+    test('returns error for document URL instead of persisting it (#496)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'https://example.com/notes.docx',
+        sourceType: SourceType.document,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'pdf_url_unsupported');
+    });
+
     test('returns error for YouTube video URL', () async {
       final extractor = buildExtractor(
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
@@ -1826,6 +1864,36 @@ void main() {
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'audio_transcription_failed');
       expect(result.errorMessage, contains('pipeline exploded'));
+    });
+
+    test('keeps a partial transcript and surfaces the ASR failure as a warning (#2147)',
+        () async {
+      const failure = TranscriptionFailure(
+        TranscriptionErrorCode.chunkedAsrPartial,
+        params: {'failedChunks': 1, 'totalChunks': 3, 'statusCode': 429},
+      );
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: 'Partial transcript from the recording',
+          extractionMethod: 'chunked_asr_partial',
+          failure: failure,
+        ),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'https://example.com/audio.mp3',
+        sourceType: SourceType.audio,
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      // The text is kept instead of being turned into an error...
+      expect(result.isError, isFalse);
+      expect(result.text, 'Partial transcript from the recording');
+      expect(result.extractionMethod, 'chunked_asr_partial');
+      // ...but the failed chunk is not silently discarded.
+      expect(result.warnings, hasLength(1));
+      expect(result.warnings.single, isNotEmpty);
     });
   });
 
@@ -5645,6 +5713,185 @@ void main() {
       }
     });
   });
+
+  // --- #1784, #1783, #1773, #1772: document_extractor hardening. ---
+  group('DocumentExtractor phonetic/endnotes/nested-table/epub-ns batch', () {
+    void addTextFile(Archive archive, String name, String content) {
+      archive.addFile(
+        ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+      );
+    }
+
+    Future<ExtractionResult> extractArchive(
+      Archive archive,
+      String fileName,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_doc_1784');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        return outcome.requireData(
+          context: 'DocumentExtractor.extractArchive test helper',
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('xlsx shared string excludes phonetic rPh/phoneticPr text (#1784)',
+        () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'xl/sharedStrings.xml',
+        '<sst><si><t>漢字</t><rPh sb="0" eb="2"><t>かんじ</t></rPh></si>'
+        '<si><r><t>Plain</t></r><r><t>Text</t></r></si>'
+        '<si><t>Base</t><phoneticPr><t>phoneticjunk</t></phoneticPr></si>'
+        '</sst>',
+      );
+      addTextFile(
+        archive,
+        'xl/worksheets/sheet1.xml',
+        '<worksheet><sheetData><row>'
+        '<c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="s"><v>2</v></c>'
+        '</row></sheetData></worksheet>',
+      );
+
+      final result = await extractArchive(archive, 'book.xlsx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('漢字'));
+      expect(result.text, isNot(contains('かんじ')));
+      expect(result.text, isNot(contains('漢字かんじ')));
+      expect(result.text, contains('PlainText'));
+      expect(result.text, contains('Base'));
+      expect(result.text, isNot(contains('phoneticjunk')));
+    });
+
+    test('docx endnotes are extracted with an [id] marker (#1783)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'word/document.xml',
+        '<w:document xmlns:w="urn:w"><w:body>'
+        '<w:p><w:r><w:t>BodyText</w:t></w:r>'
+        '<w:r><w:endnoteReference w:id="1"/></w:r></w:p>'
+        '</w:body></w:document>',
+      );
+      addTextFile(
+        archive,
+        'word/endnotes.xml',
+        '<w:endnotes xmlns:w="urn:w">'
+        '<w:endnote w:id="1"><w:p><w:r><w:t>EndnoteTextHere</w:t></w:r>'
+        '</w:p></w:endnote>'
+        '<w:endnote w:id="0"><w:p><w:r><w:t>SeparatorJunk</w:t></w:r>'
+        '</w:p></w:endnote>'
+        '</w:endnotes>',
+      );
+
+      final result = await extractArchive(archive, 'test.docx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('BodyText'));
+      expect(result.text, contains('[1]'));
+      expect(result.text, contains('**Endnotes:**'));
+      expect(result.text, contains('EndnoteTextHere'));
+      expect(result.text, isNot(contains('SeparatorJunk')));
+    });
+
+    test('docx nested table text appears exactly once (#1773)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'word/document.xml',
+        '<w:document xmlns:w="urn:w"><w:body>'
+        '<w:tbl><w:tr><w:tc>'
+        '<w:p><w:r><w:t>OuterText</w:t></w:r></w:p>'
+        '<w:tbl><w:tr><w:tc>'
+        '<w:p><w:r><w:t>NestedText</w:t></w:r></w:p>'
+        '</w:tc></w:tr></w:tbl>'
+        '</w:tc></w:tr></w:tbl>'
+        '</w:body></w:document>',
+      );
+
+      final result = await extractArchive(archive, 'test.docx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect('NestedText'.allMatches(result.text).length, 1,
+          reason: result.text);
+      expect('OuterText'.allMatches(result.text).length, 1,
+          reason: result.text);
+    });
+
+    test('odt nested table text appears exactly once (#1773)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'content.xml',
+        '<office:document-content xmlns:office="urn:o" '
+        'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
+        '<office:text>'
+        '<table:table><table:table-row><table:table-cell>'
+        '<text:p>OuterOdt</text:p>'
+        '<table:table><table:table-row><table:table-cell>'
+        '<text:p>NestedOdtText</text:p>'
+        '</table:table-cell></table:table-row></table:table>'
+        '</table:table-cell></table:table-row></table:table>'
+        '</office:text></office:document-content>',
+      );
+
+      final result = await extractArchive(archive, 'doc.odt');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect('NestedOdtText'.allMatches(result.text).length, 1,
+          reason: result.text);
+      expect('OuterOdt'.allMatches(result.text).length, 1,
+          reason: result.text);
+    });
+
+    test('epub with prefixed OPF parses chapters (#1772)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'META-INF/container.xml',
+        '<opf:container xmlns:opf="urn:container"><opf:rootfiles>'
+        '<opf:rootfile full-path="OEBPS/content.opf" '
+        'media-type="application/oebps-package+xml"/>'
+        '</opf:rootfiles></opf:container>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/content.opf',
+        '<opf:package xmlns:opf="http://www.idpf.org/2007/opf" '
+        'version="3.0"><opf:manifest>'
+        '<opf:item id="c1" href="chapter1.xhtml" '
+        'media-type="application/xhtml+xml"/>'
+        '</opf:manifest><opf:spine><opf:itemref idref="c1"/></opf:spine>'
+        '</opf:package>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/chapter1.xhtml',
+        '<html><body><p>PrefixedChapterText</p></body></html>',
+      );
+
+      final result = await extractArchive(archive, 'book.epub');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.extractionMethod, 'epub_parsed');
+      expect(result.text, contains('PrefixedChapterText'));
+    });
+  });
+
 
   group('DocumentExtractor iWork packages (#3357)', () {
     /// Minimal uncompressed PDF with one text-bearing page, matching what the

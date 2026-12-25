@@ -157,22 +157,42 @@ class MasteryGraphService {
     );
     if (topicResult.isFailure) return topicResult;
 
-    final questionResult = await recordQuestionAttempt(
-      studentId: studentId,
-      questionId: questionId,
-      isCorrect: isCorrect,
-      confidence: confidence,
-      timeSpentMs: timeSpentMs,
-      sm2NextReview: sm2NextReview,
-      now: now,
-    );
+    Result<void> questionResult;
+    try {
+      questionResult = await recordQuestionAttempt(
+        studentId: studentId,
+        questionId: questionId,
+        isCorrect: isCorrect,
+        confidence: confidence,
+        timeSpentMs: timeSpentMs,
+        sm2NextReview: sm2NextReview,
+        now: now,
+      );
+    } catch (e, stackTrace) {
+      // A throw must be handled like a failure: otherwise the topic update
+      // above stays applied and a retry would advance it a second time.
+      _logger.w(
+        'Question mastery write threw for question $questionId',
+        e,
+        stackTrace,
+      );
+      questionResult = Result.failure(e.toString());
+    }
     if (questionResult.isFailure) {
-      final restoreResult =
-          await masteryStateRepo.updateMasteryState(topicSnapshot);
-      if (restoreResult.isFailure) {
+      try {
+        final restoreResult =
+            await masteryStateRepo.updateMasteryState(topicSnapshot);
+        if (restoreResult.isFailure) {
+          _logger.w(
+            'Failed to restore topic mastery after question mastery failure for topic $topicId',
+            restoreResult.error,
+          );
+        }
+      } catch (e, stackTrace) {
         _logger.w(
           'Failed to restore topic mastery after question mastery failure for topic $topicId',
-          restoreResult.error,
+          e,
+          stackTrace,
         );
       }
     }

@@ -691,6 +691,30 @@ class AppLocalizationsEs extends AppLocalizations {
   String get colorBlueGrey => 'Gris azulado';
 
   @override
+  String get colorBlack => 'Negro';
+
+  @override
+  String get colorRed => 'Rojo';
+
+  @override
+  String get colorBrown => 'Marrón';
+
+  @override
+  String get colorGrey => 'Gris';
+
+  @override
+  String get colorDefaultInk => 'Tinta predeterminada';
+
+  @override
+  String get strokeWidthThin => 'Trazo fino';
+
+  @override
+  String get strokeWidthMedium => 'Trazo medio';
+
+  @override
+  String get strokeWidthThick => 'Trazo grueso';
+
+  @override
   String get profile => 'Perfil';
 
   @override
@@ -1507,6 +1531,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get quickGuideIsThinking => 'Guía Rápida está pensando...';
+
+  @override
+  String get assistantResponding => 'El asistente está respondiendo';
+
+  @override
+  String get assistantResponseComplete => 'Respuesta completa';
 
   @override
   String get suggestedPrompts => 'Sugerencias';
@@ -2508,7 +2538,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get aboutApplicationName => 'StudyKing';
 
   @override
-  String get aboutVersion => 'v1.0.0';
+  String get aboutVersion => 'Versión no disponible';
 
   @override
   String get aboutLegalese => '© 2026 StudyKing.';
@@ -2729,6 +2759,16 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get accuracyTrend => 'Tendencia de precisión';
+
+  @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Tendencia de precisión en los últimos $count intentos: $correct correctos ($percent de precisión), último $last.';
+  }
 
   @override
   String get loadingSyllabusProgress =>
@@ -5024,6 +5064,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get defaultLessonGoal => 'Comprender el tema';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'No pudimos adaptar este plan de clase, así que se usará un plan estándar para el tema.';
+
+  @override
   String get sectionIntroduction => 'Introducción';
 
   @override
@@ -5105,6 +5149,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return 'Copia de seguridad guardada, pero no se pudo compartir. Archivo: $path';
   }
 
   @override
@@ -6108,6 +6157,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get answerOptions => 'Opciones de respuesta';
+
+  @override
+  String markOptionCorrect(int number) {
+    return 'Marcar la opción $number como correcta';
+  }
 
   @override
   String get addOption => 'Agregar opción';

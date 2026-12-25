@@ -168,6 +168,87 @@ void main() {
       });
     });
 
+    group('credential migration with corrupt values', () {
+      test('non-String legacy secret is skipped with a log and init still succeeds', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 12345);
+        await box.put('apiKey_openai', 'sk-openai-valid');
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.getApiKey(service: 'openai')).data, 'sk-openai-valid');
+        expect(box.get('apiKey'), 12345);
+        expect(box.get('apiKey_openai'), isNull);
+      });
+
+      test('non-String backup secret is skipped while the primary still migrates', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-primary-valid');
+        await box.put('backupApiKey', 7);
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-primary-valid');
+        expect(box.get('apiKey'), isNull);
+        expect(box.get('backupApiKey'), 7);
+      });
+
+      test('non-String secret inside the settings record is preserved and init succeeds', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <String, dynamic>{'apiKey': 42});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        final stored = box.get('settings') as Map;
+        expect(stored['apiKey'], 42);
+      });
+
+      test('settings record with non-String keys does not fail init', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <dynamic, dynamic>{1: 'opaque', 'themeMode': 1});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('valid legacy secret survives an empty-String record entry, then migrates', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-top-level-valid');
+        await box.put('settings', <String, dynamic>{'apiKey': ''});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        // The record's empty entry migrates nothing (secure storage skips
+        // empty values), so the top-level credential must not be deleted.
+        expect(box.get('apiKey'), 'sk-top-level-valid');
+        expect((await repository.getApiKey(service: 'default')).data, anyOf(isNull, isEmpty));
+
+        // Convergence on the next init: the empty record entry is dropped, so
+        // the legacy value becomes the merged one and is migrated normally.
+        await repository.init();
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-top-level-valid');
+        expect(box.get('apiKey'), isNull);
+      });
+
+      test('valid legacy secret survives a corrupt record entry', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-top-level-valid');
+        await box.put('settings', <String, dynamic>{'apiKey': 42});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect(box.get('apiKey'), 'sk-top-level-valid');
+        final stored = box.get('settings') as Map;
+        expect(stored['apiKey'], 42);
+      });
+    });
+
     group('uninitialized operations return failure', () {
       test('getSettings before init', () async {
         final result = await repository.getSettings();
@@ -431,6 +512,14 @@ void main() {
           equals('ollama'),
         );
       });
+
+      test('fails instead of defaulting when stored provider is not a String', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('llmProvider', 42);
+        final result = await repository.getProvider();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+      });
     });
 
     group('getSettings', () {
@@ -505,6 +594,43 @@ void main() {
 
         final stored = box.get('settings');
         expect(stored, isA<Map>());
+      });
+
+      test('migrates legacy raw SR/focus keys into the typed record',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await repository.init();
+        await box.put('srMinIntervalDays', 3);
+        await box.put('srMaxIntervalDays', 90);
+        await box.put('srDailyReviewLimit', 10);
+        await box.put('dailyCapMinutes', 60);
+        await box.put('autoBackupIntervalDays', 7);
+
+        final result = await repository.getSettings();
+
+        expect(result.isSuccess, isTrue);
+        final settings = result.data!;
+        expect(settings.srMinIntervalDays, 3);
+        expect(settings.srMaxIntervalDays, 90);
+        expect(settings.srDailyReviewLimit, 10);
+        expect(settings.dailyCapMinutes, 60);
+        expect(settings.autoBackupIntervalDays, 7);
+
+        // Persisted in the typed record: later reads use it, not the raw keys.
+        final stored = box.get('settings') as Map;
+        expect(stored['srMinIntervalDays'], 3);
+        expect(stored['dailyCapMinutes'], 60);
+      });
+
+      test('typed values win over legacy raw keys', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await repository.init();
+        await box.put('settings', SettingsBox(dailyCapMinutes: 30).toJson());
+        await box.put('dailyCapMinutes', 60);
+
+        final result = await repository.getSettings();
+
+        expect(result.data!.dailyCapMinutes, 30);
       });
 
       test('reads persisted settings from JSON storage', () async {

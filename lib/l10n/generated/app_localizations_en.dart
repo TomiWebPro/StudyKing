@@ -683,6 +683,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get colorBlueGrey => 'Blue Grey';
 
   @override
+  String get colorBlack => 'Black';
+
+  @override
+  String get colorRed => 'Red';
+
+  @override
+  String get colorBrown => 'Brown';
+
+  @override
+  String get colorGrey => 'Grey';
+
+  @override
+  String get colorDefaultInk => 'Default ink';
+
+  @override
+  String get strokeWidthThin => 'Thin stroke';
+
+  @override
+  String get strokeWidthMedium => 'Medium stroke';
+
+  @override
+  String get strokeWidthThick => 'Thick stroke';
+
+  @override
   String get profile => 'Profile';
 
   @override
@@ -1490,6 +1514,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get quickGuideIsThinking => 'Quick Guide is thinking...';
+
+  @override
+  String get assistantResponding => 'Assistant is responding';
+
+  @override
+  String get assistantResponseComplete => 'Response complete';
 
   @override
   String get suggestedPrompts => 'Suggested prompts';
@@ -2483,7 +2513,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutApplicationName => 'StudyKing';
 
   @override
-  String get aboutVersion => 'v1.0.0';
+  String get aboutVersion => 'Version unavailable';
 
   @override
   String get aboutLegalese => '© 2026 StudyKing.';
@@ -2700,6 +2730,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get accuracyTrend => 'Accuracy Trend';
+
+  @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Accuracy trend over the last $count attempts: $correct correct ($percent accuracy), latest $last.';
+  }
 
   @override
   String get loadingSyllabusProgress => 'Loading syllabus progress...';
@@ -4966,6 +5006,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get defaultLessonGoal => 'Understand the topic';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'We couldn\'t tailor this lesson plan, so a standard plan for the topic is being used.';
+
+  @override
   String get sectionIntroduction => 'Introduction';
 
   @override
@@ -5047,6 +5091,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return 'These records could not be read and will be missing from this backup: $records. Export anyway?';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return 'Backup saved, but it could not be shared. File: $path';
   }
 
   @override
@@ -6036,6 +6085,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get answerOptions => 'Answer Options';
+
+  @override
+  String markOptionCorrect(int number) {
+    return 'Mark option $number as correct';
+  }
 
   @override
   String get addOption => 'Add Option';

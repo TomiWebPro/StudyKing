@@ -89,7 +89,11 @@ class ModifyPlanTool extends AgentTool {
           },
           'newTargetMinutesPerDay': {
             'type': 'integer',
-            'description': 'For adjust_pace: new daily target in minutes',
+            'description': 'For adjust_pace: new daily target in minutes '
+                '(${PlannerService.minPaceMinutesPerDay}-'
+                '${PlannerService.maxPaceMinutesPerDay})',
+            'minimum': PlannerService.minPaceMinutesPerDay,
+            'maximum': PlannerService.maxPaceMinutesPerDay,
           },
           'extendDays': {
             'type': 'integer',
@@ -114,7 +118,11 @@ class ModifyPlanTool extends AgentTool {
           },
           'newDailyMinutes': {
             'type': 'integer',
-            'description': 'For change_targets: new daily minute target',
+            'description': 'For change_targets: new daily minute target '
+                '(${PlannerService.minPaceMinutesPerDay}-'
+                '${PlannerService.maxPaceMinutesPerDay})',
+            'minimum': PlannerService.minPaceMinutesPerDay,
+            'maximum': PlannerService.maxPaceMinutesPerDay,
           },
           'confirmationToken': {
             'type': 'string',
@@ -350,7 +358,11 @@ class ModifyPlanTool extends AgentTool {
 
     switch (action) {
       case 'adjust_pace':
-        return requirePositive('newTargetMinutesPerDay');
+        return requireRange(
+          'newTargetMinutesPerDay',
+          PlannerService.minPaceMinutesPerDay,
+          PlannerService.maxPaceMinutesPerDay,
+        );
       case 'extend':
         return requireRange('extendDays', minExtendDays, maxExtendDays);
       case 'redistribute':
@@ -366,6 +378,13 @@ class ModifyPlanTool extends AgentTool {
               'newDailyMinutes or newDailyQuestions',
             ),
           };
+        }
+        if (minutes != null && minutes > 0) {
+          return requireRange(
+            'newDailyMinutes',
+            PlannerService.minPaceMinutesPerDay,
+            PlannerService.maxPaceMinutesPerDay,
+          );
         }
         return null;
       default:
@@ -612,6 +631,11 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
+    // Snapshot of the plan as persisted before this combined change. The
+    // minutes half is written first, so a failed questions half must restore
+    // this snapshot instead of leaving half the change applied (#2844).
+    final snapshot = plan;
+
     if (newDailyMinutes != null && newDailyMinutes > 0) {
       if (plan.targetMinutesPerDay <= 0) {
         final message =
@@ -677,21 +701,28 @@ class ModifyPlanTool extends AgentTool {
           'modify_plan change_targets updateTargetQuestionsPerDay failed: '
           '${result.error}',
         );
-        return {
-          'success': false,
-          'message': l10n.toolModifyPlanError,
-          'error': result.error ?? l10n.toolModifyPlanError,
-          'planId': plan.planId,
-        };
+        return _rollBackMinutesHalf(
+          snapshot: snapshot,
+          newDailyMinutes: newDailyMinutes,
+          failureMessage: l10n.toolModifyPlanError,
+          failureReason: result.error ?? l10n.toolModifyPlanError,
+        );
       }
       final afterResult = await _plannerService.loadExistingPlan();
       final after = afterResult.data;
       if (afterResult.isFailure || after == null) {
+        // Both writes already reported success, so a rollback could undo a
+        // change that actually landed. Report the unverifiable state
+        // truthfully instead of claiming nothing changed.
+        final message =
+            'Both target writes reported success but the updated plan could '
+            'not be reloaded to verify them; the change may already be '
+            'applied. ${afterResult.error ?? l10n.toolModifyPlanNoPlan}';
+        _logger.w(message);
         return {
           'success': false,
-          'message': afterResult.isFailure
-              ? l10n.toolModifyPlanError
-              : l10n.toolModifyPlanNoPlan,
+          'unverified': true,
+          'message': message,
           'error': afterResult.error ?? l10n.toolModifyPlanNoPlan,
           'planId': plan.planId,
         };
@@ -703,12 +734,12 @@ class ModifyPlanTool extends AgentTool {
             '"${plan.planId}" still targets '
             '${plan.targetQuestionsPerDay} questions per day.';
         _logger.w(message);
-        return {
-          'success': false,
-          'message': message,
-          'error': message,
-          'planId': plan.planId,
-        };
+        return _rollBackMinutesHalf(
+          snapshot: snapshot,
+          newDailyMinutes: newDailyMinutes,
+          failureMessage: message,
+          failureReason: message,
+        );
       }
     }
 
@@ -719,6 +750,61 @@ class ModifyPlanTool extends AgentTool {
       'newDailyMinutes': newDailyMinutes ?? plan.targetMinutesPerDay.round(),
       'newDailyQuestions': newDailyQuestions ?? plan.targetQuestionsPerDay,
       'message': l10n.toolModifyPlanTargetsChanged,
+    };
+  }
+
+  /// Undoes the already-persisted minutes half of a combined change whose
+  /// questions half failed (#2844). With no minutes requested there is
+  /// nothing to undo. If the rollback itself fails, the result names the half
+  /// that stayed persisted instead of reporting a clean failure.
+  Future<Map<String, dynamic>> _rollBackMinutesHalf({
+    required PersonalLearningPlan snapshot,
+    required int? newDailyMinutes,
+    required String failureMessage,
+    required String failureReason,
+  }) async {
+    if (newDailyMinutes == null) {
+      return {
+        'success': false,
+        'message': failureMessage,
+        'error': failureReason,
+        'planId': snapshot.planId,
+      };
+    }
+
+    final rollback = await _plannerService.restorePlan(snapshot);
+    if (!rollback.isSuccess) {
+      _logger.w(
+        'modify_plan change_targets could not roll back the persisted '
+        'minutes target $newDailyMinutes for plan ${snapshot.planId}',
+        rollback.error,
+      );
+      final message =
+          'The daily minute target was changed to $newDailyMinutes but the '
+          'rest of the change failed and could not be rolled back '
+          '(${rollback.error ?? 'rollback failed'}). The plan keeps the new '
+          'minute target.';
+      return {
+        'success': false,
+        'partialSuccess': true,
+        'persisted': {'newDailyMinutes': newDailyMinutes},
+        'message': message,
+        'error': failureReason,
+        'planId': snapshot.planId,
+      };
+    }
+
+    _logger.w(
+      'modify_plan change_targets rolled back the minutes target to '
+      '${snapshot.targetMinutesPerDay.round()} after the rest of the change '
+      'failed',
+    );
+    return {
+      'success': false,
+      'rolledBack': true,
+      'message': failureMessage,
+      'error': failureReason,
+      'planId': snapshot.planId,
     };
   }
 }

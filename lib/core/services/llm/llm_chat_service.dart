@@ -402,6 +402,13 @@ final class LlmStreamSetupError extends LlmStreamEvent {
   final LlmProviderSetupIssue issue;
 }
 
+/// No localized default prompt exists for the requested language.
+final class LlmStreamLocaleError extends LlmStreamEvent {
+  const LlmStreamLocaleError(this.localeName);
+
+  final String localeName;
+}
+
 /// Terminal event of a successful stream.
 ///
 /// Carries the provider-reported finish reason (`stop`, `length`, …) so the
@@ -422,8 +429,26 @@ final class LlmStreamDone extends LlmStreamEvent {
 
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
+  static const String _customBaseUrlRequired =
+      'Base URL required for custom provider';
+
+  /// A custom provider has no safe default host (#1893): an empty base URL
+  /// must fail closed rather than substituting another provider's host,
+  /// which would send the custom API key to that host.
+  bool get _missingCustomBaseUrl =>
+      config.provider == LlmProvider.custom && config.baseUrl.trim().isEmpty;
   static String defaultSystemPromptForLocale(String localeName) {
     return lookupAppLocalizations(Locale(localeName)).aiDefaultSystemPrompt;
+  }
+
+  static Result<String> _resolveSystemPrompt(String? prompt, String localeName) {
+    if (prompt != null) return Result.success(prompt);
+    try {
+      return Result.success(defaultSystemPromptForLocale(localeName));
+    } catch (e) {
+      _logger.w('Unsupported locale "$localeName" for system prompt', e);
+      return Result.failure('Unsupported locale: $localeName');
+    }
   }
 
   final LlmConfiguration config;
@@ -1465,23 +1490,17 @@ class LlmService {
         'No model selected. Please go to Settings and select an AI model.',
       );
     }
-
-    // Belt-and-braces: the locale boundary (localeProvider /
-    // resolveInitialLanguageCode) only hands out supported language codes,
-    // but a direct caller can still pass an unknown tag and
-    // lookupAppLocalizations would throw. Surface that as a Result failure
-    // instead of letting it escape chat().
-    final String effectiveSystemPrompt;
-    if (systemPrompt != null) {
-      effectiveSystemPrompt = systemPrompt;
-    } else {
-      try {
-        effectiveSystemPrompt = defaultSystemPromptForLocale(localeName);
-      } catch (e) {
-        _logger.w('Unsupported locale "$localeName" for system prompt', e);
-        return Result.failure('Unsupported locale: $localeName');
-      }
+    // Fail closed before any HTTP/cache/fallback work (#1893): a custom
+    // provider without a base URL has nowhere safe to send its key. Backup
+    // configs are LlmServices too, so a custom backup gets the same guard.
+    if (_missingCustomBaseUrl) {
+      _logger.w('Custom provider chat aborted: $_customBaseUrlRequired');
+      return Result.failure(_customBaseUrlRequired);
     }
+
+    final prompt = _resolveSystemPrompt(systemPrompt, localeName);
+    if (prompt.isFailure) return Result.failure(prompt.error);
+    final effectiveSystemPrompt = prompt.data!;
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
 
     // Retry must re-evaluate uncertain or malformed grades. The transport
@@ -1608,7 +1627,7 @@ class LlmService {
   ///
   /// When the provider is not configured the stream ends with one
   /// [LlmStreamSetupError]; the reason is never streamed as English text
-  /// (#1904).
+  /// (#1904). Unsupported default prompts end with [LlmStreamLocaleError].
   ///
   /// The truncation outcome lives in that terminal event, never in a field
   /// on this shared service: concurrent streams each keep their own outcome,
@@ -1709,9 +1728,17 @@ class LlmService {
       );
       return;
     }
+    // #1893 is covered above: providerSetupIssue includes
+    // missingCustomBaseUrl and is yielded as a typed LlmStreamSetupError, so
+    // no HTTP work happens and no English string enters the stream. The
+    // _baseUrl choke point also refuses a missing custom host.
 
-    final effectiveSystemPrompt =
-        systemPrompt ?? defaultSystemPromptForLocale(localeName);
+    final prompt = _resolveSystemPrompt(systemPrompt, localeName);
+    if (prompt.isFailure) {
+      yield LlmStreamLocaleError(localeName);
+      return;
+    }
+    final effectiveSystemPrompt = prompt.data!;
 
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
     // Same #2749 boundary as chat(): an agent turn may execute tools, so it
@@ -1809,6 +1836,7 @@ class LlmService {
         case LlmStreamContent(:final text):
           fullContent.write(text);
           yield event;
+        case LlmStreamLocaleError():
         case LlmStreamSetupError():
           // Only produced before the provider call starts, but forward it
           // rather than silently dropping a typed failure.
@@ -1878,7 +1906,9 @@ class LlmService {
           // Typed consumers handle LlmStreamSetupError themselves.
           LlmStreamSetupError(:final issue) =>
             issue.localizedMessage(lookupAppLocalizations(Locale(localeName))),
-          LlmStreamDone() => null,
+          // An unsupported locale cannot supply localized text. Typed callers
+          // receive the error, and no diagnostic becomes answer content.
+          LlmStreamLocaleError() || LlmStreamDone() => null,
         }).where((text) => text != null).cast<String>();
   }
 
@@ -3135,6 +3165,8 @@ class LlmService {
           if (!hasLine) break;
           final line = lineIterator.current;
           if (line.trim().isEmpty) continue;
+          final bool done;
+          final String? content;
           try {
             final data = jsonDecode(line) as Map<String, dynamic>;
             // Ollama reports generation failures in-band after the 200
@@ -3145,7 +3177,7 @@ class LlmService {
             if (usage != null) {
               lastUsage = usage;
             }
-            final done = data['done'] as bool? ?? false;
+            done = data['done'] as bool? ?? false;
             final doneReason = data['done_reason'] as String?;
             if (doneReason != null) finishReason = doneReason;
             if (done) {
@@ -3153,16 +3185,20 @@ class LlmService {
               promptEvalCount = _tokenCount(data['prompt_eval_count']);
               evalCount = _tokenCount(data['eval_count']);
             }
-            final content = data['message']?['content'] as String?;
-            if (content != null && content.isNotEmpty) {
-              fullContent += content;
-              yield LlmStreamContent(content);
-            }
-            if (done) break;
+            final message = data['message'] as Map<String, dynamic>?;
+            content = message?['content'] as String?;
+          } on _ProviderHttpError {
+            rethrow;
           } catch (e) {
-            if (e is _ProviderHttpError) rethrow;
-            _logger.w('Failed to parse Ollama response: $e');
+            // Do not include raw provider output in the error message.
+            _malformedChunk('Ollama', 'sent a malformed stream chunk '
+                '(${e.runtimeType})');
           }
+          if (content != null && content.isNotEmpty) {
+            fullContent += content;
+            yield LlmStreamContent(content);
+          }
+          if (done) break;
         }
       } finally {
         try {

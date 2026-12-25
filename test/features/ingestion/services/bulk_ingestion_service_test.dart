@@ -101,6 +101,7 @@ class FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
@@ -1317,6 +1318,28 @@ void main() {
           printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
         }
       }
+    });
+
+    test(
+        're-init replaces its reconstructor and dispose releases it '
+        '(#2214)', () async {
+      final executor = IdleExecutor();
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+
+      await service.init();
+      expect(executor.taskReconstructorCount, equals(1));
+      await service.init();
+      expect(executor.taskReconstructorCount, equals(1),
+          reason: 'repeated init/provider builds must not grow the registry');
+
+      service.dispose();
+      expect(executor.taskReconstructorCount, equals(0),
+          reason: 'a disposed owner must never be consulted again');
+
+      executor.dispose();
     });
 
     test(

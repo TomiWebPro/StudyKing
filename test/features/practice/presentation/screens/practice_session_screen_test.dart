@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
@@ -27,7 +29,10 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -97,6 +102,32 @@ class _DraftProbeRecorder extends FakeMasteryRecorder {
     answersInDraft
         .add(drafts.drafts.isEmpty ? 0 : drafts.drafts.single.answeredCount);
     return Result.success(null);
+  }
+}
+
+/// Returns the committed-but-partial failure the recorder produces when the
+/// mastery write succeeded and a follow-up write failed (#3044): retrying
+/// the answer would advance mastery/SM-2 a second time.
+class _PartialMasteryRecorder extends FakeMasteryRecorder {
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    return Result.failure(
+      '${MasteryRecordErrorCode.partialWriteNonRetryable.name}: '
+      'attempt write failed after mastery commit',
+    );
   }
 }
 
@@ -308,6 +339,81 @@ void main() {
     expect(recorder.answersInDraft, [1]);
   });
 
+  testWidgets(
+      'a committed-but-partial mastery write keeps the answer (#3044)',
+      (tester) async {
+    final drafts = FakeSessionDraftRepository();
+    final recorder = _PartialMasteryRecorder();
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+        question(
+          id: 'q2',
+          text: 'Q2',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ]),
+      masteryRecorder: recorder,
+      draftRepo: drafts,
+      orderedQuestionIds: ['q1', 'q2'],
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('a'));
+    await tester.pump();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+
+    expect(recorder.attempts, 1);
+    // Warned, not retried: feedback is up and Submit is gone.
+    expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+    expect(find.text(_l10n.submitAnswer), findsNothing);
+    // The committed answer stays in the draft and is not restored as a
+    // pending answer that could be submitted again.
+    expect(drafts.drafts, hasLength(1));
+    expect(
+      drafts.drafts.single.answers.map((a) => a.questionId),
+      contains('q1'),
+    );
+    expect(drafts.drafts.single.pendingAnswers.containsKey('q1'), isFalse);
+
+    // Revisiting the question restores its submitted state, not an editable
+    // one, so the student cannot advance mastery/SM-2 a second time.
+    // Let the warning SnackBar expire first: it covers the nav buttons.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, _l10n.next));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, _l10n.next));
+    await tester.pumpAndSettle();
+
+    // Answer q2 as well so the Previous button is available, then go back.
+    await tester.tap(find.text('a').last);
+    await tester.pump();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, _l10n.previous));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, _l10n.previous));
+    await tester.pumpAndSettle();
+
+    // q1 is restored as already submitted, not as a fresh editable answer.
+    expect(find.text('Q1'), findsOneWidget);
+    expect(find.text(_l10n.submitAnswer), findsNothing);
+    expect(find.text(_l10n.next), findsOneWidget);
+  });
+
   testWidgets('an ordered session loads a question with no subject (#3956)',
       (tester) async {
     await tester.pumpWidget(sessionApp(
@@ -417,6 +523,39 @@ void main() {
       await tester.tap(find.byTooltip(_l10n.createQuestion));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('answer controls name the option and expose selection (#3424)',
+        (tester) async {
+      await openCreateDialog(tester, topicRepo: _SessionTopics());
+      for (final multiple in [false, true]) {
+        if (multiple) {
+          final type = find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(DropdownButton<String>),
+          ).first;
+          await tester.ensureVisible(type);
+          await tester.tap(type);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.multipleSelect).last);
+          await tester.pumpAndSettle();
+        }
+        final controls = multiple ? find.byType(Checkbox) : find.byType(Radio<int?>);
+        expect(controls, findsNWidgets(2));
+        for (var i = 0; i < 2; i++) {
+          await tester.ensureVisible(controls.at(i));
+          await tester.pumpAndSettle();
+          final label = find.bySemanticsLabel(_l10n.markOptionCorrect(i + 1));
+          expect(label, findsOneWidget);
+          expect(tester.getSemantics(label).getSemanticsData().flagsCollection.isChecked,
+              CheckedState.isFalse);
+        }
+        await tester.tap(controls.last);
+        await tester.pumpAndSettle();
+        final selected = find.bySemanticsLabel(_l10n.markOptionCorrect(2));
+        expect(tester.getSemantics(selected).getSemanticsData().flagsCollection.isChecked,
+            CheckedState.isTrue);
+      }
+    });
 
     testWidgets('successful loads still populate topics and sources',
         (tester) async {
@@ -757,7 +896,12 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('4'));
+        // Scope to the question card: the confidence selector also
+        // renders a "4" before submission.
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('4'),
+        ));
         await tester.pump();
 
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
@@ -783,7 +927,10 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('3'));
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('3'),
+        ));
         await tester.pump();
 
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
@@ -2298,13 +2445,15 @@ void main() {
 
           await tester.enterText(find.byType(TextField).first, 'a');
           await tester.pump();
-          await tester.ensureVisible(find.text(_l10n.submitAnswer));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text(_l10n.submitAnswer));
-          await tester.pumpAndSettle();
 
-          // Change confidence to 5
-          await tester.tap(find.text('5'));
+          // Pick confidence 5 before submitting: the rating feeds the
+          // recorded attempt (#635).
+          await tester.ensureVisible(find.byType(ConfidenceSelector));
+          await tester.pumpAndSettle();
+          await tester.tap(find.descendant(
+            of: find.byType(ConfidenceSelector),
+            matching: find.text('5'),
+          ));
           await tester.pump();
 
           expect(find.textContaining('Very'), findsOneWidget);
@@ -2670,7 +2819,7 @@ void main() {
 
 
   group('confidence selector', () {
-    testWidgets('shows confidence selector after submission', (tester) async {
+    testWidgets('shows confidence selector before submission', (tester) async {
       final questions = [
         question(id: 'q1', text: 'What is 2+2?', type: QuestionType.typedAnswer, markschemeText: '4'),
       ];
@@ -2682,9 +2831,7 @@ void main() {
       await tester.enterText(find.byType(TextField).first, '4');
       await tester.pump();
 
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
 
       expect(find.text('How confident are you?'), findsOneWidget);
@@ -2701,14 +2848,12 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, '4');
-      await tester.pump();
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('5'));
+      await tester.tap(find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('5'),
+      ));
       await tester.pump();
 
       expect(find.text('Very confident'), findsOneWidget);
@@ -2723,11 +2868,7 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, '4');
-      await tester.pump();
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
 
       expect(find.text('Moderately confident'), findsOneWidget);

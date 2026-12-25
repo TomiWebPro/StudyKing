@@ -400,6 +400,7 @@ Widget buildPlannerTestApp({
   NavigatorObserver? navigatorObserver,
   RouteFactory? onGenerateRoute,
   Clock? clock,
+  List<Override> extraOverrides = const [],
 }) {
   final id = fixedStudentId ?? 'test-student';
   final repo = masteryGraphRepository ?? FakeMasteryGraphRepository();
@@ -437,6 +438,7 @@ Widget buildPlannerTestApp({
       ),
       topicRepositoryProvider.overrideWith((ref) => topicRepo),
       if (clock != null) clockProvider.overrideWithValue(clock),
+      ...extraOverrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,

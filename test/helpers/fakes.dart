@@ -776,6 +776,11 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   /// Every tutor reply classified, in call order.
   final List<String> tutorReplies = [];
 
+  /// Every `previousTutorReply` passed to [classifyStudentMessage], in call
+  /// order (null entries included), so tests can prove the folded reply was
+  /// sent to the model (#3471).
+  final List<String?> previousTutorReplies = [];
+
   int studentCallCount = 0;
   int tutorReplyCallCount = 0;
   ConversationPhase? lastPhase;
@@ -807,11 +812,13 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
     required String message,
     required ConversationPhase phase,
     String? pendingExerciseQuestion,
+    String? previousTutorReply,
     String? currentSyllabusTitle,
     String localeName = 'en',
   }) async {
     studentCallCount++;
     studentMessages.add(message);
+    previousTutorReplies.add(previousTutorReply);
     lastPhase = phase;
     lastPendingExerciseQuestion = pendingExerciseQuestion;
     lastCurrentSyllabusTitle = currentSyllabusTitle;

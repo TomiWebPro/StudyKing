@@ -264,6 +264,7 @@ class DocumentExtractor {
       chunks: cappedChunks,
       figures: cappedFigures,
       truncated: true,
+      warnings: result.warnings,
       truncationNote: 'Content truncated to $maxCharsPerSource characters '
           '(source exceeds token ceiling). Some material may be missing.',
     );
@@ -1352,6 +1353,7 @@ class DocumentExtractor {
         extractionMethod: 'web_no_content',
         errorMessage: 'This web URL could not be scraped for readable content. '
             'Fetch the page text first or paste the material directly.',
+        errorKind: ResultErrorKind.noTextFound,
       );
     }
     return ExtractionResult(text: rawContent, extractionMethod: 'web_direct');
@@ -1540,11 +1542,18 @@ class DocumentExtractor {
     }
 
     if (result.text.isNotEmpty) {
+      // #2147: a chunked run can return text AND an error (some chunks failed
+      // ASR). Keeping only the text would record the source as a clean success
+      // and silently drop the failed-chunk information, so carry it as a
+      // warning while keeping the partial transcript.
       return ExtractionResult(
         text: result.text,
         extractionMethod: result.extractionMethod,
         durationSeconds: result.durationSeconds,
         transcriptionConfidence: result.confidence,
+        warnings: result.isError
+            ? [_transcriptionFailureMessage(result.failure!)]
+            : const [],
       );
     }
 
@@ -2167,6 +2176,16 @@ class DocumentExtractor {
       }
     }
 
+    // Endnotes mirror footnotes (#1783): `word/endnotes.xml` must be
+    // read and appended, otherwise endnote text is silently dropped.
+    final endnotes = _extractDocxEndnotes(archive);
+    if (endnotes.isNotEmpty) {
+      buffer.writeln('\n---\n**Endnotes:**');
+      for (final entry in endnotes.entries) {
+        buffer.writeln('[${entry.key}] ${entry.value}');
+      }
+    }
+
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
   }
 
@@ -2275,6 +2294,7 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     final hasFootnoteRef = paragraph.findAllElements('w:footnoteReference').isNotEmpty;
+    final hasEndnoteRef = paragraph.findAllElements('w:endnoteReference').isNotEmpty;
 
     buffer.write(_docxParagraphText(paragraph));
 
@@ -2285,9 +2305,73 @@ class DocumentExtractor {
       }
     }
 
+    if (hasEndnoteRef) {
+      for (final ref in paragraph.findAllElements('w:endnoteReference')) {
+        final id = ref.getAttribute('w:id') ?? '?';
+        buffer.write(' [$id]');
+      }
+    }
+
     _collectDocxParagraphFigures(archive, paragraph, figures, seenImagePaths);
 
     buffer.writeln();
+  }
+
+  /// Whether [ancestor] is the nearest ancestor of [element] with local
+  /// name [localName] (#1773). Used to keep rows/cells of a nested table
+  /// from also being counted as rows/cells of the outer table (recursive
+  /// `findAllElements` would otherwise match them at every level and
+  /// emit nested text up to three times).
+  static bool _nearestAncestorIs(
+    XmlElement element,
+    String localName,
+    XmlElement ancestor,
+  ) {
+    for (final node in element.ancestorElements) {
+      if (node.name.local == localName) {
+        return identical(node, ancestor);
+      }
+    }
+    return false;
+  }
+
+  /// Cell text for one DOCX cell (#1773): paragraphs in document order,
+  /// with a nested `w:tbl` rendered exactly once via [_extractDocxTable]
+  /// instead of also being picked up by the outer row/cell searches.
+  String _docxCellText(
+    XmlElement cell,
+    Archive archive,
+    List<SourceFigure> figures,
+    Set<String> seenImagePaths,
+  ) {
+    final cellText = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 'tbl':
+          cellText.write(
+            _extractDocxTable(node, archive, figures, seenImagePaths),
+          );
+        case 'p':
+          cellText.write(_docxParagraphText(node));
+          _collectDocxParagraphFigures(
+            archive,
+            node,
+            figures,
+            seenImagePaths,
+          );
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final child in cell.nodes) {
+      writeNode(child);
+    }
+    return cellText.toString();
   }
 
   /// Collects every `a:blip` image embedded in [paragraph] (body or
@@ -2329,28 +2413,23 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     final rows = <List<String>>[];
-    for (final row in table.findAllElements('w:tr')) {
+    for (final row in table.findAllElements('w:tr').where(
+          (row) => _nearestAncestorIs(row, 'tbl', table),
+        )) {
       final cells = <String>[];
       var paddingColumns = 0;
       var warnedSpan = false;
-      for (final cell in row.findAllElements('w:tc')) {
-        final cellText = StringBuffer();
-        for (final paragraph in cell.findAllElements('w:p')) {
-          cellText.write(_docxParagraphText(paragraph));
-          // Images inside table cells are figures too (#1100).
-          _collectDocxParagraphFigures(
-            archive,
-            paragraph,
-            figures,
-            seenImagePaths,
-          );
-        }
+      for (final cell in row.findAllElements('w:tc').where(
+            (cell) => _nearestAncestorIs(cell, 'tr', row),
+          )) {
+        cells.add(
+          _docxCellText(cell, archive, figures, seenImagePaths),
+        );
         final gridSpan = int.tryParse(
               cell.findAllElements('w:gridSpan').firstOrNull?.getAttribute('w:val') ??
                   '',
             ) ??
             1;
-        cells.add(cellText.toString());
         // #3954: `w:gridSpan` is a file-supplied loop bound. Real tables
         // stay far below the budget; a crafted span is capped (logged
         // once per row) instead of allocating its empty cells.
@@ -2470,16 +2549,43 @@ class DocumentExtractor {
   }
 
   Map<int, String> _extractDocxFootnotes(Archive archive) {
-    final footnotes = <int, String>{};
-    final footnotesFile = archive.files.firstWhere(
-      (f) => f.name == 'word/footnotes.xml',
+    return _extractDocxNotes(
+      archive,
+      'word/footnotes.xml',
+      'w:footnote',
+      'footnotes',
+    );
+  }
+
+  Map<int, String> _extractDocxEndnotes(Archive archive) {
+    return _extractDocxNotes(
+      archive,
+      'word/endnotes.xml',
+      'w:endnote',
+      'endnotes',
+    );
+  }
+
+  /// Shared footnotes/endnotes reader (#1783): both parts store one
+  /// element per note (`w:footnote` / `w:endnote`) keyed by `w:id` with
+  /// `w:p` paragraphs, so endnotes are handled exactly like footnotes
+  /// instead of being dropped.
+  Map<int, String> _extractDocxNotes(
+    Archive archive,
+    String path,
+    String elementName,
+    String label,
+  ) {
+    final notes = <int, String>{};
+    final notesFile = archive.files.firstWhere(
+      (f) => f.name == path,
       orElse: () => ArchiveFile('', 0, 0),
     );
-    if (footnotesFile.size == 0) return footnotes;
+    if (notesFile.size == 0) return notes;
 
     try {
-      final doc = XmlDocument.parse(utf8.decode(footnotesFile.content));
-      for (final fn in doc.findAllElements('w:footnote')) {
+      final doc = XmlDocument.parse(utf8.decode(notesFile.content));
+      for (final fn in doc.findAllElements(elementName)) {
         final idStr = fn.getAttribute('w:id');
         if (idStr == null) continue;
         final id = int.tryParse(idStr);
@@ -2495,13 +2601,13 @@ class DocumentExtractor {
           }
         }
         if (text.isNotEmpty) {
-          footnotes[id] = text.toString();
+          notes[id] = text.toString();
         }
       }
     } catch (e) {
-      _logger.w('Failed to extract DOCX footnotes: $e');
+      _logger.w('Failed to extract DOCX $label: $e');
     }
-    return footnotes;
+    return notes;
   }
 
   /// Normalizes a ZIP entry path: drops empty and `.` segments and
@@ -2568,7 +2674,11 @@ class DocumentExtractor {
       if (containerXml.isEmpty) return ('', const []);
 
       final container = XmlDocument.parse(containerXml);
-      final rootfile = container.findAllElements('rootfile').firstOrNull;
+      // Match by local name (#1772): a prefixed rootfile must not yield
+      // an empty lookup.
+      final rootfile = container
+          .findAllElements('rootfile', namespace: '*')
+          .firstOrNull;
       if (rootfile == null) return ('', const []);
 
       final opfPathRaw = rootfile.getAttribute('full-path') ?? '';
@@ -2588,14 +2698,17 @@ class DocumentExtractor {
           ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1)
           : '';
 
-      final spineItemRefs = opf.findAllElements('itemref')
+      // Match by local name (#1772): valid OPFs may prefix every element
+      // (`<opf:package><opf:spine><opf:itemref .../>`); a qualified-name
+      // search finds nothing and the EPUB falls back to raw ZIP bytes.
+      final spineItemRefs = opf.findAllElements('itemref', namespace: '*')
           .map((e) => e.getAttribute('idref'))
           .whereType<String>()
           .toList();
 
       final manifestItems = <String, String>{};
       final manifestMediaTypes = <String, String>{};
-      for (final item in opf.findAllElements('item')) {
+      for (final item in opf.findAllElements('item', namespace: '*')) {
         final id = item.getAttribute('id');
         final href = item.getAttribute('href');
         if (id != null && href != null) {
@@ -2826,8 +2939,29 @@ class DocumentExtractor {
           final ssDoc = XmlDocument.parse(sharedStringsXml);
           var index = 0;
           for (final si in ssDoc.findAllElements('si')) {
-            final textParts = si.findAllElements('t').map((t) => t.innerText).join();
-            sharedStrings[index++] = textParts;
+            // Join only base `t` runs (#1784): `<t>` inside `<rPh>`
+            // (phonetic/furigana reading) or `<phoneticPr>` is not part of
+            // the cell value, e.g.
+            // `<si><t>漢字</t><rPh><t>かんじ</t></rPh></si>` must round-trip
+            // as `漢字`, not `漢字かんじ`.
+            final textParts = StringBuffer();
+            void writeSharedStringNode(XmlNode node) {
+              if (node is! XmlElement) return;
+              final local = node.name.local;
+              if (local == 'rPh' || local == 'phoneticPr') return;
+              if (local == 't') {
+                textParts.write(node.innerText);
+                return;
+              }
+              for (final child in node.nodes) {
+                writeSharedStringNode(child);
+              }
+            }
+
+            for (final child in si.nodes) {
+              writeSharedStringNode(child);
+            }
+            sharedStrings[index++] = textParts.toString();
           }
         } catch (e) {
           _logger.w('Skipping unreadable XLSX shared strings: $e');
@@ -3356,6 +3490,33 @@ class DocumentExtractor {
     }
   }
 
+  /// Cell text for one ODT cell (#1773): paragraphs in document order,
+  /// with a nested `table:table` rendered exactly once via
+  /// [_extractOdtTable] instead of also being picked up by the outer
+  /// row/cell searches.
+  String _odtCellText(XmlElement cell, _OdtExpansionBudget budget) {
+    final cellText = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 'table':
+          cellText.write(_extractOdtTable(node, budget));
+        case 'p':
+          cellText.write(_odtParagraphText(node, budget));
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final child in cell.nodes) {
+      writeNode(child);
+    }
+    return cellText.toString();
+  }
+
   String _extractOdtTable(XmlElement table, _OdtExpansionBudget budget) {
     // Rows are kept compact as (text, copies) pairs: expanding the repeats
     // into one list entry per copy up front would allocate exactly the
@@ -3367,7 +3528,9 @@ class DocumentExtractor {
     // the separator line built from it.
     final rows = <List<({String text, int copies})>>[];
     var maxCols = 0;
-    for (final row in table.findAllElements('table:table-row')) {
+    for (final row in table.findAllElements('table:table-row').where(
+          (row) => _nearestAncestorIs(row, 'table', table),
+        )) {
       final cells = <({String text, int copies})>[];
       var cols = 0;
       for (final cell in row.childElements) {
@@ -3390,11 +3553,7 @@ class DocumentExtractor {
           }
           continue;
         }
-        final cellText = StringBuffer();
-        for (final paragraph in cell.findAllElements('text:p')) {
-          cellText.write(_odtParagraphText(paragraph, budget));
-        }
-        final text = cellText.toString();
+        final text = _odtCellText(cell, budget);
         final copies = budget.takeCopies(
           repeat > 0 ? repeat : 0,
           text.length + 3,

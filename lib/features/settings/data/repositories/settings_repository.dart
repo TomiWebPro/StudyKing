@@ -11,6 +11,7 @@ import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../../../../core/constants/app_runtime_config.dart';
+import '../../../../core/constants/spaced_repetition_config.dart';
 import '../models/settings_box.dart';
 import '../models/settings_update.dart';
 import '../models/user_profile_model.dart';
@@ -65,6 +66,20 @@ class SettingsRepository {
     return Result.success(box);
   }
 
+  /// Reads a stored value as [T], keeping absent and corrupt apart.
+  ///
+  /// An absent value (`null`) returns [fallback]. A value of another type is
+  /// logged under [key] and returned as a failure instead of being coerced: a
+  /// corrupt provider or secret must be surfaced, never silently replaced by
+  /// a default (#1162).
+  Result<T> _readSetting<T>(String key, Object? raw, {required T fallback}) {
+    if (raw == null) return Result.success(fallback);
+    if (raw is T) return Result.success(raw as T);
+    final message = 'Corrupt setting "$key": expected $T, got ${raw.runtimeType}';
+    _logger.w(message);
+    return Result.failure(message);
+  }
+
   Future<Result<void>> init() async {
     try {
       _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
@@ -99,22 +114,75 @@ class SettingsRepository {
 
   Future<Result<void>> _migrateCredentials(Box<dynamic> box) async {
     final stored=box.get(_settingsKey);
-    final map=stored is Map ? Map<String,dynamic>.from(stored) : <String,dynamic>{};
+    var map=<String,dynamic>{};
+    if(stored is Map){
+      try {
+        map=Map<String,dynamic>.from(stored);
+      } catch (e) {
+        _logger.w('Settings record has non-String keys; treating it as empty', e);
+        map=<String,dynamic>{};
+      }
+    }
     bool secret(dynamic key)=>key is String && (key=='apiKey'||key=='backupApiKey'||key.startsWith('apiKey_'));
     final names=box.keys.where(secret).toList();
     if(names.isEmpty && !map.keys.any(secret) && stored is! SettingsBox) return Result.success(null);
     final values={for(final key in names)key:box.get(key),...map,
       if(stored is SettingsBox)...{'apiKey':stored.apiKey,'backupApiKey':stored.backupApiKey}};
-    String read(String name) => values[name] is String && (values[name] as String).isNotEmpty
-      ? values[name] as String : box.get(name) as String? ?? '';
+    // Merge precedence stays settings map / SettingsBox over top-level keys. A
+    // corrupt value is logged and read as empty (skipped), never coerced.
+    final reads=<String,Result<String>>{
+      for(final name in values.keys.whereType<String>())
+        name:_readSetting<String>(name,values[name],fallback:''),
+    };
+    String read(String name)=>reads[name]?.data ?? '';
     final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
-      services:{for(final name in values.keys.whereType<String>()) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
+      services:{for(final name in reads.keys) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
     if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
-    if(map.keys.any(secret)) await box.put(_settingsKey,map..removeWhere((k,v)=>secret(k)));
-    await box.deleteAll(names);
+    if(map.keys.any(secret)) {
+      // Corrupt secret entries stay in the record: deleting them would be
+      // silent data loss, and a human can clean them up (#1162).
+      map=map..removeWhere((k,v)=>secret(k)&&reads[k]?.isSuccess==true);
+      await box.put(_settingsKey,map);
+    }
+    // Only a top-level secret whose own value was the migrated one is removed.
+    // When the record shadows it (even with an empty String) nothing of it was
+    // migrated, and deleting it would lose a valid legacy credential (#1162).
+    // Corrupt values are failures and stay too.
+    await box.deleteAll(names.where((name)=>reads[name]?.isSuccess==true && values[name]==box.get(name)).toList());
     await box.compact();
     return Result.success(null);
+  }
+
+  /// Adopts values that older builds stored under untyped raw box keys into
+  /// the typed settings record, so a configured SR bound, daily cap or
+  /// auto-backup interval is not silently reset by the typed channel.
+  /// One-time and value-preserving: a typed key that is already present wins.
+  Future<void> _adoptLegacyRawKeys(Box<dynamic> box, Map<String, dynamic> map) async {
+    const legacyKeys = <String, String>{
+      'srMinIntervalDays': 'srMinIntervalDays',
+      'srMaxIntervalDays': 'srMaxIntervalDays',
+      'srDailyReviewLimit': 'srDailyReviewLimit',
+      'dailyCapMinutes': 'dailyCapMinutes',
+      'autoBackupIntervalDays': 'autoBackupIntervalDays',
+    };
+    var migrated = false;
+    legacyKeys.forEach((rawKey, typedKey) {
+      if (map.containsKey(typedKey)) return;
+      final value = box.get(rawKey);
+      if (value is num) {
+        map[typedKey] = value.toInt();
+        migrated = true;
+      }
+    });
+    if (!migrated) return;
+    try {
+      await box.put(_settingsKey, map);
+    } catch (e) {
+      // The migrated values are still returned in-memory; the next read
+      // retries the persist.
+      _logger.w('Failed to persist migrated raw settings keys', e);
+    }
   }
 
   // API keys live in secure storage, never in the settings box: these must
@@ -201,6 +269,12 @@ class SettingsRepository {
       return Result.failure('Settings box unavailable');
     }
     try {
+      // #977 made the settings record the single source of truth: getSettings()
+      // migrates the legacy 'llmProvider' key (read without a cast) into the
+      // record and deletes it, and an unknown stored name fails closed here
+      // instead of silently selecting the paid default. The pre-#977 unguarded
+      // cast this PR guarded no longer exists on master (#1162 stays covered
+      // by _readSetting in _migrateCredentials).
       final settingsResult = await getSettings();
       if (settingsResult.isFailure) return Result.failure(settingsResult.error);
       final provider =
@@ -318,7 +392,9 @@ class SettingsRepository {
 
       final stored = box.get(_settingsKey);
       if (stored is Map) {
-        return Result.success(SettingsBox.fromJson(stored.cast<String, dynamic>()));
+        final map = stored.cast<String, dynamic>();
+        await _adoptLegacyRawKeys(box, map);
+        return Result.success(SettingsBox.fromJson(map));
       }
 
       final legacy = SettingsBox(
@@ -360,6 +436,17 @@ class SettingsRepository {
         // legacy key so the record stays the single source (#977).
         llmProviderName: box.get('llmProviderName', defaultValue: box.get('llmProvider', defaultValue: 'openRouter')).toString(),
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
+        // Legacy raw keys for the SR/focus configuration, adopted into the
+        // typed record so a pre-typed-box install keeps its values.
+        srMinIntervalDays: (box.get('srMinIntervalDays') as num?)?.toInt() ??
+            SrConfig.defaultMinIntervalDays,
+        srMaxIntervalDays: (box.get('srMaxIntervalDays') as num?)?.toInt() ??
+            SrConfig.defaultMaxIntervalDays,
+        srDailyReviewLimit: (box.get('srDailyReviewLimit') as num?)?.toInt() ??
+            SrConfig.defaultDailyReviewLimit,
+        dailyCapMinutes: (box.get('dailyCapMinutes') as num?)?.toInt() ?? 0,
+        autoBackupIntervalDays:
+            (box.get('autoBackupIntervalDays') as num?)?.toInt() ?? 0,
       );
       await box.put(_settingsKey, legacy.toJson());
       await box.delete('llmProvider');
@@ -381,39 +468,10 @@ class SettingsRepository {
         final currentResult = await getSettings();
         if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-        final updated = currentResult.data!.copyWith(
-          apiBaseUrl: update.apiBaseUrl,
-          selectedModel: update.selectedModel,
-          llmProviderName: update.llmProviderName,
-          lastConnectionTestMs: update.lastConnectionTestMs,
-          lastLlmError: update.lastLlmError,
-          backupLlmProviderName: update.backupLlmProviderName,
-          backupBaseUrl: update.backupBaseUrl,
-          backupModel: update.backupModel,
-          themeModeEnum: update.themeMode,
-          fontSize: update.fontSize,
-          studyRemindersEnabled: update.studyRemindersEnabled,
-          requestTimeoutSeconds: update.requestTimeoutSeconds,
-          sessionDurationMinutes: update.sessionDurationMinutes,
-          highContrastEnabled: update.highContrastEnabled,
-          largeTouchTargets: update.largeTouchTargets,
-          reduceMotion: update.reduceMotion,
-          boldText: update.boldText,
-          revisionRemindersEnabled: update.revisionRemindersEnabled,
-          lessonNotificationsEnabled: update.lessonNotificationsEnabled,
-          overworkAlertsEnabled: update.overworkAlertsEnabled,
-          planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
-          weeklyDigestEnabled: update.weeklyDigestEnabled,
-          breakDurationSeconds: update.breakDurationSeconds,
-          dailyReminderHour: update.dailyReminderHour,
-          dailyReminderMinute: update.dailyReminderMinute,
-          firstFocusVisit: update.firstFocusVisit,
-          dailyReminderEnabled: update.dailyReminderEnabled,
-          ocrMode: update.ocrMode,
-          weakTopicsEnabled: update.weakTopicsEnabled,
-          experimentalModeEnabled: update.experimentalModeEnabled,
-          uiStyle: update.uiStyle?.storageKey,
-        );
+        // One mapping for persistence and controller state (#2679): master's
+        // explicit copyWith list is fully covered by SettingsUpdate.applyTo,
+        // which also carries the typed SR/focus fields this PR adds.
+        final updated = update.applyTo(currentResult.data!);
 
       // The settings record and the API keys live in two stores; apply them
       // as one transaction so a failed half is never left behind (#1489,

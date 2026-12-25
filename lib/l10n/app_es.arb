@@ -732,6 +732,38 @@
   "@colorBlueGrey": {
     "description": "Color label for blue grey"
   },
+  "colorBlack": "Negro",
+  "@colorBlack": {
+    "description": "Color label for black"
+  },
+  "colorRed": "Rojo",
+  "@colorRed": {
+    "description": "Color label for red"
+  },
+  "colorBrown": "Marrón",
+  "@colorBrown": {
+    "description": "Color label for brown"
+  },
+  "colorGrey": "Gris",
+  "@colorGrey": {
+    "description": "Color label for grey"
+  },
+  "colorDefaultInk": "Tinta predeterminada",
+  "@colorDefaultInk": {
+    "description": "Color label for the default drawing ink (matches the canvas text colour)"
+  },
+  "strokeWidthThin": "Trazo fino",
+  "@strokeWidthThin": {
+    "description": "Stroke width option label for the thin drawing stroke"
+  },
+  "strokeWidthMedium": "Trazo medio",
+  "@strokeWidthMedium": {
+    "description": "Stroke width option label for the medium drawing stroke"
+  },
+  "strokeWidthThick": "Trazo grueso",
+  "@strokeWidthThick": {
+    "description": "Stroke width option label for the thick drawing stroke"
+  },
   "profile": "Perfil",
   "@profile": {
     "description": "Title for profile screen"
@@ -1789,6 +1821,14 @@
   "quickGuideIsThinking": "Guía Rápida está pensando...",
   "@quickGuideIsThinking": {
     "description": "Status indicator when AI is thinking"
+  },
+  "assistantResponding": "El asistente está respondiendo",
+  "@assistantResponding": {
+    "description": "Screen-reader status while an AI reply streams into the chat"
+  },
+  "assistantResponseComplete": "Respuesta completa",
+  "@assistantResponseComplete": {
+    "description": "Screen-reader announcement once an AI reply has finished streaming"
   },
   "suggestedPrompts": "Sugerencias",
   "@suggestedPrompts": {
@@ -3118,7 +3158,7 @@
   "@aboutApplicationName": {
     "description": "Application name for About dialog"
   },
-  "aboutVersion": "v1.0.0",
+  "aboutVersion": "Versión no disponible",
   "@aboutVersion": {
     "description": "Application version for About dialog"
   },
@@ -3335,6 +3375,7 @@
   "@accuracyTrend": {
     "description": "Heading for accuracy trend chart"
   },
+  "accuracyTrendSummary": "Tendencia de precisión en los últimos {count} intentos: {correct} correctos ({percent} de precisión), último {last}.",
   "loadingSyllabusProgress": "Cargando progreso del plan de estudios...",
   "@loadingSyllabusProgress": {
     "description": "Loading text shown while syllabus progress is being fetched"
@@ -6261,6 +6302,10 @@
   "@defaultLessonGoal": {
     "description": "Default lesson goal text"
   },
+  "lessonPlanDefaultNotice": "No pudimos adaptar este plan de clase, así que se usará un plan estándar para el tema.",
+  "@lessonPlanDefaultNotice": {
+    "description": "Notice shown when the LLM lesson plan was discarded and the generic default plan is used"
+  },
   "sectionIntroduction": "Introducción",
   "@sectionIntroduction": {
     "description": "Default section title for introduction"
@@ -6405,6 +6450,15 @@
     "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
     "placeholders": {
       "records": {
+        "type": "String"
+      }
+    }
+  },
+  "backupCreatedShareFailed": "Copia de seguridad guardada, pero no se pudo compartir. Archivo: {path}",
+  "@backupCreatedShareFailed": {
+    "description": "Snackbar shown when the backup file was created successfully but sharing it failed",
+    "placeholders": {
+      "path": {
         "type": "String"
       }
     }
@@ -7683,6 +7737,13 @@
   "answerOptions": "Opciones de respuesta",
   "@answerOptions": {
     "description": "Label for answer options section"
+  },
+  "markOptionCorrect": "Marcar la opción {number} como correcta",
+  "@markOptionCorrect": {
+    "description": "Accessible label for an answer key control in the question editor",
+    "placeholders": {
+      "number": { "type": "int" }
+    }
   },
   "addOption": "Agregar opción",
   "@addOption": {

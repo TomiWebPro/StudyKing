@@ -508,6 +508,12 @@ class FakePlannerService extends PlannerService {
   }
 
   @override
+  Future<Result<void>> restorePlan(PersonalLearningPlan planToRestore) async {
+    plan = planToRestore;
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
       Result.success(plan);
 
@@ -570,6 +576,7 @@ class FakePlannerService extends PlannerService {
 
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
   List<Question> dueQuestions;
+  int getPracticeQuestionsCallCount = 0;
 
   /// When non-null, [getPracticeQuestions] returns this failure.
   String? failure;
@@ -584,6 +591,7 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(
     String subjectId,
   ) async {
+    getPracticeQuestionsCallCount++;
     final failure = this.failure;
     if (failure != null) return Result.failure(failure);
     return Result.success(dueQuestions);
@@ -618,6 +626,10 @@ class FakeSessionRepository extends SessionRepository {
 
 class FakeExamSessionService extends ExamSessionService {
   List<Question> selected;
+
+  /// Every config passed to [selectQuestions], so tests can assert that
+  /// invalid arguments never reach question selection.
+  final List<ExamConfig> receivedConfigs = [];
   FakeExamSessionService([this.selected = const []])
       : super(
           sessionRepo: FakeSessionRepository(),
@@ -628,8 +640,10 @@ class FakeExamSessionService extends ExamSessionService {
   List<Question> selectQuestions({
     required List<Question> pool,
     required ExamConfig config,
-  }) =>
-      selected.isNotEmpty ? selected : pool;
+  }) {
+    receivedConfigs.add(config);
+    return selected.isNotEmpty ? selected : pool;
+  }
 }
 
 PersonalLearningPlan sampleLearningPlan({String studentId = 'student-1'}) {

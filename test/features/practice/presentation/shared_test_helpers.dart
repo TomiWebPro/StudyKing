@@ -43,7 +43,7 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart' show SettingsRepository;
 import 'package:studyking/core/utils/clock.dart';
 
-import '../../../helpers/fakes.dart' show InMemoryMasteryGraphService;
+import '../../../helpers/fakes.dart' show FakePlanAdherenceOrchestrator, InMemoryMasteryGraphService;
 
 class FakeQuestionRepository extends QuestionRepository {
   final Result<List<Question>> result;
@@ -318,6 +318,7 @@ Question question({
   required String text,
   required QuestionType type,
   required String markschemeText,
+  String subjectId = 'subject-a',
   String topicId = 'topic-a',
   List<String> options = const [],
   List<String> sourceIds = const [],
@@ -327,7 +328,7 @@ Question question({
     id: id,
     text: text,
     type: type,
-    subjectId: 'subject-a',
+    subjectId: subjectId,
     topicId: topicId,
     markscheme: Markscheme(questionId: id, correctAnswer: markschemeText),
     options: options,
@@ -377,8 +378,12 @@ Widget sessionApp({
         variantService ?? FakeQuestionVariantService(),
       ),
       voiceServiceProvider.overrideWithValue(voiceService ?? FakeVoiceService()),
-      if (planOrchestrator != null)
-        planOrchestratorProvider.overrideWithValue(planOrchestrator),
+      // Default to a fake: the real orchestrator writes to Hive boxes that
+      // are not open under test, which would stall completion now that the
+      // adherence write is awaited before the results screen (#1354).
+      planOrchestratorProvider.overrideWithValue(
+        planOrchestrator ?? FakePlanAdherenceOrchestrator(),
+      ),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
       if (capGuard != null)

@@ -294,6 +294,39 @@ class _FailingMasteryRecorder extends MasteryRecorder {
   }
 }
 
+/// Returns the committed-but-partial failure the recorder produces when the
+/// mastery write succeeded and a follow-up write failed (#3044): retrying
+/// the answer would advance mastery/SM-2 a second time.
+class _PartialMasteryRecorder extends MasteryRecorder {
+  _PartialMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    return Result.failure(
+      '${MasteryRecordErrorCode.partialWriteNonRetryable.name}: '
+      'attempt write failed after mastery commit',
+    );
+  }
+}
+
 /// Hand-written fake whose [recordAttempt] parks on a completer, so a test
 /// can exit the exam while a submit is in flight and then release it.
 class _PendingMasteryRecorder extends MasteryRecorder {
@@ -1040,6 +1073,41 @@ void main() {
       expect(find.textContaining('Correct'), findsWidgets);
     });
 
+    testWidgets(
+        'confidence picked before submit reaches the recorded attempt (#635)',
+        (tester) async {
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1')],
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+
+      // The rating is asked before submitting, not after the attempt was
+      // already recorded with the default 3.
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('5'),
+      ));
+      await tester.pump();
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.ensureVisible(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordedConfidences, [5]);
+    });
+
     testWidgets('navigates to next question after submission', (tester) async {
       await tester.pumpWidget(_buildTestApp(questions: [
         _typedQuestion(id: 'q1'),
@@ -1635,6 +1703,43 @@ void main() {
     });
   });
 
+  group('partial mastery commit (#3044)', () {
+    testWidgets(
+        'a committed-but-partial mastery write keeps the answer and draft',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final recorder = _PartialMasteryRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        masteryRecorder: recorder,
+        draftRepo: draftRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await _answerQuestion(tester, 'Answer q1');
+      await tester.pumpAndSettle();
+
+      // The post-submit rebuild reads the last result: the committed answer
+      // must still be there or it throws StateError (Bad state: No element).
+      expect(tester.takeException(), isNull);
+      expect(recorder.attempts, 1);
+
+      // The draft is built from _results: it must still carry q1 so a
+      // resume cannot serve the question again and double-advance SM-2.
+      expect(draftRepo.drafts, hasLength(1));
+      expect(
+        draftRepo.drafts.single.answers.map((a) => a.questionId),
+        contains('q1'),
+      );
+
+      // Warned, not retried: feedback is shown and Submit is gone.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Submit Answer'), findsNothing);
+      expect(find.widgetWithText(ElevatedButton, 'Next'), findsOneWidget);
+    });
+  });
+
   group('additional coverage', () {
       group('config screen', () {
         testWidgets('shows no questions upload screen when empty', (tester) async {
@@ -1868,7 +1973,10 @@ void main() {
           await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
           await tester.pumpAndSettle();
           await _startExam(tester);
+          await tester.pumpAndSettle();
 
+          // Asked before the attempt is recorded so the rating can feed
+          // the mastery grade (#635).
           expect(find.text('How confident are you?'), findsOneWidget);
 
           await _answerQuestion(tester, 'Answer q1');

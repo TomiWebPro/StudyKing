@@ -965,6 +965,45 @@ void main() {
       expect(loaded.data!.targetMinutesPerDay, 480.0);
     });
 
+    // --- Shared pace range (#2850) ---
+
+    for (final bad in [
+      PlannerService.minPaceMinutesPerDay - 1.0,
+      PlannerService.maxPaceMinutesPerDay + 1.0,
+    ]) {
+      test('rejects out-of-range pace $bad without writing', () async {
+        await seedPacePlan();
+
+        final result = await service.adjustPace(bad);
+
+        expect(result.isFailure, isTrue);
+        expect(
+          result.error,
+          contains(
+            'between ${PlannerService.minPaceMinutesPerDay} and '
+            '${PlannerService.maxPaceMinutesPerDay}',
+          ),
+        );
+        final loaded = await service.loadExistingPlan();
+        expect(loaded.data!.targetMinutesPerDay, 60.0);
+      });
+    }
+
+    for (final boundary in [
+      PlannerService.minPaceMinutesPerDay.toDouble(),
+      PlannerService.maxPaceMinutesPerDay.toDouble(),
+    ]) {
+      test('accepts the boundary pace $boundary', () async {
+        await seedPacePlan();
+
+        final result = await service.adjustPace(boundary);
+
+        expect(result.isSuccess, isTrue);
+        final loaded = await service.loadExistingPlan();
+        expect(loaded.data!.targetMinutesPerDay, boundary);
+      });
+    }
+
     test('returns failure when savePlan returns failure', () async {
       await seedPacePlan();
       planRepo.failOnSave = true;
@@ -1125,6 +1164,50 @@ void main() {
     });
   });
 
+  group('restorePlan (#2844)', () {
+    PersonalLearningPlan snapshotPlan() => PersonalLearningPlan(
+          studentId: 'test-student',
+          planId: 'plan-snapshot',
+          generatedAt: DateTime(2026, 1, 1),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 20,
+            totalMinutes: 120,
+            newTopics: 2,
+            reviewTopics: 0,
+            estimatedCoverage: 1.0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          targetMinutesPerDay: 60,
+          targetQuestionsPerDay: 10,
+        );
+
+    test('restores the persisted plan snapshot', () async {
+      await planRepo.savePlan(snapshotPlan());
+      await service.adjustPace(120.0);
+      expect((await service.loadExistingPlan()).data!.targetMinutesPerDay,
+          120.0);
+
+      final original = snapshotPlan();
+      final result = await service.restorePlan(original);
+
+      expect(result.isSuccess, isTrue);
+      final loaded = await service.loadExistingPlan();
+      expect(loaded.data!.targetMinutesPerDay, 60.0);
+      expect(loaded.data!.targetQuestionsPerDay, 10);
+    });
+
+    test('returns failure when the rollback save fails', () async {
+      planRepo.failOnSave = true;
+
+      final result = await service.restorePlan(snapshotPlan());
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('save plan failure'));
+    });
+  });
+
   group('updateSyllabusGoalHours', () {
     PersonalLearningPlan twoSubjectPlan() {
       final now = DateTime(2026, 1, 1);
@@ -1201,7 +1284,18 @@ void main() {
 
     test('clamps out-of-range hours into the validated 1-8 range before '
         'persisting', () async {
-      await planRepo.savePlan(twoSubjectPlan());
+      // Single subject: clamping 10h to 8h stays inside the shared pace range
+      // (8h = 480 min is the maximum).
+      await planRepo.savePlan(twoSubjectPlan().copyWith(metadata: {
+        'syllabus_goals': [
+          {
+            'subjectId': 'math',
+            'subjectTitle': 'Math',
+            'targetDays': 30,
+            'targetHoursPerDay': 2,
+          },
+        ],
+      }));
 
       final high = await service.updateSyllabusGoalHours('math', 10.0);
       expect(high.isSuccess, isTrue);
@@ -1210,18 +1304,36 @@ void main() {
         plan.syllabusGoals.firstWhere((g) => g.subjectId == 'math').targetHoursPerDay,
         8,
       );
-      // (8 + 1) h = 540 min.
-      expect(plan.targetMinutesPerDay, 540.0);
+      expect(plan.targetMinutesPerDay, 480.0);
 
-      final low = await service.updateSyllabusGoalHours('physics', 0.0);
+      final low = await service.updateSyllabusGoalHours('math', 0.0);
       expect(low.isSuccess, isTrue);
       plan = (await service.loadExistingPlan()).data!;
       expect(
-        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'physics').targetHoursPerDay,
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'math').targetHoursPerDay,
         1,
       );
-      // (8 + 1) h = 540 min.
-      expect(plan.targetMinutesPerDay, 540.0);
+      expect(plan.targetMinutesPerDay, 60.0);
+    });
+
+    test('rejects a summed goal total outside the shared pace range before '
+        'writing', () async {
+      await planRepo.savePlan(twoSubjectPlan());
+
+      // 10h clamps to 8h, and 8h + 1h = 540 min exceeds the shared 480 max:
+      // the goals must not be persisted when the pace they imply is invalid.
+      final result = await service.updateSyllabusGoalHours('math', 10.0);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('pace range'));
+      final plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'math').targetHoursPerDay,
+        2,
+        reason: 'the rejected goal change must not be persisted',
+      );
+      expect(plan.targetMinutesPerDay, 180.0);
+      expect(plan.dailyPlans.first.targetMinutes, 180);
     });
 
     test('returns failure when no plan exists', () async {

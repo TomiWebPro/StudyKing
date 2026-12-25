@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+
+import 'dart:ui' show CheckedState;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -128,11 +131,17 @@ class _FakeQuestionRepo extends QuestionRepository {
   @override
   Future<Result<void>> setValidationStatus(
     String questionId,
-    ValidationStatus status,
-  ) async {
+    ValidationStatus status, {
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
+  }) async {
     final index = _questions.indexWhere((q) => q.id == questionId);
     if (index == -1) return Result.failure('Question_not_found');
-    _questions[index] = _questions[index].copyWith(validationStatus: status);
+    _questions[index] = _questions[index].copyWith(
+      validationStatus: status,
+      answerVerification: answerVerification,
+      verificationSource: verificationSource,
+    );
     return Result.success(null);
   }
 }
@@ -385,7 +394,19 @@ final sources = [
   ),
 ];
 
+void _expectSelectedKey(WidgetTester tester, int number) {
+  final label = find.bySemanticsLabel('Mark option $number as correct');
+  expect(label, findsOneWidget);
+  final data = tester.getSemantics(label).getSemanticsData();
+  expect(data.flagsCollection.isChecked, CheckedState.isTrue);
+}
+
 void main() {
+  test('Spanish answer key labels identify the option (#3424)', () {
+    final es = lookupAppLocalizations(const Locale('es'));
+    expect(es.markOptionCorrect(2), 'Marcar la opción 2 como correcta');
+  });
+
   group('QuestionBankScreen', () {
     testWidgets('renders question list with mock data', (tester) async {
       await tester.pumpWidget(
@@ -1911,6 +1932,125 @@ void main() {
       });
     });
 
+    testWidgets('JSON file import restores a backup (#2396)', (tester) async {
+      await tester.runAsync(() async {
+        final tempDir = Directory.systemTemp.createTempSync('json_import_test');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final jsonFile = File('${tempDir.path}/questions_export.json');
+        await jsonFile.writeAsString(jsonEncode([
+          Question(
+            id: 'json-file-q',
+            text: 'From JSON file',
+            type: QuestionType.typedAnswer,
+            subjectId: 'sub1',
+            topicId: 't1',
+            markscheme: Markscheme(correctAnswer: 'restored answer'),
+            createdAt: DateTime(2026, 1, 1),
+            updatedAt: DateTime(2026, 1, 2),
+          ).toJson(),
+        ]));
+
+        const pickerChannel =
+            MethodChannel('miguelruivo.flutter.plugins.filepicker');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, (call) async => [
+                  {
+                    'path': jsonFile.path,
+                    'name': 'questions_export.json',
+                    'size': jsonFile.lengthSync(),
+                  },
+                ]);
+        addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+            .defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, null));
+
+        final stored = <Question>[];
+        await tester.pumpWidget(_buildWidget(
+          questionRepo: _FakeQuestionRepo(stored),
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(PopupMenuButton<String>),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import Backup (JSON)'));
+        await tester.pumpAndSettle();
+
+        final feedbackText = AppLocalizationsEn().questionsCount(1);
+        final snackBarFeedback = find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text(feedbackText),
+        );
+        for (var i = 0;
+            i < 100 && snackBarFeedback.evaluate().isEmpty;
+            i++) {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(snackBarFeedback, findsOneWidget);
+        expect(stored.single.id, 'json-file-q');
+        expect(stored.single.markscheme?.correctAnswer, 'restored answer');
+      });
+    });
+
+    testWidgets('pasting a JSON backup imports it instead of junk questions (#2396)',
+        (tester) async {
+      final stored = <Question>[];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      final backup = jsonEncode([
+        Question(
+          id: 'json-q1',
+          text: 'Restored from JSON',
+          type: QuestionType.typedAnswer,
+          subjectId: 'sub1',
+          topicId: 't1',
+          markscheme: Markscheme(correctAnswer: '42'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 2),
+        ).toJson(),
+      ]);
+
+      await tester.tap(find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(PopupMenuButton<String>),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        backup,
+      );
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      // One restored question, not one junk question per JSON line.
+      expect(stored, hasLength(1));
+      expect(stored.single.id, 'json-q1');
+      expect(stored.single.markscheme?.correctAnswer, '42');
+      expect(stored.single.validationStatus, ValidationStatus.approved);
+    });
+
     testWidgets('delete question then undo restores it to the list', (
       tester,
     ) async {
@@ -1921,8 +2061,7 @@ void main() {
           topicRepo: _FakeTopicRepo(topics),
           sourceRepo: _FakeSourceRepo([]),
         ),
-      );
-      await tester.pumpAndSettle();
+      );      await tester.pumpAndSettle();
 
       // Open the popup menu on the first question's card.
       final card = find
@@ -2453,6 +2592,9 @@ void main() {
         expect(find.text('Needs review'), findsNothing);
         final stored = await repo.get('ai-q');
         expect(stored.data!.validationStatus, ValidationStatus.approved);
+        // #3309: human approval is what verifies the key.
+        expect(stored.data!.answerVerification, AnswerVerification.verified);
+        expect(stored.data!.verificationSource, VerificationSource.humanReview);
       },
     );
 
@@ -2696,6 +2838,7 @@ void main() {
               .widgetList<Checkbox>(find.byType(Checkbox))
               .map((c) => c.value)
               .toList();
+          _expectSelectedKey(tester, 2);
           expect(checkboxes, [false, true, false, true]);
 
           await tapSave(tester);
@@ -3169,8 +3312,95 @@ void main() {
           );
         },
       );
+    testWidgets(
+        'create: switching single→multi saves checked boxes, not the stale radio (#2449)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      await fillCreateDialog(tester, 'Type switch question');
+
+      // Pick a radio while the type is single choice.
+      final radios = find.byType(Radio<int?>);
+      expect(radios, findsNWidgets(2));
+      await tester.tap(radios.first);
+      await tester.pumpAndSettle();
+
+      // Switch to multiple select: the stale radio must not win over the boxes.
+      await _chooseDialogDropdown(tester, 2, 'Multiple Select');
+
+      // Two option checkboxes plus the "save and add another" tile checkbox.
+      final checkboxes = find.byType(Checkbox);
+      expect(checkboxes, findsNWidgets(3));
+      await tester.tap(checkboxes.at(1));
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      expect(stored, hasLength(1));
+      expect(stored.single.type, QuestionType.multiChoice);
+      expect(stored.single.markscheme?.correctAnswer, 'Option 2 text');
+    });
+
+    testWidgets(
+        'edit: switching single→typed saves the typed answer, not the stale radio (#2449)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'single-stale-q',
+          text: 'Pick A',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['A', 'B'],
+          markscheme: Markscheme(correctAnswer: 'A'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick A'));
+      await tester.pumpAndSettle();
+
+      await _chooseDialogDropdown(tester, 2, 'Text Answer');
+      await tester.enterText(_dialogField('Correct Answer'), 'typed answer wins');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored.single.type, QuestionType.typedAnswer);
+      expect(stored.single.markscheme?.correctAnswer, 'typed answer wins');
+    });
+
+    testWidgets(
+        'edit: switching multi→typed saves the typed answer, not stale checkboxes (#2449)',
+        (tester) async {
+      final stored = [multiChoiceQuestion()];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick the primes'));
+      await tester.pumpAndSettle();
+
+      await _chooseDialogDropdown(tester, 2, 'Text Answer');
+      await tester.enterText(_dialogField('Correct Answer'), 'typed wins');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored.single.type, QuestionType.typedAnswer);
+      expect(stored.single.markscheme?.correctAnswer, 'typed wins');
+    });
+
+
     },
   );
+
 
   group('QuestionBankScreen - edit preserves markscheme alternatives (#640)', () {
     Question richSingleQuestion() => Question(
@@ -3263,6 +3493,7 @@ void main() {
         await tester.tap(radios.at(1));
         await tester.pump();
 
+        _expectSelectedKey(tester, 2);
         await tapSave(tester);
 
         final markscheme = stored.single.markscheme!;
@@ -3853,6 +4084,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(radio);
         await tester.pump();
+        _expectSelectedKey(tester, 1);
         expect(errorText, findsNothing);
 
         await tapSave(tester);
@@ -3889,6 +4121,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(checkbox);
         await tester.pump();
+        _expectSelectedKey(tester, 1);
         expect(errorText, findsNothing);
 
         await tapSave(tester);
@@ -4049,6 +4282,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(stored.length, 1);
     });
+
   });
 
   group('QuestionBankScreen - practice UI correctness', () {

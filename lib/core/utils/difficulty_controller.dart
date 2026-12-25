@@ -16,6 +16,17 @@ class DifficultyController {
     this.incorrectStreakThreshold = 2,
   }) : _currentDifficulty = initialDifficulty;
 
+  /// Practice questions use easy (1), medium (2) and hard (3).
+  DifficultyController.practice() : this(maxDifficulty: 3);
+
+  /// Prefer the closest available level, then the harder of two equal matches.
+  int compareDifficulty(int a, int b) {
+    final distance = (a - _currentDifficulty).abs().compareTo(
+      (b - _currentDifficulty).abs(),
+    );
+    return distance != 0 ? distance : b.compareTo(a);
+  }
+
   int get currentDifficulty => _currentDifficulty;
 
   int _clampDifficulty(int value) {

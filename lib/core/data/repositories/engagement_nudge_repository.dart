@@ -15,6 +15,13 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
   /// each checking a stale count once per run and overshooting.
   static const int maxPerStudentPerDay = 5;
 
+  /// Reserved daily slot for the overwork safety alert (#2799), outside
+  /// the shared budget above. The alert only matters when the day already
+  /// went badly, and it may only be shown after its record persisted - a
+  /// morning batch that spent the shared budget must not starve it, and a
+  /// recurring check must not stack it either.
+  static const int maxOverworkPerStudentPerDay = 1;
+
   EngagementNudgeRepository() : super(boxName: HiveBoxNames.engagementNudges);
 
   Future<void> init() async {
@@ -49,36 +56,57 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
       final todaysForStudent = filterBy((n) => n.studentId, nudge.studentId)
           .where((n) => n.sentAt.isSameDay(nudge.sentAt))
           .toList();
-      final key = _dedupeKey(nudge);
-      final isDuplicate = todaysForStudent.any(
-        (existing) => existing.id == nudge.id || _dedupeKey(existing) == key,
-      );
-      if (isDuplicate) {
-        _logger.w(
-          'Skipping duplicate nudge ${nudge.id} for student '
-          '${nudge.studentId}: an identical nudge was already recorded '
-          'on ${nudge.sentAt.dateOnly}',
-        );
-        return Result.failure(
-          'Duplicate nudge for student ${nudge.studentId} on '
-          '${nudge.sentAt.dateOnly}: already recorded today',
-        );
-      }
-      if (todaysForStudent.length >= maxPerStudentPerDay) {
-        _logger.w(
-          'Skipping nudge ${nudge.id} for student ${nudge.studentId}: '
-          'daily cap of $maxPerStudentPerDay nudges already reached',
-        );
-        return Result.failure(
-          'Daily nudge cap of $maxPerStudentPerDay already reached for '
-          'student ${nudge.studentId}',
-        );
+      final rejection = writeRejection(todaysForStudent, nudge);
+      if (rejection != null) {
+        _logger.w('Skipping nudge ${nudge.id} for student '
+            '${nudge.studentId}: $rejection');
+        return Result.failure(rejection);
       }
       return await super.put(nudge.id, nudge);
     } catch (e) {
       _logger.w('Failed to create nudge ${nudge.id}', e);
       return Result.failure('Failed to create nudge: $e');
     }
+  }
+
+  /// The single write-time policy for every nudge writer
+  /// (#1865/#1866/#2799): rejects a duplicate of an already recorded nudge
+  /// and enforces the shared daily budget, with one reserved slot for the
+  /// overwork safety alert. Returns null when [nudge] may be persisted, or
+  /// the rejection reason.
+  ///
+  /// Public so fakes and tests exercise this exact policy instead of
+  /// re-implementing (and drifting from) the cap rules.
+  static String? writeRejection(
+    Iterable<EngagementNudgeModel> todaysForStudent,
+    EngagementNudgeModel nudge,
+  ) {
+    final todays = todaysForStudent.toList();
+    final key = _dedupeKey(nudge);
+    if (todays.any((existing) =>
+        existing.id == nudge.id || _dedupeKey(existing) == key)) {
+      return 'Duplicate nudge for student ${nudge.studentId} on '
+          '${nudge.sentAt.dateOnly}: already recorded today';
+    }
+    final cause = nudge.id.split('_').first;
+    if (cause == 'overwork') {
+      final overworkToday =
+          todays.where((n) => n.id.split('_').first == 'overwork').length;
+      if (overworkToday >= maxOverworkPerStudentPerDay) {
+        return 'Overwork nudge already recorded today for student '
+            '${nudge.studentId}';
+      }
+      // The reserved slot: the overwork alert does not compete with the
+      // shared budget below.
+      return null;
+    }
+    final sharedToday =
+        todays.where((n) => n.id.split('_').first != 'overwork').length;
+    if (sharedToday >= maxPerStudentPerDay) {
+      return 'Daily nudge cap of $maxPerStudentPerDay already reached for '
+          'student ${nudge.studentId}';
+    }
+    return null;
   }
 
   Future<Result<List<EngagementNudgeModel>>> getByStudent(
