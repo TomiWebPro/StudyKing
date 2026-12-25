@@ -9,6 +9,8 @@ import 'package:studyking/core/providers/idle_executor_providers.dart'
 import 'package:studyking/core/constants/llm_defaults.dart'
     show defaultModelForProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -255,7 +257,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
   final progressTracker = ref.watch(mentorProgressTrackerProvider);
   final masteryService = ref.watch(masteryGraphServiceProvider);
   final planOrchestrator = ref.watch(planOrchestratorProvider);
-  final studentIdService = StudentIdService.shared;
+  final studentIdService = ref.watch(studentIdServiceProvider);
   final lessonAgentService = ref.watch(lessonAgentServiceProvider);
   final lessonRepository = ref.watch(lessonRepositoryProvider);
   final tutorSessionRepository = ref.watch(tutorSessionRepositoryProvider);

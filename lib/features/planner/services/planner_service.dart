@@ -2079,21 +2079,23 @@ class PlannerService {
           'Reschedule action $actionId can never succeed unchanged; '
           'rejecting it instead of reverting to pending: $staleReschedule',
         );
+        // The action was claimed (executing) above; a rejection is only a
+        // legal transition from pending, so release the claim first (like
+        // the create-plan stale branch) and then reject it.
+        final revertResult = await pendingActionRepo.markPending(actionId);
+        if (revertResult.isFailure) {
+          _logger.w(
+            'Failed to revert stale reschedule action $actionId before rejecting it',
+            revertResult.error,
+          );
+          return Result.failure(revertResult.error);
+        }
         final rejectResult = await pendingActionRepo.markRejected(actionId);
         if (rejectResult.isFailure) {
           _logger.w(
             'Failed to mark stale reschedule action $actionId rejected',
             rejectResult.error,
           );
-          // It was claimed above; hand it back rather than leave it stuck
-          // in `executing` when the rejection write fails.
-          final revertResult = await pendingActionRepo.markPending(actionId);
-          if (revertResult.isFailure) {
-            _logger.w(
-              'Failed to revert stale reschedule action $actionId to pending',
-              revertResult.error,
-            );
-          }
         }
         return Result.failure(staleReschedule);
       }

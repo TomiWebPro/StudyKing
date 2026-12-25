@@ -229,9 +229,21 @@ void main() {
       expect(box.store.containsKey('u'), isFalse);
     });
 
-    test('dispose closes the box', () async {
+    test('dispose keeps the registry-owned default box open (#561)', () async {
       final box = _FakeCacheBox();
       final cache = HiveScrapeCache(openBox: (_) async => box);
+      await cache.get('u');
+
+      await cache.dispose();
+
+      // The shared scrape-cache box must stay open so clearing study data
+      // can empty it (#561). HiveInitializer owns its lifecycle.
+      expect(box.closed, isFalse);
+    });
+
+    test('dispose closes a caller-owned custom box', () async {
+      final box = _FakeCacheBox();
+      final cache = HiveScrapeCache(boxName: 'custom_cache', openBox: (_) async => box);
       await cache.get('u');
 
       await cache.dispose();

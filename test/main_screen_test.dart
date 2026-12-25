@@ -1326,6 +1326,11 @@ void main() {
               settingsProvider.overrideWith(
                 (ref) => SettingsController(_FakeSettingsRepository()),
               ),
+              // Startup awaits the box-backed LLM core services (#1156);
+              // real box opens do not complete under the widget-test fake
+              // async zone.
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
             ],
             child: StudyKingApp(
               startupInitializer: () async => Result<void>.success(null),
@@ -1794,33 +1799,45 @@ void main() {
           (tester) async {
         final logged = <String>[];
         final original = debugPrint;
-        addTearDown(() => debugPrint = original);
         debugPrint = (String? message, {int? wrapWidth}) {
           if (message != null) logged.add(message);
         };
-        final planService = _FakePersonalLearningPlanService(Result.success(null));
-        final planner = _FakePlannerService(
-          planService: planService,
-          planResult: missingId ? Result.success(_testPlan()) : Result.failure('read failed'),
-        );
-        await tester.pumpWidget(_buildTestApp(
-          fixedStudentId: null,
-          studentIdService: _StubStudentIdService(
-            daysSinceLastActivity: 10, id: missingId ? '' : 'student',
-          ),
-          plannerService: planner,
-          onboardingService: OnboardingService(
-            storage: InMemoryOnboardingStorage({OnboardingService.onboardingKey: true}),
-          ),
-        ));
-        await pumpAndSettleSafe(tester);
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(logged, contains(contains(missingId
-            ? 'Skipping plan extension without a student id'
-            : 'Failed to load plan for extension')));
-        expect(find.text(lookupAppLocalizations(const Locale('en')).absenceDetectedTitle),
-            findsNothing);
-        expect(planService.extendPlanCalls, 0);
+        try {
+          final planService =
+              _FakePersonalLearningPlanService(Result.success(null));
+          final planner = _FakePlannerService(
+            planService: planService,
+            planResult: missingId
+                ? Result.success(_testPlan())
+                : Result.failure('read failed'),
+          );
+          await tester.pumpWidget(_buildTestApp(
+            fixedStudentId: null,
+            studentIdService: _StubStudentIdService(
+              daysSinceLastActivity: 10, id: missingId ? '' : 'student',
+            ),
+            plannerService: planner,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage(
+                  {OnboardingService.onboardingKey: true}),
+            ),
+          ));
+          await pumpAndSettleSafe(tester);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(
+              logged,
+              contains(contains(missingId
+                  ? 'Skipping plan extension without a student id'
+                  : 'Failed to load plan for extension')));
+          expect(
+              find.text(lookupAppLocalizations(const Locale('en'))
+                  .absenceDetectedTitle),
+              findsNothing);
+          expect(planService.extendPlanCalls, 0);
+        } finally {
+          // Restore before the framework verifies foundation debug vars.
+          debugPrint = original;
+        }
       });
     }
 

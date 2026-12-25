@@ -3912,6 +3912,10 @@ void main() {
         taskType: 'pdf_ingestion',
       );
 
+      // The prep closure runs asynchronously after enqueue notifies; drain
+      // the event queue before asserting on the aggregated totals.
+      await pumpEventQueue();
+
       expect(meter.getTotalTokensPerTaskType()['pdf_ingestion'], 100);
       expect(meter.getRecords(), hasLength(1));
       final outer = manager.tasks.singleWhere((t) => t.modelId == 'background');

@@ -504,7 +504,7 @@ class EngagementScheduler {
       hour: current.hour,
       minute: current.minute,
       zoneId: zoneId,
-      locale: enabled ? localization.localeName : '',
+      locale: current.enabled ? localization.localeName : '',
     );
     if (spec == _lastAppliedDailyReminder) return Result.success(null);
     try {

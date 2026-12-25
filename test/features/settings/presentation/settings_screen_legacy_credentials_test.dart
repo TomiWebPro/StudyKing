@@ -123,6 +123,7 @@ void main() {
       tester,
       backupService: backup,
       secureApiKeyService: secure,
+      studentIdService: ReadyStudentIdService(),
     );
 
     await startImport(tester);
@@ -148,6 +149,7 @@ void main() {
       tester,
       backupService: backup,
       secureApiKeyService: secure,
+      studentIdService: ReadyStudentIdService(),
     );
 
     // A merge restore skips the settings record (its key always exists), so
@@ -170,6 +172,7 @@ void main() {
       tester,
       backupService: backup,
       secureApiKeyService: secure,
+      studentIdService: ReadyStudentIdService(),
     );
 
     await startImport(tester);
@@ -189,6 +192,7 @@ void main() {
       tester,
       backupService: backup,
       secureApiKeyService: secure,
+      studentIdService: ReadyStudentIdService(),
     );
 
     await startImport(tester);

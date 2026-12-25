@@ -127,6 +127,20 @@ class FakeSettingsRepository implements SettingsRepository {
   }
 }
 
+/// Ready, Hive-free identity for import/restore tests that read the current
+/// student id before applying a backup (#588).
+class ReadyStudentIdService extends StudentIdService {
+  ReadyStudentIdService([this.id = 'current-student']);
+
+  final String id;
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+  @override
+  Result<String> getStudentId() => Result.success(id);
+  @override
+  Future<Result<void>> setStudentId(String value) async => Result.success(null);
+}
+
 final fakeRepo = FakeSettingsRepository();
 
 class FakeLlmTaskManager extends LlmTaskManager {

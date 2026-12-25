@@ -1298,7 +1298,9 @@ void main() {
           l10n: l10n,
         );
 
-        expect(failingNotifier.currentState.error, l10n.failedToCreateRoadmap);
+        // #671: a failed mutation reports a generic error instead of the
+        // create-roadmap message.
+        expect(failingNotifier.currentState.error, l10n.somethingWentWrong);
         expect(failingNotifier.currentState.successMessage, isNull);
       });
 

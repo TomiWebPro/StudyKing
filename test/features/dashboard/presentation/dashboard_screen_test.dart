@@ -1804,7 +1804,7 @@ void main() {
           topicRepo: FakeTopicRepository(),
           refreshOverrides: [
             dashboardUpcomingLessonsProvider(id).overrideWith((_) async => []),
-            dashboardWeakTopicsProvider(id).overrideWith((_) async => 0),
+            dashboardWeakTopicsProvider(id).overrideWith((_) async => const []),
             flashcardDueCountProvider.overrideWith((_) async => 0),
             lessonsNeedingReviewProvider(id).overrideWith((_) async => []),
             dashboardLastFocusSessionProvider(id).overrideWith((_) async => null),
