@@ -231,25 +231,56 @@ void main() {
     },
   );
 
-  test('graph, audio and upload use the respective model clients', () async {
+  test('graph image uses the vision client', () async {
     final media = _FakeLlmAnswerEvaluator()
       ..nextResult = const EvaluationResult(
         isCorrect: false,
         score: 0,
         feedback: 'no',
       );
-    for (final type in [
-      QuestionType.graphDrawing,
-      QuestionType.audioRecording,
-      QuestionType.fileUpload,
-    ]) {
+    final image = base64Encode([137, 80, 78, 71, 13, 10, 26, 10]);
+    final q = _question(
+      id: 'q',
+      type: QuestionType.graphDrawing,
+      correctAnswer: 'expected',
+    );
+    expect(await media.gradeQuestion(q, image), isFalse);
+    expect(media.graphCalls, 1);
+    expect(media.lastDrawing, image);
+  });
+
+  test(
+    'graph text answer uses the text client, never the vision client (#3738)',
+    () async {
+      final q = _question(
+        id: 'q',
+        type: QuestionType.graphDrawing,
+        correctAnswer: 'line rises',
+      );
+      client.correct = true;
+      expect(await grader.gradeQuestion(q, 'the line goes up'), isTrue);
+      expect(client.calls, 1);
+      final data = jsonDecode(client.prompt!.split('\n').last);
+      expect(data['submission'], 'the line goes up');
+      expect(data['question'], q.text);
+    },
+  );
+
+  test('audio and upload use the respective model clients', () async {
+    final media = _FakeLlmAnswerEvaluator()
+      ..nextResult = const EvaluationResult(
+        isCorrect: false,
+        score: 0,
+        feedback: 'no',
+      );
+    for (final type in [QuestionType.audioRecording, QuestionType.fileUpload]) {
       final q = _question(id: 'q', type: type, correctAnswer: 'expected');
       expect(await media.gradeQuestion(q, 'expected'), isFalse);
     }
-    expect(media.graphCalls, 1);
     expect(media.audioCalls, 1);
     expect(media.lastAudioData, 'expected');
     expect(media.fileCalls, 1);
+    expect(media.graphCalls, 0);
   });
 
   group('answerForHistory keeps binary payloads out of history (#3798)', () {
