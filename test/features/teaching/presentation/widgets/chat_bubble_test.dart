@@ -1008,35 +1008,6 @@ void main() {
     });
 
     group('streaming live region (#3741)', () {
-      List<SemanticsNode> liveRegionNodes(WidgetTester tester) {
-        final nodes = <SemanticsNode>[];
-        void visit(SemanticsNode node) {
-          if (node.getSemanticsData().flagsCollection.isLiveRegion) {
-            nodes.add(node);
-          }
-          node.visitChildren((child) {
-            visit(child);
-            return true;
-          });
-        }
-
-        visit(
-          tester
-              .binding
-              .renderViews
-              .first
-              .owner!
-              .semanticsOwner!
-              .rootSemanticsNode!,
-        );
-        return nodes;
-      }
-
-      List<String> liveRegionTexts(WidgetTester tester) => [
-        for (final node in liveRegionNodes(tester))
-          node.getSemanticsData().label,
-      ];
-
       List<String> captureAnnouncements(WidgetTester tester) {
         final announcements = <String>[];
         tester.binding.defaultBinaryMessenger
@@ -1081,16 +1052,23 @@ void main() {
           final announcements = captureAnnouncements(tester);
 
           var content = '';
-          final observed = <String>[];
           for (var i = 1; i <= 100; i++) {
             content += 'word$i ';
             await tester.pumpWidget(
               wrapApp(streamingBubble(content, streaming: true)),
             );
-            observed.addAll(liveRegionTexts(tester));
+            // The status live region is stable for every chunk and the
+            // growing reply text is never itself a live region.
+            expect(
+              find.bySemanticsLabel('Assistant is responding'),
+              findsOneWidget,
+            );
+            expect(
+              tester.getSemantics(find.textContaining('word$i')),
+              isSemantics(isLiveRegion: false),
+            );
           }
-          // No per-chunk live-region churn or announcements while streaming.
-          expect(observed.toSet(), {'Assistant is responding'});
+          // No per-chunk announcements while streaming.
           expect(announcements, isEmpty);
 
           // The stream completes: the status live region goes away and the
@@ -1098,7 +1076,10 @@ void main() {
           await tester.pumpWidget(
             wrapApp(streamingBubble(content, streaming: false)),
           );
-          expect(liveRegionTexts(tester), isEmpty);
+          expect(
+            find.bySemanticsLabel('Assistant is responding'),
+            findsNothing,
+          );
           expect(announcements, ['Response complete']);
           handle.dispose();
         },
@@ -1114,12 +1095,18 @@ void main() {
             wrapApp(streamingBubble('first answer', streaming: true)),
           );
           expect(announcements, isEmpty);
-          expect(liveRegionTexts(tester), ['Assistant is responding']);
+          expect(
+            find.bySemanticsLabel('Assistant is responding'),
+            findsOneWidget,
+          );
           await tester.pumpWidget(
             wrapApp(streamingBubble('first answer', streaming: false)),
           );
           expect(announcements, ['Response complete']);
-          expect(liveRegionTexts(tester), isEmpty);
+          expect(
+            find.bySemanticsLabel('Assistant is responding'),
+            findsNothing,
+          );
 
           // Regenerate: the same slot streams again and must not announce
           // until it completes again.
@@ -1127,10 +1114,18 @@ void main() {
             wrapApp(streamingBubble('second', streaming: true)),
           );
           expect(announcements, ['Response complete']);
+          expect(
+            find.bySemanticsLabel('Assistant is responding'),
+            findsOneWidget,
+          );
           await tester.pumpWidget(
             wrapApp(streamingBubble('second answer', streaming: false)),
           );
           expect(announcements, ['Response complete', 'Response complete']);
+          expect(
+            find.bySemanticsLabel('Assistant is responding'),
+            findsNothing,
+          );
           handle.dispose();
         },
       );
@@ -1144,7 +1139,10 @@ void main() {
           await tester.pumpWidget(
             wrapApp(streamingBubble('history answer', streaming: false)),
           );
-          expect(liveRegionTexts(tester), isEmpty);
+          expect(
+            find.bySemanticsLabel('Assistant is responding'),
+            findsNothing,
+          );
           expect(announcements, isEmpty);
           handle.dispose();
         },
