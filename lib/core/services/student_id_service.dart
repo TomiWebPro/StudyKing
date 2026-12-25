@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 /// Calendar-day difference `a - b` in whole days. Both
 /// arguments are local timestamps; the computation is done
@@ -18,6 +19,8 @@ int _calendarDayDiff(DateTime a, DateTime b) {
 }
 
 class StudentIdService {
+  static final Logger _logger = const Logger('StudentIdService');
+
   StudentIdService({Clock? clock}) : _clock = clock ?? SystemClock();
 
   static final StudentIdService shared = StudentIdService();
@@ -64,6 +67,21 @@ class StudentIdService {
     box?.put(_idKey, id);
   }
 
+  /// Forgets this device's student identity: deletes the persisted id and the
+  /// last-activity timestamp and drops the in-memory caches, so the next
+  /// [getStudentId] mints a fresh UUID and absence features start clean.
+  ///
+  /// Used by Delete Account (#1481): a backup restored afterwards still
+  /// carries the old id, so the student-id mismatch dialog is shown instead
+  /// of the deleted account's data being silently merged into the next one.
+  Future<Result<void>> reset() => Result.capture(() async {
+    _cachedId = null;
+    await init();
+    final box = _activeBox;
+    await box?.delete(_idKey);
+    await box?.delete(_lastActivityKey);
+  }, context: 'resetStudentId');
+
   DateTime? getLastActivityAt() {
     final raw = _activeBox?.get(_lastActivityKey);
     if (raw is String) return DateTime.tryParse(raw);
@@ -84,8 +102,14 @@ class StudentIdService {
   /// [getDaysSinceLastActivity] counts calendar days on local
   /// dates, so the local wall-clock fields must be preserved.
   Future<void> updateLastActivity() async {
-    final now = _clock.now();
-    await _activeBox?.put(_lastActivityKey, now.toIso8601String());
+    // Bookkeeping: a failed write must not turn a finished session or a
+    // recorded answer into an error (#3989).
+    try {
+      final now = _clock.now();
+      await _activeBox?.put(_lastActivityKey, now.toIso8601String());
+    } catch (e, st) {
+      _logger.w('Failed to record the last activity', e, st);
+    }
   }
 
   int getDaysSinceLastActivity() {

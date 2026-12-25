@@ -225,9 +225,14 @@ class Session {
 
   /// Parses a persisted date without throwing: unparseable input falls back
   /// to [fallback] so one corrupt record cannot abort a whole restore.
+  ///
+  /// [toJson] writes UTC ISO strings, so parsed values are converted back to
+  /// local time: a restored session must bucket on the student's local
+  /// calendar day exactly like a live one (#3350). `toLocal()` is a no-op
+  /// for values that are already local.
   static DateTime _parseJsonDate(Object? value, DateTime fallback) {
-    if (value is DateTime) return value;
-    if (value is String) return DateTime.tryParse(value) ?? fallback;
+    if (value is DateTime) return value.toLocal();
+    if (value is String) return DateTime.tryParse(value)?.toLocal() ?? fallback;
     return fallback;
   }
 

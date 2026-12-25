@@ -1,19 +1,12 @@
 import 'dart:convert';
-import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/errors/spaced_repetition_error_codes.dart';
 import 'package:studyking/core/utils/logger.dart';
-
-/// Tolerance window used for strict "due" checks (not for session selection).
-/// Questions whose [Question.nextReview] falls within this window before
-/// the review cutoff are considered "due" for badge counting but may be
-/// excluded from session loading to avoid edge-case thrashing.
-/// Set to [Duration.zero] for exact matching.
-Duration dueWindowTolerance = Timeouts.hour;
 
 /// Service layer for spaced repetition logic.
 /// Uses [SpacedRepetitionEngine] (proper SM-2) for all interval calculations.
@@ -23,16 +16,32 @@ class SpacedRepetitionService {
   final AttemptRepository _attemptRepo;
   final SpacedRepetitionEngine _srEngine;
 
+  /// SR configuration injected from the typed settings state. Callbacks (not
+  /// values) so a change is honored by the next call without rebuilding the
+  /// service; defaults match [SrConfig] for tests and bare construction.
+  final int Function() _dailyReviewLimit;
+  final int Function() _minIntervalDays;
+  final int Function() _maxIntervalDays;
+
   SpacedRepetitionService({
     required QuestionRepository questionRepo,
     required AttemptRepository attemptRepo,
     SpacedRepetitionEngine? srEngine,
+    int Function()? dailyReviewLimit,
+    int Function()? minIntervalDays,
+    int Function()? maxIntervalDays,
   })  : _questionRepo = questionRepo,
         _attemptRepo = attemptRepo,
-        _srEngine = srEngine ?? SpacedRepetitionEngine();
+        _srEngine = srEngine ?? SpacedRepetitionEngine(),
+        _dailyReviewLimit =
+            dailyReviewLimit ?? (() => SrConfig.defaultDailyReviewLimit),
+        _minIntervalDays =
+            minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
+        _maxIntervalDays =
+            maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays);
 
   /// Get questions due for review based on next_review date.
-  /// Uses the global [dueWindowTolerance] as the cutoff precision.
+  /// Uses [isDue] as the single due predicate.
   Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
     try {
       final reviewDate = asOf ?? DateTime.now();
@@ -41,6 +50,11 @@ class SpacedRepetitionService {
           .compareTo(b.nextReview ?? reviewDate));
       final due =
           all.where((q) => isDue(q.nextReview, reviewDate)).toList();
+      // Daily review cap (0 = unlimited): keeps the most-overdue items.
+      final limit = _dailyReviewLimit();
+      if (limit > 0 && due.length > limit) {
+        return Result.success(due.sublist(0, limit));
+      }
       return Result.success(due);
     } catch (e) {
       _logger.w('getQuestionsDueForReview failed', e);
@@ -59,12 +73,13 @@ class SpacedRepetitionService {
     }
   }
 
-  /// Shared due predicate behind the review queue, the per-question check and
-  /// the dashboard badge: a null [nextReview] means never practiced (due),
-  /// otherwise due when past the tolerance-adjusted cutoff.
+  /// Shared due predicate behind the review queue, the per-question check,
+  /// the dashboard badge and session loading: a null [nextReview] means never
+  /// practiced (due), otherwise the question is due once its scheduled review
+  /// time has arrived ([nextReview] is not after [reviewDate]).
   static bool isDue(DateTime? nextReview, DateTime reviewDate) {
     if (nextReview == null) return true;
-    return nextReview.isBefore(reviewDate.subtract(dueWindowTolerance));
+    return !nextReview.isAfter(reviewDate);
   }
 
   /// Get questions due for review with proper error handling
@@ -118,6 +133,8 @@ class SpacedRepetitionService {
         questionId: questionId,
         grade: grade,
         currentData: srData,
+        minInterval: Duration(days: _minIntervalDays()),
+        maxInterval: Duration(days: _maxIntervalDays()),
       );
 
       final updated = question.copyWith(
@@ -207,9 +224,8 @@ class SpacedRepetitionService {
       final now = DateTime.now();
       // Never-scheduled questions (nextReview == null, e.g. newly ingested)
       // are practiceable too; only future-scheduled reviews are excluded.
-      final practiceQuestions = all.where((q) =>
-          (q.nextReview == null || q.nextReview!.isBefore(now)) &&
-          q.subjectId == subjectId);
+      final practiceQuestions = all
+          .where((q) => isDue(q.nextReview, now) && q.subjectId == subjectId);
 
       return Result.success(practiceQuestions.toList());
     } catch (e) {
@@ -240,7 +256,7 @@ class SpacedRepetitionService {
       final now = DateTime.now();
       for (final q in _questionRepo.box.values) {
         if (!wanted.contains(q.subjectId)) continue;
-        if (q.nextReview == null || q.nextReview!.isBefore(now)) {
+        if (isDue(q.nextReview, now)) {
           counts[q.subjectId] = counts[q.subjectId]! + 1;
         }
       }

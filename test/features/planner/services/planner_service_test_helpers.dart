@@ -63,14 +63,26 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 
 class FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> _topics = {};
+  final Set<String> failingTopicIds = {};
+  bool failOnInit = false;
+  int initCalls = 0;
 
   void addTopic(Topic topic) => _topics[topic.id] = topic;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    initCalls++;
+    if (failOnInit) return Result.failure('topics init failed');
+    return Result.success(null);
+  }
 
   @override
-  Future<Result<Topic?>> get(String id) async => Result.success(_topics[id]);
+  Future<Result<Topic?>> get(String id) async {
+    if (failingTopicIds.contains(id)) {
+      return Result.failure('Box "topics" is not open');
+    }
+    return Result.success(_topics[id]);
+  }
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -82,11 +94,13 @@ class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _plans = {};
   bool throwOnLoad = false;
   bool throwOnSave = false;
+  bool failOnInit = false;
   bool failOnSave = false;
   bool failOnDelete = false;
 
   @override
   Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan init failed');
     return Result.success(null);
   }
 
@@ -227,17 +241,33 @@ class FakePendingActionRepository extends PendingActionRepository {
   @override
   Future<Result<PendingActionModel?>> get(String id) async => Result.success(_actions[id]);
 
+  static const Map<String, Set<String>> _legalTransitions = {
+    'pending': {'executing', 'rejected'},
+    'executing': {'pending', 'completed', 'executed-unconfirmed'},
+    'executed-unconfirmed': {'rejected'},
+  };
+
+  Result<void> _transition(String id, String toStatus) {
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    final allowed = _legalTransitions[action.status] ?? const <String>{};
+    if (!allowed.contains(toStatus)) {
+      return Result.failure(
+          'Pending action $id cannot go from ${action.status} to $toStatus');
+    }
+    _actions[id] = action.copyWith(status: toStatus);
+    return Result.success(null);
+  }
+
   @override
   Future<Result<void>> markCompleted(String id) async {
     if (throwOnMarkCompleted) throw Exception('mark completed error');
     if (failOnMarkCompleted) {
       return Result.failure('mark completed write failed');
     }
-    final action = _actions[id];
-    if (action != null) {
-      _actions[id] = action.copyWith(status: 'completed');
-    }
-    return Result.success(null);
+    return _transition(id, 'completed');
   }
 
   @override
@@ -245,31 +275,12 @@ class FakePendingActionRepository extends PendingActionRepository {
     if (failOnMarkExecuting) {
       return Result.failure('mark executing write failed');
     }
-    final action = _actions[id];
-    if (action == null) {
-      return Result.failure('Pending action $id not found');
-    }
-    if (action.status != 'pending') {
-      return Result.failure(
-          'Pending action $id is not pending (status: ${action.status})');
-    }
-    _actions[id] = action.copyWith(status: 'executing');
-    return Result.success(null);
+    return _transition(id, 'executing');
   }
 
   @override
-  Future<Result<void>> markPending(String id) async {
-    final action = _actions[id];
-    if (action == null) {
-      return Result.failure('Pending action $id not found');
-    }
-    if (action.status != 'executing') {
-      return Result.failure(
-          'Pending action $id is not executing (status: ${action.status})');
-    }
-    _actions[id] = action.copyWith(status: 'pending');
-    return Result.success(null);
-  }
+  Future<Result<void>> markPending(String id) async =>
+      _transition(id, 'pending');
 
   @override
   Future<Result<void>> markExecutedUnconfirmed(String id) async {
@@ -291,11 +302,7 @@ class FakePendingActionRepository extends PendingActionRepository {
     if (failOnMarkRejected) {
       return Result.failure('mark rejected write failed');
     }
-    final action = _actions[id];
-    if (action != null) {
-      _actions[id] = action.copyWith(status: 'rejected');
-    }
-    return Result.success(null);
+    return _transition(id, 'rejected');
   }
 
   @override
@@ -332,6 +339,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 
   bool returnFailureForAdherence = false;
   bool returnFailureForCheck = false;
+  AdherenceDeviation deviationValue = const AdherenceDeviation();
   PersonalLearningPlan? _regeneratedPlan;
 
   void setRegeneratedPlan(PersonalLearningPlan p) => _regeneratedPlan = p;
@@ -339,7 +347,7 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   @override
   Future<Result<AdherenceDeviation>> checkAdherence(String studentId) async {
     if (returnFailureForCheck) return Result.failure('adherence check failed');
-    return Result.success(const AdherenceDeviation());
+    return Result.success(deviationValue);
   }
 
   @override
@@ -409,12 +417,16 @@ class StubLessonAgentService implements LessonAgentService {
 
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
+  bool failOnInit = false;
   bool failOnGetActive = false;
   bool failOnSetActive = false;
   bool failOnClear = false;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async {
+    if (failOnInit) return Result.failure('plan context init failed');
+    return Result.success(null);
+  }
 
   @override
   Future<Result<String?>> getActivePlanId(String studentId) async {
@@ -488,7 +500,7 @@ class RecordingIdleExecutor extends IdleExecutor {
   RecordingIdleExecutor() : super();
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -514,6 +526,7 @@ class RecordingIdleExecutor extends IdleExecutor {
         payload: payload,
       ),
     );
+    return Result.success(null);
   }
 }
 
@@ -552,6 +565,7 @@ class RecordingNotificationService extends NotificationService {
       scheduled = [];
   final List<String> cancelled = [];
   bool failCancels = false;
+  bool failSchedules = false;
 
   /// IDs the fake OS still holds, fed to [pendingNotificationIds].
   final Set<int> pendingIds = {};
@@ -566,6 +580,9 @@ class RecordingNotificationService extends NotificationService {
     required String lessonTitle,
     required DateTime startTime,
   }) async {
+    if (failSchedules) {
+      return Result.failure('simulated lesson reminder schedule failure');
+    }
     scheduled.add(
       (sessionId: sessionId, lessonTitle: lessonTitle, startTime: startTime),
     );

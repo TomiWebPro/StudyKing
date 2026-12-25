@@ -68,51 +68,45 @@ class PendingActionRepository extends Repository<PendingActionModel> {
     }, context: 'PendingActionRepository.getPending');
   }
 
-  Future<Result<void>> markCompleted(String id) async {
-    try {
-      final action = box.get(id);
-      if (action == null) {
-        _claimsInProcess.remove(id);
-        return Result.success(null);
-      }
-      final result = await super.save(id, action.copyWith(status: 'completed'));
-      if (result.isFailure) {
-        _logger.w('Failed to complete pending action $id', result.error);
-      } else {
-        _claimsInProcess.remove(id);
-      }
-      return result;
-    } catch (e) {
-      _logger.w('Failed to complete pending action $id', e);
-      return Result.failure(e.toString());
-    }
-  }
+  /// The only legal status transitions of a pending action. Every status
+  /// mutation goes through [_transitionStatus], which refuses anything not
+  /// listed here, so a stale tap (dismiss during execution, double accept,
+  /// late completion write) can never overwrite a newer status.
+  ///
+  /// - `pending` -> `executing` (claim) or `rejected` (dismiss)
+  /// - `executing` -> `pending` (revert a failed attempt), `completed`, or
+  ///   `executed-unconfirmed` (side effects happened, completion write failed)
+  /// - `executed-unconfirmed` -> `rejected` (manual resolution after review)
+  ///
+  /// `completed` and `rejected` are terminal.
+  static const Map<String, Set<String>> _legalTransitions = {
+    'pending': {'executing', 'rejected'},
+    'executing': {'pending', 'completed', 'executed-unconfirmed'},
+    'executed-unconfirmed': {'rejected'},
+  };
+
+  /// Marks a claimed (`executing`) action as `completed` after its side
+  /// effect succeeded. Refused for any other status.
+  Future<Result<void>> markCompleted(String id) =>
+      _transitionStatus(id, toStatus: 'completed');
 
   /// Atomically claims a still-pending action for execution by moving
   /// it to `executing` before any side effect runs. Fails (and writes
   /// nothing) when the action is missing or no longer pending, so a
   /// double tap / second accept can never execute it twice.
-  Future<Result<void>> markExecuting(String id) async {
-    final result = await _transitionStatus(
-      id,
-      fromStatus: 'pending',
-      toStatus: 'executing',
-    );
-    if (result.isSuccess) _claimsInProcess.add(id);
-    return result;
-  }
+  Future<Result<void>> markExecuting(String id) =>
+      _transitionStatus(id, toStatus: 'executing');
 
   /// Reverts a claimed `executing` action back to `pending` after a
   /// failed (not-yet-executed) attempt so the user can retry it.
-  Future<Result<void>> markPending(String id) async {
-    final result = await _transitionStatus(
-      id,
-      fromStatus: 'executing',
-      toStatus: 'pending',
-    );
-    if (result.isSuccess) _claimsInProcess.remove(id);
-    return result;
-  }
+  Future<Result<void>> markPending(String id) =>
+      _transitionStatus(id, toStatus: 'pending');
+
+  /// Marks a still-pending action as `rejected` (dismiss). Refused for an
+  /// `executing` action: a dismiss must never overwrite an in-flight
+  /// execution's status.
+  Future<Result<void>> markRejected(String id) =>
+      _transitionStatus(id, toStatus: 'rejected');
 
   /// Terminal state for an action whose side effects already happened
   /// but whose completion write failed.
@@ -121,55 +115,40 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   /// a retry would execute it a second time. `executed-unconfirmed` is
   /// not claimable by any accept path, and it must be resolved manually
   /// (e.g. dismissed as rejected after checking the booked lesson).
-  Future<Result<void>> markExecutedUnconfirmed(String id) => _transitionStatus(
-      id, fromStatus: 'executing', toStatus: 'executed-unconfirmed');
+  Future<Result<void>> markExecutedUnconfirmed(String id) =>
+      _transitionStatus(id, toStatus: 'executed-unconfirmed');
 
   Future<Result<void>> _transitionStatus(
     String id, {
-    required String fromStatus,
     required String toStatus,
   }) async {
     try {
       final action = box.get(id);
       if (action == null) {
+        _claimsInProcess.remove(id);
         _logger.w('Pending action $id not found for status $toStatus');
         return Result.failure('Pending action $id not found');
       }
-      if (action.status != fromStatus) {
+      final allowed = _legalTransitions[action.status] ?? const <String>{};
+      if (!allowed.contains(toStatus)) {
         _logger.w(
-            'Pending action $id is ${action.status}, expected $fromStatus');
+            'Pending action $id is ${action.status} and cannot become $toStatus');
         return Result.failure(
-            'Pending action $id is not $fromStatus (status: ${action.status})');
+            'Pending action $id cannot go from ${action.status} to $toStatus');
       }
       final result =
           await super.save(id, action.copyWith(status: toStatus));
       if (result.isFailure) {
         _logger.w(
             'Failed to set pending action $id to $toStatus', result.error);
-      }
-      return result;
-    } catch (e) {
-      _logger.w('Failed to set pending action $id to $toStatus', e);
-      return Result.failure(e.toString());
-    }
-  }
-
-  Future<Result<void>> markRejected(String id) async {
-    try {
-      final action = box.get(id);
-      if (action == null) {
-        _claimsInProcess.remove(id);
-        return Result.success(null);
-      }
-      final result = await super.save(id, action.copyWith(status: 'rejected'));
-      if (result.isFailure) {
-        _logger.w('Failed to reject pending action $id', result.error);
+      } else if (toStatus == 'executing') {
+        _claimsInProcess.add(id);
       } else {
         _claimsInProcess.remove(id);
       }
       return result;
     } catch (e) {
-      _logger.w('Failed to reject pending action $id', e);
+      _logger.w('Failed to set pending action $id to $toStatus', e);
       return Result.failure(e.toString());
     }
   }

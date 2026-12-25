@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -7,11 +8,13 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart'
     show IdleTask, PrepDeferralReason;
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/features/llm_tasks/services/prep_queue_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -30,6 +33,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
 
   LlmTaskService? _taskService;
   final Set<String> _notifiedFailedTaskIds = {};
+
+  /// When this screen was mounted. The portal replays the whole persisted task
+  /// history on every notification (and the box load notifies after the first
+  /// build, #1040), so a failed task is only announced when its failure is
+  /// newer than this screen - a transition the student witnessed, not history
+  /// (#3990).
+  final DateTime _mountedAt = DateTime.now();
   bool _inDidChangeDependencies = false;
   String? _selectedTaskType;
   String? _selectedSessionId;
@@ -38,6 +48,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   void initState() {
     super.initState();
     _taskService = ref.read(llmTaskServiceProvider);
+    // Seed from the failures already in the history: only failures that
+    // transition while this screen is open should notify (#3990).
+    _notifiedFailedTaskIds.addAll(
+      _taskService!.getAllTasks()
+          .where((t) => t.status == LlmTaskStatus.failed)
+          .map((t) => t.id),
+    );
     _taskService!.addListener(_onTasksChanged);
   }
 
@@ -64,6 +81,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     for (final task in taskService.getAllTasks()) {
       if (task.status == LlmTaskStatus.failed &&
           task.error != null &&
+          (task.endTime?.isAfter(_mountedAt) ?? false) &&
           _notifiedFailedTaskIds.add(task.id)) {
         if (_inDidChangeDependencies) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -76,7 +94,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 duration: Timeouts.animationMedium,
                 // No retry handler registered means a retry could not re-run
                 // the work, so the action is hidden (#2127).
-                action: taskService.canRetry
+                action: taskService.canRetryTask(task)
                     ? SnackBarAction(
                         label: l10n.retry,
                         onPressed: () => taskService.retryTask(task.id),
@@ -90,7 +108,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
             SnackBar(
               content: Text(l10n.aiTaskFailedNotification(task.feature)),
               duration: Timeouts.animationMedium,
-              action: taskService.canRetry
+              action: taskService.canRetryTask(task)
                   ? SnackBarAction(
                       label: l10n.retry,
                       onPressed: () => taskService.retryTask(task.id),
@@ -113,6 +131,10 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     final hasTokenData = tasks.any((t) => t.tokensUsed > 0);
     final taskManager = ref.watch(llmTaskManagerProvider);
     final budgetService = ref.watch(prepBudgetServiceProvider);
+    // Rebuild when new usage is metered while this screen is open: the meter
+    // instance itself is stable, so watching it alone never rebuilds (#992).
+    ref.watch(llmUsageRevisionProvider);
+    final usageMeter = ref.watch(llmUsageMeterProvider);
     // Vision Next-Term §4.2: queued/deferred prep jobs never become LlmTasks
     // until they start, so the portal must also read the shared prep queue to
     // show work that quiet hours / device load / subject opt-out / budget are
@@ -120,42 +142,25 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     final prepQueue = ref.watch(prepQueueServiceProvider);
     final queuedPrep = prepQueue.queuedTasks;
     final filteredTasks = _filteredTasks(tasks);
-    // Phone widths (#895): two fixed 140dp filters plus the active chip
-    // overflow the non-wrapping AppBar actions Row at 320-360dp, squeezing
-    // the title to zero and pushing controls off-screen. Below 600dp the
-    // filters/active chip move to a wrapping toolbar below the app bar.
     final screenWidth = MediaQuery.sizeOf(context).width;
     final useCompactFilterLayout = screenWidth < 600;
+    final filterWidth = useCompactFilterLayout ? 160.0 : 220.0;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.llmTaskManager),
-        actions: useCompactFilterLayout
-            ? const []
-            : [
-                // Task-type filter dropdown (Vision Next-Term section 4.2)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
-                ),
-                // Session filter dropdown (Vision Next-Term section 0 steerability)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: SizedBox(width: 140, child: _buildSessionFilter(tasks)),
-                ),
-                if (activeTasks.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 12),
-                    child: _buildActiveChip(context, l10n, activeTasks),
-                  ),
-              ],
       ),
       body: Column(
         children: [
-          if (useCompactFilterLayout) ...[
-            _buildCompactFilterToolbar(context, l10n, tasks, activeTasks),
-            const Divider(height: 1),
-          ],
+          _buildFilterToolbar(
+            context,
+            l10n,
+            tasks,
+            activeTasks,
+            filterWidth: filterWidth,
+            compact: useCompactFilterLayout,
+          ),
+          const Divider(height: 1),
           Expanded(
             child: tasks.isEmpty && queuedPrep.isEmpty
                 ? Center(
@@ -176,6 +181,15 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           // Expanded on phone sizes — everything scrolls as slivers.
           : CustomScrollView(
               slivers: [
+                // Actual metered token/cost for the session picked in the
+                // session filter, next to the task-list estimates (#2581).
+                if (_selectedSessionId != null) ...[
+                  SliverToBoxAdapter(
+                    child: _buildSessionUsageDrilldown(
+                        context, l10n, usageMeter),
+                  ),
+                  const SliverToBoxAdapter(child: Divider(height: 1)),
+                ],
                 if (queuedPrep.isNotEmpty)
                   SliverToBoxAdapter(
                     child: _buildQueuedPrepSection(
@@ -213,23 +227,25 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     );
   }
 
-  Widget _buildTaskTypeFilter(List<LlmTask> tasks) {
+  Widget _buildTaskTypeFilter(List<LlmTask> tasks, {double? width}) {
     return _TaskTypeFilterDropdown(
       taskType: _selectedTaskType,
       onChanged: (String? newValue) {
         setState(() => _selectedTaskType = newValue);
       },
       allTasks: tasks,
+      width: width,
     );
   }
 
-  Widget _buildSessionFilter(List<LlmTask> tasks) {
+  Widget _buildSessionFilter(List<LlmTask> tasks, {double? width}) {
     return _SessionFilterDropdown(
       sessionId: _selectedSessionId,
       onChanged: (String? newValue) {
         setState(() => _selectedSessionId = newValue);
       },
       allTasks: tasks,
+      width: width,
     );
   }
 
@@ -244,27 +260,31 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     );
   }
 
-  /// Compact-width filter toolbar (#895): a wrapping row below the app
-  /// bar holding both fixed-width filters and the active-count chip, so
-  /// every control stays reachable on 320-360dp phones (the chip wraps
-  /// to a second line when it does not fit beside the filters).
-  Widget _buildCompactFilterToolbar(
+  /// Filter toolbar below the app bar across all widths: keeps the outlined
+  /// dropdown labels clear of the AppBar edge on wide windows while wrapping
+  /// gracefully on 320-360dp phones (#895).
+  Widget _buildFilterToolbar(
     BuildContext context,
     AppLocalizations l10n,
     List<LlmTask> tasks,
-    List<LlmTask> activeTasks,
-  ) {
+    List<LlmTask> activeTasks, {
+    required double filterWidth,
+    required bool compact,
+  }) {
     return Container(
       width: double.infinity,
       color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : 16,
+        vertical: 12,
+      ),
       child: Wrap(
-        spacing: 8,
+        spacing: compact ? 8 : 12,
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
-          SizedBox(width: 140, child: _buildSessionFilter(tasks)),
+          _buildTaskTypeFilter(tasks, width: filterWidth),
+          _buildSessionFilter(tasks, width: filterWidth),
           if (activeTasks.isNotEmpty) _buildActiveChip(context, l10n, activeTasks),
         ],
       ),
@@ -278,9 +298,127 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       result = result.where((t) => t.taskType == _selectedTaskType).toList();
     }
     if (_selectedSessionId != null) {
-      result = result.where((t) => t.sessionId == _selectedSessionId).toList();
+      // Tasks without a sessionId are always shown (see the
+      // _SessionFilterDropdown doc contract); only tasks that carry a
+      // sessionId are constrained by the selected session.
+      result = result.where((t) => t.sessionId == null || t.sessionId == _selectedSessionId).toList();
     }
     return result;
+  }
+
+  /// Actual metered usage (tokens/cost) for the session selected in the
+  /// session filter, read from [LlmUsageMeter.getRecordsBySession]. Task
+  /// cards only carry per-task estimates that can diverge from the meter, so
+  /// without this a student cannot see what a lesson actually spent
+  /// (Vision Next-Term §0 steerability / §4.4 prep-vs-live, #2581).
+  Widget _buildSessionUsageDrilldown(
+    BuildContext context,
+    AppLocalizations l10n,
+    LlmUsageMeter meter,
+  ) {
+    final sessionId = _selectedSessionId;
+    if (sessionId == null) return const SizedBox.shrink();
+    final records = meter.getRecordsBySession(sessionId);
+    final totalTokens = records.fold<int>(0, (sum, r) => sum + r.totalTokens);
+    final totalCost = records.fold<double>(0, (sum, r) => sum + r.cost);
+    final cs = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: ResponsiveUtils.cardPadding(context),
+      color: cs.surfaceContainerHighest.withValues(alpha: 0.2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.receipt_long, size: 18, color: cs.secondary),
+              const SizedBox(width: 8),
+              Text(
+                l10n.sessionUsageTitle,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: AppWeight.title,
+                    ),
+              ),
+              const Spacer(),
+              Flexible(
+                child: Text(
+                  sessionId,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (records.isEmpty)
+            Text(
+              l10n.sessionUsageEmpty,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+            )
+          else ...[
+            Wrap(
+              spacing: 24,
+              runSpacing: 8,
+              children: [
+                _buildUsageStat(context, l10n.totalTokens,
+                    _formatTokens(totalTokens, l10n.localeName)),
+                _buildUsageStat(context, l10n.totalCost,
+                    formatCurrency(totalCost, l10n.localeName,
+                        minFractionDigits: 2, maxFractionDigits: 4)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // Most recent calls first (getRecordsBySession is newest-first);
+            // cap the detail rows so a long lesson cannot bloat the portal.
+            ...records.take(5).map(
+                  (record) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${record.feature} · ${record.modelId}',
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          l10n.tokensLabel(_formatTokens(
+                              record.totalTokens, l10n.localeName)),
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          formatCurrency(record.cost, l10n.localeName,
+                              minFractionDigits: 2, maxFractionDigits: 4),
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelSmall
+                              ?.copyWith(color: cs.tertiary),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          DateFormat.jm(l10n.localeName)
+                              .format(record.timestamp),
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelSmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildTokenUsageMeter(
@@ -310,10 +448,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               Icon(Icons.monetization_on,
                   size: 18, color: Theme.of(context).colorScheme.primary),
               const SizedBox(width: 8),
-              Text(
-                l10n.tokenUsageSummary,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: AppWeight.title,
+              Expanded(
+                child: Text(
+                  l10n.tokenUsageSummary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: AppWeight.title,
+                  ),
                 ),
               ),
             ],
@@ -361,7 +503,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           if (totalTokens > 0) ...[
             const SizedBox(height: 12),
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: AppRadius.circularXs,
               child: LinearProgressIndicator(
                 value: completedTasks > 0
                     ? completedTasks / tasks.length
@@ -408,23 +550,35 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        // #3458: no flexible child meant the title plus the dominance badge
+        // overflowed at large text scales; the badge wraps to its own line.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
           children: [
-            Icon(Icons.pie_chart, size: 18, color: cs.primary),
-            const SizedBox(width: 8),
-            Text(
-              l10n.tokenAllocation,
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: AppWeight.title,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.pie_chart, size: 18, color: cs.primary),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    l10n.tokenAllocation,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: AppWeight.title,
+                        ),
                   ),
+                ),
+              ],
             ),
-            const Spacer(),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
                 color: (prepDominant ? cs.primaryContainer : cs.errorContainer)
                     .withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: AppRadius.circularMd,
               ),
               child: Text(
                 prepDominant ? l10n.prepDominant : l10n.liveDominant,
@@ -484,7 +638,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           ),
         const SizedBox(height: 8),
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: AppRadius.circularXs,
           child: LinearProgressIndicator(
             value: allocationTotal > 0 ? prepTokens / allocationTotal : 0,
             minHeight: 6,
@@ -596,7 +750,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: cs.tertiary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Text(
                     l10n.llmStatusQueued,
@@ -688,6 +842,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   ) {
     final budget = service.budget;
     final spending = service.spendingByCategory();
+    final costs = service.costByCategory();
     final cs = Theme.of(context).colorScheme;
 
     return Container(
@@ -696,18 +851,29 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          // #3458: the pause icon wraps under the title at large text scales.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
-              Icon(Icons.account_tree,
-                  size: 18, color: cs.primary),
-              const SizedBox(width: 8),
-              Text(
-                l10n.preparationBudget,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.title,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.account_tree,
+                      size: 18, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      l10n.preparationBudget,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: AppWeight.title,
+                          ),
                     ),
+                  ),
+                ],
               ),
-              const Spacer(),
               if (!budget.enabled)
                 Icon(Icons.pause, size: 16, color: cs.onSurfaceVariant),
             ],
@@ -727,7 +893,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 category,
                 budget,
                 spending[category] ?? 0,
-                service.remainingFor(category))),
+                service.remainingFor(category),
+                costs[category] ?? 0.0)),
           ],
         ],
       ),
@@ -741,10 +908,15 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     PrepBudget budget,
     int spent,
     int remaining,
+    double estimatedCost,
   ) {
     final cap = budget.caps[category] ?? 0;
-    final spentRatio = cap > 0 ? (spent / cap).clamp(0.0, 1.0) : 0.0;
-    final color = spent >= cap
+    // Tokens reserved by running jobs are already gone from [remaining], so
+    // the bar counts them too (#3850).
+    final used = spent > cap - remaining ? spent : cap - remaining;
+    final spentRatio = cap > 0 ? (used / cap).clamp(0.0, 1.0) : 0.0;
+    final isOverBudget = cap > 0 && used >= cap;
+    final color = cap > 0 && used >= cap
         ? Theme.of(context).colorScheme.error
         : Theme.of(context).colorScheme.primary;
 
@@ -753,6 +925,9 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Single-line header: category, then "spent / cap · cost ·
+          // remaining" counters (issue #896). Keeping the cost/remaining on
+          // the existing line avoids growing the fixed-height body column.
           Row(
             children: [
               Expanded(
@@ -764,17 +939,21 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                '${formatCompactNumber(spent, l10n.localeName)} / ${formatCompactNumber(cap, l10n.localeName)}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+              Flexible(
+                child: Text(
+                  '${formatCompactNumber(spent, l10n.localeName)} / ${formatCompactNumber(cap, l10n.localeName)} · ${l10n.prepBudgetBarDetail(formatCurrency(estimatedCost, l10n.localeName, minFractionDigits: 2, maxFractionDigits: 2), formatCompactNumber(remaining, l10n.localeName))}',
+                  textAlign: TextAlign.end,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 4),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: AppRadius.circularXs,
             child: LinearProgressIndicator(
               value: spentRatio,
               minHeight: 6,
@@ -785,6 +964,23 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               valueColor: AlwaysStoppedAnimation<Color>(color),
             ),
           ),
+          if (isOverBudget) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(Icons.warning_amber_rounded,
+                    size: 14, color: Theme.of(context).colorScheme.error),
+                const SizedBox(width: 4),
+                Text(
+                  l10n.prepBudgetOverBudget,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.error,
+                        fontWeight: AppWeight.medium,
+                      ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -877,7 +1073,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Text(
                     _llmTaskStatusLabel(task.status, l10n),
@@ -902,8 +1098,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               children: [
                 Icon(Icons.access_time, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 const SizedBox(width: 4),
-                Text(l10n.startedLabel(_formatTime(task.startTime)),
-                    style: Theme.of(context).textTheme.bodySmall),
+                Expanded(
+                  child: Text(l10n.startedLabel(_formatTime(task.startTime)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
               ],
             ),
             if (task.endTime != null) ...[
@@ -913,8 +1113,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   Icon(Icons.access_time_filled, size: 14,
                       color: Theme.of(context).colorScheme.onSurfaceVariant),
                   const SizedBox(width: 4),
-                  Text(l10n.endedLabel(_formatTime(task.endTime!)),
-                      style: Theme.of(context).textTheme.bodySmall),
+                  Expanded(
+                    child: Text(l10n.endedLabel(_formatTime(task.endTime!)),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ),
                 ],
               ),
             ],
@@ -924,7 +1128,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: cs.primaryContainer.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                   border: Border.all(color: cs.primary.withValues(alpha: 0.2)),
                 ),
                 child: Row(
@@ -956,7 +1160,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: AppRadius.circularSm,
                   ),
                   child: Row(
                     children: [
@@ -972,7 +1176,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   ),
                 ),
               ),
-            if (task.status == LlmTaskStatus.failed && taskManager.canRetry)
+            if (task.status == LlmTaskStatus.failed &&
+                taskManager.canRetryTask(task))
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(
@@ -998,7 +1203,13 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 
   void _retryTask(LlmTask task, LlmTaskManager taskManager) {
-    taskManager.retryTask(task.id);
+    final newTaskId = taskManager.retryTask(task.id);
+    if (newTaskId.isEmpty) {
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n?.retryNotAllowed ?? 'Cannot retry this task')),
+      );
+    }
   }
 
   String _formatTime(DateTime dt) {
@@ -1022,6 +1233,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 }
 
+/// The 1999 type is wider: there the name of the filter needs the room.
+Widget? _filterIcon(BuildContext context) => R99Style.maybeOf(context) == null
+    ? const Icon(Icons.filter_alt, size: 20)
+    : null;
+
 /// Dropdown to filter the task list by [LlmTask.taskType].
 /// Shows "All types" plus one entry per distinct taskType present in [allTasks].
 /// When a taskType matches a [PrepCategory] key (e.g. `pdf_ingestion`), the
@@ -1031,11 +1247,13 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
   final String? taskType;
   final void Function(String?) onChanged;
   final List<LlmTask> allTasks;
+  final double? width;
 
   const _TaskTypeFilterDropdown({
     required this.taskType,
     required this.onChanged,
     required this.allTasks,
+    this.width,
   });
 
   @override
@@ -1059,11 +1277,12 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
     ];
 
     return DropdownMenu<String>(
+      width: width,
       label: Text(l10n.taskTypeFilterLabel),
       initialSelection: taskType ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: const Icon(Icons.filter_alt, size: 20),
+      leadingIcon: _filterIcon(context),
     );
   }
 }
@@ -1095,11 +1314,13 @@ class _SessionFilterDropdown extends StatelessWidget {
   final String? sessionId;
   final void Function(String?) onChanged;
   final List<LlmTask> allTasks;
+  final double? width;
 
   const _SessionFilterDropdown({
     required this.sessionId,
     required this.onChanged,
     required this.allTasks,
+    this.width,
   });
 
   @override
@@ -1120,11 +1341,12 @@ class _SessionFilterDropdown extends StatelessWidget {
     ];
 
     return DropdownMenu<String>(
+      width: width,
       label: Text(l10n.sessionFilterLabel),
       initialSelection: sessionId ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: const Icon(Icons.filter_alt, size: 20),
+      leadingIcon: _filterIcon(context),
     );
   }
 }

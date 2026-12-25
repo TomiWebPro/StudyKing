@@ -20,6 +20,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakeSourceRepo extends SourceRepository {
   final Map<String, Source> sources;
+  bool failOnSave = false;
 
   _FakeSourceRepo(this.sources);
 
@@ -35,6 +36,7 @@ class _FakeSourceRepo extends SourceRepository {
 
   @override
   Future<Result<void>> save(String key, Source item) async {
+    if (failOnSave) return Result.failure('Hive write failed');
     sources[key] = item;
     return Result.success(null);
   }
@@ -108,6 +110,9 @@ class _FakeLlmService extends LlmService {
   Result<String>? forcedResult;
   String response = '';
   int chatCalls = 0;
+  /// Runs while the LLM call is in flight, so a test can simulate a
+  /// concurrent write to the source (topic edit, reprocess) mid-generation.
+  void Function()? onChat;
 
   @override
   Future<Result<String>> chat({
@@ -120,8 +125,10 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalls++;
+    onChat?.call();
     if (forcedResult != null) return forcedResult!;
     return Result.success(response);
   }
@@ -303,6 +310,76 @@ void main() {
       );
       expect(find.text('Generate study guide'), findsOneWidget);
       expect(find.text('Biology Textbook'), findsOneWidget);
+    });
+
+    testWidgets(
+        'does not revert a topic edit made while the guide is generating (#1316)',
+        (tester) async {
+      final original = sourceWithText();
+      final sourceRepo = _FakeSourceRepo({'src1': original});
+      final guideRepo = _FakeStudyGuideRepo();
+      final llm = _FakeLlmService()..response = '# Guide';
+      // Concurrent write: another surface saves a new topic while the LLM
+      // call is in flight, after the screen captured its snapshot.
+      llm.onChat = () {
+        sourceRepo.sources['src1'] = original.copyWith(topicId: 'top2');
+      };
+      final generator =
+          StudyGuideGenerator(llmService: llm, repository: guideRepo);
+
+      await _pumpLoaded(
+        tester,
+        _buildWidget(
+          sourceRepo: sourceRepo,
+          studyGuideRepo: guideRepo,
+          generator: generator,
+        ),
+      );
+
+      final button = find.text('Generate study guide');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+
+      final saved = sourceRepo.sources['src1']!;
+      expect(saved.topicId, 'top2',
+          reason: 'the newer topic must not be reverted by the stale snapshot');
+      expect(saved.generatedStudyGuideId, guideRepo.stored.single.id);
+    });
+
+    testWidgets(
+        'does not adopt the merged source when linking the guide fails (#1316)',
+        (tester) async {
+      final original = sourceWithText();
+      final sourceRepo = _FakeSourceRepo({'src1': original})..failOnSave = true;
+      final guideRepo = _FakeStudyGuideRepo();
+      final llm = _FakeLlmService()..response = '# Guide';
+      llm.onChat = () {
+        sourceRepo.sources['src1'] = original.copyWith(topicId: 'top2');
+      };
+      final generator =
+          StudyGuideGenerator(llmService: llm, repository: guideRepo);
+
+      await _pumpLoaded(
+        tester,
+        _buildWidget(
+          sourceRepo: sourceRepo,
+          studyGuideRepo: guideRepo,
+          generator: generator,
+        ),
+      );
+
+      final button = find.text('Generate study guide');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+
+      // The failed back-link write must leave the stored source untouched...
+      expect(sourceRepo.sources['src1']!.topicId, 'top2');
+      expect(sourceRepo.sources['src1']!.generatedStudyGuideId, anyOf(isNull, isEmpty));
+      // ...but the guide itself was persisted and is still shown.
+      expect(guideRepo.stored, hasLength(1));
+      expect(find.text('Guide'), findsOneWidget);
     });
   });
 }

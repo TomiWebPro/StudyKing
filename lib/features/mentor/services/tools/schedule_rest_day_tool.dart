@@ -13,8 +13,9 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// `dateOnly` would name the wrong local day (e.g. Jul 4 21:00 at UTC-5).
 /// Normalizing with `toLocal()` first keeps the proposal, the confirmation
 /// fingerprint, the `markRestDay` argument and the user-facing message all
-/// bound to the same local day.
-DateTime localCalendarDay(DateTime date) => date.toLocal().dateOnly;
+/// bound to the same local day. Delegates to the app-wide
+/// [DateTimeX.localCalendarDay] so every day boundary shares one definition.
+DateTime localCalendarDay(DateTime date) => date.localCalendarDay;
 
 /// Agent tool that marks a study day as a rest day so the plan protects the
 /// student from overwork.
@@ -153,10 +154,11 @@ class ScheduleRestDayTool extends AgentTool {
         'success': false,
         'requiresConfirmation': true,
         'message':
-            'The confirmation token is unknown, expired, already used, or does '
-            'not match this date. Nothing was changed. Present the proposal '
-            'again (call schedule_rest_day without a token) and ask the student '
-            'to confirm.',
+            'Student confirmation is required and the token could not be '
+            'used: it is unknown, expired, already used, does not match this '
+            'date, or it was minted in this same turn. Nothing was changed. '
+            'Present the proposal to the student and wait for their reply '
+            'confirming it before calling schedule_rest_day again.',
       };
     }
 

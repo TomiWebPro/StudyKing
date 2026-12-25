@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
@@ -1004,6 +1005,112 @@ void main() {
       ));
 
       expect(find.byIcon(Icons.volume_up), findsOneWidget);
+    });
+  });
+
+  group('streaming accessibility (#3524)', () {
+    final now = DateTime.now();
+
+    ChatBubble bubble({required String content, required bool streaming}) {
+      return ChatBubble(
+        message: ConversationMessage(
+          id: 'streaming',
+          sessionId: 's1',
+          role: MessageRole.tutor,
+          type: MessageType.text,
+          content: content,
+          timestamp: now,
+          isStreaming: streaming,
+        ),
+      );
+    }
+
+    List<String> captureAnnouncements(WidgetTester tester) {
+      final announcements = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
+        SystemChannels.accessibility,
+        (dynamic message) async {
+          final map = message as Map<dynamic, dynamic>;
+          if (map['type'] == 'announce') {
+            final data = map['data'] as Map<dynamic, dynamic>;
+            announcements.add(data['message'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockDecodedMessageHandler<dynamic>(
+              SystemChannels.accessibility,
+              null,
+            ),
+      );
+      return announcements;
+    }
+
+    testWidgets('typing indicator exposes a non-empty localized label', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(wrapApp(bubble(content: '', streaming: true)));
+
+      expect(find.bySemanticsLabel('Assistant is responding'), findsOneWidget);
+
+      handle.dispose();
+    });
+
+    testWidgets('500-char streaming reply keeps one stable status node', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        wrapApp(bubble(content: 'a' * 500, streaming: true)),
+      );
+
+      expect(find.bySemanticsLabel('Assistant is responding'), findsOneWidget);
+      // The reply text is no longer capped into a live region by length.
+      expect(
+        tester.getSemantics(find.textContaining('a' * 50)),
+        isSemantics(isLiveRegion: false),
+      );
+
+      // Growing content neither duplicates nor changes the status node.
+      await tester.pumpWidget(
+        wrapApp(bubble(content: 'a' * 700, streaming: true)),
+      );
+      expect(find.bySemanticsLabel('Assistant is responding'), findsOneWidget);
+
+      handle.dispose();
+    });
+
+    testWidgets('completion announces exactly once, growth announces nothing', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final announcements = captureAnnouncements(tester);
+
+      await tester.pumpWidget(
+        wrapApp(bubble(content: 'Hello', streaming: true)),
+      );
+      expect(announcements, isEmpty);
+
+      await tester.pumpWidget(
+        wrapApp(bubble(content: 'Hello, this reply keeps growing...', streaming: true)),
+      );
+      expect(announcements, isEmpty);
+
+      await tester.pumpWidget(
+        wrapApp(bubble(content: 'Hello, this reply keeps growing... done', streaming: false)),
+      );
+      expect(announcements, ['Response complete']);
+
+      // Further rebuilds of the completed message do not re-announce.
+      await tester.pumpWidget(
+        wrapApp(bubble(content: 'Hello, this reply keeps growing... done', streaming: false)),
+      );
+      expect(announcements, ['Response complete']);
+
+      handle.dispose();
     });
   });
 }

@@ -201,6 +201,43 @@ void main() {
       );
     });
 
+    testWidgets('rounds a fractional lesson estimate up instead of showing 0',
+        (tester) async {
+      // #2056: 0.625 lessons used to truncate to "~0 lessons" while the
+      // same card still listed topics needing attention.
+      await tester.pumpWidget(_buildTestApp(
+        WorkloadCard(
+          workload: SubjectWorkload(
+            subjectId: 's1',
+            subjectTitle: 'Subject 1',
+            totalQuestions: 5,
+            masteredQuestions: 0,
+            atRiskQuestions: 5,
+            unattemptedQuestions: 0,
+            overallMasteryLevel: 0.2,
+            estimatedLessonsRemaining: 0.625,
+            topicWorkloads: [
+              _topicWorkload(
+                topicId: 't1',
+                masteryLevel: 0.2,
+                estimatedLessonsRemaining: 0.625,
+              ),
+            ],
+          ),
+          resolveTopicName: (id) => id,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().contains('~1 lesson'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('~0 lessons'), findsNothing);
+    });
+
     testWidgets('shows the lessons range and the assumed-pace label', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         WorkloadCard(

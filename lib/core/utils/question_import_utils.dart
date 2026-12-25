@@ -1,3 +1,4 @@
+import 'package:studyking/core/utils/csv_utils.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -40,7 +41,7 @@ class QuestionImportUtils {
         return Result.failure('File_not_found: $filePath');
       }
       final jsonStr = await file.readAsString();
-      final List<dynamic> jsonList = jsonDecode(jsonStr) as List<dynamic>;
+      final jsonList = _decodeQuestionList(jsonStr);
       final questions = <Question>[];
       var skipped = 0;
       for (final json in jsonList) {
@@ -71,7 +72,7 @@ class QuestionImportUtils {
       if (!await file.exists()) {
         return Result.failure('File_not_found: $filePath');
       }
-      final lines = await file.readAsLines();
+      final lines = splitCsvRecords(await file.readAsString());
       if (lines.length < 2) {
         return Result.success(const CsvImportResult(questions: []));
       }
@@ -343,12 +344,17 @@ class QuestionImportUtils {
       case 'singlechoice':
       case 'single_choice':
       case 'sc':
-        type = QuestionType.singleChoice;
-        break;
       case 'multichoice':
       case 'multi_choice':
       case 'mc':
-        type = QuestionType.multiChoice;
+        // The text format has no options segment, and a choice question with
+        // zero options is permanently unanswerable (#2453). Keep the answer as
+        // a typed answer instead of creating an empty choice card.
+        _logger.i(
+          'Text import: choice token "$typeStr" has no options; '
+          'importing as typedAnswer',
+        );
+        type = QuestionType.typedAnswer;
         break;
       case 'typed':
       case 'typedanswer':
@@ -378,13 +384,24 @@ class QuestionImportUtils {
     );
   }
 
+  /// Decodes an exported JSON backup into a question list.
+  ///
+  /// The export writes a JSON array, but a single question object is also a
+  /// valid backup payload (and what a student pastes when they copy one
+  /// entry), so a non-list value is treated as a one-question list.
+  static List<dynamic> _decodeQuestionList(String jsonStr) {
+    final dynamic decoded = jsonDecode(jsonStr);
+    if (decoded is List<dynamic>) return decoded;
+    return <dynamic>[decoded];
+  }
+
   static Future<Result<List<Question>>> importFromJsonString(
     String jsonStr, {
     Set<String> existingIds = const {},
     ConflictStrategy strategy = ConflictStrategy.skipExisting,
   }) async {
     try {
-      final List<dynamic> jsonList = jsonDecode(jsonStr) as List<dynamic>;
+      final jsonList = _decodeQuestionList(jsonStr);
       final questions = <Question>[];
       var skipped = 0;
       for (final json in jsonList) {

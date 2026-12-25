@@ -27,6 +27,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
@@ -480,9 +481,14 @@ void main() {
       ]);
 
       final plannerService = tool_fakes.FakePlannerService();
+      // One gate shared by the tool and both runs, exactly like production:
+      // the proposal is minted in the first student turn and the student's
+      // confirmation arrives in the second (#3708).
+      final gate = ConfirmationGate();
       final tool = ScheduleRestDayTool(
         plannerService: plannerService,
         localeName: 'en',
+        confirmationGate: gate,
       );
 
       final registry = ToolRegistry()..register(tool);
@@ -490,6 +496,7 @@ void main() {
         llmService: fakeLlm,
         modelId: 'test-model',
         toolRegistry: registry,
+        confirmationGate: gate,
       );
 
       final response = await loop.run(
@@ -519,6 +526,7 @@ void main() {
         llmService: confirmLlm,
         modelId: 'test-model',
         toolRegistry: registry,
+        confirmationGate: gate,
       );
       final confirmed = await confirmLoop.run(
         userMessage: 'Yes, confirm the rest day.',

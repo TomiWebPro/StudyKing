@@ -52,6 +52,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     lastFeature = feature;
     lastTaskType = taskType ?? LlmTaskType.fromFeature(feature)?.name;
@@ -733,7 +734,7 @@ void main() {
         final result = await tool.execute({'textContent': 'Organic chemistry'});
 
         expect(result['success'], isFalse);
-        expect(result['error'], contains('studentId'));
+        expect(result['error'], contains('student id'));
         expect(repo.saved, isEmpty);
       });
 

@@ -33,6 +33,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     calls.add(modelId);
     return Result.success(response);
@@ -695,6 +696,35 @@ void main() {
       final result = parser.parse('not json at all');
       expect(result, isEmpty);
     });
+
+    test('keeps valid questions when one array item is malformed (#1637)', () {
+      final result =
+          parser.parse('[{"text":"q1"}, 42, {"text":"q2"}]');
+      expect(result.length, 2);
+      expect(result[0]['text'], 'q1');
+      expect(result[1]['text'], 'q2');
+    });
+
+    test('keeps valid questions in the wrapper form with a malformed item (#1637)',
+        () {
+      final result =
+          parser.parse('{"questions":[{"text":"q1"}, 42, {"text":"q2"}]}');
+      expect(result.length, 2);
+      expect(result[0]['text'], 'q1');
+      expect(result[1]['text'], 'q2');
+    });
+
+    test('surfaces the dropped item error instead of hiding it (#1637)', () {
+      final outcome =
+          parser.parseWithOutcome('[{"text":"q1"}, 42, {"text":"q2"}]');
+
+      // Both valid items survive AND the dropped item is reported.
+      expect(outcome.items, hasLength(2));
+      expect(outcome.hasErrors, isTrue);
+      expect(outcome.errors.single.index, 1);
+      expect(outcome.errors.single.value, 42);
+      expect(outcome.errors.single.error, isA<FormatException>());
+    });
   });
 
   group('ChunkedContentProcessor.generateQuestionsFromChunks caps', () {
@@ -848,6 +878,7 @@ class _FailingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalled = true;
     return Result.failure('llm down');
@@ -879,6 +910,7 @@ class _RetryingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCallCount++;
     if (chatCallCount <= failuresBeforeSuccess) {
@@ -913,6 +945,7 @@ class _ContentBasedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     for (final entry in responsesByMarker.entries) {
       if (message.contains(entry.key)) {

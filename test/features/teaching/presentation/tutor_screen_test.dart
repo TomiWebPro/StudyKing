@@ -10,14 +10,16 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
-import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
-import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
+import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -34,6 +36,10 @@ import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgent
 import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart' show studyCapGuardProvider;
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
+import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -64,6 +70,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatFeatures.add(feature);
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
@@ -81,6 +88,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'Mock tutor response for: $message';
   }
@@ -106,6 +114,7 @@ class _SlowStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -122,6 +131,7 @@ class _SlowStreamLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'partial tutor reply';
     await Future.delayed(const Duration(seconds: 2));
@@ -160,6 +170,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -176,6 +187,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -188,6 +200,54 @@ class _MidStreamFailureLlmService extends LlmService {
       await _beforeFailure;
     }
     throw Exception('Connection refused');
+  }
+}
+
+/// LLM whose stream still surfaces the legacy failover marker (#1140)
+/// before the backup's answer, to prove the screen shows the localized
+/// banner out of band and the marker never reaches a chat bubble or the
+/// persisted history.
+class _FailoverMarkerLlmService extends LlmService {
+  _FailoverMarkerLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async* {
+    yield llmProviderFailoverMarker;
+    yield 'Backup tutor reply';
   }
 }
 
@@ -216,6 +276,7 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -232,6 +293,7 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 2) {
@@ -269,6 +331,7 @@ class _FailSubsequentStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -285,6 +348,7 @@ class _FailSubsequentStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -427,6 +491,42 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String> getStudentId() => Result.success('test-student-id');
 }
 
+/// Records submitted feedback in memory and answers [getByLesson] from it,
+/// so a test can prove the summary dialog links feedback to the ended lesson.
+class _RecordingLessonFeedbackRepo extends LessonFeedbackRepository {
+  final List<LessonFeedbackModel> stored = [];
+
+  @override
+  Future<Result<String>> submitFeedback({
+    required String studentId,
+    required String targetType,
+    String? lessonId,
+    String? messageId,
+    String sentiment = 'none',
+    int starRating = 0,
+    String? comment,
+    bool reportedIncorrect = false,
+  }) async {
+    final model = LessonFeedbackModel(
+      id: 'fb-${stored.length}',
+      studentId: studentId,
+      targetType: targetType,
+      lessonId: lessonId,
+      messageId: messageId,
+      sentiment: sentiment,
+      starRating: starRating,
+      comment: comment,
+      reportedIncorrect: reportedIncorrect,
+    );
+    stored.add(model);
+    return Result.success(model.id);
+  }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getByLesson(String lessonId) async =>
+      Result.success(stored.where((f) => f.lessonId == lessonId).toList());
+}
+
 class _FakeVoiceService extends VoiceService {
   @override
   bool get isAvailable => true;
@@ -455,10 +555,13 @@ class _FakeTutorService extends TutorService {
   final List<String?> cancelledSessionIds = [];
   int endLessonCalls = 0;
 
+  /// Active lesson id exposed through [currentLessonId]; cleared by
+  /// [endLesson] like the real service's end-of-lesson reset (#2446).
+  String? activeLessonId;
+
   /// Number of initial `cancelActiveSession` calls that return a failure,
   /// so the discard-retry path can be exercised (#1583, #2398).
   int cancelFailures;
-
   /// Number of initial `endLesson` calls that return a failure (#1008).
   final int endLessonFailures;
 
@@ -483,6 +586,9 @@ class _FakeTutorService extends TutorService {
 
   @override
   List<LessonBlock>? get currentLessonBlocks => lessonBlocks;
+
+  @override
+  String? get currentLessonId => activeLessonId;
 
   @override
   Future<Result<ConversationManager>> startLesson({
@@ -535,6 +641,7 @@ class _FakeTutorService extends TutorService {
     if (endLessonCalls <= endLessonFailures) {
       return Result.failure('Simulated persistence failure');
     }
+    activeLessonId = null;
     return Result.success(null);
   }
 }
@@ -564,6 +671,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
   }
@@ -580,6 +688,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -620,6 +729,36 @@ class _FailOnceTutorService extends _FakeTutorService {
       openedLessonId: openedLessonId,
       localeName: localeName,
     );
+  }
+}
+
+Topic _prerequisiteTopic() => Topic(
+      id: 'prereq-1',
+      subjectId: 'math',
+      title: 'Fractions',
+      description: '',
+      syllabusText: '',
+    );
+
+/// Prerequisite checker that always reports one unmet prerequisite, so the
+/// tutor's prerequisite dialog is shown without real Hive-backed repos.
+class _FakePrerequisiteCheckService extends PrerequisiteCheckService {
+  _FakePrerequisiteCheckService({required this.unmetTopics});
+
+  final List<Topic> unmetTopics;
+  int checkCalls = 0;
+
+  @override
+  Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
+    required String topicId,
+    required String studentId,
+    double masteryThreshold = 0.8,
+  }) async {
+    checkCalls++;
+    return Result.success(PrerequisiteCheckResult(
+      isReady: false,
+      unmetPrerequisiteTopics: unmetTopics,
+    ));
   }
 }
 
@@ -764,13 +903,36 @@ class _CountingFeedbackRepository extends LessonFeedbackRepository {
   }
 }
 
+/// The repository is never touched: every cap method is overridden.
+class _StubTimerService extends StudyTimerService {
+  _StubTimerService() : super(repository: SessionRepository());
+}
+
+class _FakeCapGuard extends StudyCapGuard {
+  _FakeCapGuard({Result<StudyCapStartDecision>? start})
+      : startResult = start ?? Result.success(StudyCapStartDecision.disabled),
+        super(timerService: _StubTimerService());
+
+  final Result<StudyCapStartDecision> startResult;
+  int startChecks = 0;
+
+  @override
+  Future<Result<StudyCapStartDecision>> checkBeforeStart({
+    int additionalMinutes = 0,
+  }) async {
+    startChecks++;
+    return startResult;
+  }
+}
+
 Widget _wrapApp(
   Widget child, {
   TestNavigatorObserver? navigatorObserver,
   Locale? locale,
   double textScale = 1,
   List<Override> extraOverrides = const [],
-}) {
+  StudyCapGuard? capGuard,
+  LessonFeedbackRepository? feedbackRepo,}) {
   return ProviderScope(
     overrides: [
       studentIdValueProvider.overrideWith((ref) => 'test-student-id'),
@@ -778,8 +940,10 @@ Widget _wrapApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
-      ...extraOverrides,
-    ],
+      if (feedbackRepo != null)
+        lessonFeedbackRepositoryProvider.overrideWithValue(feedbackRepo),
+      studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
+      ...extraOverrides,    ],
     child: MaterialApp(
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -847,6 +1011,68 @@ void main() {
         );
       }
     }
+
+    testWidgets('an exhausted daily cap warns before the lesson starts', (tester) async {
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        capGuard: guard,
+      ));
+      // The cap dialog leaves the tutor's loading indicator animating, so
+      // settle only for bounded frames instead of pumpAndSettle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text(l10n.dailyCapWarningTitle), findsOneWidget);
+      expect(guard.startChecks, 1);
+      expect(find.textContaining('Mock tutor response'), findsNothing,
+          reason: 'the lesson must not start while the cap dialog is up');
+    });
+
+    testWidgets('declining the cap warning leaves the tutor screen', (tester) async {
+      final observer = TestNavigatorObserver();
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        navigatorObserver: observer,
+        capGuard: guard,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(l10n.cancel),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(observer.poppedRoutes, isNotEmpty,
+          reason: 'declining the cap must not keep the lesson open');
+      expect(find.byType(TutorScreen), findsNothing);
+    });
 
     testWidgets('empty conversation action focuses the composer', (tester) async {
       final focus = FocusNode();
@@ -1160,6 +1386,42 @@ void main() {
       expect(find.text('Hello tutor'), findsOneWidget);
     });
 
+    testWidgets(
+        'provider failover shows localized banner and keeps marker out of '
+        'chat and history (#1140)', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final tutorService = _FakeTutorService(
+        llmService: _FailoverMarkerLlmService(),
+      );
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Localized out-of-band banner is visible...
+      expect(find.text(l10n.providerFailoverNotice), findsOneWidget);
+      // ...the backup answer renders as the tutor reply...
+      expect(find.text('Backup tutor reply'), findsOneWidget);
+      // ...and the English control marker appears in no Text widget.
+      final markerInUi = find.byWidgetPredicate(
+        (w) => w is Text && (w.data ?? '').contains('Primary provider failed'),
+      );
+      expect(markerInUi, findsNothing);
+      // Persisted history is clean too.
+      final persisted = tutorService.lastManager!.messages
+          .map((m) => m.content)
+          .join();
+      expect(persisted, isNot(contains('Primary provider failed')));
+      expect(persisted, contains('Backup tutor reply'));
+    });
+
     testWidgets('displays tutor reply progressively while streaming', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
@@ -1253,6 +1515,47 @@ void main() {
       expect(find.textContaining('now complete'), findsOneWidget);
     });
 
+    testWidgets('ending the lesson stops a reply still streaming (#3474)',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: _SlowStreamLlmService()),
+        ),
+      ));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      await tester.enterText(find.byType(TextField), 'Explain this');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      // Past the point where the stream would have sent its second chunk.
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      expect(find.byIcon(Icons.stop_rounded), findsNothing);
+      // Only the greeting was ever completed.
+      expect(
+        find.textContaining('now complete', skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('end lesson button shows confirmation then summary dialog', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
@@ -1284,6 +1587,61 @@ void main() {
 
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(find.text('Lesson Complete'), findsOneWidget);
+    });
+
+    testWidgets('lesson summary feedback stores the ended lesson id (#2446)',
+        (tester) async {
+      final feedbackRepo = _RecordingLessonFeedbackRepo();
+      final tutorService = _FakeTutorService()
+        ..activeLessonId = 'lesson-42';
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+        feedbackRepo: feedbackRepo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(find.text('Lesson Complete'), findsOneWidget);
+      // The ended lesson's id was captured before endLesson cleared it.
+      expect(tutorService.activeLessonId, isNull);
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      // A valueless feedback row is never stored (#2468), so give the widget
+      // some input before submitting - the lesson id is what this test pins.
+      final star = find.byIcon(Icons.star_outline_rounded).first;
+      await tester.ensureVisible(star);
+      await tester.pumpAndSettle();
+      await tester.tap(star);
+      await tester.pumpAndSettle();
+      final submit = find.text(l10n.feedbackSubmit);
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      expect(feedbackRepo.stored, hasLength(1));
+      expect(feedbackRepo.stored.single.lessonId, 'lesson-42');
+      final rows = await feedbackRepo.getByLesson('lesson-42');
+      expect(rows.data, hasLength(1));
     });
 
     testWidgets('end lesson does not generate a discarded summary', (tester) async {
@@ -2315,5 +2673,151 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    // #2513: the prerequisite dialog outcome was inverted.
+    group('prerequisite dialog', () {
+      Future<void> pumpTutor(
+        WidgetTester tester, {
+        required TutorService tutorService,
+        required PrerequisiteCheckService prerequisiteService,
+        TestNavigatorObserver? navigatorObserver,
+      }) async {
+        await tester.pumpWidget(_wrapApp(
+          Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => TutorScreen(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra',
+                        subjectId: 'math',
+                        tutorService: tutorService,
+                        prerequisiteCheckService: prerequisiteService,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open tutor'),
+                ),
+              ),
+            ),
+          ),
+          navigatorObserver: navigatorObserver,
+        ));
+        await tester.tap(find.text('Open tutor'));
+        await tester.pump();
+        // The loading spinner animates forever, so pump fixed durations
+        // instead of pumpAndSettle while the tutor is initializing.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      testWidgets('Continue Anyway keeps the tutor and starts the lesson',
+          (tester) async {
+        final tutorService = _FakeTutorService();
+        final observer = TestNavigatorObserver();
+        final prereq = _FakePrerequisiteCheckService(
+          unmetTopics: [_prerequisiteTopic()],
+        );
+
+        await pumpTutor(
+          tester,
+          tutorService: tutorService,
+          prerequisiteService: prereq,
+          navigatorObserver: observer,
+        );
+
+        expect(prereq.checkCalls, 1);
+        expect(find.text('Continue Anyway'), findsOneWidget);
+
+        await tester.tap(find.text('Continue Anyway'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(tutorService.managers, hasLength(1));
+        expect(find.byType(TutorScreen), findsOneWidget);
+        // Only the dialog route closed; the tutor route stayed.
+        expect(observer.poppedRoutes.whereType<MaterialPageRoute>(), isEmpty);
+      });
+
+      testWidgets('Practice Prerequisites leaves the tutor without starting the lesson',
+          (tester) async {
+        final tutorService = _FakeTutorService();
+        final observer = TestNavigatorObserver();
+        final prereq = _FakePrerequisiteCheckService(
+          unmetTopics: [_prerequisiteTopic()],
+        );
+
+        await pumpTutor(
+          tester,
+          tutorService: tutorService,
+          prerequisiteService: prereq,
+          navigatorObserver: observer,
+        );
+
+        await tester.tap(find.text('Practice Prerequisites'));
+        await tester.pumpAndSettle();
+
+        expect(tutorService.managers, isEmpty);
+        expect(find.byType(TutorScreen), findsNothing);
+        // The dialog route and then the tutor page route were popped.
+        expect(
+          observer.poppedRoutes.whereType<MaterialPageRoute>(),
+          hasLength(1),
+        );
+      });
+    });
+  });
+
+  // #3342: the lesson summary's stat chips were a plain Row, so at the
+  // supported 2.0x text scale (and in es) their intrinsic widths painted a
+  // RenderFlex overflow. They are a Wrap now.
+  group('text scale (#3342)', () {
+    testWidgets('lesson summary dialog fits at 2.0x in es', (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Confirmation dialog: its only FilledButton ends the lesson.
+      final confirmation = find.byType(AlertDialog);
+      expect(confirmation, findsOneWidget);
+      await tester.tap(
+        find.descendant(of: confirmation, matching: find.byType(FilledButton)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // The summary dialog rendered (its title is localised)...
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text(l10n.lessonComplete), findsOneWidget);
+      // ...without any RenderFlex overflow at 2.0x in es.
+      expect(tester.takeException(), isNull);
+    });
   });
 }

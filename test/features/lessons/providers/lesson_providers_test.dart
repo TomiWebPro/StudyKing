@@ -237,6 +237,7 @@ void main() {
       final fakeSessionRepo = FakeSessionRepository(seed: [
         Session(
           id: 'wired-session',
+          status: SessionStatus.inProgress,
           studentId: 'stu1',
           type: SessionType.tutoring,
           startTime: DateTime.now(),
@@ -476,6 +477,7 @@ class _CapturingLessonLlm extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     return Result.success('[{"type":"slide","content":"Photosynthesis"}]');
@@ -525,6 +527,7 @@ class _ScriptedSlideDeckLlm extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     capturedFeatures.add(feature);
@@ -672,6 +675,7 @@ class _FakeSlideDeckLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     if (feature == 'slide_deck_structure') {

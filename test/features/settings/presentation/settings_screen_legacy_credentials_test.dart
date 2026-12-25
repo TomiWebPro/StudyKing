@@ -12,11 +12,13 @@ import 'settings_screen_test_helpers.dart';
 /// Restore fake that captures what the screen deserializes instead of writing
 /// to Hive, so the test focuses on the legacy-credential handling (#1371).
 class _CapturingBackupService extends FakeDataBackupService {
-  _CapturingBackupService(this.legacyRecord);
+  _CapturingBackupService(this.legacyRecord, {this.failRestore = false});
 
   final Map<String, dynamic> legacyRecord;
+  final bool failRestore;
   Map<String, dynamic>? deserializedSettings;
   bool applyRestoreCalled = false;
+  bool? mergeArgument;
 
   @override
   Future<Result<Map<String, List<Map<String, dynamic>>>>> restoreData(
@@ -35,6 +37,10 @@ class _CapturingBackupService extends FakeDataBackupService {
     ({String previousId, String currentId})? studentIdRemap,
   }) async {
     applyRestoreCalled = true;
+    mergeArgument = merge;
+    if (failRestore) {
+      return Result.failure('Simulated restore failure');
+    }
     for (final entry in data.entries) {
       for (final record in entry.value) {
         final value = deserialize(entry.key, record);
@@ -82,7 +88,8 @@ void main() {
         '_backupKey': 'settings',
       };
 
-  Future<void> startImport(WidgetTester tester) async {
+  Future<void> startImport(WidgetTester tester,
+      {String restoreMethod = 'Overwrite all'}) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       pickerChannel,
       (call) => call.method == 'custom'
@@ -103,12 +110,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Restore strategy dialog.
-    await tester.tap(find.text('Overwrite all'));
+    await tester.tap(find.text(restoreMethod));
     await tester.pumpAndSettle();
   }
 
   testWidgets(
-      'restoring a legacy settings record keeps its API keys in secure storage',
+      'overwrite restore migrates a legacy settings record API keys into secure storage',
       (tester) async {
     final secure = FakeSecureApiKeyService();
     final backup = _CapturingBackupService(legacySettingsRecord());
@@ -120,7 +127,9 @@ void main() {
 
     await startImport(tester);
 
-    // The keys were moved into secure storage before the record was rewritten...
+    // The keys were moved into secure storage once the record was rewritten...
+    expect(backup.applyRestoreCalled, isTrue);
+    expect(backup.mergeArgument, isFalse);
     expect(secure.savedApiKey, equals('sk-legacy-primary'));
     expect(secure.savedBackupApiKey, equals('sk-legacy-backup'));
     // ...and the restored settings record carries no plaintext key.
@@ -131,8 +140,48 @@ void main() {
     expect(restored['selectedModel'], equals('gpt-4o-mini'));
   });
 
+  testWidgets('merge restore leaves the current API keys untouched',
+      (tester) async {
+    final secure = FakeSecureApiKeyService();
+    final backup = _CapturingBackupService(legacySettingsRecord());
+    await pumpWithSettings(
+      tester,
+      backupService: backup,
+      secureApiKeyService: secure,
+    );
+
+    // A merge restore skips the settings record (its key always exists), so
+    // migrating the backup's legacy keys would only overwrite the live ones
+    // (#3368).
+    await startImport(tester, restoreMethod: 'Merge (skip existing)');
+
+    expect(backup.applyRestoreCalled, isTrue);
+    expect(backup.mergeArgument, isTrue);
+    expect(secure.savedApiKey, isNull);
+    expect(secure.savedBackupApiKey, isNull);
+  });
+
+  testWidgets('a failed restore leaves the current API keys untouched',
+      (tester) async {
+    final secure = FakeSecureApiKeyService();
+    final backup =
+        _CapturingBackupService(legacySettingsRecord(), failRestore: true);
+    await pumpWithSettings(
+      tester,
+      backupService: backup,
+      secureApiKeyService: secure,
+    );
+
+    await startImport(tester);
+
+    expect(backup.applyRestoreCalled, isTrue);
+    expect(secure.savedApiKey, isNull);
+    expect(secure.savedBackupApiKey, isNull);
+    expect(find.textContaining('Import failed'), findsOneWidget);
+  });
+
   testWidgets(
-      'a secure-storage failure aborts the restore with an explicit error',
+      'a secure-storage failure after the restore is surfaced without blocking it',
       (tester) async {
     final secure = FakeSecureApiKeyService()..failSaves = true;
     final backup = _CapturingBackupService(legacySettingsRecord());
@@ -144,8 +193,12 @@ void main() {
 
     await startImport(tester);
 
-    expect(backup.applyRestoreCalled, isFalse,
-        reason: 'the restore must not proceed when the keys cannot be kept');
-    expect(find.textContaining('Import failed'), findsOneWidget);
+    expect(backup.applyRestoreCalled, isTrue,
+        reason: 'the restore itself already succeeded');
+    expect(
+      find.textContaining('legacy API keys could not be saved'),
+      findsOneWidget,
+    );
+    expect(find.text('Data restored successfully'), findsOneWidget);
   });
 }
