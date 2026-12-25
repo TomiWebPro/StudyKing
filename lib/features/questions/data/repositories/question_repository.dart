@@ -25,6 +25,68 @@ class QuestionRepository extends Repository<Question>
     }, context: 'QuestionRepository.init');
   }
 
+  /// Every write goes through here, so a verification can never outlive the
+  /// content it attested to: when a write changes the question or its answer
+  /// key without also updating [Question.answerVerification]/
+  /// [Question.verificationSource], the stale verification is reset (#3309).
+  /// An explicit verification update in the same write (e.g. a human
+  /// approving the key) is kept as given.
+  @override
+  Future<Result<void>> put(String key, Question item) async {
+    var toStore = item;
+    try {
+      if (isOpen) {
+        final stored = box.get(key);
+        if (stored != null &&
+            !_verificationChanged(stored, item) &&
+            _gradingContentChanged(stored, item)) {
+          _logger.i(
+            'Invalidating answer verification for $key: question content changed',
+          );
+          toStore = item.copyWith(
+            answerVerification: AnswerVerification.unverified,
+            verificationSource: VerificationSource.none,
+          );
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to compare stored question $key before write', e);
+    }
+    return super.put(key, toStore);
+  }
+
+  static bool _verificationChanged(Question stored, Question incoming) =>
+      stored.answerVerification != incoming.answerVerification ||
+      stored.verificationSource != incoming.verificationSource;
+
+  /// Whether [incoming] grades answers differently from [stored]: the text
+  /// the student answers, the question type, the options, the accepted answer
+  /// types or the answer key itself.
+  static bool _gradingContentChanged(Question stored, Question incoming) {
+    if (stored.text != incoming.text) return true;
+    if (stored.type != incoming.type) return true;
+    if (stored.allowedAnswerTypes != incoming.allowedAnswerTypes) return true;
+    if (!_sameIds(stored.options, incoming.options)) return true;
+    final a = stored.markscheme;
+    final b = incoming.markscheme;
+    if (a == null || b == null) return a != b;
+    if (a.correctAnswer != b.correctAnswer) return true;
+    if (!_sameIds(a.acceptableAnswers, b.acceptableAnswers)) return true;
+    if (a.markschemePoints != b.markschemePoints) return true;
+    if (a.steps.length != b.steps.length) return true;
+    for (var i = 0; i < a.steps.length; i++) {
+      final sa = a.steps[i];
+      final sb = b.steps[i];
+      if (sa.stepNumber != sb.stepNumber ||
+          sa.requiredAnswer != sb.requiredAnswer ||
+          sa.points != sb.points ||
+          sa.description != sb.description) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<Result<void>> create(Question question) async {
     try {
       final result = await save(question.id, question);
@@ -77,10 +139,16 @@ class QuestionRepository extends Repository<Question>
   ///
   /// Vision Next-Term §4.3: generated artefacts stay flagged until a
   /// human/validator approves them. This is the only transition path.
+  ///
+  /// [answerVerification]/[verificationSource] update the answer-key
+  /// verification state in the same write (#3309), so a status and its
+  /// verification can never disagree. Omitted values keep the stored ones.
   Future<Result<void>> setValidationStatus(
     String questionId,
-    ValidationStatus status,
-  ) async {
+    ValidationStatus status, {
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
+  }) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_box_not_open');
@@ -91,6 +159,8 @@ class QuestionRepository extends Repository<Question>
       }
       final updated = question.copyWith(
         validationStatus: status,
+        answerVerification: answerVerification,
+        verificationSource: verificationSource,
         updatedAt: DateTime.now(),
       );
       return await save(questionId, updated);
@@ -421,8 +491,9 @@ class QuestionRepository extends Repository<Question>
         markscheme: markscheme,
         updatedAt: DateTime.now(),
       );
-      await box.put(questionId, updated);
-      return Result.success(null);
+      // put() invalidates the old verification: it attested to the replaced
+      // key, not this one (#3309).
+      return await put(questionId, updated);
     } catch (e) {
       _logger.w('Error updating markscheme', e);
       return Result.failure(e.toString());

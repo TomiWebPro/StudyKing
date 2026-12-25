@@ -6,6 +6,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/data/models/session_draft.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_session_stats_bar.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 import '../shared_test_helpers.dart';
@@ -266,6 +267,90 @@ void main() {
 
       expect(find.text(_l10n.resumeSessionTitle), findsNothing);
       expect(draftRepo.drafts, isEmpty);
+    });
+
+    testWidgets(
+        'resume keeps answered questions that are no longer in the new selection (#3710)',
+        (tester) async {
+      final sessionRepo = FakeSessionRepository();
+      final draftRepo = FakeSessionDraftRepository();
+      final all = _questions(8);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'practice_seed',
+        studentId: 'test-student-id',
+        subjectId: 'subject-a',
+        kind: SessionDraftKind.practice,
+        startedAt: DateTime.now().subtract(const Duration(minutes: 5)),
+        updatedAt: DateTime.now(),
+        currentIndex: 5,
+        questionIds: [for (var i = 1; i <= 5; i++) 'q$i'],
+        answers: [
+          for (var i = 1; i <= 5; i++)
+            SessionDraftAnswer(
+              questionId: 'q$i',
+              isCorrect: i.isOdd,
+              userAnswer: 'a$i',
+              timeSpentMs: 1000,
+            ),
+        ],
+      ));
+
+      // The relaunch serves only the remaining questions (spaced repetition
+      // excludes answered items through their future nextReview), while the
+      // questions box still holds the answered ones.
+      final selection = Result.success(all.sublist(5));
+      await tester.pumpWidget(sessionApp(
+        result: selection,
+        orderedQuestionIds: const ['q6', 'q7', 'q8'],
+        questionRepository: FakeQuestionRepository(selection, byIdExtra: all),
+        sessionRepo: sessionRepo,
+        draftRepo: draftRepo,
+      ));
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_l10n.resumeSessionTitle), findsOneWidget);
+      await tester.tap(find.text(_l10n.resume));
+      await tester.pumpAndSettle();
+
+      // All five restored answers are counted even though none of their
+      // questions is part of the new selection.
+      expect(
+        tester
+            .widget<PracticeSessionStatsBar>(
+                find.byType(PracticeSessionStatsBar))
+            .answeredCount,
+        5,
+      );
+      expect(find.text('Question 6'), findsOneWidget);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.exit));
+      await tester.pumpAndSettle();
+
+      expect(sessionRepo.sessions, hasLength(1));
+      expect(sessionRepo.sessions.single.questionsAnswered, 5);
+      expect(sessionRepo.sessions.single.correctAnswers, 3);
+      expect(draftRepo.drafts, isEmpty);
+    });
+
+    testWidgets('lifecycle pause snapshots the typed but unsubmitted answer',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      await tester.pumpWidget(sessionApp(
+        result: Result.success(_questions(2)),
+        orderedQuestionIds: const ['q1', 'q2'],
+        draftRepo: draftRepo,
+      ));
+      await _openSession(tester);
+
+      await tester.enterText(find.byType(TextField).first, 'half typed');
+      await tester.pump();
+      await _sendLifecycle(tester, AppLifecycleState.paused);
+
+      expect(draftRepo.drafts, hasLength(1));
+      expect(draftRepo.drafts.single.pendingAnswers['q1'], 'half typed');
     });
   });
 }
