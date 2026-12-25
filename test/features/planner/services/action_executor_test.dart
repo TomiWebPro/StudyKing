@@ -15,6 +15,20 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool regenerateCalled = false;
   double? lastAdjustmentFactor;
   String? lastStudentId;
+  PersonalLearningPlan? regeneratedPlan = PersonalLearningPlan(
+    studentId: 'student-1',
+    generatedAt: DateTime(2025, 1, 1),
+    dailyPlans: const [],
+    summary: PlanSummary(
+      totalQuestions: 0,
+      totalMinutes: 0,
+      newTopics: 0,
+      reviewTopics: 0,
+      estimatedCoverage: 0.0,
+      focusAreas: const [],
+    ),
+    recommendations: const [],
+  );
 
   _FakePlanAdherenceOrchestrator() : super();
 
@@ -24,7 +38,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
     lastAdjustmentFactor = adjustmentFactor;
     lastStudentId = studentId;
     if (suggestFailure) return Result.failure('suggest failed');
-    return Result.success(null);
+    return Result.success(regeneratedPlan);
   }
 
   @override
@@ -53,6 +67,8 @@ class FakePlannerService extends PlannerService {
   bool throwOnSchedule = false;
   bool throwOnCancel = false;
   bool throwOnRegenerate = false;
+  String? lastActivePlanId;
+  bool activateShouldFail = false;
 
   // Atomic in-place reschedule (1860): mirrors PlannerService.rescheduleLesson
   // semantics — one stored session per id, moved only on success.
@@ -177,6 +193,13 @@ class FakePlannerService extends PlannerService {
     regenerateCalled = true;
     lastAdjustmentFactor = adjustmentFactor;
     return regenerateResult;
+  }
+
+  @override
+  Future<Result<void>> setActivePlanId(String planId) async {
+    if (activateShouldFail) return Result.failure('activate failed');
+    lastActivePlanId = planId;
+    return Result.success(null);
   }
 
   // createPlan execution (#2781): the UI-confirmed pending action reaches
@@ -1044,6 +1067,54 @@ void main() {
           final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
           expect(orch.regenerateCalled, isTrue);
           expect(orch.lastAdjustmentFactor, 0.0);
+        });
+
+        test('activates the regenerated plan instead of discarding it (#2374)',
+            () async {
+          final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
+          final regenerated = orch.regeneratedPlan!;
+          final action = createAction(
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+
+          final result = await executor.execute(action);
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, ActionExecutionOutcome.executed);
+          expect(plannerService.lastActivePlanId, regenerated.planId,
+              reason: 'the regenerated plan must be made active, not dropped');
+        });
+
+        test('returns failure without activating when regeneration yields '
+            'no plan (#2374)', () async {
+          final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
+          orch.regeneratedPlan = null;
+          final action = createAction(
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+
+          final result = await executor.execute(action);
+
+          expect(result.isFailure, isTrue);
+          expect(plannerService.lastActivePlanId, isNull);
+        });
+
+        test('returns failure when activating the regenerated plan fails '
+            '(#2374)', () async {
+          plannerService.activateShouldFail = true;
+          final action = createAction(
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+
+          final result = await executor.execute(action);
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('activate failed'));
+          expect(plannerService.lastActivePlanId, isNull,
+              reason: 'a failed activation must not be reported as applied');
         });
       });
 

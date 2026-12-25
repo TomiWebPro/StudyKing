@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/r99_shapes.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/widgets/r99/r99_conductor.dart';
 import 'package:studyking/core/widgets/r99/r99_marks.dart';
+import 'package:studyking/core/widgets/r99/r99_spring.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Side navigation of the 1999 interface: a column of diamonds. The current
@@ -67,28 +69,30 @@ class R99Rail extends StatelessWidget {
                     child: IntrinsicHeight(
                       child: Stack(
                         children: [
-                          Column(
-                            children: [
-                              for (final (index, label) in items.indexed)
-                                // All of one height, so that the mark can go
-                                // from one to the next.
-                                Expanded(
-                                  child: _RailItem(
-                                    style: style,
-                                    index: index,
-                                    label: label,
-                                    tabLabel: l10n.tabLabel(
-                                      tabIndex: index + 1,
-                                      tabCount: items.length,
+                          R99Touch(
+                            child: Column(
+                              children: [
+                                for (final (index, label) in items.indexed)
+                                  // All of one height, so that the mark can go
+                                  // from one to the next.
+                                  Expanded(
+                                    child: _RailItem(
+                                      style: style,
+                                      index: index,
+                                      label: label,
+                                      tabLabel: l10n.tabLabel(
+                                        tabIndex: index + 1,
+                                        tabCount: items.length,
+                                      ),
+                                      selected: index == selectedIndex,
+                                      remaining: running?.$1 == index
+                                          ? running?.$2
+                                          : null,
+                                      onTap: () => onSelected(index),
                                     ),
-                                    selected: index == selectedIndex,
-                                    remaining: running?.$1 == index
-                                        ? running?.$2
-                                        : null,
-                                    onTap: () => onSelected(index),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                           Positioned.fill(
                             child: _Traveller(
@@ -150,7 +154,7 @@ class _RailItem extends StatefulWidget {
 }
 
 class _RailItemState extends State<_RailItem> {
-  bool _hovered = false;
+  bool _hovered = false, _pressed = false;
 
   /// The number of the page, or the time that is left there.
   Widget _note(Duration? left) => Text(
@@ -170,7 +174,7 @@ class _RailItemState extends State<_RailItem> {
   Widget build(BuildContext context) {
     final style = widget.style;
     final selected = widget.selected;
-    final color = selected
+    final color = selected || _pressed
         ? style.accentText
         : _hovered
         ? style.text
@@ -182,6 +186,7 @@ class _RailItemState extends State<_RailItem> {
         child: InkWell(
           onTap: widget.onTap,
           onHover: (value) => setState(() => _hovered = value),
+          onHighlightChanged: (value) => setState(() => _pressed = value),
           hoverColor: Colors.transparent,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 58),
@@ -272,8 +277,8 @@ class _Traveller extends StatelessWidget {
       tween: Tween(end: index.toDouble()),
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : const Duration(milliseconds: 260),
-      curve: const Cubic(0.3, 0, 0.15, 1),
+          : const Duration(milliseconds: 520),
+      curve: const R99SpringCurve(R99Swing(0.36, 0.62), 0.52),
       builder: (context, at, _) =>
           CustomPaint(painter: _TravellerPainter(style.accentText, at, count)),
     ),
