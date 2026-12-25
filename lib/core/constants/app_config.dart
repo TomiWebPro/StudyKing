@@ -41,7 +41,6 @@ class AppConfig {
       'defaultThemeMode': UiConfig.defaultThemeMode.name,
       'cacheExpirationHours': CacheConfig.cacheExpiration.inHours,
       'performanceOptimization': true,
-      'requireAuthentication': SecurityConfig.requireAuthentication(environment),
     };
   }
 

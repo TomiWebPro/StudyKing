@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:hive/hive.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class TestBinaryWriter implements BinaryWriter {
   final Map<int, dynamic> _cache;
@@ -229,6 +230,71 @@ class TestBinaryReader implements BinaryReader {
 /// });
 /// ```
 class HiveTestHelper {
+  static final Logger _logger = Logger('HiveTestHelper');
+  static final Map<String, Box<dynamic>> _trackedBoxes = <String, Box<dynamic>>{};
+  static final List<String> _trackedTempDirs = <String>[];
+
+  /// Initialises Hive with a temporary directory, remembers it and returns
+  /// the path.
+  ///
+  /// Call from `setUpAll` or `setUp`; [tearDownHive] deletes the directory.
+  static Future<String> setUpHive() async {
+    final path = Directory.systemTemp.createTempSync('hive_test_').path;
+    Hive.init(path);
+    _trackedTempDirs.add(path);
+    return path;
+  }
+
+  /// Opens [name] and remembers it so [tearDownHive] closes it.
+  static Future<Box<E>> openTrackedBox<E>(String name) async {
+    final box = await Hive.openBox<E>(name);
+    _trackedBoxes[name] = box;
+    return box;
+  }
+
+  /// Remembers an already-open [box] so [tearDownHive] closes it.
+  static void trackBox(Box<dynamic> box) => _trackedBoxes[box.name] = box;
+
+  /// Closes every tracked box, any remaining open box, and deletes the
+  /// temporary directories created by [setUpHive].
+  ///
+  /// Call from `tearDown` or `tearDownAll`.
+  static Future<void> tearDownHive() async {
+    for (final box in _trackedBoxes.values.toList()) {
+      try {
+        await box.close();
+      } catch (e, st) {
+        _logger.w(
+          'Failed to close Hive box "${box.name}" during test teardown',
+          e,
+          st,
+        );
+      }
+    }
+    _trackedBoxes.clear();
+    // Boxes opened directly (e.g. by HiveInitializer.initialize()) are not
+    // tracked; Hive.close() closes those too.
+    try {
+      await Hive.close();
+    } catch (e, st) {
+      _logger.w('Failed to close Hive during test teardown', e, st);
+    }
+    for (final path in _trackedTempDirs.toList()) {
+      try {
+        await Directory(path).delete(recursive: true);
+      } on PathNotFoundException {
+        // Already deleted by the test.
+      } catch (e, st) {
+        _logger.w(
+          'Failed to delete Hive temp dir "$path" during test teardown',
+          e,
+          st,
+        );
+      }
+    }
+    _trackedTempDirs.clear();
+  }
+
   /// Initialises Hive with a temporary directory and returns the path.
   ///
   /// Call from `setUpAll` or `setUp`.
@@ -244,10 +310,16 @@ class HiveTestHelper {
   static Future<void> cleanHive(String path) async {
     try {
       await Hive.close();
-    } catch (_) {}
+    } catch (e, st) {
+      _logger.w('Failed to close Hive during test cleanup', e, st);
+    }
     try {
       await Directory(path).delete(recursive: true);
-    } catch (_) {}
+    } on PathNotFoundException {
+      // Nothing to delete.
+    } catch (e, st) {
+      _logger.w('Failed to delete Hive test dir "$path"', e, st);
+    }
   }
 
   /// Opens or reuses the settings box and sets [key] to [value].

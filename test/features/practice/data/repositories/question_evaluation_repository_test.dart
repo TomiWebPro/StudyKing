@@ -157,7 +157,6 @@ void main() {
           questionId: 'q1',
           markscheme: '42',
           correctAnswer: '42',
-          options: ['41', '42', '43'],
           explanation: 'The answer',
         );
 
@@ -166,6 +165,7 @@ void main() {
         final getResult = await repository.getEvaluation('q1');
         expect(getResult.isSuccess, isTrue);
         expect(getResult.data?.correctAnswer, '42');
+        expect(getResult.data?.acceptableAnswers, isEmpty);
       });
 
       test('skips migration when evaluation already exists', () async {
@@ -197,14 +197,25 @@ void main() {
         expect(getResult.data?.correctAnswer, 'Fallback');
       });
 
-      test('handles all null legacy fields', () async {
+      test('does not persist an all-empty legacy record', () async {
+        final result = await repository.migrateFromLegacy(questionId: 'q1');
+
+        expect(result.isSuccess, isTrue);
+        final getResult = await repository.getEvaluation('q1');
+        expect(getResult.isFailure, isTrue);
+      });
+
+      test('overwrites an existing evaluation with an empty correct answer', () async {
+        await box.put('q1', QuestionEvaluation(questionId: 'q1', correctAnswer: ''));
+
         final result = await repository.migrateFromLegacy(
           questionId: 'q1',
+          markscheme: 'Real answer',
         );
 
         expect(result.isSuccess, isTrue);
         final getResult = await repository.getEvaluation('q1');
-        expect(getResult.data?.correctAnswer, '');
+        expect(getResult.data?.correctAnswer, 'Real answer');
       });
 
       test('returns failure on box error during get', () async {
@@ -240,6 +251,17 @@ void main() {
       await Hive.deleteBoxFromDisk('question_evaluations');
     });
 
+    test('init returns failure instead of throwing on a box type mismatch',
+        () async {
+      await Hive.box<QuestionEvaluation>('question_evaluations').close();
+      final wrongBox = await Hive.openBox('question_evaluations');
+      final result = await repository.init();
+      expect(result.isFailure, isTrue);
+      await wrongBox.close();
+      // Restore a correctly typed box so the shared tearDown can close it.
+      expect((await repository.init()).isSuccess, isTrue);
+    });
+
     test('init opens box and supports CRUD', () async {
       final evaluation = QuestionEvaluation(questionId: 'q1', correctAnswer: 'Paris');
       await repository.saveEvaluation(evaluation);
@@ -253,7 +275,6 @@ void main() {
         questionId: 'q1',
         markscheme: '42',
         correctAnswer: '42',
-        options: ['41', '42', '43'],
         explanation: 'The answer',
       );
       expect(result.isSuccess, isTrue);

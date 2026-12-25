@@ -1,12 +1,30 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/milestone_timeline.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// WCAG relative contrast ratio between two opaque colors.
+double contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+}
+
+/// Circle-shaped decorations are the milestone dots (the track is a rounded rect).
+Iterable<BoxDecoration> milestoneDots(WidgetTester tester) => tester
+    .widgetList<Container>(find.byType(Container))
+    .map((c) => c.decoration)
+    .whereType<BoxDecoration>()
+    .where((d) => d.shape == BoxShape.circle);
+
 void main() {
-  Widget buildApp(Widget widget) {
+  Widget buildApp(Widget widget, {ThemeData? theme}) {
     return MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
@@ -109,11 +127,83 @@ void main() {
       ));
 
       expect(find.textContaining('Overdue Task'), findsOneWidget);
-      final container = tester.widget<Container>(
-        find.byType(Container).first,
+      final dot = milestoneDots(tester).single;
+      expect(
+        dot.color,
+        Theme.of(tester.element(find.byType(MilestoneTimeline)))
+            .colorScheme
+            .error,
       );
-      expect(container.decoration, isA<BoxDecoration>());
+      expect(dot.border!.top.width, 2);
     });
+
+    for (final mode in [Brightness.light, Brightness.dark]) {
+      testWidgets(
+          'connector track keeps >= 3:1 contrast against the card in '
+          '${mode.name} theme', (tester) async {
+        final theme = mode == Brightness.light
+            ? AppTheme.lightTheme()
+            : AppTheme.darkTheme();
+        final now = DateTime.now();
+        await tester.pumpWidget(buildApp(
+          Card(
+            child: MilestoneTimeline(
+              roadmap: RoadmapModel(
+                id: 'r1',
+                studentId: 's1',
+                goal: 'Goal',
+                createdAt: now.subtract(const Duration(days: 30)),
+                targetCompletionDate: now.add(const Duration(days: 30)),
+                milestones: [
+                  MilestoneModel(
+                    id: 'm1',
+                    title: 'Done',
+                    deadline: now.subtract(const Duration(days: 10)),
+                    order: 1,
+                    isCompleted: true,
+                  ),
+                  MilestoneModel(
+                    id: 'm2',
+                    title: 'Overdue',
+                    deadline: now.subtract(const Duration(days: 5)),
+                    order: 2,
+                  ),
+                  MilestoneModel(
+                    id: 'm3',
+                    title: 'Upcoming',
+                    deadline: now.add(const Duration(days: 5)),
+                    order: 3,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          theme: theme,
+        ));
+
+        final track = tester
+            .widget<Container>(find.byKey(MilestoneTimeline.trackKey))
+            .decoration as BoxDecoration;
+        final cardColor = theme.cardTheme.color!;
+        expect(
+          contrastRatio(track.color!, cardColor),
+          greaterThanOrEqualTo(3.0),
+          reason: 'track ${track.color} on card $cardColor',
+        );
+
+        final dots = milestoneDots(tester).toList();
+        expect(dots, hasLength(3));
+        expect(dots.map((d) => d.color).toSet(), {
+          theme.colorScheme.primary,
+          theme.colorScheme.error,
+          theme.colorScheme.tertiary,
+        });
+        for (final dot in dots) {
+          expect(dot.border!.top.color, theme.colorScheme.surface);
+          expect(dot.border!.top.width, 2);
+        }
+      });
+    }
 
     testWidgets('handles roadmap with targetCompletionDate', (tester) async {
       await tester.pumpWidget(buildApp(

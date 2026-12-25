@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -22,8 +23,9 @@ void main() {
     await Hive.close();
     try {
       await Hive.deleteFromDisk();
-    } catch (_) {
-      // best-effort cleanup
+    } catch (e, stack) {
+      // Best-effort cleanup: the temp directory is deleted right after.
+      printOnFailure('Hive.deleteFromDisk failed during teardown: $e\n$stack');
     }
     await Directory(_hivePath).delete(recursive: true);
   });
@@ -36,6 +38,20 @@ void main() {
       await service.init();
       final box = Hive.box<LearningPreference>(HiveBoxNames.learningPreferences);
       await box.clear();
+    });
+
+    test('init reconnects a service after its Hive box closes', () async {
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'quiz',
+        quizScore: 0.8,
+      );
+      await Hive.box<LearningPreference>(HiveBoxNames.learningPreferences).close();
+      await service.init();
+
+      final result = await service.getPreference('stu1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.methodEffectivenessScores['quiz'], 0.8);
     });
 
     test('getPreference returns empty preference for new student', () async {
@@ -112,6 +128,57 @@ void main() {
       final pref = (await service.getPreference('stu1')).data!;
       expect(pref.methodEffectivenessScores['quiz'], closeTo((0.8 + 0.4 + 0.4) / 3, 1e-9));
       expect(pref.methodObservationCounts['quiz'], 3);
+    });
+
+    test('preferredBlockType stays a real block type after slides and text lessons', () async {
+      // Slides lesson scores 1.0; the modality key gets the same observation.
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'visual',
+        quizScore: 1.0,
+      );
+      await service.recordVisualPreference(
+        studentId: 'stu1',
+        usedSlides: true,
+        quizScore: 1.0,
+      );
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'text',
+        quizScore: 0.0,
+      );
+      final pref = (await service.getPreference('stu1')).data!;
+      // The modality key ties the best block type; it must never be chosen.
+      expect(pref.preferredBlockType, 'visual');
+    });
+
+    test('preferredBlockType ignores modality and spaced-repetition scores above block scores', () async {
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'text',
+        quizScore: 0.3,
+      );
+      await service.recordVisualPreference(
+        studentId: 'stu1',
+        usedSlides: true,
+        quizScore: 1.0,
+      );
+      await service.recordSpacedRepetitionEffectiveness(
+        studentId: 'stu1',
+        usedSpacedRepetition: true,
+        retentionScore: 1.0,
+      );
+      // Recompute the preferred type after the analytics keys exist: the
+      // fold must stay restricted to block-type keys (#2455).
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'exercise',
+        quizScore: 0.2,
+      );
+      final pref = (await service.getPreference('stu1')).data!;
+      expect(pref.methodEffectivenessScores['visual_slides'], 1.0);
+      expect(pref.methodEffectivenessScores['sr_adherence'], 1.0);
+      expect(pref.preferredBlockType, 'text');
     });
 
     test('observation counts persist across service instances', () async {
@@ -231,6 +298,37 @@ void main() {
     });
   });
 
+  group('serialized writes (#3988)', () {
+    test('concurrent recordBlockTypeEngagement calls both survive', () async {
+      final box = _GatedLearningPreferenceBox();
+      final service = LearningMethodAnalyticsService(box: box);
+
+      // Hold the first write between its read and its put, then start a
+      // second record for the same student: unserialized, the second call
+      // reads the same pre-write snapshot and its put drops the first
+      // observation.
+      box.armGate();
+      final first = service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'quiz',
+        quizScore: 1.0,
+      );
+      await box.putStarted.future;
+      final second = service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'quiz',
+        quizScore: 0.0,
+      );
+      box.releaseGate();
+      final results = await Future.wait([first, second]);
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      final pref = (await service.getPreference('stu1')).data!;
+      expect(pref.methodObservationCounts['quiz'], 2);
+      expect(pref.methodEffectivenessScores['quiz'], closeTo(0.5, 1e-9));
+    });
+  });
+
   group('failure paths', () {
     test('getPreference before init returns failure', () async {
       final service = LearningMethodAnalyticsService();
@@ -238,4 +336,45 @@ void main() {
       expect(result.isFailure, isTrue);
     });
   });
+}
+
+/// In-memory [Box] whose next [put] can be held open, so a test can start a
+/// second read-modify-write while the first one is still between get and put.
+class _GatedLearningPreferenceBox implements Box<LearningPreference> {
+  final Map<dynamic, LearningPreference> storage = {};
+  bool _gateArmed = false;
+  Completer<void> _putGate = Completer<void>();
+  final Completer<void> putStarted = Completer<void>();
+
+  void armGate() {
+    _gateArmed = true;
+    _putGate = Completer<void>();
+  }
+
+  void releaseGate() {
+    if (!_putGate.isCompleted) _putGate.complete();
+  }
+
+  @override
+  LearningPreference? get(dynamic key, {LearningPreference? defaultValue}) =>
+      storage[key] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, LearningPreference value) async {
+    if (_gateArmed) {
+      _gateArmed = false;
+      if (!putStarted.isCompleted) putStarted.complete();
+      await _putGate.future;
+    }
+    storage[key] = value;
+  }
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<LearningPreference> get values => storage.values;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

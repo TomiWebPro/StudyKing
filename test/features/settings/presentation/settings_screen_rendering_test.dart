@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -28,6 +30,24 @@ void main() {
       expect(find.text('Study Analytics'), findsOneWidget);
       await scrollToWidget(tester, find.text('About'));
       expect(find.text('About'), findsOneWidget);
+    });
+
+    testWidgets('experimental mode offers the 1999 interface and stores it', (
+      tester,
+    ) async {
+      await pumpWithSettings(tester);
+      expect(find.text('Interface Style'), findsOneWidget);
+      expect(find.text('1999'), findsNothing);
+
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Experimental Mode'));
+      await tester.pumpAndSettle();
+      expect(fakeRepo.settings.experimentalModeEnabled, isTrue);
+      expect(fakeRepo.settings.effectiveUiStyle, AppUiStyle.standard);
+
+      // The picture above the name shows the year as well.
+      await tester.tap(find.text('1999').last);
+      await tester.pumpAndSettle();
+      expect(fakeRepo.settings.effectiveUiStyle, AppUiStyle.archive1999);
     });
 
     testWidgets('shows user management tile', (tester) async {
@@ -118,6 +138,19 @@ void main() {
       expect(find.widgetWithText(SwitchListTile, 'Plan Adjustment Alerts'), findsOneWidget);
     });
 
+    testWidgets('discloses the foreground-only nudge delivery (#1723)',
+        (tester) async {
+      await pumpWithSettings(
+        tester,
+        initialSettings: SettingsBox(studyRemindersEnabled: true),
+      );
+
+      expect(
+        find.textContaining('Nudges and digests run while StudyKing is open'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('hides notification sub-toggles when master is off', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(studyRemindersEnabled: false));
 
@@ -188,6 +221,15 @@ void main() {
 
       expect(find.text('AI Model'), findsOneWidget);
       expect(find.text('provider/'), findsOneWidget);
+    });
+
+    testWidgets('AI model label uses the canonical identity parse for variants', (tester) async {
+      await pumpWithSettings(tester, initialSettings: SettingsBox(selectedModel: 'anthropic/claude-3:opus'));
+
+      expect(find.text('AI Model'), findsOneWidget);
+      // Same ModelIdentity parse as AiModel.fromId: the colon is dropped and
+      // dashes become spaces, instead of the old settings-only re-split.
+      expect(find.text('Claude 3opus'), findsOneWidget);
     });
   });
 

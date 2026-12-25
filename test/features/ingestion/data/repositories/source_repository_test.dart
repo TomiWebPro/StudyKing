@@ -13,7 +13,7 @@ class InMemorySourceRepository extends SourceRepository {
   final Map<String, Source> _store = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async {
@@ -88,7 +88,7 @@ class FailingSaveSourceRepository extends SourceRepository {
   FailingSaveSourceRepository();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> save(String key, Source item) async =>
@@ -129,6 +129,13 @@ Source createTestSource({
     generatedQuestionIds: generatedQuestionIds,
     createdAt: createdAt,
   );
+}
+
+class _FailingOpenBoxSourceRepository extends SourceRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
 }
 
 void main() {
@@ -472,14 +479,14 @@ void main() {
         expect(matches[0].excerpt, contains('Aldol condensation'));
       });
 
-      test('search is case-insensitive via normalized matching', () async {
+      test('search is case- and accent-insensitive', () async {
         await repo.create(Source(
           id: 's1',
           title: 'Org Chem',
           type: SourceType.pdf,
           studentId: 'stu1',
           chunks: chunksJson([
-            {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+            {'chunkIndex': 0, 'text': 'Áldol condensation mechanism'},
           ]),
         ));
 
@@ -548,6 +555,37 @@ void main() {
         final excerpt = result.data![0].excerpt;
         expect(excerpt.length, lessThanOrEqualTo(301));
         expect(excerpt, contains('…'));
+      });
+
+      test('excerpt never ends with an unpaired surrogate (#2824)', () async {
+        // 'aldol ' (6 units) + 293 units puts the emoji's surrogate pair
+        // astride the 300-unit excerpt limit: units 299,300.
+        final text = 'aldol ${'a' * 293}😀${'b' * 50}';
+        expect(text.codeUnitAt(299), inInclusiveRange(0xD800, 0xDBFF));
+        await repo.create(Source(
+          id: 'astral-1',
+          title: 'Astral',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'pageStart': 1, 'pageEnd': 1, 'text': text},
+          ]),
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        final excerpt = result.data![0].excerpt;
+        expect(excerpt, endsWith('…'));
+        final units = excerpt.codeUnits;
+        for (var i = 0; i < units.length; i++) {
+          final unit = units[i];
+          if (unit >= 0xD800 && unit <= 0xDBFF) {
+            expect(i + 1, lessThan(units.length));
+            expect(units[i + 1], inInclusiveRange(0xDC00, 0xDFFF));
+          } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+            expect(i, greaterThan(0));
+            expect(units[i - 1], inInclusiveRange(0xD800, 0xDBFF));
+          }
+        }
       });
 
       test('respects the limit parameter', () async {
@@ -651,6 +689,76 @@ void main() {
     });
   });
 
+  group('SourceChunkIndex', () {
+    String chunksJson(List<Map<String, dynamic>> chunks) => jsonEncode(chunks);
+
+    test('reuses parsed chunks across several queries', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Chem',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'chem',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+            {'chunkIndex': 1, 'text': 'SN2 backside attack'},
+          ]),
+        ),
+      ]);
+
+      // The same parsed source serves every query instead of being re-read and
+      // re-parsed per query (#2309).
+      expect(index.search('aldol').single.chunkIndex, 0);
+      expect(index.search('sn2').single.chunkIndex, 1);
+      expect(index.search('missing'), isEmpty);
+    });
+
+    test('honours subjectId and limit like searchChunks', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Chem',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'chem',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'aldol condensation one'},
+            {'chunkIndex': 1, 'text': 'aldol condensation two'},
+          ]),
+        ),
+        Source(
+          id: 's2',
+          title: 'Bio',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'bio',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'aldol in biology'},
+          ]),
+        ),
+      ]);
+
+      expect(index.search('aldol', subjectId: 'bio').single.sourceId, 's2');
+      expect(index.search('aldol', limit: 1).length, 1);
+    });
+
+    test('keeps the extractedText fallback for legacy sources (#827)', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Pasted Notes',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: '',
+          extractedText: 'The aldol condensation forms a carbon-carbon bond.',
+        ),
+      ]);
+
+      expect(index.search('aldol').single.excerpt, contains('aldol condensation'));
+    });
+  });
+
   group('SourceRepository.create result propagation', () {
     test('create returns success when the underlying save succeeds', () async {
       final repo = InMemorySourceRepository();
@@ -706,6 +814,27 @@ void main() {
       await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
       final all = await repo.getAll();
       expect(all.data?.length, 1);
+    });
+
+    test('watchChanges emits after a source is written', () async {
+      final repo = SourceRepository();
+      await repo.init();
+      final events = <void>[];
+      final subscription = repo.watchChanges().listen(events.add);
+      // Let the async* wrapper attach to the box's broadcast stream before
+      // the write: Hive drops events emitted with no listener.
+      await Future<void>.delayed(Duration.zero);
+      await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isNotEmpty);
+      await subscription.cancel();
+    });
+
+    test('init returns Result.failure when box open fails', () async {
+      final repo = _FailingOpenBoxSourceRepository();
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to open box'));
     });
 
     group('CRUD operations after init', () {
@@ -840,6 +969,162 @@ void main() {
         expect(results.isSuccess, isTrue);
         expect(results.data?.length, 1);
         expect(results.data!.first.id, 's1');
+      });
+    });
+
+    group('reconcileInterruptedSources (#3739)', () {
+      test(
+        'marks a source left extracting by a killed process as failed',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          await repo.create(
+            Source(
+              id: 'stuck',
+              title: 'Stuck',
+              type: SourceType.pdf,
+              processingStatus: 'extracting',
+            ),
+          );
+
+          final result = await repo.reconcileInterruptedSources(
+            reason: 'Interrupted',
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, 1);
+          final stored = (await repo.get('stuck')).data!;
+          expect(stored.statusEnum, ProcessingStatus.failed);
+          expect(stored.errorMessage, 'Interrupted');
+        },
+      );
+
+      test(
+        'reconciles every non-terminal status, keeps terminal ones',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          for (final status in ProcessingStatus.values) {
+            await repo.create(
+              createTestSource(
+                id: 'src-${status.name}',
+                processingStatus: status.name,
+              ),
+            );
+          }
+
+          final result = await repo.reconcileInterruptedSources();
+
+          final nonTerminal = ProcessingStatus.values.where(
+            (s) =>
+                s != ProcessingStatus.completed && s != ProcessingStatus.failed,
+          );
+          expect(result.data, nonTerminal.length);
+          for (final status in ProcessingStatus.values) {
+            final stored = (await repo.get('src-${status.name}')).data!;
+            if (status == ProcessingStatus.completed ||
+                status == ProcessingStatus.failed) {
+              expect(
+                stored.statusEnum,
+                status,
+                reason: 'terminal ${status.name} must be untouched',
+              );
+            } else {
+              expect(
+                stored.statusEnum,
+                ProcessingStatus.failed,
+                reason: '${status.name} was stranded by the restart',
+              );
+            }
+          }
+        },
+      );
+
+      test('keeps sources referenced by queued work', () async {
+        final repo = SourceRepository();
+        await repo.init();
+        await repo.create(
+          Source(
+            id: 'kept',
+            title: 'Kept',
+            type: SourceType.pdf,
+            processingStatus: 'pending',
+          ),
+        );
+        await repo.create(
+          Source(
+            id: 'stuck',
+            title: 'Stuck',
+            type: SourceType.pdf,
+            processingStatus: 'summarizing',
+          ),
+        );
+
+        final result = await repo.reconcileInterruptedSources(
+          keepSourceIds: {'kept'},
+          reason: 'Interrupted',
+        );
+
+        expect(result.data, 1);
+        expect(
+          (await repo.get('kept')).data!.statusEnum,
+          ProcessingStatus.pending,
+        );
+        expect(
+          (await repo.get('stuck')).data!.statusEnum,
+          ProcessingStatus.failed,
+        );
+      });
+
+      test(
+        'returns 0 and writes nothing when everything is terminal',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          await repo.create(
+            Source(
+              id: 'done',
+              title: 'Done',
+              type: SourceType.pdf,
+              processingStatus: 'completed',
+            ),
+          );
+          await repo.create(
+            Source(
+              id: 'bad',
+              title: 'Bad',
+              type: SourceType.pdf,
+              processingStatus: 'failed',
+              errorMessage: 'earlier failure',
+            ),
+          );
+
+          final result = await repo.reconcileInterruptedSources();
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, 0);
+          expect((await repo.get('bad')).data!.errorMessage, 'earlier failure');
+        },
+      );
+
+      test('appends the reason to an earlier error note', () async {
+        final repo = SourceRepository();
+        await repo.init();
+        await repo.create(
+          Source(
+            id: 'partial',
+            title: 'Partial',
+            type: SourceType.pdf,
+            processingStatus: 'validating',
+            errorMessage: 'Partial text kept.',
+          ),
+        );
+
+        await repo.reconcileInterruptedSources(reason: 'Interrupted');
+
+        final stored = (await repo.get('partial')).data!;
+        expect(stored.statusEnum, ProcessingStatus.failed);
+        expect(stored.errorMessage, 'Partial text kept. Interrupted');
       });
     });
 
@@ -1062,13 +1347,14 @@ class _TestSourceAdapter extends TypeAdapter<Source> {
       chunks: fields[15] as String? ?? '',
       extractionMeta: fields[16] as String? ?? '',
       createdAt: fields[17] as DateTime?,
+      errorMessage: fields[18] as String? ?? '',
       topicConfidence: fields[24] as String? ?? '',
     );
   }
 
   @override
   void write(BinaryWriter writer, Source obj) {
-    writer.writeByte(19);
+    writer.writeByte(20);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -1105,6 +1391,8 @@ class _TestSourceAdapter extends TypeAdapter<Source> {
     writer.write(obj.extractionMeta);
     writer.writeByte(17);
     writer.write(obj.createdAt);
+    writer.writeByte(18);
+    writer.write(obj.errorMessage);
     writer.writeByte(24);
     writer.write(obj.topicConfidence);
   }

@@ -67,51 +67,65 @@ class FeedbackAnalyzer {
 
   FeedbackAnalyzer(this._repository);
 
-  Future<Result<FeedbackAnalysis>> analyzeStudent(String studentId) {
-    return Result.capture(() async {
-      final allResult = await _repository.getByStudent(studentId);
-      final reportedResult = await _repository.getReportedByStudent(studentId);
+  Future<Result<FeedbackAnalysis>> analyzeStudent(String studentId) async {
+    final Result<List<LessonFeedbackModel>> allResult;
+    final Result<List<LessonFeedbackModel>> reportedResult;
+    try {
+      allResult = await _repository.getByStudent(studentId);
+      reportedResult = await _repository.getReportedByStudent(studentId);
+    } catch (e) {
+      _logger.w('Failed to load feedback for $studentId', e);
+      return Result.failure(e.toString());
+    }
 
-      final all = allResult.fold(
-        (data) => data,
-        (error) {
-          _logger.w('Failed to load feedback for $studentId: $error');
-          return <LessonFeedbackModel>[];
-        },
-      );
-      final reported = reportedResult.fold(
-        (data) => data,
-        (error) {
-          _logger.w('Failed to load reported feedback for $studentId: $error');
-          return <LessonFeedbackModel>[];
-        },
-      );
+    // A failed read must not masquerade as "the student has no feedback", and a
+    // one-sided failure must not be returned as a successful analysis of
+    // partial data that no caller can tell apart from a complete one (#1349,
+    // architect-marker: failure-as-empty @ bbe34c70). Aggregate only when both
+    // reads succeeded; otherwise propagate the failure.
+    final failures = <String>[
+      if (allResult.isFailure)
+        'feedback: ${allResult.error ?? 'unknown error'}',
+      if (reportedResult.isFailure)
+        'reported feedback: ${reportedResult.error ?? 'unknown error'}',
+    ];
+    if (failures.isNotEmpty) {
+      final message =
+          'Failed to load feedback for $studentId: ${failures.join('; ')}';
+      _logger.w(message);
+      return Result.failure(message);
+    }
 
-      final rated = all.where((f) => f.starRating > 0).toList();
-      final averageRating = rated.isEmpty
-          ? 0.0
-          : rated.map((f) => f.starRating).reduce((a, b) => a + b) / rated.length;
+    // Both reads succeeded above, so their payloads are present.
+    final all = allResult.data!;
+    final reported = reportedResult.data!;
 
-      final negative = all
-          .where((f) =>
-              f.sentimentEnum == FeedbackSentiment.negative ||
-              (f.starRating > 0 && f.starRating <= 2))
-          .toList();
+    final rated = all.where((f) => f.starRating > 0).toList();
+    final averageRating = rated.isEmpty
+        ? 0.0
+        : rated.map((f) => f.starRating).reduce((a, b) => a + b) / rated.length;
 
-      return FeedbackAnalysis(
-        studentId: studentId,
-        feedbackCount: all.length,
-        reportedCount: reported.length,
-        negativeCount: negative.length,
-        averageRating: averageRating,
-        reported: reported,
-        negative: negative,
-      );
-    }, context: 'analyzeStudent');
+    final negative = all
+        .where((f) =>
+            f.sentimentEnum == FeedbackSentiment.negative ||
+            (f.starRating > 0 && f.starRating <= 2))
+        .toList();
+
+    return Result.success(FeedbackAnalysis(
+      studentId: studentId,
+      feedbackCount: all.length,
+      reportedCount: reported.length,
+      negativeCount: negative.length,
+      averageRating: averageRating,
+      reported: reported,
+      negative: negative,
+    ));
   }
 
   /// Convenience helper returning just the tutor-context note (empty string when
-  /// there are no notable concerns). Never throws; failures degrade gracefully.
+  /// there are no notable concerns). Propagates a failure Result when the
+  /// feedback reads fail, so the caller can log instead of silently losing the
+  /// feedback context.
   Future<Result<String>> buildTutorContextNote(String studentId) async {
     final result = await analyzeStudent(studentId);
     return result.map((analysis) => analysis.contextNote);

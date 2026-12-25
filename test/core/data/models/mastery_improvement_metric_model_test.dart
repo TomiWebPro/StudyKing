@@ -96,7 +96,7 @@ void main() {
 
       final json = metric.toJson();
 
-      expect(json['date'], baseDate.toIso8601String());
+      expect(json['date'], baseDate.toUtc().toIso8601String());
       expect(json['studentId'], 'stu1');
       expect(json['topicId'], 'topic1');
       expect(json['previousAccuracy'], 0.5);
@@ -146,7 +146,9 @@ void main() {
 
       final restored = MasteryImprovementMetric.fromJson(original.toJson());
 
-      expect(restored.date, original.date);
+      // toJson serializes UTC, so compare instants, not zones.
+      expect(restored.date.millisecondsSinceEpoch,
+          original.date.millisecondsSinceEpoch);
       expect(restored.studentId, 'stu1');
       expect(restored.topicId, 'topic1');
       expect(restored.previousAccuracy, 0.5);
@@ -211,7 +213,9 @@ void main() {
 
       final restored = MasteryImprovementMetric.fromJson(metric.toJson());
 
-      expect(restored.date, metric.date);
+      // toJson serializes UTC, so compare instants, not zones.
+      expect(restored.date.millisecondsSinceEpoch,
+          metric.date.millisecondsSinceEpoch);
       expect(restored.studentId, metric.studentId);
       expect(restored.topicId, metric.topicId);
       expect(restored.previousAccuracy, metric.previousAccuracy);

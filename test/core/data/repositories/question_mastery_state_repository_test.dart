@@ -6,7 +6,6 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/practice/data/adapters/question_mastery_state_adapter.dart';
 import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
-import 'package:studyking/core/errors/result.dart';
 
 class _FakeQuestionMasteryStateBox implements Box<QuestionMasteryState> {
   final Map<String, QuestionMasteryState> _storage = {};
@@ -60,70 +59,6 @@ class _FakeQuestionMasteryStateBox implements Box<QuestionMasteryState> {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeQuestionMasteryStateRepository extends QuestionMasteryStateRepository {
-  final Box<QuestionMasteryState> _fakeBox;
-
-  _FakeQuestionMasteryStateRepository(this._fakeBox);
-
-  @override
-  void attachBox(Box<QuestionMasteryState> box) {}
-
-  @override
-  Future<Result<QuestionMasteryState>> getQuestionMasteryState(
-    String studentId,
-    String questionId,
-  ) async {
-    final key = '${studentId}_$questionId';
-    final state = _fakeBox.get(key);
-    if (state != null) {
-      return Result.success(state);
-    }
-    final newState = QuestionMasteryState.initial(now: DateTime.now(),
-        studentId: studentId, questionId: questionId);
-    await _fakeBox.put(key, newState);
-    return Result.success(newState);
-  }
-
-  @override
-  Future<Result<void>> updateQuestionMasteryState(
-      QuestionMasteryState state) async {
-    final key = '${state.studentId}_${state.questionId}';
-    await _fakeBox.put(key, state);
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<List<QuestionMasteryState>>> getDueQuestions(
-    String studentId, {
-    DateTime? asOf,
-  }) async {
-    final now = asOf ?? DateTime.now();
-    final states = _fakeBox.values
-        .where((s) =>
-            s.studentId == studentId &&
-            s.nextReview != null &&
-            s.nextReview!.isBefore(now))
-        .toList();
-    states.sort((a, b) =>
-        (a.nextReview ?? DateTime.now())
-            .compareTo(b.nextReview ?? DateTime.now()));
-    return Result.success(states);
-  }
-
-  @override
-  Future<Result<List<QuestionMasteryState>>> getAtRiskQuestions(
-    String studentId, {
-    double threshold = 0.5,
-  }) async {
-    final states = _fakeBox.values
-        .where((s) =>
-            s.studentId == studentId && s.masteryLevel < threshold)
-        .toList();
-    states.sort((a, b) => a.masteryLevel.compareTo(b.masteryLevel));
-    return Result.success(states);
-  }
-}
-
 QuestionMasteryState _createQS({
   String studentId = 's1',
   String questionId = 'q1',
@@ -142,11 +77,11 @@ QuestionMasteryState _createQS({
 void main() {
   group('QuestionMasteryStateRepository', () {
     late _FakeQuestionMasteryStateBox box;
-    late _FakeQuestionMasteryStateRepository repository;
+    late QuestionMasteryStateRepository repository;
 
     setUp(() {
       box = _FakeQuestionMasteryStateBox();
-      repository = _FakeQuestionMasteryStateRepository(box);
+      repository = QuestionMasteryStateRepository()..attachBox(box);
     });
 
     group('getQuestionMasteryState', () {
@@ -165,6 +100,7 @@ void main() {
         expect(result.data?.studentId, 's1');
         expect(result.data?.questionId, 'q1');
         expect(result.data?.correctCount, 0);
+        expect(box.isEmpty, isTrue);
       });
 
       test('returns distinct states for different pairs', () async {
@@ -314,6 +250,14 @@ void main() {
       final result = await repository.getQuestionMasteryState('s1', 'q1');
       expect(result.isSuccess, isTrue);
       expect(result.data?.questionId, 'q1');
+    });
+
+    test('a read miss leaves the box empty', () async {
+      final result = await repository.getQuestionMasteryState('s1', 'ghost');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.questionId, 'ghost');
+      expect(repository.box.isEmpty, isTrue);
     });
 
     test('getDueQuestions works after init', () async {

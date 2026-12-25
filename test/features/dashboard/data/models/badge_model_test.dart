@@ -419,6 +419,16 @@ void main() {
       expect(restored.category, 'general');
     });
 
+    test('fromJson without unlockedAt uses epoch sentinel, not now', () {
+      final restored = BadgeModel.fromJson({
+        'id': 'missing-ts',
+        'studentId': 'student-1',
+        'name': 'Minimal Badge',
+        'description': 'Badge with minimal fields',
+      });
+      expect(restored.unlockedAt, DateTime.fromMillisecondsSinceEpoch(0));
+    });
+
     test('includes first_attempt', () {
       final firstAttempt = BadgeDefinitions.all.firstWhere(
         (b) => b.id == 'first_attempt',
@@ -466,10 +476,27 @@ void main() {
     test('each definition has unique checkKey values', () {
       for (final def in BadgeDefinitions.all) {
         expect(def.checkKey, anyOf(
-          'totalAttempts', 'accuracy', 'dailyActivity',
-          'totalStudyTimeHours', 'weeklyActivity',
+          'totalAttempts', 'accuracy', 'accuracyExact', 'dailyActivity',
+          'totalStudyTimeHours', 'weeklyActivity', 'activeDaysLast7',
         ));
       }
+    });
+
+    test('accuracy_gold requires the unrounded 90% (#1264)', () {
+      final gold = BadgeDefinitions.getById('accuracy_gold')!;
+
+      // 89.5% rounds to 90 for display but must not unlock the badge.
+      expect(
+        gold.isSatisfiedBy({'accuracy': 90, 'accuracyExact': 89.5}),
+        isFalse,
+      );
+      expect(gold.isSatisfiedBy({'accuracyExact': 90.0, 'totalAttempts': 20}),
+          isTrue);
+      expect(gold.isSatisfiedBy({'accuracyExact': 95.2, 'totalAttempts': 50}),
+          isTrue);
+      // A perfect score on too few answers does not count (#539).
+      expect(gold.isSatisfiedBy({'accuracyExact': 100.0, 'totalAttempts': 1}),
+          isFalse);
     });
   });
 

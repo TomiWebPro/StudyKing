@@ -68,6 +68,55 @@ void main() {
     ));
   });
 
+  testWidgets('renders mastery changes with resolved topic titles', (tester) async {
+    final session = FocusSession(
+      id: 'session-1',
+      studentId: 'student-1',
+      startTime: DateTime(2025, 1, 15, 10, 0),
+      durationMinutes: 30,
+      questionsAnswered: 20,
+      correctAnswers: 17,
+      accuracy: 0.85,
+      masteryChanges: const {'topic-uuid-1': 0.3, 'topic-uuid-2': -0.1},
+      sessionType: FocusSessionType.spacedRepetition,
+    );
+
+    await tester.pumpWidget(_buildTestApp(
+      PracticePerformanceCard(
+        session: session,
+        topicTitles: const {
+          'topic-uuid-1': 'Fractions',
+          'topic-uuid-2': 'Algebra',
+        },
+      ),
+    ));
+
+    expect(find.text('Fractions: +30.0%'), findsOneWidget);
+    expect(find.text('Algebra: -10.0%'), findsOneWidget);
+    expect(find.textContaining('topic-uuid-1'), findsNothing);
+    expect(find.textContaining('topic-uuid-2'), findsNothing);
+  });
+
+  testWidgets('falls back to the topic id when no title is known', (tester) async {
+    final session = FocusSession(
+      id: 'session-1',
+      studentId: 'student-1',
+      startTime: DateTime(2025, 1, 15, 10, 0),
+      durationMinutes: 30,
+      questionsAnswered: 20,
+      correctAnswers: 17,
+      accuracy: 0.85,
+      masteryChanges: const {'topic-uuid-1': 0.3},
+      sessionType: FocusSessionType.spacedRepetition,
+    );
+
+    await tester.pumpWidget(_buildTestApp(
+      PracticePerformanceCard(session: session),
+    ));
+
+    expect(find.text('topic-uuid-1: +30.0%'), findsOneWidget);
+  });
+
   testWidgets('compact mode hides mastery changes', (tester) async {
     final session = FocusSession(
       id: 'session-1',

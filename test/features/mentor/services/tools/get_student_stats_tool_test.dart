@@ -58,5 +58,41 @@ void main() {
       expect(result['weeklyActivity'], equals(0));
       expect(result['totalStudyTimeHours'], equals(0));
     });
+
+    test('returns an explicit error when the stats read fails', () async {
+      final tracker = FakeStudyProgressTracker(
+        l10n,
+        const {},
+        'Stats read failed',
+      );
+
+      final tool = GetStudentStatsTool(
+        progressTracker: tracker,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Stats read failed'));
+      // A failed read must not be reported as a student with zero activity.
+      expect(result.containsKey('totalAttempts'), isFalse);
+    });
+
+    test('returns an explicit error when the student id read fails',
+        () async {
+      studentIdService = FakeStudentIdService('', 'Student id unavailable');
+      final tracker = FakeStudyProgressTracker(l10n, const {});
+
+      final tool = GetStudentStatsTool(
+        progressTracker: tracker,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Student id unavailable'));
+    });
   });
 }

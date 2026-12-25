@@ -92,6 +92,7 @@ void main() {
       test('handles missing optional fields', () {
         final json = {
           'questionId': questionId, 'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
         };
         final eval = QuestionEvaluation.fromJson(json);
         expect(eval.acceptableAnswers, []);
@@ -105,6 +106,7 @@ void main() {
       test('handles null steps', () {
         final json = {
           'questionId': questionId, 'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
           'steps': null,
         };
         final eval = QuestionEvaluation.fromJson(json);
@@ -115,6 +117,7 @@ void main() {
         final json = {
           'questionId': questionId,
           'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.stepBased.index,
           'steps': [
             {'stepNumber': '1', 'requiredAnswer': 'Step1', 'points': 1.0},
           ],
@@ -130,9 +133,163 @@ void main() {
       test('deserializes metadata as null when absent', () {
         final json = {
           'questionId': questionId, 'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
         };
         final eval = QuestionEvaluation.fromJson(json);
         expect(eval.metadata, isNull);
+      });
+
+      test('out-of-range evaluationType fails decoding (#2769)', () {
+        // Architect direction: an unknown type must never be guessed as
+        // exactMatch (dangerous-default-guess) - it is a corrupt record.
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': 'q',
+            'correctAnswer': 'a',
+            'evaluationType': 999,
+          }),
+          throwsFormatException,
+        );
+      });
+
+      test('negative evaluationType fails decoding (#2769)', () {
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': questionId,
+            'correctAnswer': correctAnswer,
+            'evaluationType': -1,
+          }),
+          throwsFormatException,
+        );
+      });
+
+      test('missing evaluationType fails decoding (#2769)', () {
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': questionId,
+            'correctAnswer': correctAnswer,
+          }),
+          throwsFormatException,
+        );
+      });
+
+      test('string evaluationType fails decoding (#2769)', () {
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': questionId,
+            'correctAnswer': correctAnswer,
+            'evaluationType': 'fuzzy',
+          }),
+          throwsFormatException,
+        );
+      });
+
+      test('malformed required fields fail decoding (#2769)', () {
+        final base = {
+          'questionId': questionId,
+          'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
+        };
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'questionId': null}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'questionId': ''}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'correctAnswer': 42}),
+          throwsFormatException,
+        );
+      });
+
+      test('malformed optional fields fail decoding (#2769)', () {
+        final base = {
+          'questionId': questionId,
+          'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
+        };
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'acceptableAnswers': 'not-a-list'}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'acceptableAnswers': ['alt', 3]}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'explanation': 7}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'steps': 'not-a-list'}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'maxPoints': 'five'}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'metadata': 'not-a-map'}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'version': 'two'}),
+          throwsFormatException,
+        );
+      });
+
+      test('malformed step entries fail decoding (#2769)', () {
+        final base = {
+          'questionId': questionId,
+          'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.stepBased.index,
+        };
+        expect(
+          () => QuestionEvaluation.fromJson({
+            ...base,
+            'steps': ['not-a-map'],
+          }),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({
+            ...base,
+            'steps': [
+              {'stepNumber': '1', 'requiredAnswer': 'Step1', 'points': 1.0},
+              {'stepNumber': '2', 'requiredAnswer': null, 'points': 1.0},
+            ],
+          }),
+          throwsFormatException,
+        );
+      });
+
+      test('a corrupt record does not decode as a plausible evaluation (#2769)',
+          () {
+        // The restore boundary skips a record that fails decoding; it must
+        // never receive an exactMatch object synthesised from a bad type.
+        final records = [
+          {'questionId': 'bad', 'correctAnswer': 'a', 'evaluationType': 999},
+          {
+            'questionId': 'good',
+            'correctAnswer': 'b',
+            'evaluationType': EvaluationType.fuzzyMatch.index,
+          },
+        ];
+        final decoded = <QuestionEvaluation>[];
+        var skipped = 0;
+        for (final record in records) {
+          try {
+            decoded.add(QuestionEvaluation.fromJson(record));
+          } on FormatException {
+            skipped++;
+          }
+        }
+        expect(skipped, 1);
+        expect(decoded, hasLength(1));
+        expect(decoded.single.questionId, 'good');
+        expect(decoded.single.evaluationType, EvaluationType.fuzzyMatch);
       });
     });
 
@@ -227,13 +384,12 @@ void main() {
         expect(eval.correctAnswer, 'Ans');
       });
 
-      test('passes options as acceptableAnswers', () {
+      test('never treats legacy MCQ options as acceptable answers', () {
         final eval = QuestionEvaluation.fromLegacy(
           questionId: questionId,
           markscheme: 'Correct',
-          options: ['Opt1', 'Opt2'],
         );
-        expect(eval.acceptableAnswers, ['Opt1', 'Opt2']);
+        expect(eval.acceptableAnswers, isEmpty);
       });
 
       test('fromLegacy with all null optionals', () {
@@ -296,6 +452,21 @@ void main() {
         expect(eval.isMatch('Paris'), isTrue);
       });
 
+      test('empty correct answer matches only an empty answer', () {
+        final eval = QuestionEvaluation(
+          questionId: questionId, correctAnswer: '',
+        );
+        expect(eval.isMatch(''), isTrue);
+        expect(eval.isMatch('anything'), isFalse);
+      });
+
+      test('does not match on substrings', () {
+        final eval = QuestionEvaluation(
+          questionId: questionId, correctAnswer: 'cat',
+        );
+        expect(eval.isMatch('concatenate'), isFalse);
+      });
+
       test('matches acceptable answer', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'Paris',
@@ -311,12 +482,12 @@ void main() {
         expect(eval.isMatch('London'), isFalse);
       });
 
-      test('fuzzyMatch with high word overlap', () {
+      test('fuzzyMatch with extra words does not match', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'Newton second law motion',
           evaluationType: EvaluationType.fuzzyMatch,
         );
-        expect(eval.isMatch('Newton second law motion'), isTrue);
+        expect(eval.isMatch('Newton second law of motion'), isFalse);
       });
 
       test('fuzzyMatch with low word overlap', () {
@@ -327,7 +498,7 @@ void main() {
         expect(eval.isMatch('Einstein relativity'), isFalse);
       });
 
-      test('stepBased matches all steps', () {
+      test('stepBased does not grade by substring containment', () {
         final step1 = EvaluationStep(
           stepNumber: '1', requiredAnswer: 'F=ma', points: 1.0,
         );
@@ -339,7 +510,8 @@ void main() {
           evaluationType: EvaluationType.stepBased,
           steps: [step1, step2],
         );
-        expect(eval.isMatch('Using F=ma we get a=F/m'), isTrue);
+        expect(eval.isMatch('Using F=ma we get a=F/m'), isFalse);
+        expect(eval.isMatch('F=ma'), isTrue);
       });
 
       test('stepBased fails when missing a step', () {
@@ -365,7 +537,7 @@ void main() {
         expect(eval.isMatch(''), isFalse);
       });
 
-      test('partialMatch matches exact answer and all-words-present answer', () {
+      test('partialMatch matches only the exact answer', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'Paris',
           evaluationType: EvaluationType.partialMatch,
@@ -377,7 +549,7 @@ void main() {
           questionId: questionId, correctAnswer: 'the quick brown fox',
           evaluationType: EvaluationType.partialMatch,
         );
-        expect(multiWord.isMatch('the quick brown fox jumps'), isTrue);
+        expect(multiWord.isMatch('the quick brown fox jumps'), isFalse);
         expect(multiWord.isMatch('quick fox'), isFalse);
       });
 
@@ -392,12 +564,12 @@ void main() {
         expect(eval.isMatch('Marseille'), isFalse);
       });
 
-      test('fuzzyMatch with matching ratio > 0.7 returns true', () {
+      test('fuzzyMatch with one wrong word does not match', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'one two three four',
           evaluationType: EvaluationType.fuzzyMatch,
         );
-        expect(eval.isMatch('one two three different'), isTrue);
+        expect(eval.isMatch('one two three different'), isFalse);
       });
 
       test('fuzzyMatch with low matching ratio returns false', () {
@@ -518,8 +690,10 @@ void main() {
         expect(step.partialCredit, 1.5);
       });
 
-      test('handles missing fields', () {
-        final json = {'stepNumber': '1', 'requiredAnswer': 'Ans'};
+      test('defaults optional fields', () {
+        final json = {
+          'stepNumber': '1', 'requiredAnswer': 'Ans', 'points': 1.0,
+        };
         final step = EvaluationStep.fromJson(json);
         expect(step.points, 1.0);
         expect(step.description, isNull);
@@ -575,6 +749,38 @@ void main() {
         };
         final step = EvaluationStep.fromJson(json);
         expect(step.partialCredit, 1.0);
+      });
+
+      test('malformed fields fail decoding (#2769)', () {
+        final base = {
+          'stepNumber': '1',
+          'requiredAnswer': 'Ans',
+          'points': 1.0,
+        };
+        expect(
+          () => EvaluationStep.fromJson({...base, 'stepNumber': 1}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'requiredAnswer': null}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'points': 'many'}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'points': null}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'description': 9}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'partialCredit': 'half'}),
+          throwsFormatException,
+        );
       });
     });
   });

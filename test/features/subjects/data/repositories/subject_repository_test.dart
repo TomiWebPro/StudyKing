@@ -5,12 +5,15 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
 
 class _FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _storage = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Subject subject) async {
@@ -32,6 +35,7 @@ class _FakeSubjectRepository extends SubjectRepository {
 
   @override
   Future<Result<void>> delete(String id) async {
+    deleteCalls++;
     _storage.remove(id);
     return Result.success(null);
   }
@@ -46,29 +50,44 @@ class _FakeSubjectRepository extends SubjectRepository {
   @override
   Future<Result<void>> addTopicToSubject(String subjectId, String topicId) async {
     final subject = _storage[subjectId];
-    if (subject != null) {
-      if (subject.topicIds.contains(topicId)) return Result.success(null);
-      _storage[subjectId] = subject.copyWith(
-        topicIds: [...subject.topicIds, topicId],
-      );
-    }
+    // Mirrors the real repository: an unknown subject is a failure, not a
+    // silent success (#1519).
+    if (subject == null) return Result.failure('Subject_not_found: $subjectId');
+    if (subject.topicIds.contains(topicId)) return Result.success(null);
+    _storage[subjectId] = subject.copyWith(
+      topicIds: [...subject.topicIds, topicId],
+    );
     return Result.success(null);
   }
 
   @override
   Future<Result<void>> removeTopicFromSubject(String subjectId, String topicId) async {
     final subject = _storage[subjectId];
-    if (subject != null) {
-      _storage[subjectId] = subject.copyWith(
-        topicIds: subject.topicIds.where((id) => id != topicId).toList(),
-      );
-    }
+    if (subject == null) return Result.failure('Subject_not_found: $subjectId');
+    _storage[subjectId] = subject.copyWith(
+      topicIds: subject.topicIds.where((id) => id != topicId).toList(),
+    );
     return Result.success(null);
   }
 
   @override
   Future<Result<Subject?>> getByCode(String code) async {
     return Result.success(_storage.values.where((s) => s.code == code).firstOrNull);
+  }
+
+  SubjectDependents dependents = const SubjectDependents();
+  bool failDependents = false;
+  int deleteCalls = 0;
+
+  @override
+  Future<Result<SubjectDependents>> getDependents(String subjectId) async {
+    if (failDependents) return Result.failure('Hive read failed');
+    return Result.success(dependents);
+  }
+
+  @override
+  Future<Box<T>> openSubjectBox<T>(String boxName) {
+    throw StateError('dependent boxes are not available in this fake');
   }
 
   void addSubject(Subject subject) {
@@ -85,7 +104,7 @@ class _FailingSubjectRepository extends SubjectRepository {
   _FailingSubjectRepository({this.failOnGetAll = false});
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async {
@@ -95,17 +114,21 @@ class _FailingSubjectRepository extends SubjectRepository {
 }
 
 /// SubjectRepository that keeps the real link/unlink implementation but
-/// scripts the inner read: either a failure or a (possibly null) subject
-/// (#2350).
+/// scripts the inner read: a failure, a (possibly null) subject (#2350),
+/// a stored subject, or a thrown error.
 class _ScriptedGetSubjectRepository extends SubjectRepository {
   Subject? subject;
   String? getFailure;
+  bool throwOnGet;
+
+  _ScriptedGetSubjectRepository({this.throwOnGet = false, this.subject});
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String id) async {
+    if (throwOnGet) throw StateError('get failed');
     if (getFailure != null) return Result.failure(getFailure);
     return Result.success(subject);
   }
@@ -155,6 +178,13 @@ Subject createTestSubject({
     createdAt: createdAt,
     examDate: examDate,
   );
+}
+
+class _FailingOpenBoxSubjectRepository extends SubjectRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
 }
 
 void main() {
@@ -308,6 +338,50 @@ void main() {
       });
     });
 
+    group('deleteSubject', () {
+      test('block policy refuses without deleting anything', () async {
+        repository.addSubject(createTestSubject(id: 'subject-1', name: 'Physics'));
+        repository.dependents = const SubjectDependents(topics: 2, sessions: 1);
+
+        final result = await repository.deleteSubject(
+          'subject-1',
+          policy: SubjectDeletePolicy.block,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Subject_delete_blocked'));
+        expect(result.error, contains('topics=2'));
+        expect(result.error, contains('sessions=1'));
+        expect(repository.deleteCalls, 0);
+        expect((await repository.get('subject-1')).data, isNotNull);
+      });
+
+      test('a failed dependent read refuses without deleting the subject', () async {
+        repository.addSubject(createTestSubject(id: 'subject-1', name: 'Physics'));
+        repository.failDependents = true;
+
+        final result = await repository.deleteSubject('subject-1');
+
+        expect(result.isFailure, isTrue);
+        expect(repository.deleteCalls, 0);
+        expect((await repository.get('subject-1')).data, isNotNull);
+      });
+
+      test('cascade reports every store it could not clean up', () async {
+        repository.addSubject(createTestSubject(id: 'subject-1', name: 'Physics'));
+
+        final result = await repository.deleteSubject('subject-1');
+
+        expect(result.isSuccess, isTrue, reason: result.error);
+        expect(result.data!.hasFailures, isTrue);
+        expect(result.data!.failures.length, 7);
+        expect(repository.deleteCalls, 1);
+        // The subject row is deleted first; failed cleanup stays visible in
+        // the report instead of being swallowed.
+        expect((await repository.get('subject-1')).data, isNull);
+      });
+    });
+
     group('getWithTopics', () {
       test('filters subjects by topic IDs - single topic', () async {
         repository.addSubject(createTestSubject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
@@ -436,11 +510,13 @@ void main() {
         expect(result.data!.topicIds.length, 1);
       });
 
-      test('does nothing for non-existent subject', () async {
+      test('reports failure for non-existent subject (#1519)', () async {
         repository.addSubject(createTestSubject(id: 'subject-1', name: 'Physics'));
 
-        await repository.addTopicToSubject('non-existent', 'topic-1');
+        final linkResult = await repository.addTopicToSubject('non-existent', 'topic-1');
 
+        expect(linkResult.isFailure, isTrue);
+        expect(linkResult.error, contains('Subject_not_found'));
         final result = await repository.get('subject-1');
         expect(result.data!.topicIds, isEmpty);
       });
@@ -484,15 +560,17 @@ void main() {
         expect(s.data!.topicIds, ['t1']);
       });
 
-      test('non-existent subject does not throw', () async {
-        await repository.addTopicToSubject('non-existent', 't1');
+      test('non-existent subject returns failure without throwing (#1519)', () async {
+        final result = await repository.addTopicToSubject('non-existent', 't1');
+        expect(result.isFailure, isTrue);
       });
 
       test('adding topic to non-existent subject does not affect other subjects', () async {
         repository.addSubject(createTestSubject(id: 'existing', name: 'Existing', topicIds: ['t1']));
 
-        await repository.addTopicToSubject('non-existent', 'new-topic');
+        final linkResult = await repository.addTopicToSubject('non-existent', 'new-topic');
 
+        expect(linkResult.isFailure, isTrue);
         final result = await repository.get('existing');
         expect(result.data!.topicIds, ['t1']);
       });
@@ -538,11 +616,13 @@ void main() {
         expect(result.data!.topicIds, ['topic-1', 'topic-3']);
       });
 
-      test('does nothing for non-existent subject', () async {
+      test('reports failure for non-existent subject (#1519)', () async {
         repository.addSubject(createTestSubject(id: 'subject-1', name: 'Physics', topicIds: ['topic-1']));
 
-        await repository.removeTopicFromSubject('non-existent', 'topic-1');
+        final unlinkResult = await repository.removeTopicFromSubject('non-existent', 'topic-1');
 
+        expect(unlinkResult.isFailure, isTrue);
+        expect(unlinkResult.error, contains('Subject_not_found'));
         final result = await repository.get('subject-1');
         expect(result.data!.topicIds, ['topic-1']);
       });
@@ -586,8 +666,9 @@ void main() {
       test('removing topic from non-existent subject does not affect other subjects', () async {
         repository.addSubject(createTestSubject(id: 'existing', name: 'Existing', topicIds: ['t1']));
 
-        await repository.removeTopicFromSubject('non-existent', 't1');
+        final unlinkResult = await repository.removeTopicFromSubject('non-existent', 't1');
 
+        expect(unlinkResult.isFailure, isTrue);
         final result = await repository.get('existing');
         expect(result.data!.topicIds, ['t1']);
       });
@@ -658,7 +739,9 @@ void main() {
 
         final result = await repository.getByCode('IB-PHYS');
 
-        expect(result.data, isNotNull);
+        expect(result.data!.id, '1');
+        expect(result.data!.name, 'Physics HL',
+            reason: 'firstOrNull must keep the first subject with the code');
       });
 
       test('handles null code in subjects', () async {
@@ -1009,8 +1092,13 @@ void main() {
         if (!Hive.isAdapterRegistered(11)) {
           Hive.registerAdapter(TestSubjectAdapter());
         }
+        if (!Hive.isAdapterRegistered(0)) {
+          Hive.registerAdapter(TopicAdapter());
+        }
         final box = await Hive.openBox<Subject>('subjects');
         await box.clear();
+        final topics = await Hive.openBox<Topic>('topics');
+        await topics.clear();
       });
 
       tearDown(() async {
@@ -1024,6 +1112,13 @@ void main() {
 
         final subjects = await repository.getAll();
         expect(subjects.data, isEmpty);
+      });
+
+      test('init returns Result.failure when box open fails', () async {
+        final repository = _FailingOpenBoxSubjectRepository();
+        final result = await repository.init();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to open box'));
       });
 
       test('allows CRUD operations after init', () async {
@@ -1086,6 +1181,205 @@ void main() {
 
         final subject = await repository.get('1');
         expect(subject.data!.topicIds, ['topic-1']);
+      });
+
+      // #1129: concurrent read-modify-write cycles must not lose updates.
+      test('concurrent addTopicToSubject calls both persist (no lost update)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+
+        final results = await Future.wait([
+          repository.addTopicToSubject('1', 'topic-3'),
+          repository.addTopicToSubject('1', 'topic-4'),
+        ]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, containsAll(['topic-1', 'topic-2', 'topic-3', 'topic-4']));
+        expect(subject.data!.topicIds.length, 4);
+      });
+
+      test('concurrent add + remove never loses the other operation', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+
+        final results = await Future.wait([
+          repository.addTopicToSubject('1', 'topic-3'),
+          repository.removeTopicFromSubject('1', 'topic-1'),
+        ]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, ['topic-2', 'topic-3']);
+      });
+
+      // #1129: production has several SubjectRepository instances (the
+      // subject screen uses subjectsRepositoryProvider, ContentPipeline
+      // constructs its own default), so serialization must hold across
+      // instances - a per-instance queue still loses the update.
+      test('concurrent add + remove across two instances never loses an operation',
+          () async {
+        final screenRepository = SubjectRepository();
+        final pipelineRepository = SubjectRepository();
+        await screenRepository.init();
+        await pipelineRepository.init();
+        await screenRepository.create(
+            Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+
+        final results = await Future.wait([
+          pipelineRepository.addTopicToSubject('1', 'topic-3'),
+          screenRepository.removeTopicFromSubject('1', 'topic-1'),
+        ]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+
+        final subject = await screenRepository.get('1');
+        expect(subject.data!.topicIds, ['topic-2', 'topic-3']);
+      });
+
+      test('addTopicToSubject returns success Result and persists the link',
+          () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1']));
+        final linkResult = await repository.addTopicToSubject('1', 'topic-2');
+
+        expect(linkResult.isSuccess, isTrue);
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, containsAll(['topic-1', 'topic-2']));
+      });
+
+      test('removeTopicFromSubject returns success Result and clears the link',
+          () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(
+            Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+        final unlinkResult =
+            await repository.removeTopicFromSubject('1', 'topic-1');
+
+        expect(unlinkResult.isSuccess, isTrue);
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, ['topic-2']);
+      });
+
+      test('link then unlink round-trip keeps membership in sync', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(Subject(id: '1', name: 'Physics'));
+
+        final linkResult = await repository.addTopicToSubject('1', 'topic-9');
+        expect(linkResult.isSuccess, isTrue);
+        expect((await repository.get('1')).data!.topicIds, ['topic-9']);
+
+        final unlinkResult =
+            await repository.removeTopicFromSubject('1', 'topic-9');
+        expect(unlinkResult.isSuccess, isTrue);
+        expect((await repository.get('1')).data!.topicIds, isEmpty);
+      });
+
+      test('addTopicToSubject fails for unknown subject (#1519)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        final result = await repository.addTopicToSubject('missing', 'topic-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Subject_not_found: missing');
+      });
+
+      test('removeTopicFromSubject fails for unknown subject (#1519)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        final result = await repository.removeTopicFromSubject('missing', 'topic-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Subject_not_found: missing');
+      });
+
+      test('addTopicToSubject stamps the owning subjectId (#165)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        final topics = await Hive.openBox<Topic>('topics');
+        await repository.create(Subject(id: 's-165', name: 'Physics'));
+        await topics.put(
+          't-165',
+          Topic(
+            id: 't-165',
+            subjectId: '',
+            title: 'Kinematics',
+            description: '',
+            syllabusText: '',
+          ),
+        );
+
+        final linkResult =
+            await repository.addTopicToSubject('s-165', 't-165');
+
+        expect(linkResult.isSuccess, isTrue);
+        expect(topics.get('t-165')!.subjectId, 's-165');
+        final topicRepository = TopicRepository();
+        await topicRepository.init();
+        final bySubject = await topicRepository.getBySubject('s-165');
+        expect(bySubject.data!.map((t) => t.id), contains('t-165'));
+      });
+
+      test('addTopicToSubject repairs a stale subjectId on a duplicate link (#165)',
+          () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        final topics = await Hive.openBox<Topic>('topics');
+        await repository.create(
+            Subject(id: 's-165', name: 'Physics', topicIds: ['t-165']));
+        await topics.put(
+          't-165',
+          Topic(
+            id: 't-165',
+            subjectId: '',
+            title: 'Kinematics',
+            description: '',
+            syllabusText: '',
+          ),
+        );
+
+        final linkResult =
+            await repository.addTopicToSubject('s-165', 't-165');
+
+        expect(linkResult.isSuccess, isTrue);
+        expect(topics.get('t-165')!.subjectId, 's-165');
+      });
+
+      test('removeTopicFromSubject clears the owning subjectId (#165)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        final topics = await Hive.openBox<Topic>('topics');
+        await repository.create(
+            Subject(id: 's-165', name: 'Physics', topicIds: ['t-165']));
+        await topics.put(
+          't-165',
+          Topic(
+            id: 't-165',
+            subjectId: 's-165',
+            title: 'Kinematics',
+            description: '',
+            syllabusText: '',
+          ),
+        );
+
+        final unlinkResult =
+            await repository.removeTopicFromSubject('s-165', 't-165');
+
+        expect(unlinkResult.isSuccess, isTrue);
+        expect(topics.get('t-165')!.subjectId, isEmpty);
+        final topicRepository = TopicRepository();
+        await topicRepository.init();
+        final bySubject = await topicRepository.getBySubject('s-165');
+        expect(bySubject.data!.map((t) => t.id), isNot(contains('t-165')));
       });
 
       test('supports getWithTopics after init', () async {
@@ -1202,20 +1496,44 @@ void main() {
         expect(result.error, 'subject read failed');
       });
 
-      test('addTopicToSubject treats a missing subject as a no-op success', () async {
+      test('addTopicToSubject reports a missing subject as failure (#1519)', () async {
         final repo = _ScriptedGetSubjectRepository();
 
         final result = await repo.addTopicToSubject('missing', 't1');
 
-        expect(result.isSuccess, isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Subject_not_found: missing');
       });
 
-      test('removeTopicFromSubject treats a missing subject as a no-op success', () async {
+      test('removeTopicFromSubject reports a missing subject as failure (#1519)', () async {
         final repo = _ScriptedGetSubjectRepository();
 
         final result = await repo.removeTopicFromSubject('missing', 't1');
 
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Subject_not_found: missing');
+      });
+    });
+
+    group('topic mutation error paths (real implementation)', () {
+      test('addTopicToSubject returns success when topic already present', () async {
+        final repo = _ScriptedGetSubjectRepository(
+          subject: createTestSubject(id: 's1', topicIds: ['t1']),
+        );
+        final result = await repo.addTopicToSubject('s1', 't1');
         expect(result.isSuccess, isTrue);
+      });
+
+      test('addTopicToSubject returns failure when get throws', () async {
+        final repo = _ScriptedGetSubjectRepository(throwOnGet: true);
+        final result = await repo.addTopicToSubject('s1', 't1');
+        expect(result.isFailure, isTrue);
+      });
+
+      test('removeTopicFromSubject returns failure when get throws', () async {
+        final repo = _ScriptedGetSubjectRepository(throwOnGet: true);
+        final result = await repo.removeTopicFromSubject('s1', 't1');
+        expect(result.isFailure, isTrue);
       });
     });
   });

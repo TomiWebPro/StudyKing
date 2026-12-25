@@ -7,6 +7,13 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 
 class FocusSessionRepository {
+  FocusSessionRepository({this.maxSessionsPerStudent = 500});
+
+  /// Retention cap: the newest N sessions per student are kept; older ones
+  /// are pruned on save so the box (and every backup containing it) stays
+  /// bounded. Set to 0 or less to disable pruning.
+  final int maxSessionsPerStudent;
+
   static final Logger _logger = const Logger('FocusSessionRepository');
   Box<String>? _box;
 
@@ -25,12 +32,47 @@ class FocusSessionRepository {
 
   Future<Result<void>> save(FocusSession session) async {
     try {
+      final box = _ensureBox;
       final json = jsonEncode(session.toJson());
-      await _ensureBox.put(session.id, json);
+      await box.put(session.id, json);
+      try {
+        await _prune(box, session.studentId);
+      } catch (e) {
+        // The session itself is persisted; a failed prune must not turn the
+        // save into a failure (the next save retries the prune).
+        _logger.w('Failed to prune focus sessions for ${session.studentId}: $e');
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save FocusSession: $e');
       return Result.failure('FocusSessionRepository.save: $e');
+    }
+  }
+
+  /// Deletes the oldest sessions of [studentId] beyond [maxSessionsPerStudent].
+  ///
+  /// Entries that cannot be decoded are left untouched: their student is
+  /// unknown, so pruning them could delete another student's history.
+  Future<void> _prune(Box<String> box, String studentId) async {
+    if (maxSessionsPerStudent <= 0) return;
+    final mine = <MapEntry<String, DateTime>>[];
+    for (final entry in box.toMap().entries) {
+      try {
+        final decoded = jsonDecode(entry.value) as Map<String, dynamic>;
+        final session = FocusSession.fromJson(decoded);
+        if (session.studentId == studentId) {
+          mine.add(MapEntry(entry.key.toString(), session.startTime));
+        }
+      } catch (e) {
+        _logger.w(
+          'Skipping undecodable focus session ${entry.key} while pruning: $e',
+        );
+      }
+    }
+    if (mine.length <= maxSessionsPerStudent) return;
+    mine.sort((a, b) => b.value.compareTo(a.value));
+    for (final stale in mine.skip(maxSessionsPerStudent)) {
+      await box.delete(stale.key);
     }
   }
 

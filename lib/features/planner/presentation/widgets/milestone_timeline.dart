@@ -7,11 +7,34 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class MilestoneTimeline extends StatelessWidget {
+  /// Key on the connector track so regression tests can target it.
+  static const Key trackKey = Key('milestone-timeline-track');
+
   final RoadmapModel roadmap;
 
   final DateTime? asOf;
 
   const MilestoneTimeline({super.key, required this.roadmap, this.asOf});
+
+  /// The word and icon for a milestone's state, so colour is not the only
+  /// cue (#3820).
+  static (String, IconData) _status(
+    AppLocalizations l10n, {
+    required bool completed,
+    required bool past,
+  }) {
+    if (completed) return (l10n.completed, Icons.check_circle);
+    if (past) return (l10n.milestoneStatusOverdue, Icons.error_outline);
+    return (l10n.milestoneStatusUpcoming, Icons.schedule);
+  }
+
+  static String _semanticLabel(
+    AppLocalizations l10n,
+    String title,
+    DateTime deadline,
+    String status,
+  ) =>
+      '${l10n.milestoneOfWithDeadline(title, DateFormat.yMMMd(l10n.localeName).format(deadline))}, $status';
 
   static Widget _buildTimelineContent(
     BuildContext context,
@@ -25,10 +48,11 @@ class MilestoneTimeline extends StatelessWidget {
     return Stack(
       children: [
         Container(
+          key: trackKey,
           height: 4,
           margin: const EdgeInsets.only(top: 8),
           decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest,
+            color: theme.colorScheme.outline,
             borderRadius: BorderRadius.circular(AppRadius.mark),
           ),
         ),
@@ -52,8 +76,12 @@ class MilestoneTimeline extends StatelessWidget {
             alignment: Alignment(fraction * 2 - 1, -1),
             heightFactor: 1,
             child: Semantics(
-              label: l10n.milestoneOfWithDeadline(
-                  milestone.title, DateFormat.yMMMd(l10n.localeName).format(milestone.deadline)),
+              label: _semanticLabel(
+                l10n,
+                milestone.title,
+                milestone.deadline,
+                _status(l10n, completed: isCompleted, past: isPast).$1,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -152,9 +180,15 @@ class MilestoneTimeline extends StatelessWidget {
           runSpacing: 4,
           children: roadmap.milestones.map((ms) {
             final isPast = ms.deadline.isBefore(now);
+            final (status, statusIcon) =
+                _status(l10n, completed: ms.isCompleted, past: isPast);
+            final textColor = ms.isCompleted
+                ? Theme.of(context).colorScheme.primary
+                : isPast
+                    ? Theme.of(context).colorScheme.onErrorContainer
+                    : Theme.of(context).colorScheme.tertiary;
             return Semantics(
-              label: l10n.milestoneOfWithDeadline(
-                  ms.title, DateFormat.yMMMd(l10n.localeName).format(ms.deadline)),
+              label: _semanticLabel(l10n, ms.title, ms.deadline, status),
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -164,17 +198,23 @@ class MilestoneTimeline extends StatelessWidget {
                       : isPast
                           ? Theme.of(context).colorScheme.errorContainer
                           : Theme.of(context).colorScheme.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  borderRadius: AppRadius.circularSm,
                 ),
-                  child: Text(
-                    '${ms.title}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: ms.isCompleted
-                        ? Theme.of(context).colorScheme.primary
-                        : isPast
-                            ? Theme.of(context).colorScheme.onErrorContainer
-                            : Theme.of(context).colorScheme.tertiary,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(statusIcon, size: 14, color: textColor),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        '${ms.title}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelSmall
+                            ?.copyWith(color: textColor),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             );

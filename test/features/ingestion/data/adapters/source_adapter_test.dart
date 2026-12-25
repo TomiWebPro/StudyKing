@@ -40,6 +40,7 @@ void main() {
         extractionMeta: '{"pages": 10}',
         createdAt: now,
         figuresJson: '[{"pageNumber":1,"bytes":"abc","caption":"Chart","mimeType":"image/png","source":"pdf"}]',
+        generatedLessonIds: ['lesson-1', 'lesson-2'],
       );
 
       final writeCache = <int, dynamic>{};
@@ -68,6 +69,7 @@ void main() {
       expect(restored.extractionMeta, source.extractionMeta);
       expect(restored.createdAt, source.createdAt);
       expect(restored.figuresJson, source.figuresJson);
+      expect(restored.generatedLessonIds, source.generatedLessonIds);
     });
 
     test('read and write round-trips a Source with minimal fields', () {
@@ -92,6 +94,7 @@ void main() {
       expect(restored.subjectId, '');
       expect(restored.processingStatus, 'pending');
       expect(restored.generatedQuestionIds, []);
+      expect(restored.generatedLessonIds, []);
       expect(restored.createdAt, isNull);
     });
 
@@ -159,6 +162,28 @@ void main() {
       expect(restored.topicId, 'topic-1');
     });
 
+    test('round-trips topicClassifier provenance', () {
+      final adapter = SourceAdapter();
+      final source = Source(
+        id: 'src7',
+        title: 'Provenance Source',
+        type: SourceType.pdf,
+        topicId: 'topic-1',
+        topicConfidence: '0.67',
+        topicClassifier: 'jev+llm',
+      );
+
+      final writeCache = <int, dynamic>{};
+      final writer = TestBinaryWriter(writeCache);
+      adapter.write(writer, source);
+
+      final reader = TestBinaryReader(writeCache);
+      final restored = adapter.read(reader);
+
+      expect(restored.topicClassifier, 'jev+llm');
+      expect(restored.topicConfidence, '0.67');
+    });
+
     test('round-trips default topicConfidence when empty', () {
       final adapter = SourceAdapter();
       final source = Source(
@@ -175,6 +200,23 @@ void main() {
       final restored = adapter.read(reader);
 
       expect(restored.topicConfidence, '');
+    });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final writeCache = <int, dynamic>{};
+      final writer = TestBinaryWriter(writeCache);
+      writer.writeByte(3); // number of fields
+      writer.writeByte(0);
+      writer.write('src1');
+      writer.writeByte(1);
+      writer.write('Title');
+      writer.writeByte(2);
+      writer.write(999); // out-of-range SourceType index
+
+      final restored = SourceAdapter().read(TestBinaryReader(writeCache));
+
+      expect(restored.id, 'src1');
+      expect(restored.type, SourceType.pdf);
     });
   });
 }

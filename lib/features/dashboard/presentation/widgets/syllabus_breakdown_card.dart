@@ -32,7 +32,7 @@ class SyllabusBreakdownCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
-          headingLevel: 3,
+          headingLevel: 2,
           child: Text(
             l10n.syllabusBreakdownTitle,
             style: Theme.of(context).textTheme.titleMedium,
@@ -88,7 +88,7 @@ class SyllabusBreakdownCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.xs),
+            borderRadius: AppRadius.circularXs,
             child: LinearProgressIndicator(
               value: completion,
               minHeight: AppTheme.regularProgressHeight,

@@ -13,12 +13,12 @@ import 'package:studyking/core/services/system_monitor_service.dart';
 
 class _FakeTaskManager extends LlmTaskManager {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeMeter extends LlmUsageMeter {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => {};
@@ -57,25 +57,28 @@ Future<void> _drainBudgetLoad() async {
 
 /// Builds a container whose persisted budget is already loaded and wired into
 /// both the [PrepBudgetSettingsController] and the reactive [PreparationGate].
-Future<ProviderContainer> _readyContainer(PrepBudget budget) async {
-  final container = _container(budget);
+/// Pass [gate] to override [preparationGateProvider] with a hand-seeded gate.
+Future<ProviderContainer> _readyContainer(
+  PrepBudget budget, {
+  PreparationGate? gate,
+}) async {
+  final container = _container(budget, gate: gate);
   container.read(prepBudgetSettingsProvider);
   // Give the lazy provider enough ticks for the repository init → load chain.
   await _drainBudgetLoad();
   return container;
 }
 
-/// Creates a [PreparationGate] pre-seeded with the budget's disabled subjects.
-/// This is used for deterministic testing — the gate is assigned to
-/// [PreparationGate.current] *after* provider wiring so it isn't overwritten
-/// when the provider's factory also runs.
+/// Creates a [PreparationGate] pre-seeded with the budget's disabled subjects,
+/// for tests that inject a deterministic gate instead of relying on async load
+/// timing.
 PreparationGate _seededGate(PrepBudget budget) {
   final gate = PreparationGate();
   gate.onBudgetChanged(budget);
   return gate;
 }
 
-ProviderContainer _container(PrepBudget budget) {
+ProviderContainer _container(PrepBudget budget, {PreparationGate? gate}) {
   final meter = _FakeMeter();
   final repository = _SeededBudgetRepository(budget);
   return ProviderContainer(
@@ -87,6 +90,7 @@ ProviderContainer _container(PrepBudget budget) {
       prepBudgetRepositoryProvider.overrideWithValue(repository),
       prepBudgetServiceProvider
           .overrideWithValue(PrepBudgetService(meter: meter, budget: budget)),
+      if (gate != null) preparationGateProvider.overrideWithValue(gate),
     ],
   );
 }
@@ -131,23 +135,8 @@ void main() {
     });
 
     test('a subject disabled in the budget defers its prep', () async {
-      final container = await _readyContainer(
-        const PrepBudget(
-          enabled: true,
-          caps: {},
-          disabledSubjects: {'chemistry'},
-        ),
-      );
-      addTearDown(container.dispose);
-
-      // Read the provider so the PreparationGate factory runs and builds the
-      // gate with whatever state the settings controller currently holds.
-      final executor = container.read(idleExecutorProvider);
-      await executor.initComplete;
-
-      // Install our hand-seeded gate NOW — after all providers have settled.
-      // This is safe because IdleExecutor reads PreparationGate.current lazily
-      // at enqueue time, not construction time.
+      // Inject a deterministic gate (via the provider override) seeded with
+      // chemistry disabled, instead of mutating the static PreparationGate.current.
       final seededGate = _seededGate(
         const PrepBudget(
           enabled: true,
@@ -155,12 +144,21 @@ void main() {
           disabledSubjects: {'chemistry'},
         ),
       );
-      PreparationGate.current = seededGate;
+      final container = await _readyContainer(
+        const PrepBudget(
+          enabled: true,
+          caps: {},
+          disabledSubjects: {'chemistry'},
+        ),
+        gate: seededGate,
+      );
+      addTearDown(container.dispose);
 
-      // Debug assertions
-      expect(PreparationGate.current, isNotNull, reason: 'gate must be set');
+      final executor = container.read(idleExecutorProvider);
+      await executor.initComplete;
+
       expect(
-        PreparationGate.current!.currentState.isPrepEnabledForSubject('chemistry'),
+        seededGate.currentState.isPrepEnabledForSubject('chemistry'),
         isFalse,
         reason: 'chemistry must be disabled in seeded gate',
       );
@@ -191,7 +189,7 @@ void main() {
         chemistryTask.deferredReason,
         PrepDeferralReason.subjectDisabled,
         reason: 'subject-disabled tasks must be deferred even when the executor '
-            'has access to fresh budget predicates via PreparationGate.current. '
+            'has access to fresh budget predicates via the injected gate. '
             'queueLen=${executor.queue.length} reasons=${executor.queue.map((t) => '${t.subjectId}:${t.deferredReason}').toList()}',
       );
     });
@@ -238,6 +236,41 @@ void main() {
         PrepDeferralReason.quietHours,
         reason: 'the live executor must use the edited quiet-hours window',
       );
+    });
+
+    // Issue #2163: the gate must not outlive its ProviderContainer.
+    test('disposing the scope disposes the gate and clears current', () async {
+      final container = await _readyContainer(PrepBudget.defaults);
+      final gate = container.read(preparationGateProvider);
+      expect(PreparationGate.current, same(gate));
+
+      container.dispose();
+
+      expect(PreparationGate.current, isNull,
+          reason: 'a disposed scope must not leave its gate installed');
+      expect(gate.mounted, isFalse,
+          reason: 'the dispose hook must dispose the gate');
+    });
+
+    // Issue #2163: a dead scope's gate must never decide gating for a new one.
+    test('a disposed scope never gates a new scope', () async {
+      final first = await _readyContainer(
+        PrepBudget.defaults.copyWith(disabledSubjects: {'chemistry'}),
+      );
+      final firstGate = first.read(preparationGateProvider);
+      expect(firstGate.currentState.isPrepEnabledForSubject('chemistry'),
+          isFalse);
+      first.dispose();
+      expect(PreparationGate.current, isNull);
+
+      final second = await _readyContainer(PrepBudget.defaults);
+      addTearDown(second.dispose);
+      final secondGate = second.read(preparationGateProvider);
+
+      expect(PreparationGate.current, same(secondGate));
+      expect(secondGate.currentState.isPrepEnabledForSubject('chemistry'),
+          isTrue,
+          reason: 'the dead scope must not keep gating subjects in a new scope');
     });
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -15,6 +17,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/lessons/presentation/lesson_list_screen.dart';
+import 'package:studyking/features/lessons/presentation/widgets/lesson_list_item.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
@@ -45,6 +48,19 @@ class _FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<void>> create(Lesson lesson) async => Result.success(null);
+}
+
+/// Fails the first load, then leaves the retry pending until [pending] completes.
+class _PendingRetryLessonRepository extends _FakeLessonRepository {
+  final Completer<Result<List<Lesson>>> pending = Completer();
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Lesson>>> getAll() {
+    getAllCalls++;
+    if (getAllCalls == 1) return Future.value(Result.failure('Unavailable'));
+    return pending.future;
+  }
 }
 
 class _FakeSessionRepository extends SessionRepository {
@@ -107,14 +123,16 @@ Widget _buildTestApp({
         if (settings.name == AppRoutes.lessonDetail) {
           return MaterialPageRoute(
             settings: settings,
-            builder: lessonDetailBuilder ??
+            builder:
+                lessonDetailBuilder ??
                 (_) => const Scaffold(body: Text('Lesson Detail')),
           );
         }
         if (settings.name == AppRoutes.tutor) {
           return MaterialPageRoute(
             settings: settings,
-            builder: tutorBuilder ??
+            builder:
+                tutorBuilder ??
                 (_) => const Scaffold(body: Text('Tutor Screen')),
           );
         }
@@ -140,31 +158,54 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     for (final width in [375.0, 1200.0]) {
-      tester.view.physicalSize = Size(width, 800);
-      await tester.pumpWidget(
-        _buildTestApp(
-          lessons: [
-            for (final id in ['a', 'b'])
-              Lesson(
-                id: id,
-                subjectId: 's1',
-                topicId: 't1',
-                title: 'Math',
-                blocks: [_introBlock],
-                createdAt: DateTime(2026),
-              ),
-          ],
-        ),
-      );
-      final rows = find.byType(ShimmerWidget);
-      final first = tester.getRect(rows.first);
-      final second = tester.getRect(rows.at(1));
-      expect(first.height, 72);
-      expect(second.top - first.bottom, width == 375 ? 8 : 20);
-      await tester.pumpAndSettle();
-      expect(tester.getRect(find.byType(ListTile).first), first);
-      expect(tester.getRect(find.byType(ListTile).last), second);
-      await tester.pumpWidget(const SizedBox());
+      for (final scale in [1.0, 2.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(
+          _buildTestApp(
+            lessons: [
+              for (final id in ['a', 'b'])
+                Lesson(
+                  id: id,
+                  subjectId: 's1',
+                  topicId: 't1',
+                  title: 'Math',
+                  blocks: [_introBlock],
+                  createdAt: DateTime(2026),
+                ),
+            ],
+          ),
+        );
+        final rows = find.byType(ShimmerWidget);
+        final first = tester.getRect(rows.first);
+        final second = tester.getRect(rows.at(1));
+        // The skeleton reserves the tile's one-line height at this scale.
+        expect(
+          first.height,
+          closeTo(
+            LessonListItem.estimatedHeight(tester.element(rows.first)),
+            0.001,
+          ),
+        );
+        expect(second.height, first.height);
+        expect(second.top - first.bottom, width == 375 ? 8 : 20);
+        await tester.pumpAndSettle();
+        final firstTile = tester.getRect(find.byType(ListTile).first);
+        final lastTile = tester.getRect(find.byType(ListTile).last);
+        if (scale == 1.0) {
+          // 1.0x geometry is pinned: 72dp rows, unchanged goldens.
+          expect(first.height, 72);
+          expect(firstTile, first);
+          expect(lastTile, second);
+        } else {
+          // At 2.0x the skeleton must track the tile instead of staying 72dp.
+          expect(first.height, greaterThan(72));
+          expect(firstTile.height, closeTo(first.height, 4));
+          expect(lastTile.height, closeTo(second.height, 4));
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
     }
   });
 
@@ -730,6 +771,30 @@ void main() {
       expect(find.text('Lesson 1'), findsOneWidget);
     });
 
+    testWidgets(
+      'retry keeps the in-flight label until the pending load finishes',
+      (tester) async {
+        final repo = _PendingRetryLessonRepository();
+        await tester.pumpWidget(_buildTestApp(lessonRepository: repo));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+
+        expect(find.text('Retrying...'), findsOneWidget);
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+
+        repo.pending.complete(Result.success([]));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Retrying...'), findsNothing);
+        expect(find.byType(ErrorRetryWidget), findsNothing);
+      },
+    );
+
     testWidgets('navigates to lesson detail on lesson tap', (tester) async {
       final now = DateTime.now();
 
@@ -820,16 +885,17 @@ void main() {
   // #2346: returning from a pushed screen must reload lessons + statuses.
   group('LessonListScreen reload on return (#2346)', () {
     Lesson lesson(String id, String title) => Lesson(
-          id: id,
-          subjectId: 's1',
-          title: title,
-          topicId: 't1',
-          blocks: [_introBlock],
-          createdAt: DateTime(2026),
-        );
+      id: id,
+      subjectId: 's1',
+      title: title,
+      topicId: 't1',
+      blocks: [_introBlock],
+      createdAt: DateTime(2026),
+    );
 
-    testWidgets('return from lesson detail refreshes tutor status chip',
-        (tester) async {
+    testWidgets('return from lesson detail refreshes tutor status chip', (
+      tester,
+    ) async {
       final now = DateTime.now();
       final sessions = <Session>[];
       final observer = TestNavigatorObserver();
@@ -884,8 +950,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('return from tutor refreshes newly generated lessons',
-        (tester) async {
+    testWidgets('return from tutor refreshes newly generated lessons', (
+      tester,
+    ) async {
       final lessons = <Lesson>[];
       await tester.pumpWidget(
         _buildTestApp(
@@ -916,8 +983,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('failed reload on return surfaces error-retry widget',
-        (tester) async {
+    testWidgets('failed reload on return surfaces error-retry widget', (
+      tester,
+    ) async {
       final lessonRepo = _FakeLessonRepository(
         lessons: [lesson('l1', 'Lesson 1')],
       );

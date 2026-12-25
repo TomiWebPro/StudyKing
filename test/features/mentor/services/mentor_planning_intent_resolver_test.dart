@@ -31,6 +31,7 @@ class ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -314,6 +315,33 @@ void main() {
       expect(third.data!.days, isNull);
     });
 
+    test('oversized digit runs are dropped, never parsed into a guess',
+        () async {
+      final llm = ScriptedLlmService([
+        Result.success(
+          '{"intent":"schedule","topicId":"topic-physics",'
+          '"durationMinutes":"123456789012345678901234567890"}',
+        ),
+        Result.success('{"intent":"plan","days":123456789012345678901234567890}'),
+      ]);
+      final resolver = resolverFor(llm);
+
+      final schedule = await resolver.resolve(
+        message: 'schedule physics for 123456789012345678901234567890 minutes',
+        candidates: candidates,
+        topicCandidates: topicCandidates,
+      );
+      expect(schedule.data!.intent, MentorPlanningIntent.schedule);
+      expect(schedule.data!.durationMinutes, isNull);
+
+      final plan = await resolver.resolve(
+        message: 'plan for 123456789012345678901234567890 days',
+        candidates: candidates,
+      );
+      expect(plan.data!.intent, MentorPlanningIntent.plan);
+      expect(plan.data!.days, isNull);
+    });
+
     test('unparseable output is a failure, not a guess', () async {
       final llm = ScriptedLlmService([
         Result.success('I think they want to schedule something!'),
@@ -356,6 +384,21 @@ void main() {
       ).resolve(message: 'schedule a math lesson', candidates: candidates);
       expect(result.isFailure, isTrue);
       expect(llm.callCount, equals(0));
+    });
+
+    test('keyless Ollama resolves without an API key', () async {
+      final llm = ScriptedLlmService(
+        [Result.success('{"intent":"no_match"}')],
+        config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: '',
+        ),
+      );
+      final result = await resolverFor(
+        llm,
+      ).resolve(message: 'hello mentor', candidates: candidates);
+      expect(result.isSuccess, isTrue);
+      expect(llm.callCount, equals(1));
     });
   });
 }

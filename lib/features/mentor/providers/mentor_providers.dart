@@ -1,9 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show l10nProvider, databaseProvider;
+import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider, systemMonitorServiceProvider;
 import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
@@ -17,37 +16,11 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show sourceRepositoryProvider;
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
-import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/l10n/generated/app_localizations.dart';
 
-final _mentorProvidersLogger = const Logger('MentorProviders');
-
-final mentorAttemptRepositoryProvider = Provider<AttemptRepository>((ref) {
-  return AttemptRepository();
-});
-
+/// The mentor shares the one tracker built by [studyProgressTrackerProvider]
+/// (core) instead of hand-wiring another copy (#833, #1743).
 final mentorProgressTrackerProvider = Provider<StudyProgressTracker>((ref) {
-  final l10n = ref.watch(l10nProvider);
-  final defaultL10n = l10n ?? ((){
-    _mentorProvidersLogger.w('l10nProvider returned null for mentorProgressTrackerProvider, using English fallback');
-    return lookupAppLocalizations(const Locale('en'));
-  })();
-  final tracker = StudyProgressTracker(
-    attemptRepo: ref.watch(mentorAttemptRepositoryProvider),
-    masteryService: ref.watch(masteryGraphServiceProvider),
-    sessionRepo: ref.watch(mentorSessionRepositoryProvider),
-    questionRepo: ref.watch(databaseProvider).questionRepository,
-    l10n: l10n ?? defaultL10n,
-  );
-  if (l10n != null) {
-    tracker.updateLocalization(l10n);
-  }
-  ref.listen(l10nProvider, (_, next) {
-    if (next != null) {
-      tracker.updateLocalization(next);
-    }
-  });
-  return tracker;
+  return ref.watch(studyProgressTrackerProvider);
 });
 
 final mentorEngagementNudgeRepoProvider = Provider<EngagementNudgeRepository>((ref) {

@@ -60,10 +60,10 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     if (questions.isFailure) return questions;
     final dependencies = await topicDependencyRepo.init();
     if (dependencies.isFailure) return dependencies;
-    return Result.capture(() async {
-      await questionEvaluationRepo.init();
-      attachBox(masteryStateRepo.box);
-    }, context: 'MasteryGraphRepository.init');
+    final evaluation = await questionEvaluationRepo.init();
+    if (evaluation.isFailure) return evaluation;
+    attachBox(masteryStateRepo.box);
+    return Result.success(null);
   }
 
   // --- MasteryState delegation ---
@@ -153,14 +153,12 @@ class MasteryGraphRepository extends Repository<MasteryState> {
     required String questionId,
     String? markscheme,
     String? correctAnswer,
-    List<String>? options,
     String? explanation,
   }) {
     return questionEvaluationRepo.migrateFromLegacy(
       questionId: questionId,
       markscheme: markscheme,
       correctAnswer: correctAnswer,
-      options: options,
       explanation: explanation,
     );
   }

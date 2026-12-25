@@ -35,12 +35,25 @@ class EvaluatedExercise {
   /// student's wrong answer.
   final bool evaluable;
 
+  /// Subject/syllabus id in scope when this answer was evaluated.
+  ///
+  /// Captured per answer so a mid-lesson syllabus switch cannot re-attribute
+  /// answers given before it (#3307). Null means the identity was not
+  /// captured; readers fall back to the session-level scope.
+  final String? subjectId;
+
+  /// Topic id (or switched syllabus id) in scope when this answer was
+  /// evaluated. See [subjectId].
+  final String? topicId;
+
   const EvaluatedExercise({
     required this.questionText,
     required this.studentAnswer,
     required this.result,
     required this.evaluatedAt,
     this.evaluable = true,
+    this.subjectId,
+    this.topicId,
   });
 
   /// Whether this answer counts as correct for mastery/SM-2 purposes.

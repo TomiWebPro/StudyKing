@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/focus_ring.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -11,12 +12,16 @@ import 'package:studyking/core/utils/responsive.dart';
 class SubjectPracticeCard extends StatelessWidget {
   final Subject subject;
   final int dueCount;
+
+  /// There is something to practise at all.
+  final bool hasQuestions;
   final VoidCallback onTap;
 
   const SubjectPracticeCard({
     super.key,
     required this.subject,
     this.dueCount = 0,
+    this.hasQuestions = true,
     required this.onTap,
   });
 
@@ -31,9 +36,12 @@ class SubjectPracticeCard extends StatelessWidget {
         margin: EdgeInsets.only(
           bottom: ResponsiveUtils.verticalSpacing(context),
         ),
-        child: InkWell(
-          onTap: onTap,
+        child: FocusRing(
           borderRadius: AppRadius.circularMd,
+          child: InkWell(
+            focusColor: Colors.transparent,
+            onTap: onTap,
+            borderRadius: AppRadius.circularMd,
           child: Padding(
             padding: ResponsiveUtils.cardPadding(context),
             child: Row(
@@ -76,7 +84,9 @@ class SubjectPracticeCard extends StatelessWidget {
                             child: Text(
                               dueCount > 0
                                   ? l10n.dueQuestionsCount(dueCount)
-                                  : l10n.practiceAvailable,
+                                  : hasQuestions
+                                  ? l10n.practiceAvailable
+                                  : l10n.noQuestions,
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(
                                     color: Theme.of(
@@ -92,11 +102,11 @@ class SubjectPracticeCard extends StatelessWidget {
                 ),
                 DirectionalChevron(
                   color: Theme.of(context).colorScheme.primary,
-                  size: AppIconSize.action,
                 ),
               ],
             ),
           ),
+        ),
         ),
       ),
     );

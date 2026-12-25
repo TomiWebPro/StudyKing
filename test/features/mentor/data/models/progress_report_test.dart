@@ -329,24 +329,26 @@ void main() {
       expect(incorrect, 25);
     });
 
-    test('hashCode is stable on same instance', () {
-      final a = ProgressReport(
-        totalAttempts: 10, correctAttempts: 8, accuracy: 0.8,
-        topicsStudied: 2, completedLessons: 4, weeklyActivity: 2,
-        totalStudyTimeHours: 8,
-      );
-
-      expect(a.hashCode, a.hashCode);
-    });
-
-    test('const hashCode is stable', () {
+    test('const instances with equal values are canonicalized', () {
       const a = ProgressReport(
         totalAttempts: 10, correctAttempts: 8, accuracy: 0.8,
         topicsStudied: 2, completedLessons: 4, weeklyActivity: 2,
         totalStudyTimeHours: 8,
       );
+      const b = ProgressReport(
+        totalAttempts: 10, correctAttempts: 8, accuracy: 0.8,
+        topicsStudied: 2, completedLessons: 4, weeklyActivity: 2,
+        totalStudyTimeHours: 8,
+      );
+      const c = ProgressReport(
+        totalAttempts: 11, correctAttempts: 8, accuracy: 0.8,
+        topicsStudied: 2, completedLessons: 4, weeklyActivity: 2,
+        totalStudyTimeHours: 8,
+      );
 
-      expect(a.hashCode, a.hashCode);
+      expect(identical(a, b), isTrue); // canonicalization: equal consts, equal hashCodes
+      expect(a.hashCode, b.hashCode);
+      expect(a == c, isFalse);
     });
 
     test('accuracy field stores double precision', () {

@@ -51,33 +51,37 @@ class LlmOcrEngine implements OcrEngine {
       return Result.failure(errorMsg);
     }
 
+    final imageDataUrl = _imageDataUrl(input);
+    if (imageDataUrl == null) {
+      // Without pixels there is nothing to recognize (#1398): the prompt
+      // must never claim an "attached image" that the text-only path cannot
+      // send, so fail explicitly instead of asking the model to read
+      // phantom pixels.
+      _logger.w(
+        'No image data available for LLM OCR input '
+        '(raw content is not a URL/data URL and no bytes were provided)',
+      );
+      return Result.failure('no_image_data');
+    }
+
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final imageDataUrl = _imageDataUrl(input);
       // Keep the text prompt small and point the model at the attached image;
       // the pixels travel in a real multimodal content part (see
       // [LlmService.chatWithImage]) instead of a base64 blob in the prompt.
-      final reference = imageDataUrl != null &&
-              (imageDataUrl.startsWith('http://') ||
-                  imageDataUrl.startsWith('https://'))
+      final reference = imageDataUrl.startsWith('http://') ||
+              imageDataUrl.startsWith('https://')
           ? imageDataUrl
           : 'attached image';
       final prompt = l10n.ocrUserPrompt(reference);
 
-      final result = imageDataUrl == null
-          ? await _llmService.chat(
-              message: prompt,
-              modelId: _modelId,
-              systemPrompt: l10n.ocrSystemPrompt,
-              feature: 'ocr_extraction',
-            )
-          : await _llmService.chatWithImage(
-              message: prompt,
-              modelId: _modelId,
-              imageDataUrl: imageDataUrl,
-              systemPrompt: l10n.ocrSystemPrompt,
-              feature: 'ocr_extraction',
-            );
+      final result = await _llmService.chatWithImage(
+        message: prompt,
+        modelId: _modelId,
+        imageDataUrl: imageDataUrl,
+        systemPrompt: l10n.ocrSystemPrompt,
+        feature: 'ocr_extraction',
+      );
 
       if (result.isFailure) {
         return Result.failure(result.error ?? 'llm_ocr_failed');

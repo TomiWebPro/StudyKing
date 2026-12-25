@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
 
@@ -15,7 +16,12 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
     final rawType = fields[3];
     final LessonBlockType type;
     if (rawType is int) {
-      type = LessonBlockType.values[rawType.clamp(0, LessonBlockType.values.length - 1)];
+      type = AdapterDecodeUtils.enumByIndex(
+        LessonBlockType.values,
+        rawType,
+        fallback: LessonBlockType.text,
+        context: 'LessonBlock.type',
+      );
     } else if (rawType is LessonBlockType) {
       type = rawType;
     } else {
@@ -24,10 +30,23 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
     final rawSlide = fields[11];
     SlideType? slideType;
     if (rawSlide is int) {
-      slideType = SlideType.values[rawSlide.clamp(0, SlideType.values.length - 1)];
+      // Match LessonBlock.fromJson: an out-of-range index is not a slide,
+      // never the nearest enum value (which would render as a wrong type).
+      slideType = AdapterDecodeUtils.enumOrNull(
+        SlideType.values,
+        rawSlide,
+        context: 'LessonBlock.slideType',
+      );
     } else if (rawSlide is SlideType) {
       slideType = rawSlide;
     }
+    // Field 12 is absent on records written before structured options
+    // existed: keep null so the UI can fall back to legacy dash-line
+    // detection, while a persisted empty list stays authoritative.
+    final rawOptions = fields[12];
+    final List<String>? options = rawOptions is List
+        ? rawOptions.map((option) => option?.toString() ?? '').toList()
+        : null;
     return LessonBlock(
       id: fields[0] as String,
       subjectId: fields[1] as String,
@@ -41,13 +60,14 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
       chapterOrder: fields[9] as int?,
       sectionOrder: fields[10] as int?,
       slideType: slideType,
+      options: options,
     );
   }
 
   @override
   void write(BinaryWriter writer, LessonBlock obj) {
     writer
-      ..writeByte(12)
+      ..writeByte(13)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -71,7 +91,9 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
       ..writeByte(10)
       ..write(obj.sectionOrder)
       ..writeByte(11)
-      ..write(obj.slideType?.index);
+      ..write(obj.slideType?.index)
+      ..writeByte(12)
+      ..write(obj.options);
   }
 
   @override

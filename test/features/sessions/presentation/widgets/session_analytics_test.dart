@@ -47,6 +47,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('renders section headers', (tester) async {
@@ -95,6 +96,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('displays session count on bar chart for days with sessions', (tester) async {
@@ -205,6 +207,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('displays metric cards with correct labels', (tester) async {
@@ -322,6 +325,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('renders with light theme', (tester) async {
@@ -388,6 +392,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('handles very long session times', (tester) async {
@@ -430,6 +435,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('uses asOf for chart calculations when provided', (tester) async {
@@ -470,6 +476,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('renders correct number of days', (tester) async {
@@ -495,6 +502,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('uses Container bars when reduceMotion is true', (tester) async {
@@ -558,6 +566,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('renders day names in Spanish with es locale', (tester) async {
@@ -612,6 +621,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('renders single day with daysToShow=1', (tester) async {
@@ -709,6 +719,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('planned lessons do not dilute the average or inflate the chart',
@@ -821,6 +832,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows per-subject study time sorted by time spent', (tester) async {
@@ -914,6 +926,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('day-of-week buckets survive a spring-forward transition',
@@ -980,6 +993,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('falls back to grey when bodySmall color is null', (tester) async {
@@ -1050,6 +1064,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('four MetricCards with correct labels and values', (tester) async {

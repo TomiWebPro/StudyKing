@@ -132,8 +132,8 @@ void main() {
     await tester.tap(find.text(buttonLabel));
     await tester.pumpAndSettle();
     // Confirm the export in the confirmation dialog (its confirm button is a
-    // FilledButton labelled "Export Backup").
-    await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+    // FilledButton labelled "Export").
+    await tester.tap(find.widgetWithText(FilledButton, 'Export'));
     await tester.pumpAndSettle();
     return sharePlatform.calls.single.files!.single.readAsBytes();
   }

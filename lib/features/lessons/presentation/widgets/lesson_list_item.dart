@@ -1,13 +1,61 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 
 class LessonListItem extends StatelessWidget {
   static const double rowHeight = 72;
+
+  /// Vertical inset ListTile applies around the title column.
+  static const double _tileVerticalPadding = 16;
+
+  /// Meta style for the block-count line. Available rows use the caption
+  /// role ([TextTheme.labelMedium]); unavailable rows keep their established
+  /// [TextTheme.labelLarge] weight and ink.
+  static TextStyle? _metaStyle(
+    BuildContext context, {
+    required bool unavailable,
+  }) {
+    final textTheme = Theme.of(context).textTheme;
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return unavailable
+        ? textTheme.labelLarge?.copyWith(
+            color: muted,
+            fontWeight: FontWeight.w600,
+          )
+        : textTheme.labelMedium?.copyWith(color: muted);
+  }
+
+  /// Height the tile needs for a one-line title and a one-line meta row at
+  /// the current text scale - what the loading skeleton must reserve.
+  ///
+  /// Mirrors the tile's own math ([firstLineHeight] from `titleSmall`, the
+  /// caption-role meta line from [_metaStyle]) so the skeleton never
+  /// collapses to a fixed [rowHeight] when text scales up. Unavailable rows
+  /// keep the taller `labelLarge` meta; that rare case may exceed this
+  /// floor: ListTile treats `minTileHeight` as a minimum, and the skeleton
+  /// has no content to measure.
+  static double estimatedHeight(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final textTheme = Theme.of(context).textTheme;
+    final titleStyle = textTheme.titleSmall!;
+    final metaStyle =
+        _metaStyle(context, unavailable: false) ??
+        textTheme.labelLarge ??
+        titleStyle;
+    final firstLine =
+        scaler.scale(titleStyle.fontSize!) * (titleStyle.height ?? 1.3);
+    final metaLine =
+        scaler.scale(metaStyle.fontSize!) * (metaStyle.height ?? 1.3);
+    return math.max(rowHeight, firstLine + metaLine + _tileVerticalPadding);
+  }
+
   final Lesson lesson;
   final String topicTitle;
   final String? subjectId;
@@ -30,17 +78,18 @@ class LessonListItem extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final unavailable = lesson.blocks.isEmpty;
-    final textStyle = Theme.of(context).textTheme.labelLarge?.copyWith(
-      color: unavailable ? muted : Theme.of(context).colorScheme.onSurface,
-      fontWeight: FontWeight.w600,
-    );
-    final fullWidthDetails =
-        ResponsiveUtils.breakpointOf(context).isXs &&
-        MediaQuery.textScalerOf(context).scale(14) > 18;
+    // Block-count meta is a caption, not a second label (#226): labelMedium
+    // (12sp w500) in onSurfaceVariant restores the title > meta > chip
+    // hierarchy. Unavailable rows already render the intended caption role
+    // (muted ink), so their established style is kept unchanged.
+    final textStyle = _metaStyle(context, unavailable: unavailable);
     final titleStyle = Theme.of(context).textTheme.titleSmall!;
     final firstLineHeight =
         MediaQuery.textScalerOf(context).scale(titleStyle.fontSize!) *
         (titleStyle.height ?? 1.3);
+    // The row icons follow the shared clamped text-scale rule, so the meta
+    // line indent below must follow the same size instead of a fixed 40dp.
+    final rowIconSize = ResponsiveUtils.iconSize(context, AppIconSize.action);
     Widget alignedIcon(Widget icon) => SizedBox(
       height: firstLineHeight,
       child: Center(child: icon),
@@ -80,9 +129,10 @@ class LessonListItem extends StatelessWidget {
               ],
             ),
             Padding(
-              padding: fullWidthDetails
-                  ? const EdgeInsets.only(top: 4)
-                  : const EdgeInsetsDirectional.only(start: 40, end: 40),
+              padding: EdgeInsetsDirectional.only(
+                start: rowIconSize + 16,
+                end: rowIconSize + 16,
+              ),
               child: Wrap(
                 spacing: 8,
                 runSpacing: 4,

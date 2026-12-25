@@ -11,14 +11,22 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// > "Student says 'Switch to Ollama instead of OpenRouter.' The mentor calls
 /// > `switch_provider` and responds with confirmation."
 ///
-/// The tool validates the provider name and optional arguments, then delegates
-/// the actual configuration update to [onSwitch] — a callback that, in production,
-/// updates the Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
-/// `apiBaseUrlProvider`, `selectedModelProvider`) and persists to Hive via
-/// `SettingsController.updateSettings`. In tests this callback is a simple
+/// The tool validates the provider name and optional model, then delegates the
+/// actual configuration update to [onSwitch] — a callback that, in production,
+/// resolves the provider's endpoint and stored key, persists
+/// provider/endpoint/model via `SettingsController.updateSettings`, and then
+/// updates the Riverpod [StateProvider]s (`apiKeyProvider`,
+/// `llmProviderProvider`, `apiBaseUrlProvider`, `selectedModelProvider`) so the
+/// switch survives a restart (#2125). In tests this callback is a simple
 /// recording stub.
 ///
-/// Ollama (local) does not require an API key; all other providers require one.
+/// Endpoint and API key are deliberately NOT part of the agent-callable
+/// surface (#3470): a model-originated tool call must never repoint the LLM
+/// host or replace the stored credential. Those belong to Settings.
+///
+/// Ollama (local), or a custom provider on a loopback/LAN endpoint (#1030),
+/// runs without an API key; every other provider requires one already stored.
+/// The callback fails closed when a required key is missing.
 class SwitchProviderTool extends AgentTool {
   static final Logger _logger = const Logger('SwitchProviderTool');
 
@@ -26,8 +34,6 @@ class SwitchProviderTool extends AgentTool {
   /// configuration was applied, or [Result.failure] with a human-readable error.
   final Future<Result<void>> Function({
     required LlmProvider provider,
-    required String? apiKey,
-    required String? baseUrl,
     required String? model,
   }) onSwitch;
 
@@ -41,10 +47,14 @@ class SwitchProviderTool extends AgentTool {
   @override
   String get description =>
       'Switch the active AI provider (openRouter, ollama, openAI, custom) '
-      'and optionally update the API key, base URL, and model. Use this only '
-      'after the student explicitly confirms they want to switch providers. '
-      'Ollama is local and does not require an API key; all other providers do. '
-      'After switching, the new configuration takes effect for subsequent chats.';
+      'and optionally the model. Use this only after the student explicitly '
+      'confirms they want to switch providers. The endpoint and API key are '
+      'never changed by this tool: if the target provider has no stored key '
+      '(or no custom endpoint is configured), the switch fails and the student '
+      'must set it up in Settings first; never ask the student for a key in '
+      'chat. Ollama is local and needs no key. '
+      'After switching, the new configuration takes effect from the next turn '
+      'onwards; the current reply finishes with the previous provider.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -55,16 +65,6 @@ class SwitchProviderTool extends AgentTool {
             'description':
                 'Provider name: openRouter, ollama, openAI, or custom. Required.',
             'enum': LlmProvider.values.map((p) => p.name).toList(),
-          },
-          'apiKey': {
-            'type': 'string',
-            'description': 'API key for the new provider. Required for '
-                'openRouter, openAI, and custom. Omit for ollama (local).',
-          },
-          'baseUrl': {
-            'type': 'string',
-            'description': 'Base URL for custom providers. '
-                'Ignored for openRouter and openAI (uses defaults).',
           },
           'model': {
             'type': 'string',
@@ -88,7 +88,7 @@ class SwitchProviderTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final providerName = args['provider'] as String? ?? '';
+    final providerName = AgentTool.stringArg(args, 'provider') ?? '';
     final provider = parseProvider(providerName);
 
     if (provider == null) {
@@ -102,22 +102,10 @@ class SwitchProviderTool extends AgentTool {
       };
     }
 
-    final apiKey = args['apiKey'] as String?;
-    final baseUrl = args['baseUrl'] as String?;
-    final model = args['model'] as String?;
-
-    // Ollama is local and does not require an API key.
-    // All other providers require a non-empty API key.
-    if (provider != LlmProvider.ollama) {
-      if (apiKey == null || apiKey.normalized.isEmpty) {
-        _logger.w('Provider switch to $providerName rejected: API key required');
-        return {
-          'success': false,
-          'error': 'API key is required for provider: $providerName',
-          'provider': providerName,
-        };
-      }
-    }
+    // Any apiKey/baseUrl in [args] is ignored on purpose (#3470): the agent
+    // surface cannot change the endpoint or the stored credential. Only the
+    // provider and model are forwarded.
+    final model = AgentTool.stringArg(args, 'model');
 
     // Determine the effective model: use the provided one, or fall back to
     // the provider's default model.
@@ -127,8 +115,6 @@ class SwitchProviderTool extends AgentTool {
     // Apply the configuration update via the callback.
     final result = await onSwitch(
       provider: provider,
-      apiKey: apiKey,
-      baseUrl: baseUrl,
       model: effectiveModel,
     );
 
@@ -136,11 +122,9 @@ class SwitchProviderTool extends AgentTool {
       'success': result.isSuccess,
       'provider': providerName,
       'model': effectiveModel,
-      // Never echo the raw key: the result is sent back to the model and
-      // persisted to conversation memory, so only a presence flag is safe.
-      'apiKeySet': apiKey != null && apiKey.isNotEmpty,
       if (result.isSuccess)
-        'message': 'Switched to $providerName with model $effectiveModel.'
+        'message': 'Switched to $providerName with model $effectiveModel. '
+            'The new provider takes effect from the next turn.'
       else
         'error': result.error ?? 'Unknown error switching provider.',
     };

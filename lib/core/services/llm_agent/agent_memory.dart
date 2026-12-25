@@ -142,28 +142,44 @@ class AgentMemoryStore {
     await _migrateFromProfileBox();
   }
 
+  /// One-shot copy of `agent_*` keys from the legacy profile box.
+  ///
+  /// [_migrated] is only set after a successful pass: when the profile box is
+  /// not open yet or a write throws, the next [init] retries instead of the
+  /// migration being lost forever (#1422). A key already present in the agent
+  /// box is newer and is never overwritten by the stale profile-box value.
   Future<void> _migrateFromProfileBox() async {
     if (_migrated) return;
-    _migrated = true;
+    final box = _box;
+    if (box == null || !box.isOpen) return;
+    if (!Hive.isBoxOpen(HiveBoxNames.profile)) return;
     try {
-      if (!Hive.isBoxOpen(HiveBoxNames.profile)) return;
       final profileBox = Hive.box(HiveBoxNames.profile);
       final agentKeys = profileBox.keys.where(
         (k) => k.toString().startsWith('agent_'),
       ).toList();
-      if (agentKeys.isEmpty) return;
+      if (agentKeys.isEmpty) {
+        _migrated = true;
+        return;
+      }
+      var migrated = 0;
       for (final key in agentKeys) {
         final value = profileBox.get(key);
-        if (value != null) {
-          await _box?.put(key, value);
-        }
+        if (value == null) continue;
+        if (box.containsKey(key)) continue;
+        await box.put(key, value);
+        migrated++;
       }
       for (final key in agentKeys) {
         await profileBox.delete(key);
       }
-      _logger.d('Migrated ${agentKeys.length} agent memory keys from profile box');
+      _migrated = true;
+      _logger.d('Migrated $migrated agent memory keys from profile box');
     } catch (e) {
-      _logger.w('Failed to migrate agent memory from profile box', e);
+      _logger.w(
+        'Failed to migrate agent memory from profile box; will retry on next init',
+        e,
+      );
     }
   }
 

@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 
@@ -15,7 +16,12 @@ class SourceAdapter extends TypeAdapter<Source> {
     return Source(
       id: fields[0] as String,
       title: fields[1] as String,
-      type: SourceType.values[fields[2] as int],
+      type: AdapterDecodeUtils.enumByIndex(
+        SourceType.values,
+        fields[2],
+        fallback: SourceType.pdf,
+        context: 'Source.type',
+      ),
       content: fields[3] as String? ?? '',
       subjectId: fields[4] as String? ?? '',
       topicId: fields[5] as String? ?? '',
@@ -42,12 +48,16 @@ class SourceAdapter extends TypeAdapter<Source> {
       generatedConceptMapId: fields[22] as String? ?? '',
       figuresJson: fields[23] as String? ?? '',
       topicConfidence: fields[24] as String? ?? '',
+      topicClassifier: fields[25] as String? ?? '',
+      generatedLessonIds: fields[26] != null
+          ? List<String>.from(fields[26] as List)
+          : const [],
     );
   }
 
   @override
   void write(BinaryWriter writer, Source obj) {
-    writer.writeByte(25);
+    writer.writeByte(27);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -98,5 +108,9 @@ class SourceAdapter extends TypeAdapter<Source> {
     writer.write(obj.figuresJson);
     writer.writeByte(24);
     writer.write(obj.topicConfidence);
+    writer.writeByte(25);
+    writer.write(obj.topicClassifier);
+    writer.writeByte(26);
+    writer.write(obj.generatedLessonIds);
   }
 }

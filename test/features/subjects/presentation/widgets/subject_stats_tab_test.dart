@@ -87,13 +87,15 @@ SubjectStatsTab _createTab(
 Session _session({
   required String id,
   required String subjectId,
+  // Matches _FakeStudentIdService below, which _createTab injects.
+  String studentId = 'test-student-id',
   int questionsAnswered = 10,
   int correctAnswers = 8,
   int timeSpentMs = 3600000,
 }) {
   return Session(
     id: id,
-    studentId: 'student-1',
+    studentId: studentId,
     subjectId: subjectId,
     type: SessionType.practice,
     startTime: DateTime(2024, 6, 15, 10, 30),
@@ -105,10 +107,11 @@ Session _session({
   );
 }
 
-Widget _buildTestApp(Widget child) {
+Widget _buildTestApp(Widget child, {Locale locale = const Locale('en')}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
+    locale: locale,
     home: Scaffold(body: child),
   );
 }
@@ -324,6 +327,25 @@ void main() {
 
       expect(find.text('10'), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
+    });
+
+    testWidgets('aggregates only the current student\'s sessions (#1774)', (tester) async {
+      final repo = _FakeSessionRepository([
+        _session(id: 's1', subjectId: testSubjectId, questionsAnswered: 10, correctAnswers: 8),
+        _session(id: 's2', subjectId: testSubjectId, studentId: 'other-student', questionsAnswered: 100, correctAnswers: 100),
+      ]);
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(testSubjectId, repo),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Only s1 (current student) counts: 1 session, 10 questions, 80%.
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('10'), findsOneWidget);
+      expect(find.text('110'), findsNothing);
+      expect(find.text('80.0%'), findsAtLeast(1));
     });
 
     testWidgets('renders MetricCard widgets', (tester) async {
@@ -825,6 +847,44 @@ void main() {
       expect(find.text('Mastered 2 / 2'), findsOneWidget);
       expect(find.text('100%'), findsOneWidget);
       expect(find.text('250%'), findsNothing);
+    });
+
+    testWidgets('formats the mastered counts for the locale (es)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _FakeSessionRepository([]);
+      final topics = List.generate(
+        2000,
+        (i) => _topic('topic-$i', testSubjectId),
+      );
+      final masteryStates = List.generate(
+        1500,
+        (i) => _masteryState(
+          studentId: 'test-student-id',
+          topicId: 'topic-$i',
+          masteryLevel: MasteryLevel.proficient,
+        ),
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(
+            testSubjectId,
+            repo,
+            topics: topics,
+            masteryStates: masteryStates,
+          ),
+          locale: const Locale('es'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // es groups thousands with '.', so a comma-decimal locale must not see
+      // the raw "1500 / 2000".
+      expect(find.text('Dominados 1.500 / 2.000'), findsOneWidget);
+      expect(find.text('Mastered 1500 / 2000'), findsNothing);
     });
   });
 }

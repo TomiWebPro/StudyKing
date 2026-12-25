@@ -138,6 +138,26 @@ void main() {
         expect(profile.accessibilityPrefs, isNull);
       });
 
+      test('drops non-string optional fields instead of throwing (#1700)', () {
+        final json = {
+          'id': '1',
+          'name': 'Alice',
+          'studentId': 123,
+          'avatarIcon': true,
+          'learningGoal': ['master physics'],
+          'preferredStudyTime': {'time': 'evening'},
+        };
+
+        final profile = UserProfile.fromJson(json);
+
+        expect(profile.id, '1');
+        expect(profile.name, 'Alice');
+        expect(profile.studentId, isNull);
+        expect(profile.avatarIcon, isNull);
+        expect(profile.learningGoal, isNull);
+        expect(profile.preferredStudyTime, isNull);
+      });
+
       test('deserializes empty json', () {
         final json = <String, dynamic>{};
         final profile = UserProfile.fromJson(json);

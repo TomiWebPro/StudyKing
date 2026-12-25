@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/r99_theme.dart';
 import 'llm_task_status.dart';
 
 /// Carries the user's "large touch targets" accessibility preference on
@@ -38,6 +40,104 @@ class AppTouchTargetsExtension extends ThemeExtension<AppTouchTargetsExtension> 
 
   @override
   int get hashCode => largeTouchTargets.hashCode;
+}
+
+/// Resolves chip label colors across widget states so setting a custom
+/// [ChipThemeData.labelStyle] in [AppTheme] does not drop Material 3's
+/// foreground colors and fall back to white text.
+class _ChipLabelColor extends WidgetStateColor {
+  _ChipLabelColor({
+    required this.defaultColor,
+    required this.selectedColor,
+    required this.disabledColor,
+  }) : super(defaultColor.toARGB32());
+
+  final Color defaultColor;
+  final Color selectedColor;
+  final Color disabledColor;
+
+  @override
+  Color resolve(Set<WidgetState> states) {
+    if (states.contains(WidgetState.disabled)) {
+      return disabledColor;
+    }
+    if (states.contains(WidgetState.selected)) {
+      return selectedColor;
+    }
+    return defaultColor;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ChipLabelColor &&
+          defaultColor == other.defaultColor &&
+          selectedColor == other.selectedColor &&
+          disabledColor == other.disabledColor;
+
+  @override
+  int get hashCode => Object.hash(defaultColor, selectedColor, disabledColor);
+}
+
+/// Value-equal focused-state ring, so identically configured [ThemeData]
+/// instances stay equal (#2527, #3948).
+class _FocusRingSide extends WidgetStateProperty<BorderSide?> {
+  _FocusRingSide(this.ringColor, {this.idle});
+
+  final Color ringColor;
+  final BorderSide? idle;
+
+  @override
+  BorderSide? resolve(Set<WidgetState> states) =>
+      states.contains(WidgetState.focused)
+      ? BorderSide(color: ringColor, width: 2)
+      : idle;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _FocusRingSide &&
+          other.ringColor == ringColor &&
+          other.idle == idle;
+
+  @override
+  int get hashCode => Object.hash(ringColor, idle);
+}
+
+/// Resolves navigation destination label colors across widget states so the
+/// user-scaled [TextTheme.labelSmall] keeps Material 3's foreground colors
+/// instead of falling back to the inherited [ColorScheme.onSurface].
+class _NavigationLabelTextStyle extends WidgetStateProperty<TextStyle?> {
+  _NavigationLabelTextStyle({
+    required this.base,
+    required this.colorScheme,
+  });
+
+  final TextStyle? base;
+  final ColorScheme colorScheme;
+
+  @override
+  TextStyle? resolve(Set<WidgetState> states) {
+    if (states.contains(WidgetState.disabled)) {
+      return base?.copyWith(
+        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+    }
+    if (states.contains(WidgetState.selected)) {
+      return base?.copyWith(color: colorScheme.onSurface);
+    }
+    return base?.copyWith(color: colorScheme.onSurfaceVariant);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NavigationLabelTextStyle &&
+          base == other.base &&
+          colorScheme == other.colorScheme;
+
+  @override
+  int get hashCode => Object.hash(base, colorScheme);
 }
 
 class AppTheme {
@@ -124,6 +224,19 @@ class AppTheme {
   static const double _largeTargetMin = 56;
   static const double _defaultTargetMin = 48;
 
+  /// A 2px keyboard-focus ring for themed buttons (#3948).
+  ///
+  /// Material's default focus indication is a ~12% tint (~1.2:1 between the
+  /// focused and unfocused control); the ring is the explicit indicator that
+  /// clears the 3:1 WCAG 2.4.11 focus-appearance guidance. [ringColor] must
+  /// contrast with whatever the ring sits on: [ColorScheme.primary] for
+  /// transparent controls, [ColorScheme.onPrimary] for primary-filled ones.
+  /// [idle] keeps a resting border (e.g. the outlined button's outline).
+  static WidgetStateProperty<BorderSide?> _focusRingSide(
+    Color ringColor, {
+    BorderSide? idle,
+  }) => _FocusRingSide(ringColor, idle: idle);
+
   // RoundSliderOverlayShape has no ==/hashCode, so a fresh instance per
   // _baseTheme call makes otherwise identical ThemeData unequal. Shared
   // const instances keep SliderThemeData value-equal (#2527).
@@ -135,7 +248,10 @@ class AppTheme {
   static TextStyle? kpiStyle(BuildContext context, {Color? color}) {
     final theme = Theme.of(context);
     return theme.textTheme.titleLarge?.copyWith(
-      color: color ?? theme.colorScheme.primary,
+      color:
+          color ??
+          R99Style.maybeOf(context)?.text ??
+          theme.colorScheme.primary,
       fontWeight: AppWeight.emphasis,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
@@ -143,7 +259,7 @@ class AppTheme {
 
   static const double thinProgressHeight = 4;
   static const double regularProgressHeight = 6;
-  static const progressRadius = BorderRadius.all(Radius.circular(AppRadius.xs));
+  static BorderRadius get progressRadius => AppRadius.circularXs;
 
   /// Sheets, form fields and progress bands sit one tone above cards.
   static Color nestedSurface(ColorScheme colors) =>
@@ -183,6 +299,8 @@ class AppTheme {
       colorScheme: colorScheme,
       scaffoldBackgroundColor: colorScheme.surface,
       disabledColor: colorScheme.onSurface.withValues(alpha: 0.38),
+      // Kept as the soft tint for controls without an explicit ring; the
+      // >=3:1 keyboard indicator is the focused-state ring below (#3948).
       focusColor: colorScheme.primary.withValues(alpha: 0.12),
       hoverColor: colorScheme.primary.withValues(alpha: 0.06),
       splashFactory: InkSparkle.splashFactory,
@@ -209,6 +327,7 @@ class AppTheme {
             Size.square(largeTouchTargets ? 56 : 48),
           ),
           visualDensity: VisualDensity.standard,
+          side: _focusRingSide(colorScheme.primary),
         ),
       ),
       tabBarTheme: TabBarThemeData(
@@ -271,7 +390,7 @@ class AppTheme {
       checkboxTheme: CheckboxThemeData(
         materialTapTargetSize: MaterialTapTargetSize.padded,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.xs),
+          borderRadius: AppRadius.circularXs,
         ),
         fillColor: WidgetStateProperty<Color?>.fromMap(
           <WidgetStatesConstraint, Color?>{
@@ -299,14 +418,23 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         shape: AppRadius.roundedSm,
-        labelStyle: createTextTheme(fontSize).labelSmall,
+        // Setting labelStyle overrides Material 3 chip defaults, so include
+        // a state-aware color rather than leaving color null (which causes
+        // Flutter's DefaultTextStyle inside RawChip to paint white text).
+        labelStyle: createTextTheme(fontSize).labelSmall?.copyWith(
+          color: _ChipLabelColor(
+            defaultColor: colorScheme.onSurfaceVariant,
+            selectedColor: colorScheme.onSecondaryContainer,
+            disabledColor: colorScheme.onSurface,
+          ),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         labelPadding: EdgeInsets.symmetric(
           horizontal: 8,
           vertical: largeTouchTargets ? 18 : 4,
         ),
       ),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(
+      progressIndicatorTheme: ProgressIndicatorThemeData(
         linearMinHeight: regularProgressHeight,
         borderRadius: progressRadius,
       ),
@@ -330,7 +458,7 @@ class AppTheme {
             largeTouchTargets ? _largeTargetMin : _defaultTargetMin,
           ),
           shape: AppRadius.roundedSm,
-        ),
+        ).copyWith(side: _focusRingSide(colorScheme.primary)),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
@@ -348,9 +476,9 @@ class AppTheme {
               ? const Size(_largeTargetMin, _largeTargetMin)
               : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
           ),
-        ),
+        ).copyWith(side: _focusRingSide(colorScheme.onPrimary)),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -366,9 +494,9 @@ class AppTheme {
               ? const Size(_largeTargetMin, _largeTargetMin)
               : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
           ),
-        ),
+        ).copyWith(side: _focusRingSide(colorScheme.onPrimary)),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
@@ -381,7 +509,12 @@ class AppTheme {
               ? const Size(_largeTargetMin, _largeTargetMin)
               : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
+          ),
+        ).copyWith(
+          side: _focusRingSide(
+            colorScheme.primary,
+            idle: BorderSide(color: colorScheme.outline),
           ),
         ),
       ),
@@ -390,12 +523,16 @@ class AppTheme {
         backgroundColor: nestedSurface(colorScheme),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: largeTouchTargets ? 88 : null,
+        indicatorShape: AppRadius.roundedSm,
+        // Navigation destinations are already >= 64dp tall in Material 3
+        // (the bar is 80dp), so `largeTouchTargets` - which raises 48dp-default
+        // controls to 56dp - deliberately does not grow the bar (#292).
         elevation: 2,
         surfaceTintColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        labelTextStyle: WidgetStatePropertyAll(
-          createTextTheme(fontSize).labelSmall,
+        labelTextStyle: _NavigationLabelTextStyle(
+          base: createTextTheme(fontSize).labelSmall,
+          colorScheme: colorScheme,
         ),
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
@@ -415,6 +552,7 @@ class AppTheme {
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
+        indicatorShape: AppRadius.roundedSm,
         backgroundColor: colorScheme.surfaceContainerHigh,
         indicatorColor: highContrast
             ? colorScheme.secondaryContainer
@@ -424,13 +562,13 @@ class AppTheme {
             : IconThemeData(color: colorScheme.onPrimary),
         labelType: NavigationRailLabelType.all,
         groupAlignment: -0.8,
+        // Same contract as the bar: rail destinations are already >= 64dp
+        // tall, so `largeTouchTargets` does not resize the rail (#292).
         minWidth: 80,
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         elevation: 4,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(AppRadius.lg)),
-        ),
+        shape: AppRadius.roundedLg,
         backgroundColor: colorScheme.primaryContainer,
         foregroundColor: colorScheme.onPrimaryContainer,
       ),
@@ -441,12 +579,12 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
         ),
       ),
       dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.lg),
+          borderRadius: AppRadius.circularLg,
         ),
       ),
       textSelectionTheme: TextSelectionThemeData(
@@ -456,26 +594,26 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(
             color: colorScheme.onSurface.withValues(alpha: 0.12),
           ),
@@ -571,14 +709,44 @@ class AppTheme {
     );
   }
 
+  /// The experimental 1999 interface: night in dark mode, printed paper in
+  /// light mode.
+  static ThemeData archive1999Theme({
+    required Brightness brightness,
+    double fontSize = 16,
+    bool largeTouchTargets = false,
+  }) => R99Theme.apply(
+    _baseTheme(
+      colorScheme: R99Theme.scheme(brightness),
+      fontSize: fontSize,
+      largeTouchTargets: largeTouchTargets,
+    ),
+    R99Style.forBrightness(brightness),
+  );
+
   static ThemeData highContrastLightTheme({
     double fontSize = 16,
     bool largeTouchTargets = false,
   }) {
+    // High contrast pins the surface family instead of trusting the
+    // fromSeed(contrastLevel: 1.0) harmonics: the seeded containers regressed
+    // text contrast below the default themes (dark onSurface on the card was
+    // 9.37:1 vs 15.80:1 default), and an accessibility mode must never lower
+    // contrast (#258). The rest of the scheme still comes from the seed;
+    // non-text separation keeps the 1px card border and 2px dividers.
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF00665D),
       brightness: Brightness.light,
       contrastLevel: 1.0,
+    ).copyWith(
+      surface: const Color(0xFFFFFFFF),
+      onSurface: const Color(0xFF000000),
+      onSurfaceVariant: const Color(0xFF1A1A1A),
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: const Color(0xFFFCFDFD),
+      surfaceContainer: const Color(0xFFF9FBFB),
+      surfaceContainerHigh: const Color(0xFFF6F9F8),
+      surfaceContainerHighest: const Color(0xFFF3F7F6),
     );
     final base = _baseTheme(
       highContrast: true,
@@ -596,7 +764,7 @@ class AppTheme {
         elevation: 2,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
           side: BorderSide(color: colorScheme.outline, width: 1),
         ),
         color: colorScheme.surfaceContainerHighest,
@@ -609,27 +777,27 @@ class AppTheme {
         hintStyle: baseInputTheme.hintStyle,
         errorStyle: baseInputTheme.errorStyle,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(
             color: colorScheme.onSurface.withValues(alpha: 0.12),
             width: 2,
@@ -639,13 +807,21 @@ class AppTheme {
     );
   }
 
-  static const bottomSheetShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
+  static RoundedRectangleBorder get bottomSheetShape => RoundedRectangleBorder(
+    borderRadius: BorderRadius.vertical(
+      top: Radius.circular(AppRadius.resolve(AppRadius.lg)),
+    ),
   );
 
   /// Low (<60%), developing (60–79%) and strong (80%+) attainment.
   /// Urgency and priority run in the opposite direction to attainment.
   static Color progressColor(double value, BuildContext context) {
+    final archive = R99Style.maybeOf(context);
+    if (archive != null) {
+      // Rust marks places and actions there, so attainment has its own ramp.
+      if (value >= 0.8) return archive.positive;
+      return value >= 0.6 ? archive.middling : archive.pending;
+    }
     final cs = Theme.of(context).colorScheme;
     if (value >= 0.8) return cs.primary;
     if (value >= 0.6) return cs.tertiary;
@@ -660,8 +836,14 @@ class AppTheme {
   static Color masteryColor(double value, BuildContext context) =>
       progressColor(value, context);
 
+  /// Maps a plan-priority value to a color on the urgency ramp.
+  ///
+  /// Priorities are on a 0–10 scale where higher means more important
+  /// (see `TopicDependencyModel.calculatePriority` and
+  /// `PlannedTopic.priority`); values outside that range are clamped.
+  /// 0 is the calmest tone, 10 the most urgent.
   static Color priorityColor(double priority, BuildContext context) =>
-      urgencyColor((priority - 1) / 2, context);
+      urgencyColor((priority / 10).clamp(0.0, 1.0), context);
 
   static Color badgeColor(BuildContext context) {
     return Theme.of(context).colorScheme.primary;
@@ -687,7 +869,7 @@ class AppTheme {
           ? const Size(_largeTargetMin, _largeTargetMin)
           : const Size(_defaultTargetMin, _defaultTargetMin),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
     );
   }
@@ -696,7 +878,7 @@ class AppTheme {
     final cs = Theme.of(context).colorScheme;
     return switch (status) {
       LlmTaskStatus.running => cs.secondary,
-      LlmTaskStatus.done => cs.primary,
+      LlmTaskStatus.done => R99Style.maybeOf(context)?.positive ?? cs.primary,
       LlmTaskStatus.failed => cs.error,
       LlmTaskStatus.cancelled => cs.tertiary,
       LlmTaskStatus.queued => cs.onSurfaceVariant,
@@ -707,10 +889,20 @@ class AppTheme {
     double fontSize = 16,
     bool largeTouchTargets = false,
   }) {
+    // Mirror of the light pin (#258): near-black surfaces, near-white text.
     final colorScheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF70DACA),
       brightness: Brightness.dark,
       contrastLevel: 1.0,
+    ).copyWith(
+      surface: const Color(0xFF000000),
+      onSurface: const Color(0xFFFFFFFF),
+      onSurfaceVariant: const Color(0xFFF2F2F2),
+      surfaceContainerLowest: const Color(0xFF000000),
+      surfaceContainerLow: const Color(0xFF030505),
+      surfaceContainer: const Color(0xFF060909),
+      surfaceContainerHigh: const Color(0xFF090D0D),
+      surfaceContainerHighest: const Color(0xFF0C1111),
     );
     final base = _baseTheme(
       highContrast: true,
@@ -728,7 +920,7 @@ class AppTheme {
         elevation: 2,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
           side: BorderSide(color: colorScheme.outline, width: 1),
         ),
         color: colorScheme.surfaceContainerHighest,
@@ -741,27 +933,27 @@ class AppTheme {
         hintStyle: baseInputTheme.hintStyle,
         errorStyle: baseInputTheme.errorStyle,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(
             color: colorScheme.onSurface.withValues(alpha: 0.12),
             width: 2,

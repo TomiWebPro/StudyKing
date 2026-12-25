@@ -44,18 +44,23 @@ void main() {
     test('defaults are enabled with the vision §4.2 category split', () {
       const b = PrepBudget.defaults;
       expect(b.enabled, isTrue);
-      // 40% / 30% / 20% / 10% of a 500k-token budget.
-      expect(b.caps[PrepCategory.pdfIngestion], 200000);
-      expect(b.caps[PrepCategory.questionVariants], 150000);
-      expect(b.caps[PrepCategory.lessonPrep], 100000);
-      expect(b.caps[PrepCategory.embeddings], 50000);
+      // The four vision categories keep their relative 40:30:20:10 ratio
+      // scaled to a 90% share, with background at 10% *inside* the same
+      // 500k reference (issue #1041): 36/27/18/9/10% summing to exactly
+      // 100%, so the defaults themselves respect the partition.
+      expect(b.caps[PrepCategory.pdfIngestion], 180000);
+      expect(b.caps[PrepCategory.questionVariants], 135000);
+      expect(b.caps[PrepCategory.lessonPrep], 90000);
+      expect(b.caps[PrepCategory.embeddings], 45000);
       expect(b.caps[PrepCategory.background], 50000);
+      expect(b.totalCappedTokens, PrepBudget.referenceTotalTokens);
+      expect(b.totalPercentAllocated, 100);
     });
 
     test('remainingFor is the cap minus spend', () {
       const b = PrepBudget.defaults;
       final spent = {'embeddings': 12000};
-      expect(b.remainingFor(PrepCategory.embeddings, spent), 50000 - 12000);
+      expect(b.remainingFor(PrepCategory.embeddings, spent), 45000 - 12000);
     });
 
     test('remainingFor clamps to zero once the cap is exhausted', () {
@@ -67,13 +72,13 @@ void main() {
     test('remainingFor for one category ignores spend in another', () {
       const b = PrepBudget.defaults;
       final spent = {'pdf_ingestion': 200000};
-      expect(b.remainingFor(PrepCategory.questionVariants, spent), 150000);
+      expect(b.remainingFor(PrepCategory.questionVariants, spent), 135000);
     });
 
     test('canSpend allows within cap and denies over cap', () {
       const b = PrepBudget.defaults;
-      final spent = {'pdf_ingestion': 190000};
-      expect(b.canSpend(PrepCategory.pdfIngestion, 5000, spent), isTrue); // 195k <= 200k
+      final spent = {'pdf_ingestion': 170000};
+      expect(b.canSpend(PrepCategory.pdfIngestion, 5000, spent), isTrue); // 175k <= 180k
       expect(b.canSpend(PrepCategory.pdfIngestion, 20000, spent), isFalse); // would exceed cap
     });
 
@@ -95,12 +100,39 @@ void main() {
       final halved = b.copyWith(
         caps: {
           for (final c in PrepCategory.values) c: b.caps[c]!,
-          PrepCategory.pdfIngestion: 100000, // halved from 200000
+          PrepCategory.pdfIngestion: 90000, // halved from 180000
         },
       );
-      expect(halved.caps[PrepCategory.pdfIngestion], 100000);
-      expect(halved.caps[PrepCategory.questionVariants], 150000); // unchanged
+      expect(halved.caps[PrepCategory.pdfIngestion], 90000);
+      expect(halved.caps[PrepCategory.questionVariants], 135000); // unchanged
       expect(halved.enabled, isTrue); // unchanged
+    });
+
+    // Issue #2121: PrepBudget is a value exposed through providers. Mutating
+    // the collections a caller passed to copyWith must not change it.
+    test('copyWith copies caller collections instead of aliasing them', () {
+      final caps = <PrepCategory, int>{PrepCategory.pdfIngestion: 1000};
+      final disabledSubjects = <String>{'math'};
+
+      final budget = PrepBudget.defaults.copyWith(
+        caps: caps,
+        disabledSubjects: disabledSubjects,
+      );
+
+      caps[PrepCategory.pdfIngestion] = 999999;
+      caps[PrepCategory.embeddings] = 999999;
+      disabledSubjects.add('physics');
+
+      expect(budget.caps[PrepCategory.pdfIngestion], 1000);
+      expect(budget.caps[PrepCategory.embeddings], isNull);
+      expect(budget.disabledSubjects, {'math'});
+      expect(budget.isPrepEnabledForSubject('physics'), isTrue);
+
+      // The fallback branch must copy too: a budget built without overrides
+      // never shares its collections with the source budget.
+      final copy = budget.copyWith();
+      expect(identical(copy.caps, budget.caps), isFalse);
+      expect(identical(copy.disabledSubjects, budget.disabledSubjects), isFalse);
     });
 
     // Vision §4.4 acceptance #2: halving one category's cap must not starve
@@ -110,22 +142,99 @@ void main() {
       final halved = b.copyWith(
         caps: {
           for (final c in PrepCategory.values) c: b.caps[c]!,
-          PrepCategory.pdfIngestion: 100000, // halved from 200000
+          PrepCategory.pdfIngestion: 90000, // halved from 180000
         },
       );
       final spent = <String, int>{};
       // PDF at its (halved) cap now has 0 remaining.
       expect(
-        halved.remainingFor(PrepCategory.pdfIngestion, {...spent, 'pdf_ingestion': 100000}),
+        halved.remainingFor(PrepCategory.pdfIngestion, {...spent, 'pdf_ingestion': 90000}),
         equals(0),
       );
       // Other categories are entirely unaffected by the PDF halve.
-      expect(halved.remainingFor(PrepCategory.questionVariants, spent), 150000);
-      expect(halved.remainingFor(PrepCategory.lessonPrep, spent), 100000);
-      expect(halved.remainingFor(PrepCategory.embeddings, spent), 50000);
+      expect(halved.remainingFor(PrepCategory.questionVariants, spent), 135000);
+      expect(halved.remainingFor(PrepCategory.lessonPrep, spent), 90000);
+      expect(halved.remainingFor(PrepCategory.embeddings, spent), 45000);
       // ...and they can still spend up to their full cap.
-      expect(halved.canSpend(PrepCategory.questionVariants, 150000, spent), isTrue);
-      expect(halved.canSpend(PrepCategory.lessonPrep, 100000, spent), isTrue);
+      expect(halved.canSpend(PrepCategory.questionVariants, 135000, spent), isTrue);
+      expect(halved.canSpend(PrepCategory.lessonPrep, 90000, spent), isTrue);
+    });
+  });
+
+  // Issue #1041: the five category caps partition ONE 500k reference budget
+  // (background included), so summed percentages can never exceed 100% and
+  // a student can never authorize more than the intended total — no matter
+  // how the sliders are moved.
+  group('PrepBudget partition (issue #1041)', () {
+    test('setting every category to 100% cannot exceed the reference total', () {
+      var budget = PrepBudget.defaults;
+      for (final category in PrepCategory.values) {
+        budget = budget.withPercent(category, 100);
+        expect(
+          budget.totalCappedTokens,
+          lessThanOrEqualTo(PrepBudget.referenceTotalTokens),
+          reason: 'after raising ${category.name} to 100%',
+        );
+      }
+      final summedPercent = PrepCategory.values
+          .fold<int>(0, (sum, c) => sum + budget.percentFor(c));
+      expect(summedPercent, lessThanOrEqualTo(100));
+      expect(budget.totalPercentAllocated, lessThanOrEqualTo(100));
+    });
+
+    test('withPercent clamps a raise to the room other categories leave', () {
+      const b = PrepBudget.defaults;
+      // Embeddings holds 9% by default; asking for 20% only gets the room
+      // left by the other four categories (also 9% here), not 20%.
+      final raised = b.withPercent(PrepCategory.embeddings, 20);
+      expect(raised.caps[PrepCategory.embeddings],
+          b.roomForCategory(PrepCategory.embeddings));
+      expect(raised.caps[PrepCategory.embeddings], 45000);
+      expect(raised.totalCappedTokens,
+          lessThanOrEqualTo(PrepBudget.referenceTotalTokens));
+      // Lowering a category frees room the others can then take.
+      final lowered = b.withPercent(PrepCategory.pdfIngestion, 0);
+      final grown = lowered.withPercent(PrepCategory.embeddings, 20);
+      expect(grown.caps[PrepCategory.embeddings], 100000);
+      expect(grown.totalCappedTokens,
+          lessThanOrEqualTo(PrepBudget.referenceTotalTokens));
+    });
+
+    test('clampedToReferenceBudget scales legacy over-allocation inside', () {
+      // Legacy defaults (pre-#1041) summed to 550k.
+      const legacy = PrepBudget(
+        enabled: true,
+        caps: {
+          PrepCategory.pdfIngestion: 200000,
+          PrepCategory.questionVariants: 150000,
+          PrepCategory.lessonPrep: 100000,
+          PrepCategory.embeddings: 50000,
+          PrepCategory.background: 50000,
+        },
+      );
+      final clamped = legacy.clampedToReferenceBudget();
+      expect(identical(clamped, legacy), isFalse);
+      expect(clamped.totalCappedTokens,
+          lessThanOrEqualTo(PrepBudget.referenceTotalTokens));
+      // Proportional scaling preserves relative sizes, background included.
+      expect(clamped.caps[PrepCategory.pdfIngestion], 181818);
+      expect(clamped.caps[PrepCategory.background], 45454);
+      // A partition-valid budget is returned unchanged.
+      expect(identical(PrepBudget.defaults.clampedToReferenceBudget(),
+          PrepBudget.defaults), isTrue);
+    });
+
+    test('canSpend enforces the aggregate total on legacy budgets', () {
+      // Raw-constructed over-allocation: five 200k caps (1M total).
+      final legacy = PrepBudget(
+        enabled: true,
+        caps: {for (final c in PrepCategory.values) c: 200000},
+      );
+      final spent = {'pdf_ingestion': 450000};
+      // Embeddings alone has 200k of category room, but the aggregate
+      // reference has only 50k left — 60k must be denied, 50k allowed.
+      expect(legacy.canSpend(PrepCategory.embeddings, 60000, spent), isFalse);
+      expect(legacy.canSpend(PrepCategory.embeddings, 50000, spent), isTrue);
     });
   });
 
@@ -139,9 +248,9 @@ void main() {
         inputTokens: 3000,
         outputTokens: 1000,
         taskType: 'embeddings',
-      ); // 4000 against a 50000 cap
+      ); // 4000 against a 45000 cap
       final service = PrepBudgetService(meter: meter);
-      expect(service.remainingFor(PrepCategory.embeddings), 50000 - 4000);
+      expect(service.remainingFor(PrepCategory.embeddings), 45000 - 4000);
     });
 
     test('canSpend denies once a category cap is exceeded', () {
@@ -336,15 +445,17 @@ void main() {
     test('reservations from one service block an independent budget instance '
         'sharing the meter (#1933)', () {
       final meter = LlmUsageMeter();
+      final cap = PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!;
       meter.recordUsage(
         id: 'spent',
         feature: 'prep',
         modelId: 'gpt-4',
-        inputTokens: 160000,
+        // Leave room for exactly one of the two 30k reservations below.
+        inputTokens: cap - 40000,
         outputTokens: 0,
         taskType: 'pdf_ingestion',
       );
-      // Two PDF ingestions of 30k each against a 200k cap with 160k spent:
+      // Two PDF ingestions of 30k each against the PDF cap with 40k free:
       // both used to pass. Separate budgets, one meter.
       final ingestion = PrepBudgetService(meter: meter);
       final idle = PrepBudgetService(meter: meter);
@@ -398,8 +509,9 @@ void main() {
 
     test('spend older than the window no longer counts against the cap', () {
       final meter = LlmUsageMeter();
+      final cap = PrepBudget.defaults.caps[PrepCategory.embeddings]!;
       // A full embeddings cap's worth of spend from 8 days ago...
-      recordAt(meter, 'old', 'embeddings', 50000,
+      recordAt(meter, 'old', 'embeddings', cap,
           t0.subtract(const Duration(days: 8)));
       // ...plus a little fresh spend inside the window.
       recordAt(meter, 'fresh', 'embeddings', 4000,
@@ -407,17 +519,18 @@ void main() {
 
       final service = PrepBudgetService(meter: meter, now: () => t0);
       expect(service.spendingByCategory()[PrepCategory.embeddings], 4000);
-      expect(service.remainingFor(PrepCategory.embeddings), 50000 - 4000);
-      expect(service.canSpend(PrepCategory.embeddings, 46000), isTrue);
-      expect(service.canSpend(PrepCategory.embeddings, 46001), isFalse);
+      expect(service.remainingFor(PrepCategory.embeddings), cap - 4000);
+      expect(service.canSpend(PrepCategory.embeddings, cap - 4000), isTrue);
+      expect(service.canSpend(PrepCategory.embeddings, cap - 3999), isFalse);
       // All-time transparency totals still include the aged-out spend.
-      expect(service.totalPrepTokens(), 54000);
+      expect(service.totalPrepTokens(), cap + 4000);
     });
 
     test('a capped category resumes preparation after the window rolls over', () {
       final meter = LlmUsageMeter();
+      final cap = PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!;
       // Exactly exhaust the PDF cap at t0.
-      recordAt(meter, 'cap', 'pdf_ingestion', 200000, t0);
+      recordAt(meter, 'cap', 'pdf_ingestion', cap, t0);
 
       final atCap = PrepBudgetService(meter: meter, now: () => t0);
       expect(atCap.remainingFor(PrepCategory.pdfIngestion), equals(0));
@@ -436,7 +549,7 @@ void main() {
         meter: meter,
         now: () => t0.add(const Duration(days: 7, minutes: 1)),
       );
-      expect(rolledOver.remainingFor(PrepCategory.pdfIngestion), 200000);
+      expect(rolledOver.remainingFor(PrepCategory.pdfIngestion), cap);
       expect(rolledOver.canSpend(PrepCategory.pdfIngestion, 1), isTrue);
       expect(
           rolledOver.spendingByCategory()[PrepCategory.pdfIngestion], 0);

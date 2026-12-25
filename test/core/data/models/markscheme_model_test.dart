@@ -197,6 +197,22 @@ void main() {
         final ms = Markscheme(correctAnswer: 'Paris');
         expect(ms.isMatch('London'), isFalse);
       });
+
+      test('empty correct answer matches only an empty answer', () {
+        final ms = Markscheme(correctAnswer: '');
+        expect(ms.isMatch(''), isTrue);
+        expect(ms.isMatch('anything'), isFalse);
+      });
+
+      test('does not match on substrings', () {
+        final ms = Markscheme(correctAnswer: 'cat');
+        expect(ms.isMatch('concatenate'), isFalse);
+      });
+
+      test('ignores empty acceptable answers', () {
+        final ms = Markscheme(correctAnswer: 'Paris', acceptableAnswers: ['']);
+        expect(ms.isMatch(''), isFalse);
+      });
     });
   });
 

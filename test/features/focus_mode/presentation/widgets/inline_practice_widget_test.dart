@@ -1,3 +1,4 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -6,9 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
@@ -20,12 +21,14 @@ import 'package:studyking/features/practice/presentation/widgets/confidence_sele
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusPracticeServiceProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryRecorderProvider, spacedRepetitionServiceProvider, masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show llmAnswerEvaluatorProvider, masteryRecorderProvider, spacedRepetitionServiceProvider, masteryGraphServiceProvider;
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../../../helpers/fakes.dart';
 
 class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts = [];
@@ -75,22 +78,61 @@ class _FakeQuestionRepository extends QuestionRepository {
   Future<Result<List<Question>>> getAll() async => Result.success(List.from(_questions));
 }
 
+/// Clock whose time only moves when the test advances it, so elapsed
+/// per-question time is deterministic (#854).
+class _MutableClock implements Clock {
+  DateTime current;
+  _MutableClock(this.current);
+
+  @override
+  DateTime now() => current;
+
+  void advance(Duration d) => current = current.add(d);
+}
+
+/// Grader whose text-answer verdict stays in flight until the test
+/// completes [gate], so grading latency can be simulated (#854).
+class _GatedGrader extends WidgetTestGrader {
+  final Completer<Result<EvaluationResult>> gate =
+      Completer<Result<EvaluationResult>>();
+
+  @override
+  Future<Result<EvaluationResult>> evaluateTextAnswer({
+    required String question,
+    required String answer,
+    required Markscheme markscheme,
+    List<String> options = const [],
+    String kind = 'written answer',
+  }) {
+    return gate.future;
+  }
+}
+
+void _ignoreCompletion(int correct, int total, Map<String, TopicAccuracy> _) {}
+
+class _FailingPracticeService extends Fake implements FocusPracticeService {
+  @override
+  Future<Result<List<Question>>> getQuestionsForSessionType({
+    required FocusSessionType sessionType,
+    required String studentId,
+    List<String>? subjectIds,
+    String? topicId,
+    int limit = 10,
+  }) async =>
+      Result.failure('box closed');
+}
+
 class _FakeMasteryRecorder extends MasteryRecorder {
   int recordAttemptCallCount = 0;
   bool? lastIsCorrect;
+  int? lastTimeSpentMs;
   final List<int> recordedConfidences = [];
   final List<String> recordedQuestionIds = [];
   Completer<void>? recordAttemptGate;
 
   _FakeMasteryRecorder()
       : super(
-          masteryGraphService: MasteryGraphService(
-            masteryStateRepo: null,
-            questionMasteryRepo: null,
-            topicDependencyRepo: null,
-            questionEvaluationRepo: null,
-            calculationService: null,
-          ),
+          masteryGraphService: InMemoryMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: _FakeAttemptRepository(),
           questionRepo: _FakeQuestionRepository([]),
@@ -113,16 +155,10 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     }
     recordAttemptCallCount++;
     lastIsCorrect = isCorrect;
+    lastTimeSpentMs = timeSpentMs;
     recordedConfidences.add(confidence);
     recordedQuestionIds.add(questionId);
     return Result.success(null);
-  }
-}
-
-class _FakeMasteryGraphService extends MasteryGraphService {
-  @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
-    return Result.success([]);
   }
 }
 
@@ -130,12 +166,14 @@ Widget _buildTestApp(
   Widget child, {
   QuestionRepository? questionRepo,
   MasteryRecorder? masteryRecorder,
+  LlmAnswerEvaluator? evaluator,
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
   final srService = _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
-  final mgService = _FakeMasteryGraphService();
+  final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(evaluator ?? WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQRepo),
       masteryRecorderProvider.overrideWithValue(
         masteryRecorder ?? _FakeMasteryRecorder(),
@@ -200,6 +238,31 @@ void main() {
         InlinePracticeWidget(onComplete: _noopOnComplete),
       ));
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('a failed load offers a retry (#620)', (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          focusPracticeServiceProvider
+              .overrideWithValue(_FailingPracticeService()),
+          masteryRecorderProvider.overrideWithValue(_FakeMasteryRecorder()),
+          studentIdValueProvider.overrideWithValue('s1'),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: InlinePracticeWidget(
+              sessionType: FocusSessionType.quickPractice,
+              onComplete: _ignoreCompletion,
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
     });
 
     testWidgets('shows empty state when no questions available', (tester) async {
@@ -414,9 +477,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.text('Correct!'), findsOneWidget);
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
       expect(find.textContaining('1 / 1'), findsOneWidget);
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    // #1284: the completion card title must not be the per-answer
+    // "Correct!" feedback string when the score is mixed.
+    testWidgets('mixed-score completion card is titled Practice Complete, not Correct! (#1284)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1', correctAnswer: 'Paris'),
+        typedQuestion(id: 'q2', correctAnswer: 'Paris'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // First question answered correctly.
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      // Second question answered wrong (clear the uncontrolled field first).
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'London');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
+      expect(find.textContaining('1 / 2'), findsOneWidget);
     });
 
     testWidgets('records all attempts (correct and incorrect) via MasteryRecorder', (tester) async {
@@ -438,6 +538,111 @@ void main() {
 
       expect(recorder.recordAttemptCallCount, 1);
       expect(recorder.lastIsCorrect, false);
+    });
+
+    testWidgets('records real elapsed time per attempt, not zero (#854)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          clock: clock,
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // First question was shown at t0; the student took 5 seconds.
+      clock.advance(const Duration(seconds: 5));
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.lastTimeSpentMs, 5000);
+
+      // Second question: timer restarted on advance; 2 seconds elapsed.
+      // (Different text than q1: the card retains its TextField value
+      // across questions, so re-entering 'Paris' would not fire onChanged.)
+      clock.advance(const Duration(seconds: 2));
+      await tester.enterText(find.byType(TextField), 'London');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 2);
+      expect(recorder.lastTimeSpentMs, 2000);
+    });
+
+    testWidgets('answer time excludes LLM grading latency (#854)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      final grader = _GatedGrader();
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          clock: clock,
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository([typedQuestion(id: 'q1')]),
+        masteryRecorder: recorder,
+        evaluator: grader,
+      ));
+      await tester.pumpAndSettle();
+
+      // 5 s of student time, then submit; the verdict stays in flight.
+      clock.advance(const Duration(seconds: 5));
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+
+      // 10 s of grading latency must not be counted as answer time.
+      clock.advance(const Duration(seconds: 10));
+      grader.gate.complete(Result.success(
+        const EvaluationResult(isCorrect: true, score: 1, feedback: 'gated'),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.lastTimeSpentMs, 5000);
+    });
+
+    testWidgets('backwards clock clamps recorded time to 1 ms (#854)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          clock: clock,
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository([typedQuestion(id: 'q1')]),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // Clock jumps backwards: elapsed is negative, record the 1 ms floor.
+      clock.advance(const Duration(seconds: -5));
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.lastTimeSpentMs, 1);
     });
 
     testWidgets('confidence rating resets to 3 for the next question (#990)', (tester) async {

@@ -4,6 +4,12 @@
 
 Mentor Mode is the non-teaching AI companion available outside of lessons. It functions like an intelligent academic mentor — helping with scheduling, planning, motivation, wellbeing, and accountability. The mentor is **proactive**, not just reactive, and sends engagement nudges based on student behavior.
 
+## Proactive Nudge Delivery
+
+The proactive nudges (revision, overwork, weak-topic, mentor, adherence, weekly digest) are produced by `EngagementScheduler` batches that run from in-app timers while StudyKing is open. A persisted per-day marker (`daily_check_last_run`) makes the due-check idempotent: a missed 09:00 batch is caught up on the next launch or resume, and a same-day relaunch does not duplicate it.
+
+Only the daily reminder and the lesson alarms are scheduled with the operating system (`zonedSchedule`), so they can fire while the app is backgrounded or terminated. The other nudges cannot reach a student who never reopens the app. Real background execution (a background isolate, or OS-scheduled copies of data-dependent nudges) is out of scope here and tracked separately; the notification settings disclose the foreground-only limitation.
+
 ## Key Files
 
 | Layer | Files |

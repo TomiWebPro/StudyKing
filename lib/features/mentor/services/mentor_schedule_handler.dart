@@ -8,6 +8,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -87,7 +88,8 @@ class MentorScheduleHandler {
   Future<Result<String>> confirmSchedule(ScheduleProposal proposal) async {
     final result = await Result.capture(() => _confirmScheduleInner(proposal),
         context: 'confirmSchedule');
-    if (result.isSuccess) return result.data!;
+    final confirmData = result.data;
+    if (result.isSuccess && confirmData != null) return confirmData;
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final msg = l10n.mentorScheduleFail;
     await _memory.addAssistantMessage(msg);
@@ -99,9 +101,9 @@ class MentorScheduleHandler {
   ///
   /// The topic is resolved ONCE, by the LLM tool call, before the dialog
   /// shows it (#2836). This method only validates that structured result:
-  /// a proposal without a [ScheduleProposal.topicId] is refused, and the
-  /// subject id is filled from the topic repository by id when the proposal
-  /// lacks it. Title matching is deliberately NOT done here: re-resolving
+  /// a proposal without a [ScheduleProposal.topicId] is refused, the topic
+  /// must still exist, and a proposal subject id must match the topic's
+  /// subject. Title matching is deliberately NOT done here: re-resolving
   /// "algebra" against topic titles at confirm time would book the wrong
   /// topic (or an orphan) after the student already saw something else.
   /// Returns null when unresolved — the caller must then book nothing.
@@ -118,10 +120,10 @@ class MentorScheduleHandler {
       );
       return null;
     }
-    if (proposalSubjectId.isNotEmpty) {
-      return (topicId: proposalTopicId, subjectId: proposalSubjectId);
-    }
 
+    // The proposal may be stale: the student can delete the topic between the
+    // dialog and the confirm. Always re-check existence (and subject) instead
+    // of trusting a carried subjectId, mirroring ScheduleLessonTool (#3755).
     await _database.topicRepository.init();
     final allTopicsResult = await _database.topicRepository.getAll();
     if (allTopicsResult.isFailure) {
@@ -137,11 +139,19 @@ class MentorScheduleHandler {
       _logger.w('confirmSchedule: unknown topicId "$proposalTopicId"');
       return null;
     }
-    if (byId.subjectId.isEmpty) {
+    final topicSubjectId = byId.subjectId.trim();
+    if (topicSubjectId.isEmpty) {
       _logger.w('confirmSchedule: topic "$proposalTopicId" has no subjectId');
       return null;
     }
-    return (topicId: proposalTopicId, subjectId: byId.subjectId);
+    if (proposalSubjectId.isNotEmpty && proposalSubjectId != topicSubjectId) {
+      _logger.w(
+        'confirmSchedule: proposal subjectId "$proposalSubjectId" does not '
+        'match topic "$proposalTopicId" (subject "$topicSubjectId")',
+      );
+      return null;
+    }
+    return (topicId: proposalTopicId, subjectId: topicSubjectId);
   }
 
   Future<Result<String>> _confirmScheduleInner(ScheduleProposal proposal) async {
@@ -266,11 +276,26 @@ class MentorScheduleHandler {
     return candidate;
   }
 
-  Future<Result<String>> suggestReschedule(String sessionId) async {
+  // #2299 (architect redirect: shared-inflight-guard): a second concurrent
+  // call for the same session awaits the first instead of recording another
+  // pending action and another message.
+  final InFlightGuard _rescheduleGuard = InFlightGuard();
+
+  Future<Result<String>> suggestReschedule(String sessionId) {
+    return _rescheduleGuard.run(
+      'reschedule:$sessionId',
+      () => _suggestRescheduleOnce(sessionId),
+    );
+  }
+
+  Future<Result<String>> _suggestRescheduleOnce(String sessionId) async {
     final result = await Result.capture(
         () => _suggestRescheduleInner(sessionId),
         context: 'suggestReschedule');
-    if (result.isSuccess) return result.data!;
+    final rescheduleData = result.data;
+    if (result.isSuccess && rescheduleData != null) {
+      return rescheduleData;
+    }
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final msg = l10n.mentorRescheduleNoFreeSlot(sessionId);
     await _memory.addSystemMessage(msg);
@@ -353,13 +378,71 @@ class MentorScheduleHandler {
     }
 
     final studentId = _plannerService.studentId;
+    final actionId = 'resched_$sessionId';
+    await _pendingActionRepo.init();
+
+    // #2299 (architect redirect: shared-inflight-guard): one pending
+    // reschedule per session. The deterministic id makes a concurrent
+    // second write an upsert instead of a duplicate action, and an action
+    // that is still pending (or being executed) is reused as-is instead of
+    // being overwritten.
+    PendingActionModel? existing;
+    final byIdResult = await _pendingActionRepo.get(actionId);
+    if (byIdResult.isFailure) {
+      _logger.w(
+        'Failed to read pending action $actionId',
+        byIdResult.error,
+      );
+    }
+    final byId = byIdResult.data;
+    if (byId != null && byId.status != 'completed' && byId.status != 'rejected') {
+      existing = byId;
+    }
+    if (existing == null) {
+      // Older builds minted timestamp ids, so a pending reschedule for this
+      // session may exist under another id; never create a second one.
+      final pendingResult = await _pendingActionRepo.getPending(studentId);
+      if (pendingResult.isFailure) {
+        _logger.w(
+          'Failed to read pending actions before rescheduling $sessionId; '
+          'falling back to the deterministic id',
+          pendingResult.error,
+        );
+      }
+      existing = pendingResult.data
+          ?.where(
+            (a) =>
+                a.actionType == PendingActionType.reschedule.name &&
+                a.sessionId == sessionId,
+          )
+          .firstOrNull;
+    }
+    if (existing != null) {
+      // Report the reschedule that already exists; no second action, no
+      // second system message.
+      final existingTime =
+          DateTime.tryParse(existing.payload['scheduledTime'] as String? ?? '');
+      return Result.success(
+        lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
+          existing.topicTitle,
+          localizedDateTime(existingTime ?? nextFree, _localeName),
+        ),
+      );
+    }
+
+    final msg = lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
+      topicTitle,
+      localizedDateTime(nextFree, _localeName),
+    );
+
     final action = PendingActionModel(
-      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+      id: actionId,
       studentId: studentId,
       actionType: PendingActionType.reschedule.name,
       topicTitle: topicTitle,
       sessionId: sessionId,
       payload: {
+        'sessionId': sessionId,
         'topicId': topicId,
         'subjectId': subjectId,
         'scheduledTime': nextFree.toIso8601String(),
@@ -367,7 +450,6 @@ class MentorScheduleHandler {
         'originalSessionStart': startTime.toIso8601String(),
       },
     );
-    await _pendingActionRepo.init();
     final createResult = await _pendingActionRepo.create(action);
     if (createResult.isFailure) {
       _logger.w(
@@ -377,10 +459,6 @@ class MentorScheduleHandler {
       return Result.failure(createResult.error);
     }
 
-    final msg = lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
-      topicTitle,
-      localizedDateTime(nextFree, _localeName),
-    );
     await _memory.addSystemMessage(msg);
     return Result.success(msg);
   }

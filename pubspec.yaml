@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  characters: ^1.4.1
   archive: ^3.6.1
   xml: ^6.5.0
   flutter_localizations:
@@ -77,6 +78,8 @@ dependencies:
   record: ^6.0.0
   encrypt: ^5.0.3
   pointycastle: ^3.6.2
+  flutter_webrtc: ^1.8.0
+  wakelock_plus: ^1.3.3
 
 dev_dependencies:
   flutter_test:
@@ -85,14 +88,13 @@ dev_dependencies:
   flutter_to_image:
     path: packages/flutter_to_image
   fake_async: ^1.3.2
-  leak_tracker_flutter_testing: ^3.0.10
   hive_generator: ^2.0.1
   build_runner: ^2.4.11
-  coverage: ^1.15.0
   path_provider_platform_interface: ^2.1.1
   plugin_platform_interface: ^2.1.7
   image_picker_platform_interface: ^2.11.2
   share_plus_platform_interface: ^6.1.0
+  yaml: ^3.1.4
 
 flutter:
   uses-material-design: true
@@ -101,3 +103,18 @@ flutter:
 
   assets:
     - assets/fonts/
+    - assets/r99/
+    - assets/r99/morph/
+
+  fonts:
+    # Display and text face of the experimental 1999 interface.
+    - family: BodoniModa
+      fonts:
+        - asset: assets/fonts/BodoniModa-400.ttf
+          weight: 400
+        - asset: assets/fonts/BodoniModa-600.ttf
+          weight: 600
+    # Its running text: a Latin cut of Noto Serif SC with a weight axis.
+    - family: NotoSerifText
+      fonts:
+        - asset: assets/fonts/NotoSerifText.ttf

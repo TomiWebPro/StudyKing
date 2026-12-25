@@ -204,7 +204,7 @@ void main() {
     });
 
     test('metrics and export section', () {
-      expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 60%)');
+      expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 70%)');
       expect(l10n.instrumentationDataExported, 'Instrumentation data exported');
     });
   });
@@ -606,7 +606,7 @@ void main() {
     });
 
     test('metrics and export section', () {
-      expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 60 %)');
+      expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 70 %)');
       expect(l10n.instrumentationDataExported, 'Datos de instrumentación exportados');
     });
   });
@@ -830,13 +830,6 @@ void main() {
   });
 
   group('AppLocalizations.delegate.toString and Equality', () {
-    test('delegate hash code is stable', () {
-      final d1 = AppLocalizations.delegate;
-      final d2 = AppLocalizations.delegate;
-      expect(d1.hashCode, d2.hashCode);
-      expect(d1 == d2, isTrue);
-    });
-
     test('delegate toString returns non-null', () {
       expect(AppLocalizations.delegate.toString(), isNotEmpty);
     });

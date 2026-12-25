@@ -94,6 +94,17 @@ void main() {
         final b = surface.computeLuminance() + 0.05;
         expect(a > b ? a / b : b / a, greaterThanOrEqualTo(minimum));
       }
+      final label = bar.labelTextStyle!;
+      for (final states in [<WidgetState>{}, {WidgetState.selected}]) {
+        final ink = label.resolve(states)!.color!;
+        final a = ink.computeLuminance() + 0.05;
+        final b = bar.backgroundColor!.computeLuminance() + 0.05;
+        expect(
+          a > b ? a / b : b / a,
+          greaterThanOrEqualTo(minimum < 4.5 ? 4.5 : minimum),
+          reason: 'navigation label $states must stay readable',
+        );
+      }
     }
   });
 
@@ -162,7 +173,7 @@ void main() {
 
   group('AppTheme.bottomSheetShape', () {
     test('has correct border radius', () {
-      const shape = AppTheme.bottomSheetShape;
+      final shape = AppTheme.bottomSheetShape;
       expect(shape.borderRadius, BorderRadius.vertical(top: Radius.circular(16)));
     });
 
@@ -258,6 +269,17 @@ void main() {
         theme.navigationBarTheme.indicatorColor,
         theme.colorScheme.primary,
       );
+      final label = theme.navigationBarTheme.labelTextStyle!;
+      expect(label.resolve({})!.color, theme.colorScheme.onSurfaceVariant);
+      expect(
+        label.resolve({WidgetState.selected})!.color,
+        theme.colorScheme.onSurface,
+      );
+      expect(
+        label.resolve({WidgetState.disabled})!.color,
+        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+      expect(label.resolve({})!.fontSize, theme.textTheme.labelSmall!.fontSize);
     });
 
     test('navigationRail theme contains configured values', () {
@@ -267,6 +289,20 @@ void main() {
       expect(theme.navigationRailTheme.labelType, NavigationRailLabelType.all);
       expect(theme.navigationRailTheme.groupAlignment, -0.8);
       expect(theme.navigationRailTheme.minWidth, 80);
+    });
+
+    test('largeTouchTargets leaves navigation destinations alone', () {
+      for (final large in [false, true]) {
+        final theme = AppTheme.lightTheme(largeTouchTargets: large);
+        // Navigation destinations are already >= 64dp tall in Material 3,
+        // so the 48->56dp control bump must not resize the bar or the rail.
+        expect(theme.navigationBarTheme.height, isNull);
+        expect(theme.navigationRailTheme.minWidth, 80);
+        expect(
+          theme.iconButtonTheme.style!.minimumSize!.resolve({})!.height,
+          large ? 56 : 48,
+        );
+      }
     });
 
     test('bottomSheet theme uses the static shape', () {
@@ -431,6 +467,17 @@ void main() {
         theme.navigationBarTheme.indicatorColor,
         theme.colorScheme.primary,
       );
+      final label = theme.navigationBarTheme.labelTextStyle!;
+      expect(label.resolve({})!.color, theme.colorScheme.onSurfaceVariant);
+      expect(
+        label.resolve({WidgetState.selected})!.color,
+        theme.colorScheme.onSurface,
+      );
+      expect(
+        label.resolve({WidgetState.disabled})!.color,
+        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+      expect(label.resolve({})!.fontSize, theme.textTheme.labelSmall!.fontSize);
     });
 
     test('navigationRail theme contains configured values', () {
@@ -691,6 +738,27 @@ void main() {
     });
   });
 
+  group('AppTheme high contrast accessibility', () {
+    test('high contrast never lowers text contrast and keeps AAA (#258)', () {
+      for (final (highContrast, normal) in [
+        (AppTheme.highContrastLightTheme(), AppTheme.lightTheme()),
+        (AppTheme.highContrastDarkTheme(), AppTheme.darkTheme()),
+      ]) {
+        expect(
+          textOnSurfacePairs(normal),
+          isNotEmpty,
+          reason: 'an empty pair list would make the regression check '
+              'below assert nothing',
+        );
+        expectNoContrastRegression(
+          highContrast: highContrast,
+          normal: normal,
+          pairs: textOnSurfacePairs,
+        );
+      }
+    });
+  });
+
   test('off switch thumb has at least 3:1 contrast against its track (#852)', () {
     for (final theme in [
       AppTheme.lightTheme(),
@@ -856,4 +924,214 @@ void main() {
       );
     });
   });
+
+  group('chipTheme label colors', () {
+    test('resolves state-aware foreground colors in every theme', () {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        final labelColor = theme.chipTheme.labelStyle?.color;
+        expect(labelColor, isNotNull);
+        expect(labelColor, isA<WidgetStateColor>());
+
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(labelColor, {}),
+          theme.colorScheme.onSurfaceVariant,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.selected},
+          ),
+          theme.colorScheme.onSecondaryContainer,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.disabled},
+          ),
+          theme.colorScheme.onSurface,
+        );
+      }
+    });
+  });
+
+  group('keyboard focus ring (#3948)', () {
+    final Map<String, ThemeData Function()> themes = {
+      'light': AppTheme.lightTheme,
+      'dark': AppTheme.darkTheme,
+      'high-contrast light': AppTheme.highContrastLightTheme,
+      'high-contrast dark': AppTheme.highContrastDarkTheme,
+    };
+
+    BorderSide focusedSide(WidgetStateProperty<BorderSide?>? property) {
+      final BorderSide? side = property?.resolve({WidgetState.focused});
+      expect(side, isNotNull, reason: 'focused side must resolve');
+      return side!;
+    }
+
+    test('icon buttons resolve a 2px primary ring when focused', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        final side = focusedSide(theme.iconButtonTheme.style!.side);
+        expect(side.width, 2, reason: entry.key);
+        expect(side.color, theme.colorScheme.primary, reason: entry.key);
+      }
+    });
+
+    test('focus rings clear 3:1 against every surface they sit on', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        // Transparent-background controls: the ring sits on the surface or a
+        // card/container tone, so it must clear 3:1 on each.
+        final iconRing = focusedSide(theme.iconButtonTheme.style!.side);
+        final textRing = focusedSide(theme.textButtonTheme.style!.side);
+        final outlinedRing = focusedSide(
+          theme.outlinedButtonTheme.style!.side,
+        );
+        for (final surface in textSurfaces(theme).entries) {
+          for (final ring in {
+            'iconButton': iconRing,
+            'textButton': textRing,
+            'outlinedButton': outlinedRing,
+          }.entries) {
+            final ratio = contrastRatio(ring.value.color, surface.value);
+            expect(
+              ratio,
+              greaterThanOrEqualTo(3),
+              reason: '${entry.key}: ${ring.key} focus ring on '
+                  '${surface.key} is ${ratio.toStringAsFixed(2)}:1',
+            );
+          }
+        }
+      }
+    });
+
+    test('primary-filled buttons ring in onPrimary against their fill', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        for (final button in {
+          'filled': theme.filledButtonTheme.style!,
+          'elevated': theme.elevatedButtonTheme.style!,
+        }.entries) {
+          final ring = focusedSide(button.value.side);
+          final fill =
+              button.value.backgroundColor?.resolve({}) ??
+              theme.colorScheme.primary;
+          expect(ring.color, theme.colorScheme.onPrimary, reason: entry.key);
+          expect(ring.width, 2, reason: entry.key);
+          final ratio = contrastRatio(ring.color, fill);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(3),
+            reason: '${entry.key}: ${button.key} focus ring on its fill is '
+                '${ratio.toStringAsFixed(2)}:1',
+          );
+        }
+      }
+    });
+
+    test('outlined buttons keep their resting outline and swap to the ring', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        final style = theme.outlinedButtonTheme.style!;
+        expect(
+          style.side!.resolve({}),
+          BorderSide(color: theme.colorScheme.outline),
+          reason: entry.key,
+        );
+        expect(
+          style.side!.resolve({WidgetState.focused})!.color,
+          theme.colorScheme.primary,
+          reason: entry.key,
+        );
+      }
+    });
+
+    test('the 12% tint is kept for controls without an explicit ring', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        expect(
+          theme.focusColor,
+          theme.colorScheme.primary.withValues(alpha: 0.12),
+          reason: entry.key,
+        );
+      }
+    });
+  });
+}
+
+/// A named ink/surface pair whose contrast is asserted.
+typedef ContrastPair = ({String name, Color ink, Color surface});
+
+/// WCAG 2.x contrast ratio between [a] and [b] (1..21).
+double contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final lighter = la >= lb ? la : lb;
+  final darker = la >= lb ? lb : la;
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/// Surfaces text can land on: the plain surface, the card and the three
+/// container tones nested content uses.
+Map<String, Color> textSurfaces(ThemeData theme) => {
+  'surface': theme.colorScheme.surface,
+  'card': theme.cardTheme.color!,
+  'surfaceContainerLow': theme.colorScheme.surfaceContainerLow,
+  'surfaceContainerHigh': theme.colorScheme.surfaceContainerHigh,
+  'surfaceContainerHighest': theme.colorScheme.surfaceContainerHighest,
+};
+
+/// Every text-on-surface pair for both body ink roles.
+List<ContrastPair> textOnSurfacePairs(ThemeData theme) {
+  final inks = {
+    'onSurface': theme.colorScheme.onSurface,
+    'onSurfaceVariant': theme.colorScheme.onSurfaceVariant,
+  };
+  return [
+    for (final ink in inks.entries)
+      for (final surface in textSurfaces(theme).entries)
+        (
+          name: '${ink.key} on ${surface.key}',
+          ink: ink.value,
+          surface: surface.value,
+        ),
+  ];
+}
+
+/// Asserts an accessibility mode never lowers contrast versus its default
+/// counterpart and keeps at least [minimum] (AAA by default) for every pair.
+///
+/// [pairs] is a per-theme pair list, so other contrast issues can pass their
+/// own set (e.g. #251 for error/errorContainer) and still get the same
+/// never-regress plus floor guarantees.
+void expectNoContrastRegression({
+  required ThemeData highContrast,
+  required ThemeData normal,
+  required List<ContrastPair> Function(ThemeData theme) pairs,
+  double minimum = 7,
+}) {
+  final baseline = {for (final pair in pairs(normal)) pair.name: pair};
+  for (final pair in pairs(highContrast)) {
+    final reference = baseline[pair.name];
+    expect(reference, isNotNull, reason: 'no default counterpart for ${pair.name}');
+    final ratio = contrastRatio(pair.ink, pair.surface);
+    final referenceRatio = contrastRatio(reference!.ink, reference.surface);
+    expect(
+      ratio,
+      greaterThanOrEqualTo(minimum),
+      reason: '${pair.name} is ${ratio.toStringAsFixed(2)}:1 in high contrast,'
+          ' below the $minimum:1 floor',
+    );
+    expect(
+      ratio,
+      greaterThanOrEqualTo(referenceRatio),
+      reason: '${pair.name} is ${ratio.toStringAsFixed(2)}:1 in high contrast'
+          ' but ${referenceRatio.toStringAsFixed(2)}:1 in the default theme',
+    );
+  }
 }

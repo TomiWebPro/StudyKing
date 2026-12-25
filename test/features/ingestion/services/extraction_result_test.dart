@@ -96,6 +96,23 @@ void main() {
         expect(meta.containsKey('durationSeconds'), isFalse);
         expect(meta.containsKey('mimeType'), isFalse);
       });
+
+      test('persists warnings when present (#2147)', () {
+        final result = ExtractionResult(
+          text: 'partial transcript',
+          extractionMethod: 'chunked_asr_partial',
+          warnings: const ['1 of 3 chunk(s) failed ASR transcription: 429'],
+        );
+        final meta = result.toMetaJson();
+
+        expect(meta['warnings'],
+            ['1 of 3 chunk(s) failed ASR transcription: 429']);
+      });
+
+      test('omits warnings when empty', () {
+        final result = ExtractionResult(text: 'test');
+        expect(result.toMetaJson().containsKey('warnings'), isFalse);
+      });
     });
 
     group('chunksToJson', () {
@@ -148,7 +165,7 @@ void main() {
         final result = ExtractionResult(text: 'test', chunks: originalChunks);
 
         final json = result.chunksToJson();
-        final parsed = SourceChunk.parse(json);
+        final parsed = SourceChunk.parse(json).chunks;
 
         expect(parsed.length, 2);
         expect(parsed[0].chunkIndex, 0);
@@ -200,7 +217,7 @@ void main() {
             SourceChunk(chunkIndex: 1, text: 'valid'),
           ],
         );
-        final parsed = SourceChunk.parse(result.chunksToJson());
+        final parsed = SourceChunk.parse(result.chunksToJson()).chunks;
         // The empty-text chunk must still round-trip.
         expect(parsed.any((c) => c.text == 'valid'), isTrue);
       });
@@ -213,7 +230,7 @@ void main() {
           ],
         );
 
-        final parsed = SourceChunk.parse(result.chunksToJson());
+        final parsed = SourceChunk.parse(result.chunksToJson()).chunks;
         expect(parsed.length, 1);
         expect(parsed[0].pageStart, -1);
         expect(parsed[0].pageEnd, 0);

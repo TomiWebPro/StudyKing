@@ -1,7 +1,7 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -18,11 +18,36 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
+
+final _sharedProvidersLogger = const Logger('shared_providers');
 
 DatabaseService? _databaseService;
 
-final databaseProvider = Provider<DatabaseService>((ref) {
-  return _databaseService ?? DatabaseService(
+// Instance installed by [initDatabaseService] into every live
+// container that already created [databaseProvider] (#2283). Riverpod
+// caches a Provider's value per container, so merely replacing the
+// global left early readers serving the uninitialized fallback
+// forever; watching this state provider lets init swap the instance
+// in-place. (A provider may not invalidate itself, hence the hop
+// through a separate state provider.)
+final _databaseServiceStateProvider =
+    StateProvider<DatabaseService?>((ref) => null);
+final _databaseSetters = <void Function(DatabaseService)>{};
+
+final Provider<DatabaseService> databaseProvider =
+    Provider<DatabaseService>((ref) {
+  final injected = ref.watch(_databaseServiceStateProvider);
+  // Register a setter for this container before returning, so a
+  // later init reaches readers that already hold the fallback.
+  void setDatabase(DatabaseService db) =>
+      ref.read(_databaseServiceStateProvider.notifier).state = db;
+  _databaseSetters.add(setDatabase);
+  ref.onDispose(() => _databaseSetters.remove(setDatabase));
+  if (injected != null) return injected;
+  // Cache the fallback into the global (#2283): every pre-init reader
+  // shares one instance, and init replaces it below.
+  return _databaseService ??= DatabaseService(
     topicRepository: TopicRepository(),
     questionRepository: QuestionRepository(),
     attemptRepository: AttemptRepository(),
@@ -36,17 +61,53 @@ final databaseProvider = Provider<DatabaseService>((ref) {
 
 void initDatabaseService(DatabaseService db) {
   _databaseService = db;
+  _notifySetters(_databaseSetters, db, 'databaseProvider');
 }
 
 SettingsRepository? _settingsRepo;
 
-final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
-  if (_settingsRepo != null) return _settingsRepo!;
-  return SettingsRepository();
+final _settingsRepositoryStateProvider =
+    StateProvider<SettingsRepository?>((ref) => null);
+final _settingsRepoSetters = <void Function(SettingsRepository)>{};
+
+final Provider<SettingsRepository> settingsRepositoryProvider =
+    Provider<SettingsRepository>((ref) {
+  final injected = ref.watch(_settingsRepositoryStateProvider);
+  void setRepository(SettingsRepository repo) =>
+      ref.read(_settingsRepositoryStateProvider.notifier).state = repo;
+  _settingsRepoSetters.add(setRepository);
+  ref.onDispose(() => _settingsRepoSetters.remove(setRepository));
+  if (injected != null) return injected;
+  // Cache the fallback into the global (#2283), same as databaseProvider.
+  return _settingsRepo ??= SettingsRepository();
 });
 
 void initSettingsRepository(SettingsRepository repo) {
   _settingsRepo = repo;
+  _notifySetters(_settingsRepoSetters, repo, 'settingsRepositoryProvider');
+}
+
+/// Installs [value] into every live container that created the
+/// provider behind [name], so the next read/watch yields the instance
+/// just installed by init (#2283). In production init runs before
+/// `runApp`, so no setters are registered yet and this is a no-op
+/// there (later containers read the global directly).
+void _notifySetters<T>(
+  Set<void Function(T)> setters,
+  T value,
+  String name,
+) {
+  for (final setter in Set<void Function(T)>.from(setters)) {
+    try {
+      setter(value);
+    } catch (e, stackTrace) {
+      _sharedProvidersLogger.w(
+        'Failed to install initialized instance into $name',
+        e,
+        stackTrace,
+      );
+    }
+  }
 }
 
 class SettingsController extends StateNotifier<SettingsBox> {
@@ -105,6 +166,9 @@ class SettingsController extends StateNotifier<SettingsBox> {
     final generation = _loadGeneration;
     final result = await _repository.getSettings();
     if (generation != _loadGeneration) return;
+    // The provider may have been invalidated while the load was in flight;
+    // assigning state on a disposed notifier throws (#624).
+    if (!mounted) return;
     if (result.isSuccess && result.data != null) {
       _hasLoadedOnce = true;
       state = result.data!;
@@ -116,37 +180,51 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(
+    SettingsUpdate update, {
+    LlmProvider? llmProvider,
+  }) async {
     final updateResult = await _repository.updateSettings(update);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
       return Result.failure(updateResult.error);
     }
     if (llmProvider != null) {
-      await _repository.saveProvider(llmProvider);
+      final providerResult = await _repository.saveProvider(llmProvider);
+      if (providerResult.isFailure) {
+        _logger.w('Error saving provider: ${providerResult.error}');
+        return Result.failure(providerResult.error ?? 'Failed to save provider');
+      }
     }
+    // #2679: the write succeeded, so reflect it in state before the
+    // best-effort reload. A failed reload must not snap the UI back to the
+    // pre-update value for a change that is already persisted.
+    if (mounted) state = update.applyTo(state);
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
-      state = settingsResult.data!;
+      if (mounted) state = settingsResult.data!;
       return Result.success(null);
     } else {
-      _logger.w('Error loading settings after update: ${settingsResult.error}');
-      return Result.failure(settingsResult.error);
+      _logger.w('Error loading settings after update (kept the saved values): ${settingsResult.error}');
     }
+    return Result.success(null);
   }
 
-  Future<void> saveApiKey(String key) async {
+  Future<Result<void>> saveApiKey(String key) async {
     final result = await _repository.saveApiKey(service: 'default', key: key);
     if (result.isFailure) {
       _logger.w('Error saving API key: ${result.error}');
-      return;
+      return Result.failure(result.error ?? 'Failed to save API key');
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
-      state = settingsResult.data!;
-    } else {
-      _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+      if (mounted) state = settingsResult.data!;
+      return Result.success(null);
     }
+    _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+    return Result.failure(
+      settingsResult.error ?? 'Failed to load settings after saving API key',
+    );
   }
 
   Future<void> updateStats({
@@ -164,7 +242,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
       return;
     }
     final settingsResult = await _repository.getSettings();
-    if (settingsResult.isSuccess) {
+    if (settingsResult.isSuccess && mounted) {
       state = settingsResult.data!;
     }
   }
@@ -184,26 +262,38 @@ void setInitialLanguageCode(String code) {
 
 final _localeLogger = const Logger('localeProvider');
 
+/// Sanitises a persisted language tag at the locale boundary so every
+/// consumer of [localeProvider] receives a locale that
+/// `lookupAppLocalizations` understands. Logs the discarded value when the
+/// saved tag is not itself a supported language code (`fr`, `es-MX`).
+Locale _resolveSupportedLocale(String rawLanguageCode, String source) {
+  final resolved = AppLocale.resolveSupportedLocale(rawLanguageCode);
+  if (resolved.languageCode != rawLanguageCode.normalized) {
+    _localeLogger.w(
+      'Discarding unsupported language "$rawLanguageCode" from $source; '
+      'using "${resolved.languageCode}".',
+    );
+  }
+  return resolved;
+}
+
+/// The single reactive locale source.
+///
+/// Startup resolves the persisted profile language through
+/// [SettingsRepository.getProfileData] (never by reading a Hive box here)
+/// and seeds it with [setInitialLanguageCode]; the app invalidates this
+/// provider once startup resolves, so a locale read on the first frame is
+/// refreshed to the persisted one without visiting the Profile screen.
 final localeProvider = StateProvider<Locale>((ref) {
   try {
-    if (_initialLanguageCode != null && _initialLanguageCode!.isNotEmpty) {
-      return Locale(_initialLanguageCode!);
-    }
-    if (Hive.isBoxOpen(HiveBoxNames.profile)) {
-      final box = Hive.box(HiveBoxNames.profile);
-      final lang = box.get('language', defaultValue: '') as String;
-      if (lang.isNotEmpty) {
-        return Locale(lang);
-      }
+    final initialCode = _initialLanguageCode;
+    if (initialCode != null && initialCode.isNotEmpty) {
+      return _resolveSupportedLocale(initialCode, 'initial language');
     }
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
-    for (final supported in AppLocalizations.supportedLocales) {
-      if (supported.languageCode == deviceLocale.languageCode) {
-        return supported;
-      }
-    }
+    return AppLocale.fromLocale(deviceLocale).locale;
   } catch (e) {
-    _localeLogger.w('Failed to get device locale', e);
+    _localeLogger.w('Failed to resolve locale', e);
   }
   _localeLogger.w('Falling back to en locale');
   return const Locale('en');

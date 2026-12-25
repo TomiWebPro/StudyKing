@@ -22,31 +22,33 @@ class DueReviewsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Semantics(
-            headingLevel: 3,
+            headingLevel: 2,
             child: Row(
               children: [
                 Icon(Icons.autorenew, color: theme.colorScheme.primary),
                 const SizedBox(width: 8),
-                RichText(
-                  text: TextSpan(
-                    style: AppTheme.kpiStyle(context),
-                    children: [
-                      TextSpan(
-                        text: formatDecimal(
-                          data.totalDue.toDouble(),
-                          l10n.localeName,
-                          minFractionDigits: 0,
-                        ),
-                      ),
-                      WidgetSpan(
-                        child: Text(
-                          ' ${l10n.dueForReview}',
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                Expanded(
+                  child: RichText(
+                    text: TextSpan(
+                      style: AppTheme.kpiStyle(context),
+                      children: [
+                        TextSpan(
+                          text: formatDecimal(
+                            data.totalDue.toDouble(),
+                            l10n.localeName,
+                            minFractionDigits: 0,
                           ),
                         ),
-                      ),
-                    ],
+                        WidgetSpan(
+                          child: Text(
+                            ' ${l10n.dueForReview}',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],

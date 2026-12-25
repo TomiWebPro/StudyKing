@@ -9,10 +9,16 @@ class PracticePerformanceCard extends StatelessWidget {
   final FocusSession session;
   final bool compact;
 
+  /// Topic id -> display title. [FocusSession.masteryChanges] is keyed by
+  /// topic id, so without a mapping the summary would print raw UUIDs.
+  /// Unknown ids fall back to the id itself.
+  final Map<String, String> topicTitles;
+
   const PracticePerformanceCard({
     super.key,
     required this.session,
     this.compact = false,
+    this.topicTitles = const {},
   });
 
   @override
@@ -92,10 +98,11 @@ class PracticePerformanceCard extends StatelessWidget {
           const SizedBox(height: 4),
           ...session.masteryChanges.entries.map((entry) {
             final delta = entry.value;
+            final title = topicTitles[entry.key] ?? entry.key;
             return Padding(
               padding: const EdgeInsets.only(bottom: 2),
               child: Text(
-                '${entry.key}: ${delta >= 0 ? "+" : ""}${formatDecimal(delta * 100, l10n.localeName, minFractionDigits: 1, maxFractionDigits: 1)}%',
+                '$title: ${delta >= 0 ? "+" : ""}${formatDecimal(delta * 100, l10n.localeName, minFractionDigits: 1, maxFractionDigits: 1)}%',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: delta >= 0 ? cs.primary : cs.error,
                 ),

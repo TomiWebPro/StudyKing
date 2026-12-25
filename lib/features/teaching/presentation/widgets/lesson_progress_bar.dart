@@ -31,12 +31,21 @@ class LessonProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final progress = (elapsedMinutes / plannedDurationMinutes).clamp(0.0, 1.0);
-    final remaining = (plannedDurationMinutes - elapsedMinutes).clamp(
-      0,
-      plannedDurationMinutes,
-    );
-    final isOvertime = elapsedMinutes > plannedDurationMinutes;
+    // A non-positive planned duration (zero/negative minutes from an
+    // unvalidated route arg or a bad persisted plan, #2047) must render an
+    // empty bar, not NaN/1.0 or an inverted clamp range that throws (#2563).
+    final hasPlannedDuration = plannedDurationMinutes > 0;
+    final progress = hasPlannedDuration
+        ? (elapsedMinutes / plannedDurationMinutes).clamp(0.0, 1.0)
+        : 0.0;
+    final remaining = hasPlannedDuration
+        ? (plannedDurationMinutes - elapsedMinutes).clamp(
+            0,
+            plannedDurationMinutes,
+          )
+        : 0;
+    final isOvertime =
+        hasPlannedDuration && elapsedMinutes > plannedDurationMinutes;
 
     return Container(
       padding: ResponsiveUtils.screenPadding(context),
@@ -50,6 +59,7 @@ class LessonProgressBar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               if (!showTopic)
                 const Spacer()
@@ -66,19 +76,22 @@ class LessonProgressBar extends StatelessWidget {
                     ),
                   ),
                 ),
-              Text(
-                isOvertime
-                    ? l10n.overtimeLabel(
-                        elapsedMinutes - plannedDurationMinutes,
-                      )
-                    : l10n.remainingMinLabel(remaining),
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: isOvertime
-                      ? Theme.of(context).colorScheme.error
-                      : remaining <= 5
-                      ? Theme.of(context).colorScheme.error
-                      : Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontWeight: AppWeight.title,
+              Flexible(
+                child: Text(
+                  isOvertime
+                      ? l10n.overtimeLabel(
+                          elapsedMinutes - plannedDurationMinutes,
+                        )
+                      : l10n.remainingMinLabel(remaining),
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: isOvertime
+                        ? Theme.of(context).colorScheme.error
+                        : remaining <= 5
+                        ? Theme.of(context).colorScheme.error
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontWeight: AppWeight.title,
+                  ),
                 ),
               ),
             ],
@@ -94,7 +107,7 @@ class LessonProgressBar extends StatelessWidget {
               maxFractionDigits: 0,
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppRadius.xs),
+              borderRadius: AppRadius.circularXs,
               child: LinearProgressIndicator(
                 value: progress,
                 minHeight: AppTheme.regularProgressHeight,
@@ -170,6 +183,11 @@ class LessonProgressBar extends StatelessWidget {
                       ? Icons.play_circle_filled
                       : Icons.circle_outlined,
                   size: AppIconSize.small,
+                  semanticLabel: isCompleted
+                      ? l10n.completed
+                      : isCurrentSection
+                          ? l10n.inProgress
+                          : l10n.notStarted,
                   color: isCompleted
                       ? Theme.of(context).colorScheme.primary
                       : isCurrentSection

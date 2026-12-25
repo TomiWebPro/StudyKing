@@ -1,15 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        ShellTab,
+        ShellTabRequest,
+        shellTabProvider,
+        shellTabRequestProvider,
+        shellTabReselectedProvider;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
+import 'package:studyking/core/widgets/r99/r99_cover.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/badges_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart'
     show DashboardCard;
@@ -41,6 +54,9 @@ import 'package:studyking/features/flashcards/providers/flashcard_providers.dart
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
+import 'package:studyking/features/planner/providers/adherence_providers.dart'
+    show adherenceSummaryProvider;
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
@@ -57,14 +73,38 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   final _exportSectionKey = GlobalKey();
   final _scrollController = ScrollController();
 
+  /// Where the pages below the cover begin in the 1999 interface.
+  final _belowCover = GlobalKey();
+
+  // Session-scoped: set only when the checklist transitions from incomplete
+  // to complete while the dashboard is mounted, cleared on dismissal. A
+  // completed checklist at first build (app restart) never celebrates.
+  bool _showChecklistCelebration = false;
+
   @override
   void dispose() {
+    _offset.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
   @override
   bool get wantKeepAlive => true;
+
+  void _scrollBelowCover() {
+    final below = _belowCover.currentContext;
+    if (below == null) return;
+    final still = MediaQuery.disableAnimationsOf(context);
+    unawaited(
+      Scrollable.ensureVisible(
+        below,
+        // The bar at the top lies over the page.
+        alignment: 0.08,
+        duration: still ? Duration.zero : const Duration(milliseconds: 420),
+        curve: Curves.easeInOutCubic,
+      ),
+    );
+  }
 
   void _scrollToExport() {
     final context = _exportSectionKey.currentContext;
@@ -76,12 +116,45 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
   }
 
+  /// Scroll position, for the bar of the 1999 cover.
+  final _offset = ValueNotifier<double>(0);
+
+  void _openTab(ShellTab tab) =>
+      ref.read(shellTabProvider.notifier).state = tab;
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
 
     final l10n = AppLocalizations.of(context)!;
     final studentId = widget.studentId;
+
+    ref.listen(shellTabReselectedProvider, (_, request) {
+      if (request?.tab != ShellTab.home || !_scrollController.hasClients) return;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scrollController.jumpTo(0);
+      } else {
+        unawaited(
+          _scrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeInOutCubic,
+          ),
+        );
+      }
+    });
+
+    // What was done on the other tabs is part of these numbers. Every one of
+    // them is read again, and the old one stays until then.
+    ref.listen(shellTabProvider, (previous, next) {
+      if (next != ShellTab.home || previous == next) return;
+      // Whoever comes back sees the house being built, not a dark room.
+      if (_scrollController.hasClients) _scrollController.jumpTo(0);
+      ref
+        ..invalidate(dashboardInitProvider)
+        ..invalidate(dashboardSourceCountProvider(studentId))
+        ..invalidate(dashboardChecklistProgressProvider(studentId));
+    });
 
     final allMasteryAsync = ref.watch(dashboardAllMasteryProvider(studentId));
     final snapshotAsync = ref.watch(
@@ -92,13 +165,44 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     final dailyTrendAsync = ref.watch(dashboardDailyTrendProvider(studentId));
     final focusStatsAsync = ref.watch(dashboardFocusStatsProvider(studentId));
+    final weeklyFocusMsAsync = ref.watch(
+      dashboardWeeklyFocusMsProvider(studentId),
+    );
+    // The focus card shows both reads, so a retry must refresh both.
+    void retryFocusCard() {
+      ref.invalidate(dashboardFocusStatsProvider(studentId));
+      ref.invalidate(dashboardWeeklyFocusMsProvider(studentId));
+    }
+
     final adherenceAsync = ref.watch(dashboardAdherenceDataProvider(studentId));
+    // Streak / low-day / 7-day-trend extras for the adherence card
+    // (#1801). Failures degrade to "section hidden" instead of
+    // blanking the headline adherence card.
+    final adherenceSummaryAsync = ref.watch(
+      adherenceSummaryProvider(studentId),
+    );
     final topicNamesAsync = ref.watch(dashboardTopicNamesProvider(studentId));
     final badgesAsync = ref.watch(dashboardBadgesProvider(studentId));
     final workloadAsync = ref.watch(dashboardWorkloadProvider(studentId));
     final dueReviewsAsync = ref.watch(dashboardDueReviewsProvider(studentId));
     final checklistProgressAsync = ref.watch(
       dashboardChecklistProgressProvider(studentId),
+    );
+    // #538: the checklist card only renders while incomplete, so the
+    // celebration needs this transition listener to ever be reachable.
+    ref.listen<AsyncValue<ChecklistProgress>>(
+      dashboardChecklistProgressProvider(studentId),
+      (previous, next) {
+        final before = previous?.valueOrNull;
+        final after = next.valueOrNull;
+        if (before != null &&
+            !before.isComplete &&
+            after != null &&
+            after.isComplete &&
+            mounted) {
+          setState(() => _showChecklistCelebration = true);
+        }
+      },
     );
     final lastFocusSessionAsync = ref.watch(
       dashboardLastFocusSessionProvider(studentId),
@@ -113,6 +217,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final dailyTrendData = dailyTrendAsync.valueOrNull ?? [];
     final focusStatsData = focusStatsAsync.valueOrNull;
     final adherenceData = adherenceAsync.valueOrNull ?? const AdherenceData();
+    final adherenceSummary = adherenceSummaryAsync.valueOrNull;
     final topicNamesData = topicNamesAsync.valueOrNull ?? {};
     final badgesData = badgesAsync.valueOrNull ?? [];
     final workloadData = workloadAsync.valueOrNull;
@@ -120,11 +225,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final lastFocusSession = lastFocusSessionAsync.valueOrNull;
     final learningInsightsData = learningInsightsAsync.valueOrNull;
 
+    // #1255: the providers resolve to non-null for a brand-new student
+    // (MasterySnapshot/OverallStats zero objects, and getDailyTrend fills
+    // every day), so checking presence alone made isFirstRun unreachable.
+    // Require actual content/activity instead.
     final hasAnyData =
         allMasteryData.isNotEmpty ||
-        snapshotData != null ||
-        overallStatsData != null ||
-        dailyTrendData.isNotEmpty ||
+        (snapshotData != null && !snapshotData.isEmpty) ||
+        (overallStatsData != null && !overallStatsData.isEmpty) ||
+        dailyTrendData.any(
+          (d) => d.attempts > 0 || d.sessions > 0 || d.focusSeconds > 0,
+        ) ||
         focusStatsData != null ||
         !adherenceData.isEmpty ||
         topicNamesData.isNotEmpty ||
@@ -168,356 +279,321 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               .toSet();
 
     final vs = ResponsiveUtils.verticalSpacing(context);
+    final archive = R99Style.maybeOf(context);
+    // The 1999 interface leaves out a section that has nothing to say.
+    final quiet = archive != null;
 
-    return Scaffold(
-      appBar: DashboardHeader(
-        toolbarHeight: ScreenAppBar.heightFor(context),
-        onExportTap: _scrollToExport,
-      ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(dashboardInitProvider);
-        },
-        child: SingleChildScrollView(
-          padding: ResponsiveUtils.centeredPadding(
-            context,
-            ResponsiveUtils.screenPadding(context),
-            ResponsiveUtils.dashboardMaxWidth,
+    final padding = ResponsiveUtils.centeredPadding(
+      context,
+      ResponsiveUtils.screenPadding(context),
+      ResponsiveUtils.dashboardMaxWidth,
+    );
+    final sections = [
+      if (daysSinceLastActivity >= 1) ...[
+        SizedBox(height: vs),
+        AbsenceBanner(daysSinceLastActivity: daysSinceLastActivity),
+      ],
+      SizedBox(height: vs),
+      NextUpCard(studentId: studentId),
+      SizedBox(height: vs),
+      if (checklistProgress != null &&
+          (!checklistProgress.isComplete || _showChecklistCelebration)) ...[
+        EmptyDashboardChecklist(
+          progress: checklistProgress,
+          onCelebrationDismissed: () =>
+              setState(() => _showChecklistCelebration = false),
+        ),
+        SizedBox(height: vs),
+      ],
+      _buildPlannerCard(context),
+      SizedBox(height: vs),
+      _buildSourcesCard(context, asyncSnapshot),
+      SizedBox(height: vs),
+      LessonsNeedingReviewCard(studentId: studentId),
+      SizedBox(height: vs),
+      if (isFirstRun) ...[
+        SizedBox(height: vs),
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(
+              l10n.statsAppearAfterLearning,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontStyle: FontStyle.italic,
+              ),
+              textAlign: TextAlign.center,
+            ),
           ),
-          physics: const AlwaysScrollableScrollPhysics(),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (daysSinceLastActivity >= 1) ...[
-                SizedBox(height: vs),
-                AbsenceBanner(daysSinceLastActivity: daysSinceLastActivity),
-              ],
-              SizedBox(height: vs),
-              NextUpCard(studentId: studentId),
-              SizedBox(height: vs),
-              if (checklistProgress != null &&
-                  !checklistProgress.isComplete) ...[
-                EmptyDashboardChecklist(progress: checklistProgress),
-                SizedBox(height: vs),
-              ],
-              _buildPlannerCard(context),
-              SizedBox(height: vs),
-              _buildSourcesCard(context, asyncSnapshot),
-              SizedBox(height: vs),
-              LessonsNeedingReviewCard(studentId: studentId),
-              SizedBox(height: vs),
-              if (isFirstRun) ...[
-                SizedBox(height: vs),
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Text(
-                      l10n.statsAppearAfterLearning,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        fontStyle: FontStyle.italic,
-                      ),
-                      textAlign: TextAlign.center,
+        ),
+      ] else ...[
+        _buildQuestionBankCard(context),
+        SizedBox(height: vs),
+        _buildFlashcardsCard(context),
+        SizedBox(height: vs),
+        _buildSessionHistoryCard(context),
+        SizedBox(height: vs),
+        DashboardCard(
+          key: const ValueKey('dashboard-summary'),
+          asyncValue: overallStatsAsync,
+          onRetry: _onRetry(dashboardOverallStatsProvider(studentId)),
+          errorWidget: ErrorRetryWidget(
+            title: l10n.dashboardLoadFailed,
+            onRetry: _onRetry(dashboardOverallStatsProvider(studentId)),
+          ),
+          loadingSkeleton: const SummaryRow.loading(),
+          body: SummaryRow(overallStats: overallStatsData),
+        ),
+        SizedBox(height: vs),
+        Card(
+          key: _exportSectionKey,
+          child: Padding(
+            padding: ResponsiveUtils.cardPadding(context),
+            child: ExportSection(studentId: studentId),
+          ),
+        ),
+        SizedBox(height: vs),
+        DashboardCard(
+          key: const ValueKey('dashboard-focus'),
+          asyncValue: focusStatsAsync,
+          onRetry: retryFocusCard,
+          errorWidget: ErrorRetryWidget(
+            title: l10n.dashboardLoadFailed,
+            onRetry: retryFocusCard,
+          ),
+          loadingSkeleton: _cardSkeleton(
+            ResponsiveUtils.breakpointOf(context).isXs ? 270 : 155,
+          ),
+          body: Semantics(
+            button: true,
+            label: l10n.focusMode,
+            child: InkWell(
+              onTap: () => Navigator.pushNamed(context, AppRoutes.focusMode),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SessionSummaryCard(
+                      weeklyMs: weeklyFocusMsAsync.valueOrNull ?? 0,
+                      todayStats: focusStatsData != null
+                          ? {
+                              'totalSeconds': focusStatsData.totalSeconds,
+                              'completedSessions':
+                                  focusStatsData.completedSessions,
+                              'totalSessions': focusStatsData.totalSessions,
+                              'plannedMinutes': focusStatsData.plannedMinutes,
+                              'hours': formatHours(
+                                focusStatsData.totalSeconds.toDouble(),
+                                l10n.localeName,
+                              ),
+                            }
+                          : null,
+                      lastPracticeSession: lastFocusSession,
+                      topicTitles:
+                          ref.watch(topicTitlesProvider).valueOrNull ??
+                          const {},
                     ),
                   ),
-                ),
-              ] else ...[
-                _buildQuestionBankCard(context),
-                SizedBox(height: vs),
-                _buildFlashcardsCard(context),
-                SizedBox(height: vs),
-                _buildSessionHistoryCard(context),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-summary'),
-                  asyncValue: overallStatsAsync,
-                  onRetry: _onRetry(dashboardOverallStatsProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardOverallStatsProvider(studentId)),
+                  DirectionalChevron(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
-                  loadingSkeleton: const SummaryRow.loading(),
-                  body: SummaryRow(overallStats: overallStatsData),
+                ],
+              ),
+            ),
+          ),
+        ),
+        SizedBox(height: vs),
+        DashboardCard(
+          key: const ValueKey('dashboard-activity'),
+          asyncValue: dailyTrendAsync,
+          onRetry: _onRetry(dashboardDailyTrendProvider(studentId)),
+          errorWidget: ErrorRetryWidget(
+            title: l10n.dashboardLoadFailed,
+            onRetry: _onRetry(dashboardDailyTrendProvider(studentId)),
+          ),
+          loadingSkeleton: _cardSkeleton(305),
+          body: DailyActivityHeatmap(dailyTrend: dailyTrendData),
+        ),
+        SizedBox(height: vs),
+        DashboardCard(
+          key: const ValueKey('dashboard-adherence'),
+          asyncValue: adherenceAsync,
+          onRetry: _onRetry(dashboardAdherenceDataProvider(studentId)),
+          errorWidget: ErrorRetryWidget(
+            title: l10n.dashboardLoadFailed,
+            onRetry: _onRetry(dashboardAdherenceDataProvider(studentId)),
+          ),
+          loadingSkeleton: _cardSkeleton(90),
+          body: PlanAdherenceCard(
+            averageAdherence: adherenceData.averageAdherence,
+            weeklyAdherence: adherenceData.weeklyAdherence,
+            currentStreak: adherenceSummary?.currentStreak ?? 0,
+            bestStreak: adherenceSummary?.bestStreak ?? 0,
+            lowAdherenceDays: adherenceSummary?.lowAdherenceDays ?? 0,
+            weeklyTrend: adherenceSummary?.weeklyTrend ?? const [],
+          ),
+        ),
+        if (!quiet || snapshotData?.isEmpty != true) ...[
+        SizedBox(height: vs),
+        DashboardCard(
+          key: const ValueKey('dashboard-mastery'),
+          asyncValue: snapshotAsync,
+          onRetry: _onRetry(dashboardMasterySnapshotProvider(studentId)),
+          errorWidget: ErrorRetryWidget(
+            title: l10n.dashboardLoadFailed,
+            onRetry: _onRetry(dashboardMasterySnapshotProvider(studentId)),
+          ),
+          loadingSkeleton: _cardSkeleton(175),
+          body: MasteryProgressCard(
+            snapshot: snapshotData,
+            syllabusMastery: selectedSyllabus == null
+                ? null
+                : allMasteryData
+                      .where(
+                        (m) =>
+                            selectedSyllabusTopicIds?.contains(m.topicId) ??
+                            false,
+                      )
+                      .toList(),
+            syllabusTotalTopics: selectedSyllabus == null
+                ? null
+                : syllabusBreakdown
+                      .where((b) => b.subjectId == selectedSyllabus)
+                      .firstOrNull
+                      ?.totalTopics,
+            subjectTitle: selectedSyllabus == null
+                ? null
+                : syllabusBreakdown
+                      .where((b) => b.subjectId == selectedSyllabus)
+                      .firstOrNull
+                      ?.subjectTitle,
+          ),
+        ),
+        ],
+        // Without a single answer it would be a guess.
+        if (!quiet || allMasteryData.isNotEmpty) ...[
+        SizedBox(height: vs),
+        _buildRemainingLessonsCard(context, studentId),
+        ],
+        if (syllabusGoalsAsync.isLoading || syllabusGoals.isNotEmpty) ...[
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-syllabus-progress'),
+            asyncValue: syllabusGoalsAsync,
+            loadingSkeleton: _cardSkeleton(optionalHeight),
+            body: _buildSyllabusProgress(
+              context,
+              syllabusGoals,
+              studentId,
+              allMasteryData,
+              syllabusBreakdown,
+              allMasteryAsync.hasValue,
+              syllabusBreakdownAsync.hasValue,
+            ),
+          ),
+        ],
+        if (syllabusBreakdownAsync.isLoading ||
+            syllabusBreakdown.isNotEmpty) ...[
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-syllabus-breakdown'),
+            asyncValue: syllabusBreakdownAsync,
+            loadingSkeleton: _cardSkeleton(optionalHeight),
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SyllabusSwitcher(breakdowns: syllabusBreakdown),
+                const SizedBox(height: 12),
+                SyllabusBreakdownCard(
+                  breakdowns: syllabusBreakdown,
+                  selectedSubjectId: selectedSyllabus,
                 ),
-                SizedBox(height: vs),
-                Card(
-                  key: _exportSectionKey,
-                  child: Padding(
+              ],
+            ),
+          ),
+        ],
+        // Without questions there is no work to count.
+        if (!quiet ||
+            (workloadData?.totalQuestions ?? 0) > 0 ||
+            !workloadAsync.hasValue) ...[
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-workload'),
+            padBody: false,
+            asyncValue: workloadAsync,
+            onRetry: _onRetry(dashboardWorkloadProvider(studentId)),
+            errorWidget: ErrorRetryWidget(
+              title: l10n.dashboardLoadFailed,
+              onRetry: _onRetry(dashboardWorkloadProvider(studentId)),
+            ),
+            loadingSkeleton: _cardSkeleton(125),
+            body: workloadData != null
+                ? WorkloadCard(
+                    workload: workloadData,
+                    resolveTopicName: (id) =>
+                        topicNamesData[id] ?? l10n.unknown,
+                  )
+                : Padding(
                     padding: ResponsiveUtils.cardPadding(context),
-                    child: ExportSection(studentId: studentId),
-                  ),
-                ),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-focus'),
-                  asyncValue: focusStatsAsync,
-                  onRetry: _onRetry(dashboardFocusStatsProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardFocusStatsProvider(studentId)),
-                  ),
-                  loadingSkeleton: _cardSkeleton(
-                    ResponsiveUtils.breakpointOf(context).isXs ? 270 : 155,
-                  ),
-                  body: Semantics(
-                    button: true,
-                    label: l10n.focusMode,
-                    child: InkWell(
-                      onTap: () =>
-                          Navigator.pushNamed(context, AppRoutes.focusMode),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: SessionSummaryCard(
-                              todayStats: focusStatsData != null
-                                  ? {
-                                      'totalSeconds':
-                                          focusStatsData.totalSeconds,
-                                      'completedSessions':
-                                          focusStatsData.completedSessions,
-                                      'totalSessions':
-                                          focusStatsData.totalSessions,
-                                      'plannedMinutes':
-                                          focusStatsData.plannedMinutes,
-                                      'hours': formatHours(
-                                        focusStatsData.totalSeconds.toDouble(),
-                                        l10n.localeName,
-                                      ),
-                                    }
-                                  : null,
-                              lastPracticeSession: lastFocusSession,
-                            ),
-                          ),
-                          DirectionalChevron(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurfaceVariant,
-                          ),
-                        ],
+                    child: Center(
+                      child: Text(
+                        l10n.noSessionsYet,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-activity'),
-                  asyncValue: dailyTrendAsync,
-                  onRetry: _onRetry(dashboardDailyTrendProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardDailyTrendProvider(studentId)),
-                  ),
-                  loadingSkeleton: _cardSkeleton(305),
-                  body: DailyActivityHeatmap(dailyTrend: dailyTrendData),
-                ),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-adherence'),
-                  asyncValue: adherenceAsync,
-                  onRetry: _onRetry(dashboardAdherenceDataProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(
-                      dashboardAdherenceDataProvider(studentId),
+          ),
+        ],
+        if (!quiet ||
+            (dueReviewsData?.totalDue ?? 0) > 0 ||
+            !dueReviewsAsync.hasValue) ...[
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-due-reviews'),
+            padBody: false,
+            asyncValue: dueReviewsAsync,
+            onRetry: _onRetry(dashboardDueReviewsProvider(studentId)),
+            errorWidget: ErrorRetryWidget(
+              title: l10n.dashboardLoadFailed,
+              onRetry: _onRetry(dashboardDueReviewsProvider(studentId)),
+            ),
+            loadingSkeleton: _cardSkeleton(110),
+            body: dueReviewsData != null && dueReviewsData.totalDue > 0
+                ? DueReviewsCard(data: dueReviewsData)
+                : Padding(
+                    padding: ResponsiveUtils.cardPadding(context),
+                    child: Center(
+                      child: Text(
+                        l10n.allCaughtUp,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
                   ),
-                  loadingSkeleton: _cardSkeleton(90),
-                  body: PlanAdherenceCard(
-                    averageAdherence: adherenceData.averageAdherence,
-                    weeklyAdherence: adherenceData.weeklyAdherence,
-                  ),
-                ),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-mastery'),
-                  asyncValue: snapshotAsync,
-                  onRetry: _onRetry(
-                    dashboardMasterySnapshotProvider(studentId),
-                  ),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(
-                      dashboardMasterySnapshotProvider(studentId),
-                    ),
-                  ),
-                  loadingSkeleton: _cardSkeleton(175),
-                  body: MasteryProgressCard(
-                    snapshot: snapshotData,
-                    syllabusMastery: selectedSyllabus == null
-                        ? null
-                        : allMasteryData
-                              .where(
-                                (m) =>
-                                    selectedSyllabusTopicIds?.contains(
-                                      m.topicId,
-                                    ) ??
-                                    false,
-                              )
-                              .toList(),
-                    subjectTitle: selectedSyllabus == null
-                        ? null
-                        : syllabusBreakdown
-                              .where((b) => b.subjectId == selectedSyllabus)
-                              .firstOrNull
-                              ?.subjectTitle,
-                  ),
-                ),
-                SizedBox(height: vs),
-                _buildRemainingLessonsCard(context, studentId),
-                if (syllabusGoalsAsync.isLoading ||
-                    syllabusGoals.isNotEmpty) ...[
-                  SizedBox(height: vs),
-                  DashboardCard(
-                    key: const ValueKey('dashboard-syllabus-progress'),
-                    asyncValue: syllabusGoalsAsync,
-                    loadingSkeleton: _cardSkeleton(optionalHeight),
-                    body: _buildSyllabusProgress(
-                      context,
-                      syllabusGoals,
-                      studentId,
-                      allMasteryData,
-                      syllabusBreakdown,
-                      allMasteryAsync.hasValue,
-                      syllabusBreakdownAsync.hasValue,
-                    ),
-                  ),
-                ],
-                if (syllabusBreakdownAsync.isLoading ||
-                    syllabusBreakdown.isNotEmpty) ...[
-                  SizedBox(height: vs),
-                  DashboardCard(
-                    key: const ValueKey('dashboard-syllabus-breakdown'),
-                    asyncValue: syllabusBreakdownAsync,
-                    loadingSkeleton: _cardSkeleton(optionalHeight),
-                    body: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SyllabusSwitcher(breakdowns: syllabusBreakdown),
-                        const SizedBox(height: 12),
-                        SyllabusBreakdownCard(
-                          breakdowns: syllabusBreakdown,
-                          selectedSubjectId: selectedSyllabus,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-workload'),
-                  padBody: false,
-                  asyncValue: workloadAsync,
-                  onRetry: _onRetry(dashboardWorkloadProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardWorkloadProvider(studentId)),
-                  ),
-                  loadingSkeleton: _cardSkeleton(125),
-                  body: workloadData != null
-                      ? WorkloadCard(
-                          workload: workloadData,
-                          resolveTopicName: (id) =>
-                              topicNamesData[id] ?? l10n.unknown,
-                        )
-                      : Padding(
-                          padding: ResponsiveUtils.cardPadding(context),
-                          child: Center(
-                            child: Text(
-                              l10n.noSessionsYet,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ),
-                        ),
-                ),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-due-reviews'),
-                  padBody: false,
-                  asyncValue: dueReviewsAsync,
-                  onRetry: _onRetry(dashboardDueReviewsProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardDueReviewsProvider(studentId)),
-                  ),
-                  loadingSkeleton: _cardSkeleton(110),
-                  body: dueReviewsData != null && dueReviewsData.totalDue > 0
-                      ? DueReviewsCard(data: dueReviewsData)
-                      : Padding(
-                          padding: ResponsiveUtils.cardPadding(context),
-                          child: Center(
-                            child: Text(
-                              l10n.allCaughtUp,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ),
-                        ),
-                ),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-weak-areas'),
-                  padBody: false,
-                  asyncValue: allMasteryAsync,
-                  onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
-                  ),
-                  loadingSkeleton: _cardSkeleton(125),
-                  body: allMasteryData.isNotEmpty
-                      ? WeakAreasCard(
-                          allMastery: allMasteryData,
-                          resolveTopicName: (id) =>
-                              topicNamesData[id] ?? l10n.unknown,
-                          syllabusTopicIds: selectedSyllabusTopicIds,
-                          onTopicTap: (topicId) => Navigator.pushNamed(
-                            context,
-                            AppRoutes.topicDetail,
-                            arguments: TopicDetailArgs(
-                              topicId: topicId,
-                              studentId: studentId,
-                            ),
-                          ),
-                        )
-                      : Padding(
-                          padding: ResponsiveUtils.cardPadding(context),
-                          child: Center(
-                            child: Text(
-                              l10n.noWeakAreasFound,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ),
-                        ),
-                ),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-topic-breakdown'),
-                  padBody: false,
-                  asyncValue: allMasteryAsync,
-                  onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
-                  ),
-                  loadingSkeleton: _cardSkeleton(145),
-                  body: TopicBreakdownCard(
+          ),
+        ],
+        if (!quiet ||
+            allMasteryData.isNotEmpty ||
+            !allMasteryAsync.hasValue) ...[
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-weak-areas'),
+            padBody: false,
+            asyncValue: allMasteryAsync,
+            onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
+            errorWidget: ErrorRetryWidget(
+              title: l10n.dashboardLoadFailed,
+              onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
+            ),
+            loadingSkeleton: _cardSkeleton(125),
+            body: allMasteryData.isNotEmpty
+                ? WeakAreasCard(
                     allMastery: allMasteryData,
                     resolveTopicName: (id) =>
                         topicNamesData[id] ?? l10n.unknown,
+                    syllabusTopicIds: selectedSyllabusTopicIds,
                     onTopicTap: (topicId) => Navigator.pushNamed(
                       context,
                       AppRoutes.topicDetail,
@@ -526,42 +602,171 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                         studentId: studentId,
                       ),
                     ),
-                  ),
-                ),
-                SizedBox(height: vs),
-                DashboardCard(
-                  key: const ValueKey('dashboard-badges'),
-                  asyncValue: badgesAsync,
-                  onRetry: _onRetry(dashboardBadgesProvider(studentId)),
-                  errorWidget: ErrorRetryWidget(
-                    title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardBadgesProvider(studentId)),
-                  ),
-                  loadingSkeleton: _cardSkeleton(95),
-                  body: BadgesCard(badges: badgesData),
-                ),
-                if (learningInsightsAsync.isLoading ||
-                    learningInsightsData?['hasData'] == true) ...[
-                  SizedBox(height: vs),
-                  DashboardCard(
-                    key: const ValueKey('dashboard-learning-insights'),
-                    padBody: false,
-                    asyncValue: learningInsightsAsync,
-                    onRetry: _onRetry(
-                      dashboardLearningInsightsProvider(studentId),
-                    ),
-                    errorWidget: ErrorRetryWidget(
-                      title: l10n.dashboardLoadFailed,
-                      onRetry: _onRetry(
-                        dashboardLearningInsightsProvider(studentId),
+                  )
+                : Padding(
+                    padding: ResponsiveUtils.cardPadding(context),
+                    child: Center(
+                      child: Text(
+                        quiet
+                            ? l10n.noAnswersForWeakAreas
+                            : l10n.noWeakAreasFound,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                    loadingSkeleton: _cardSkeleton(optionalHeight),
-                    body: LearningInsightsCard(insights: learningInsightsData),
+                  ),
+          ),
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-topic-breakdown'),
+            padBody: false,
+            asyncValue: allMasteryAsync,
+            onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
+            errorWidget: ErrorRetryWidget(
+              title: l10n.dashboardLoadFailed,
+              onRetry: _onRetry(dashboardAllMasteryProvider(studentId)),
+            ),
+            loadingSkeleton: _cardSkeleton(145),
+            body: TopicBreakdownCard(
+              allMastery: allMasteryData,
+              resolveTopicName: (id) => topicNamesData[id] ?? l10n.unknown,
+              onTopicTap: (topicId) => Navigator.pushNamed(
+                context,
+                AppRoutes.topicDetail,
+                arguments: TopicDetailArgs(
+                  topicId: topicId,
+                  studentId: studentId,
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (!quiet || badgesData.isNotEmpty || !badgesAsync.hasValue) ...[
+        SizedBox(height: vs),
+        DashboardCard(
+          key: const ValueKey('dashboard-badges'),
+          asyncValue: badgesAsync,
+          onRetry: _onRetry(dashboardBadgesProvider(studentId)),
+          errorWidget: ErrorRetryWidget(
+            title: l10n.dashboardLoadFailed,
+            onRetry: _onRetry(dashboardBadgesProvider(studentId)),
+          ),
+          loadingSkeleton: _cardSkeleton(95),
+          body: BadgesCard(badges: badgesData),
+        ),
+        ],
+        if (learningInsightsAsync.isLoading ||
+            learningInsightsData?['hasData'] == true) ...[
+          SizedBox(height: vs),
+          DashboardCard(
+            key: const ValueKey('dashboard-learning-insights'),
+            padBody: false,
+            asyncValue: learningInsightsAsync,
+            onRetry: _onRetry(dashboardLearningInsightsProvider(studentId)),
+            errorWidget: ErrorRetryWidget(
+              title: l10n.dashboardLoadFailed,
+              onRetry: _onRetry(dashboardLearningInsightsProvider(studentId)),
+            ),
+            loadingSkeleton: _cardSkeleton(optionalHeight),
+            body: LearningInsightsCard(insights: learningInsightsData),
+          ),
+        ],
+      ],
+    ];
+    final toolbarHeight = ScreenAppBar.heightFor(context);
+    final header = DashboardHeader(
+      toolbarHeight: toolbarHeight,
+      maxWidth: archive == null
+          ? ResponsiveUtils.dashboardMaxWidth
+          : double.infinity,
+      onExportTap: _scrollToExport,
+    );
+    if (archive != null) {
+      final topInset = MediaQuery.paddingOf(context).top + toolbarHeight;
+      return Scaffold(
+        extendBodyBehindAppBar: true,
+        appBar: R99CoverBar(style: archive, offset: _offset, child: header),
+        body: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification.depth == 0) {
+              final offset = notification.metrics.pixels;
+              _offset.value = offset;
+              R99Cover.maybeOf(context)?.sunk.value = offset;
+            }
+            return false;
+          },
+          child: RefreshIndicator(
+            edgeOffset: topInset,
+            onRefresh: () async {
+              ref.invalidate(dashboardInitProvider);
+            },
+            child: SingleChildScrollView(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ArchiveCover(
+                    onMore: _scrollBelowCover,
+                    style: archive,
+                    topInset: topInset,
+                    stats: overallStatsData,
+                    dueReviews: dueReviewsData?.totalDue ?? 0,
+                    activeDays: {
+                      for (final day in dailyTrendData)
+                        if (day.attempts > 0 ||
+                            day.sessions > 0 ||
+                            day.focusSeconds > 0)
+                          day.date,
+                    },
+                    onPractice: () =>
+                          ref.read(shellTabRequestProvider.notifier).state =
+                              ShellTabRequest(ShellTab.practice),
+                    links: [
+                      (l10n.focusTab, () => _openTab(ShellTab.focus)),
+                      (
+                        l10n.studyPlanner,
+                        () => Navigator.pushNamed(context, AppRoutes.planner),
+                      ),
+                      (
+                        l10n.flashcards,
+                        () =>
+                            Navigator.pushNamed(context, AppRoutes.flashcards),
+                      ),
+                    ],
+                  ),
+                  R99Sheet(
+                    key: _belowCover,
+                    style: archive,
+                    child: Padding(
+                      padding: padding + const EdgeInsets.only(top: 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: sections,
+                      ),
+                    ),
                   ),
                 ],
-              ],
-            ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: header,
+      body: RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(dashboardInitProvider);
+        },
+        child: SingleChildScrollView(
+          padding: padding,
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: sections,
           ),
         ),
       ),
@@ -603,9 +808,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               size: AppIconSize.inline,
             ),
             const SizedBox(width: 8),
-            Text(
-              l10n.subjectProgress,
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                l10n.subjectProgress,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
           ],
         ),

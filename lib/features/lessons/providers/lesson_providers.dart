@@ -1,11 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/providers/app_providers.dart' show databaseProvider;
+import '../../../core/providers/app_providers.dart'
+    show databaseProvider, planOrchestratorProvider;
 import '../../../core/providers/llm_providers.dart' show llmServiceProvider, llmTaskManagerProvider, modelRouterProvider;
 import '../../../core/services/llm/model_router.dart' show LlmTaskType;
+import '../../../features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider;
 import '../../../features/teaching/data/repositories/tutor_session_repository.dart';
 import '../../lessons/data/repositories/lesson_repository.dart';
 import '../services/session_query_service.dart';
 import '../services/lesson_agent_service.dart';
+import '../services/lesson_study_recorder.dart';
 import '../services/slide_deck_generator.dart';
 
 final lessonRepositoryProvider = Provider<LessonRepository>((ref) {
@@ -18,6 +22,17 @@ final tutorSessionRepositoryProvider = Provider<TutorSessionRepository>((ref) {
 
 final lessonServiceProvider = Provider<SessionQueryService>((ref) {
   return SessionQueryService(database: ref.watch(databaseProvider));
+});
+
+/// Records lesson study through the same canonical paths tutor sessions use
+/// (session row, mastery, plan activity), so lesson minutes/answers are never
+/// discarded by the detail screen (#2475).
+final lessonStudyRecorderProvider = Provider<LessonStudyRecorder>((ref) {
+  return LessonStudyRecorder(
+    sessionRepository: ref.watch(databaseProvider).sessionRepository,
+    masteryService: ref.watch(masteryGraphServiceProvider),
+    planOrchestrator: ref.watch(planOrchestratorProvider),
+  );
 });
 
 /// Slide-deck generator wired into the ingestion pipeline (#2741).

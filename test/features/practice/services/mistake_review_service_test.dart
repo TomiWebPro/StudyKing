@@ -254,6 +254,142 @@ void main() {
         expect(pending.isSuccess, isTrue);
         expect(pending.data, isEmpty);
       });
+
+      test('keeps a mistake pending when the latest attempt is wrong after an '
+          'older correct attempt (#450)', () async {
+        questionRepo.addQuestion(_createQuestion(id: 'q1'));
+
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: true,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'correct',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a2',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 2),
+          userAnswer: 'wrong',
+        ));
+
+        final pending = await service.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+
+        expect(pending.isSuccess, isTrue);
+        expect(pending.data, hasLength(1));
+        expect(pending.data!.first.attempt!.id, 'a2');
+      });
+
+      test('keeps a mistake pending after a relapse following a correction',
+          () async {
+        questionRepo.addQuestion(_createQuestion(id: 'q1'));
+
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'wrong',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a2',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: true,
+          timestamp: DateTime(2026, 1, 2),
+          userAnswer: 'correct',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a3',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 3),
+          userAnswer: 'wrong again',
+        ));
+
+        final pending = await service.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+
+        expect(pending.isSuccess, isTrue);
+        expect(pending.data, hasLength(1));
+        expect(pending.data!.first.attempt!.id, 'a3');
+      });
+
+      test('clears a mistake corrected again after a relapse', () async {
+        questionRepo.addQuestion(_createQuestion(id: 'q1'));
+
+        for (final (id, isCorrect, day) in [
+          ('a1', false, 1),
+          ('a2', true, 2),
+          ('a3', false, 3),
+          ('a4', true, 4),
+        ]) {
+          attemptRepo.addAttempt(StudentAttempt(
+            id: id,
+            studentId: 's1',
+            questionId: 'q1',
+            subjectId: 'sub1',
+            isCorrect: isCorrect,
+            timestamp: DateTime(2026, 1, day),
+            userAnswer: isCorrect ? 'correct' : 'wrong',
+          ));
+        }
+
+        final pending = await service.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+
+        expect(pending.isSuccess, isTrue);
+        expect(pending.data, isEmpty);
+      });
+
+      test('treats a correct attempt at the same timestamp as the latest '
+          'wrong one as corrected', () async {
+        questionRepo.addQuestion(_createQuestion(id: 'q1'));
+
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1, 12),
+          userAnswer: 'wrong',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a2',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: true,
+          timestamp: DateTime(2026, 1, 1, 12),
+          userAnswer: 'correct',
+        ));
+
+        final pending = await service.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+
+        expect(pending.isSuccess, isTrue);
+        expect(pending.data, isEmpty);
+      });
     });
 
     group('isQuestionCorrected', () {
@@ -268,7 +404,7 @@ void main() {
           userAnswer: 'correct',
         ));
 
-        final corrected = await service.isQuestionCorrected('q1');
+        final corrected = await service.isQuestionCorrected('q1', studentId: 's1');
         expect(corrected.isSuccess, isTrue);
         expect(corrected.data, isTrue);
       });
@@ -284,9 +420,37 @@ void main() {
           userAnswer: 'wrong',
         ));
 
-        final corrected = await service.isQuestionCorrected('q1');
+        final corrected = await service.isQuestionCorrected('q1', studentId: 's1');
         expect(corrected.isSuccess, isTrue);
         expect(corrected.data, isFalse);
+      });
+
+      test('another student\'s correct attempt does not mark the mistake corrected', () async {
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'wrong',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a2',
+          studentId: 's2',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: true,
+          timestamp: DateTime(2026, 1, 2),
+          userAnswer: 'correct',
+        ));
+
+        final forS1 = await service.isQuestionCorrected('q1', studentId: 's1');
+        final forS2 = await service.isQuestionCorrected('q1', studentId: 's2');
+        expect(forS1.isSuccess, isTrue);
+        expect(forS1.data, isFalse);
+        expect(forS2.isSuccess, isTrue);
+        expect(forS2.data, isTrue);
       });
     });
 
@@ -339,7 +503,7 @@ void main() {
         expect(mistakes.isFailure, isTrue);
       });
 
-      test('getMistakesFromSession handles questionRepo failure', () async {
+      test('getMistakesFromSession propagates questionRepo failure', () async {
         attemptRepo.addAttempt(StudentAttempt(
           id: 'a1',
           studentId: 's1',
@@ -358,8 +522,29 @@ void main() {
           studentId: 's1',
           subjectId: 'sub1',
         );
-        expect(mistakes.isSuccess, isTrue);
-        expect(mistakes.data, isEmpty);
+        expect(mistakes.isFailure, isTrue);
+      });
+
+      test('getPendingMistakes propagates questionRepo failure', () async {
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'wrong',
+        ));
+        final failingRepo = _FailingQuestionRepository();
+        final localService = MistakeReviewService(
+          attemptRepo: attemptRepo,
+          questionRepo: failingRepo,
+        );
+        final pending = await localService.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+        expect(pending.isFailure, isTrue);
       });
 
       test('getPendingMistakes propagates attemptRepo failure', () async {
@@ -381,7 +566,7 @@ void main() {
           attemptRepo: failingRepo,
           questionRepo: questionRepo,
         );
-        final corrected = await localService.isQuestionCorrected('q1');
+        final corrected = await localService.isQuestionCorrected('q1', studentId: 's1');
         expect(corrected.isFailure, isTrue);
       });
     });
@@ -498,7 +683,7 @@ void main() {
   test('isQuestionCorrected handles exception gracefully', () async {
     attemptRepo.shouldThrow = true;
 
-    final corrected = await service.isQuestionCorrected('q1');
+    final corrected = await service.isQuestionCorrected('q1', studentId: 's1');
     // Exception caught, returns failure result
     expect(corrected.isFailure, isTrue);
   });

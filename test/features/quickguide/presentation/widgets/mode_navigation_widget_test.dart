@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -202,6 +203,39 @@ void main() {
       final node = tester.getSemantics(semantics);
       expect(node.label, 'AI Tutor: Interactive conversational lessons');
       expect(node.flagsCollection.isButton, isTrue);
+    });
+
+    testWidgets('mode card is one node with label and tap action (#1368)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final finder = find.bySemanticsLabel(
+        'AI Tutor: Interactive conversational lessons',
+      );
+      expect(finder, findsOneWidget);
+      final node = tester.getSemantics(finder);
+      expect(node.label, 'AI Tutor: Interactive conversational lessons');
+      expect(node.flagsCollection.isButton, isTrue);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+
+      // No duplicate unlabeled tappable node: collect every node exposing a
+      // tap action and require each of them to be labeled.
+      final tapNodes = <SemanticsNode>[];
+      void visit(SemanticsNode n) {
+        if (n.getSemanticsData().hasAction(SemanticsAction.tap)) tapNodes.add(n);
+        n.visitChildren((child) {
+          visit(child);
+          return true;
+        });
+      }
+
+      visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+      expect(tapNodes, hasLength(2));
+      expect(tapNodes.every((n) => n.label.isNotEmpty), isTrue);
+      handle.dispose();
     });
 
     testWidgets('Container has decoration with surfaceContainerLow color',

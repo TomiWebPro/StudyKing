@@ -12,11 +12,9 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -30,11 +28,13 @@ import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 import 'planner_screen_test_helpers.dart';
+import '../../../helpers/fakes.dart' show InMemoryMasteryGraphService;
 import '../../../helpers/visual_goldens.dart';
 
 /// Fixed clock so golden renders are deterministic (no DST-dependent dates).
@@ -136,7 +136,9 @@ class _FixedClock implements Clock {
 ///
 /// Since `MaterialApp` creates its own Theme/MediaQuery/Locale, we loop
 /// manually instead of using `renderGoldenMatrixFull` — each matrix cell
-/// gets its own `MaterialApp` widget tree.
+/// gets its own `MaterialApp` widget tree. `pushed: true` mirrors production,
+/// where the planner is reached through the app router, so the AppBar back
+/// affordance and pushed title gutter are captured.
 Widget buildPlannerGolden(
   Locale locale,
   ThemeMode theme,
@@ -145,13 +147,10 @@ Widget buildPlannerGolden(
   int tab = 0,
   bool populated = false,
 }) {
-  final themeData = theme == ThemeMode.dark
-      ? AppTheme.darkTheme()
-      : AppTheme.lightTheme();
-
   // Build a PlannerService with hand-written fakes (no Hive I/O), mirroring
   // the approach in `planner_screen_test_helpers.dart` `buildPlannerTestApp`.
   final fixture = populated ? _physicsPlan(locale, studentId) : null;
+  final subjectRepo = FakeSubjectRepository(name: fixture?.$1.name ?? 'Physics');
   final plans = FakePlanRepository(plan: fixture?.$1);
   final adherence = FakeAdherenceRepo();
   if (fixture != null) {
@@ -170,7 +169,7 @@ Widget buildPlannerGolden(
   }
   final svc = PlannerService(
     planRepo: plans,
-    masteryService: MasteryGraphService(),
+    masteryService: InMemoryMasteryGraphService(),
     repository: FakeMasteryGraphRepository(),
     topicRepository: FakeTopicRepository(),
     roadmapRepo: FakeRoadmapRepository(roadmap: fixture?.$2),
@@ -192,21 +191,8 @@ Widget buildPlannerGolden(
     fixedStudentId: studentId,
   );
 
-  return MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: locale,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    theme: themeData,
-    darkTheme: themeData,
-    themeMode: theme,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
-    home: ProviderScope(
+  return screenGoldenApp(
+    ProviderScope(
       overrides: [
         plannerServiceProvider.overrideWithValue(svc),
         if (populated)
@@ -228,14 +214,19 @@ Widget buildPlannerGolden(
               ),
             },
           ),
-        subjectRepositoryProvider.overrideWith(
-          (ref) => FakeSubjectRepository(name: fixture?.$1.name ?? 'Physics'),
+        subjectRepositoryProvider.overrideWith((ref) => subjectRepo),
+        subjectListProvider.overrideWith(
+          (ref) async => (await subjectRepo.getAll()).data ?? const [],
         ),
         topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository()),
         clockProvider.overrideWithValue(const _FixedClock()),
       ],
       child: PlannerScreen(fixedStudentId: studentId, initialTab: tab),
     ),
+    locale: locale,
+    theme: theme,
+    textScale: textScale,
+    pushed: true,
   );
 }
 
@@ -269,6 +260,112 @@ void main() {
           expect(paragraph.didExceedMaxLines, isFalse);
           await tester.pumpWidget(const SizedBox());
         }
+      }
+    }
+  });
+
+  // Regression: the tab row used to turn scrollable purely because of text
+  // scale, so on a wide desktop column the three tabs packed left with more
+  // than half the row empty at 1.5x/2.0x. The width now decides.
+  testWidgets('desktop tab row stays evenly spread at every text scale', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = desktop;
+    for (final locale in visualLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final scale in [1.0, 1.5, 2.0]) {
+        await tester.pumpWidget(
+          buildPlannerGolden(locale, ThemeMode.light, scale, 'test-student'),
+        );
+        await tester.pumpAndSettle();
+        final tabBar = find.byType(TabBar);
+        final barBox = tester.renderObject<RenderBox>(tabBar);
+        final padding = tester
+            .widget<TabBar>(tabBar)
+            .padding!
+            .resolve(TextDirection.ltr);
+        final contentLeft = barBox.localToGlobal(Offset(padding.left, 0)).dx;
+        final contentWidth = barBox.size.width - padding.horizontal;
+        final labels = [l10n.planTab, l10n.calendar, l10n.roadmaps];
+        for (var i = 0; i < labels.length; i++) {
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: tabBar, matching: find.text(labels[i])),
+          );
+          expect(
+            paragraph.didExceedMaxLines,
+            isFalse,
+            reason: '$locale ${scale}x tab "${labels[i]}" is ellipsized',
+          );
+          final center = paragraph
+              .localToGlobal(Offset(paragraph.size.width / 2, 0))
+              .dx;
+          final expectedCenter = contentLeft + contentWidth * (2 * i + 1) / 6;
+          expect(
+            (center - expectedCenter).abs(),
+            lessThan(contentWidth / 3 * 0.1),
+            reason:
+                '$locale ${scale}x tab "${labels[i]}" center $center is not in '
+                'its third around $expectedCenter',
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  });
+
+  // Preserved phone behaviour: keep the screen gutter and never ellipsize.
+  testWidgets('phone tab row keeps the gutter and never ellipsizes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = phone;
+    for (final locale in visualLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final scale in [1.0, 1.5, 2.0]) {
+        await tester.pumpWidget(
+          buildPlannerGolden(locale, ThemeMode.light, scale, 'test-student'),
+        );
+        await tester.pumpAndSettle();
+        final tabBar = find.byType(TabBar);
+        final padding = tester
+            .widget<TabBar>(tabBar)
+            .padding!
+            .resolve(TextDirection.ltr);
+        final labels = [l10n.planTab, l10n.calendar, l10n.roadmapsTab];
+        for (final label in labels) {
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: tabBar, matching: find.text(label)),
+          );
+          expect(
+            paragraph.didExceedMaxLines,
+            isFalse,
+            reason: '$locale ${scale}x phone tab "$label" is ellipsized',
+          );
+          expect(
+            paragraph.localToGlobal(Offset.zero).dx,
+            greaterThanOrEqualTo(padding.left),
+            reason:
+                '$locale ${scale}x phone tab "$label" starts left of the gutter',
+          );
+        }
+        if (scale == 2.0) {
+          expect(
+            tester.widget<TabBar>(tabBar).isScrollable,
+            isTrue,
+            reason: '$locale 2.0x phone row must scroll, not squeeze',
+          );
+        }
+        if (scale == 1.0) {
+          expect(
+            tester.widget<TabBar>(tabBar).isScrollable,
+            isFalse,
+            reason: '$locale 1.0x phone row fits and must stay spread',
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
       }
     }
   });

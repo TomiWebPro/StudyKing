@@ -1,14 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show PlatformDispatcher, Rect;
+import 'dart:ui' show Color, PlatformDispatcher, Rect;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/color_utils.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/sessions/services/session_export_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
+
+import '../../../core/utils/csv_utils_test.dart' show parseFirstCsvRecord;
 
 /// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
@@ -21,6 +25,10 @@ class _CapturingSharePlatform extends SharePlatform {
 
   bool fail = false;
 
+  /// What the platform reports for each share; tests override it to
+  /// simulate a dismissed sheet or a platform that cannot report.
+  ShareResultStatus status = ShareResultStatus.success;
+
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
@@ -31,7 +39,7 @@ class _CapturingSharePlatform extends SharePlatform {
       }
     }
     if (fail) throw Exception('share unavailable');
-    return const ShareResult('shared', ShareResultStatus.success);
+    return ShareResult('shared', status);
   }
 }
 
@@ -86,6 +94,79 @@ Set<int> _extractToUnicodeCodepoints(List<int> pdfBytes) {
   return codepoints;
 }
 
+/// Every text run drawn into the PDF's content streams, in drawing order,
+/// paired with the fill colour in effect for it. The `pdf` package writes
+/// `r g b rg` before a run and splits a sentence into one run per word, so
+/// callers match runs by their drawn text.
+/// Mirrors the helper in progress_export_service_test.dart.
+List<MapEntry<String, Color>> _extractPdfTextRuns(List<int> pdfBytes) {
+  final raw = latin1.decode(pdfBytes);
+  final runs = <MapEntry<String, Color>>[];
+  final streamRegex = RegExp(r'stream\r?\n(.*?)\r?\nendstream', dotAll: true);
+  final tokenRegex = RegExp(
+    r'([\d.]+) ([\d.]+) ([\d.]+) rg|\[((?:[^\[\]]|\\.)*)\]\s*TJ',
+  );
+  final literalRegex = RegExp(r'\(((?:[^()\\]|\\.)*)\)');
+  for (final match in streamRegex.allMatches(raw)) {
+    String content;
+    try {
+      content = latin1.decode(zlib.decode(latin1.encode(match.group(1)!)));
+    } catch (e) {
+      // Streams that are not zlib-deflated (metadata, font binaries)
+      // carry no drawn text.
+      debugPrint('Skipping non-deflate PDF stream: $e');
+      continue;
+    }
+    var ink = const Color(0xFF000000);
+    for (final token in tokenRegex.allMatches(content)) {
+      if (token.group(1) != null) {
+        ink = Color.fromARGB(
+          255,
+          (double.parse(token.group(1)!) * 255).round(),
+          (double.parse(token.group(2)!) * 255).round(),
+          (double.parse(token.group(3)!) * 255).round(),
+        );
+      } else {
+        // A TJ array may interleave kerning numbers with several
+        // literals; they form one drawn run.
+        final text = literalRegex
+            .allMatches(token.group(4)!)
+            .map((m) => m.group(1)!)
+            .join()
+            .replaceAll(r'\(', '(')
+            .replaceAll(r'\)', ')')
+            .replaceAll(r'\\', '\\');
+        runs.add(MapEntry(text, ink));
+      }
+    }
+  }
+  return runs;
+}
+
+/// Measures every word in every drawn occurrence of [sentence] on white.
+List<double> _textContrastRatios(
+  List<MapEntry<String, Color>> runs,
+  String sentence,
+) {
+  final words = sentence.split(' ');
+  final starts = <int>[];
+  for (var i = 0; i + words.length <= runs.length; i++) {
+    var matches = true;
+    for (var j = 0; j < words.length && matches; j++) {
+      matches = runs[i + j].key == words[j];
+    }
+    if (matches) starts.add(i);
+  }
+  return [
+    for (final start in starts)
+      for (var j = 0; j < words.length; j++)
+        ColorUtils.contrastRatio(
+          runs[start + j].value,
+          const Color(0xFFFFFFFF),
+        ),
+  ];
+}
+
 Session _createExportSession({
   String id = 's1',
   String studentId = 'stu1',
@@ -128,6 +209,7 @@ void main() {
     sharePlatform.calls.clear();
     sharePlatform.sharedFileBytes.clear();
     sharePlatform.fail = false;
+    sharePlatform.status = ShareResultStatus.success;
   });
 
   group('SessionExportService', () {
@@ -177,8 +259,29 @@ void main() {
         expect(csv, contains('session-1'));
         expect(csv, contains('student-1'));
         expect(csv, contains('subject-1'));
-        expect(csv, contains(startTime.toIso8601String()));
-        expect(csv, contains(endTime.toIso8601String()));
+        expect(csv, contains(startTime.toUtc().toIso8601String()));
+        expect(csv, contains(endTime.toUtc().toIso8601String()));
+      });
+
+      test('timestamps carry a UTC offset and round-trip to the same '
+          'instant', () {
+        final sessions = [
+          createSession(start: startTime, end: endTime),
+        ];
+        final csv = SessionExportService.sessionsToCSV(sessions);
+        final startUtc = startTime.toUtc().toIso8601String();
+        final endUtc = endTime.toUtc().toIso8601String();
+        expect(startUtc.endsWith('Z'), isTrue);
+        expect(csv, contains(startUtc));
+        expect(csv, contains(endUtc));
+        expect(
+          DateTime.parse(startUtc).millisecondsSinceEpoch,
+          startTime.millisecondsSinceEpoch,
+        );
+        expect(
+          DateTime.parse(endUtc).millisecondsSinceEpoch,
+          endTime.millisecondsSinceEpoch,
+        );
       });
 
       test('handles optional fields being null', () {
@@ -214,12 +317,18 @@ void main() {
         expect(csv, contains('70.0'));
       });
 
-      test('shows 0.0 accuracy when no questions answered', () {
+      test('uses the PDF undefined token when no questions answered', () async {
         final sessions = [
           createSession(start: startTime),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains('0.0'));
+        final accuracyField = csv.trim().split('\n').last.split(',').last;
+        expect(accuracyField, '-');
+
+        final bytes = await SessionExportService.sessionsToPDF(
+            sessions, AppLocalizationsEn());
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('-'));
       });
 
       test('escapes commas in values', () {
@@ -245,7 +354,10 @@ void main() {
           ),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains(''));
+        final dataRow = csv.trimRight().split('\n').last.split(',');
+        expect(dataRow, hasLength(greaterThanOrEqualTo(11)));
+        expect(dataRow.first, isEmpty, reason: 'empty id stays an empty field');
+        expect(dataRow[1], 'student-1');
       });
 
       test('CSV-escapes quotes in fields', () {
@@ -262,6 +374,27 @@ void main() {
         );
         final csv = SessionExportService.sessionsToCSV([session]);
         expect(csv, contains('"Line1\nLine2"'));
+      });
+
+      test('neutralizes formula injection in id/student/subject cells', () {
+        final sessions = [
+          _createExportSession(
+            id: '=HYPERLINK("http://evil","x")',
+            studentId: '+cmd|\'/C calc\'!A0',
+            subjectId: '@malicious\nwith "quotes", and comma',
+          ),
+        ];
+        final csv = SessionExportService.sessionsToCSV(sessions);
+        // The subject cell embeds a newline, so parse the first record
+        // from the raw tail rather than splitting physical lines.
+        final tail = csv.split('\n').sublist(1).join('\n');
+        final cells = parseFirstCsvRecord(tail).cells;
+        expect(cells[0], "'=HYPERLINK(\"http://evil\",\"x\")");
+        expect(cells[1], "'+cmd|'/C calc'!A0");
+        expect(cells[2], "'@malicious\nwith \"quotes\", and comma");
+        for (final c in cells.sublist(0, 3)) {
+          expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+        }
       });
 
       test('rounds duration to 1 decimal place', () {
@@ -318,6 +451,23 @@ void main() {
         final json = SessionExportService.sessionsToJSON([session]);
         expect(json[0], equals(session.toJson()));
       });
+
+      test('timestamps carry a UTC offset and round-trip to the same '
+          'instant', () {
+        final sessions = [
+          createSession(start: startTime, end: endTime),
+        ];
+        final json = SessionExportService.sessionsToJSON(sessions);
+        final startStr = json.first['startTime'] as String;
+        final endStr = json.first['endTime'] as String;
+        expect(startStr.endsWith('Z'), isTrue);
+        expect(endStr.endsWith('Z'), isTrue);
+        expect(startStr, startTime.toUtc().toIso8601String());
+        expect(
+          DateTime.parse(startStr).millisecondsSinceEpoch,
+          startTime.millisecondsSinceEpoch,
+        );
+      });
     });
 
     group('sessionsToPDF', () {
@@ -332,6 +482,17 @@ void main() {
       test('produces non-empty bytes for empty session list', () async {
         final bytes = await SessionExportService.sessionsToPDF([], l10n);
         expect(bytes, isNotEmpty);
+      });
+
+      // #4161: the empty-state sentence was drawn in grey500 (2.68:1 on
+      // white), below the WCAG 4.5:1 bar for body text.
+      test('empty-state sentence meets the 4.5:1 text contrast bar on white',
+          () async {
+        final bytes = await SessionExportService.sessionsToPDF([], l10n);
+        final ratios =
+            _textContrastRatios(_extractPdfTextRuns(bytes), l10n.noSessionsYet);
+        expect(ratios, isNotEmpty, reason: 'Missing empty-state sentence');
+        expect(ratios, everyElement(greaterThanOrEqualTo(4.5)));
       });
 
       test('produces different bytes for different session lists', () async {
@@ -458,7 +619,8 @@ void main() {
         expect(file.isFailure, isTrue);
       });
 
-      test('returns failure when filename is empty', () async {
+      test('writes a hidden .csv file when filename is empty (no validation)',
+          () async {
         final dir = await Directory.systemTemp.createTemp('csv_empty_name_');
         try {
           final sessions = [
@@ -468,7 +630,13 @@ void main() {
             sessions, '',
             directory: dir,
           );
-          expect(file.data, isNotNull);
+          // writeCSVFile does not validate the filename: an empty name maps
+          // to a hidden "<dir>/.csv". Assert that concrete behavior instead
+          // of the old vacuous `file.data != null`.
+          expect(file.isSuccess, isTrue);
+          expect(file.data!.path, '${dir.path}/.csv');
+          expect(file.data!.existsSync(), isTrue);
+          expect(await file.data!.readAsString(), contains('Session ID'));
         } finally {
           await dir.delete(recursive: true);
         }
@@ -905,6 +1073,58 @@ void main() {
         final sharedPath = sharePlatform.calls.single.files!.single.path;
         expect(File(sharedPath).existsSync(), isFalse);
         expect(dir.listSync(), isEmpty);
+      });
+    });
+    group('share outcome is reported truthfully (#1334)', () {
+      final l10n = AppLocalizationsEn();
+
+      test('a dismissed share sheet is not reported as success', () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+        final dir = await Directory.systemTemp.createTemp('share_dismissed_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareCSV(
+          [createSession(start: startTime, end: endTime)],
+          'dismissed',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.dismissed);
+        // The temp file is still cleaned up after the sheet closes (#2186).
+        expect(dir.listSync(), isEmpty);
+      });
+
+      test('an unavailable result is surfaced distinctly', () async {
+        sharePlatform.status = ShareResultStatus.unavailable;
+        final dir = await Directory.systemTemp.createTemp('share_unavailable_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.sharePDF(
+          [_createExportSession()],
+          'unavailable',
+          l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.unavailable);
+      });
+
+      test('a confirmed share reports shared', () async {
+        final dir = await Directory.systemTemp.createTemp('share_shared_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareJSON(
+          [createSession(start: startTime, end: endTime)],
+          'shared',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.shared);
       });
     });
   });

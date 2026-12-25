@@ -15,6 +15,16 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 void main() {
+  test('lesson notification ids fit the plugin limit (#4031)', () {
+    for (var i = 0; i < 5000; i++) {
+      final id = 'lesson-$i-${i * 7919}';
+      expect(NotificationService.lessonNotificationId(id),
+          lessThanOrEqualTo(0x7FFFFFFF));
+      expect(NotificationService.lessonReadyNotificationId(id),
+          lessThanOrEqualTo(0x7FFFFFFF));
+    }
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('NotificationService', () {
@@ -164,6 +174,102 @@ void main() {
       expect(result.error, contains('l10n not initialized'));
     });
 
+    test(
+        'setAppLocalizations after a localization-less init creates channels '
+        'and unblocks show calls (startup ordering regression)', () async {
+      final methods = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          methods.add(methodCall.method);
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      // Startup order on master: init() runs before l10n is available, so no
+      // channels are created.
+      final service = NotificationService();
+      await service.init();
+      expect(
+        methods.any((m) => m.contains('Channel')),
+        isFalse,
+        reason: 'no channels without l10n',
+      );
+
+      // Late l10n arrival must retry channel creation and unblock shows.
+      service.setAppLocalizations(AppLocalizationsEn());
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(
+        methods,
+        contains('createNotificationChannel'),
+        reason: 'channels created once l10n arrives',
+      );
+      final result = await service.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
+    test(
+        'setAppLocalizations swallows a channel-creation failure on the '
+        'late-l10n retry and a later retry succeeds', () async {
+      var failChannels = true;
+      final methods = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          methods.add(methodCall.method);
+          if (methodCall.method == 'createNotificationChannel' &&
+              failChannels) {
+            throw PlatformException(
+              code: 'channel_failed',
+              message: 'boom',
+            );
+          }
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final service = NotificationService();
+      await service.init();
+
+      // The unawaited retry must log-and-swallow, never throw to callers.
+      expect(
+        () => service.setAppLocalizations(AppLocalizationsEn()),
+        returnsNormally,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(methods, contains('createNotificationChannel'));
+
+      // Once the platform recovers, the next late-l10n retry creates
+      // channels and show calls succeed.
+      failChannels = false;
+      methods.clear();
+      service.setAppLocalizations(AppLocalizationsEn());
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(methods, contains('createNotificationChannel'));
+      final result = await service.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
     group('showDailyReminder scheduling semantics', () {
       final List<MethodCall> notificationCalls = [];
 
@@ -263,6 +369,31 @@ void main() {
           isTrue,
           reason: 'a passed time-of-day must roll to the next day',
         );
+      });
+
+      test('arms the alarm in the caller-provided zone (#1576)', () async {
+        final service = serviceWithLocalizations();
+        final newYork = tz.getLocation('America/New_York');
+
+        final result = await service.showDailyReminder(
+          id: 4,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 30),
+          location: newYork,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final args = notificationCalls
+            .singleWhere((c) => c.method == 'zonedSchedule')
+            .arguments as Map<Object?, Object?>;
+        // The pinned zone wins over the device zone (Europe/Berlin in the
+        // mocked platform channel), so the armed alarm matches the spec the
+        // scheduler recorded.
+        expect(args['timeZoneName'], 'America/New_York');
+        final scheduled = DateTime.parse(args['scheduledDateTime'] as String);
+        expect(scheduled.hour, 9);
+        expect(scheduled.minute, 30);
       });
 
       test('falls back to the daily interval when zonedSchedule is '
@@ -371,6 +502,34 @@ void main() {
         expect(next.timeZoneOffset, const Duration(hours: -5)); // EST
       });
 
+      test('normalizes a non-existent wall-clock time across the '
+          'spring-forward gap', () {
+        // 02:30 does not exist in New York on 2026-03-08; the occurrence
+        // helper must still return a real instant on that day.
+        final now = tz.TZDateTime(newYork, 2026, 3, 8, 1, 0);
+        final next = NotificationService.nextDailyOccurrence(
+          now,
+          const TimeOfDay(hour: 2, minute: 30),
+        );
+        expect(next.day, 8);
+        expect(next.hour, 3);
+        expect(next.minute, 30);
+        expect(next.timeZoneOffset, const Duration(hours: -4)); // EDT
+      });
+
+      test('resolves an ambiguous fall-back time to its first occurrence', () {
+        // 01:30 happens twice in New York on 2026-11-01.
+        final now = tz.TZDateTime(newYork, 2026, 11, 1, 0, 30);
+        final next = NotificationService.nextDailyOccurrence(
+          now,
+          const TimeOfDay(hour: 1, minute: 30),
+        );
+        expect(next.day, 1);
+        expect(next.hour, 1);
+        expect(next.minute, 30);
+        expect(next.timeZoneOffset, const Duration(hours: -4)); // first, EDT
+      });
+
       test('preserves the chosen minutes of the time-of-day', () {
         final now = tz.TZDateTime(newYork, 2026, 6, 1, 10, 0);
         final next = NotificationService.nextDailyOccurrence(
@@ -393,6 +552,53 @@ void main() {
       );
       expect(result, isA<Result<void>>());
       expect(result.isSuccess, isTrue);
+    });
+
+    test('showRevisionNudge shows the display name but keeps the topic id '
+        'in the tap payload', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          calls.add(methodCall);
+          return methodCall.method == 'initialize' ? true : null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          null,
+        );
+      });
+
+      final service = NotificationService();
+      service.setAppLocalizations(AppLocalizationsEn());
+      final result = await service.showRevisionNudge(
+        id: 1,
+        topicName: 'Algebra',
+        topicId: 'topic-a',
+        daysSinceLastPractice: 3,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final show = calls.singleWhere((c) => c.method == 'show');
+      final args = show.arguments as Map<Object?, Object?>;
+      expect(args['body'] as String, contains('Algebra'));
+      expect(args['payload'], 'topic_topic-a',
+          reason: 'a title is display-only; targeting keeps the id');
+
+      // Backward-compatible default: without an id the old
+      // topic_<name> payload contract is unchanged.
+      calls.clear();
+      await service.showRevisionNudge(
+        id: 2, topicName: 'Algebra', daysSinceLastPractice: 3,
+      );
+      final defaultArgs = calls
+          .singleWhere((c) => c.method == 'show')
+          .arguments as Map<Object?, Object?>;
+      expect(defaultArgs['payload'], 'topic_Algebra');
     });
 
     test('showOverworkWarning returns success when l10n is set', () async {
@@ -1040,6 +1246,78 @@ void main() {
         final args = cancelCalls.single.arguments as Map<Object?, Object?>;
         expect(args['id'],
             NotificationService.lessonNotificationId('session-abc'));
+      });
+    });
+
+    group('delivery gate (#1221)', () {
+      final List<MethodCall> notificationCalls = [];
+
+      setUp(() {
+        notificationCalls.clear();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            if (methodCall.method == 'initialize') return true;
+            return null;
+          },
+        );
+      });
+
+      NotificationService gated(bool enabled) {
+        final service = NotificationService(isDeliveryEnabled: () => enabled);
+        service.setAppLocalizations(AppLocalizationsEn());
+        return service;
+      }
+
+      test('badge notification is not posted when delivery is disabled',
+          () async {
+        final result = await gated(false).showBadgeUnlocked(
+          id: 1,
+          badgeName: 'First Steps',
+          badgeDescription: 'Complete your first session',
+        );
+
+        // A suppressed delivery is a no-op success, not a failure.
+        expect(result.isSuccess, isTrue);
+        expect(notificationCalls.where((c) => c.method == 'show'), isEmpty);
+      });
+
+      test('badge notification is posted when delivery is enabled', () async {
+        final result = await gated(true).showBadgeUnlocked(
+          id: 1,
+          badgeName: 'First Steps',
+          badgeDescription: 'Complete your first session',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(notificationCalls.where((c) => c.method == 'show'), hasLength(1));
+      });
+
+      test('session-complete notification is not posted when delivery is disabled',
+          () async {
+        final result =
+            await gated(false).showSessionComplete(id: 2, minutes: 25);
+
+        expect(result.isSuccess, isTrue);
+        expect(notificationCalls.where((c) => c.method == 'show'), isEmpty);
+      });
+
+      test('daily reminder is not OS-scheduled when delivery is disabled',
+          () async {
+        final result = await gated(false).showDailyReminder(
+          id: 3,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 0),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          notificationCalls.where((c) => c.method == 'zonedSchedule'),
+          isEmpty,
+        );
       });
     });
   });

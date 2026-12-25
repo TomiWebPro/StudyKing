@@ -115,10 +115,14 @@ void main() {
       expect(action.type, 'type-with-hyphen');
     });
 
-    test('same const instance has consistent hashCode', () {
+    test('const instances with equal values are canonicalized', () {
       const a = MentorAction(message: 'Study', type: 'reminder');
+      const b = MentorAction(message: 'Study', type: 'reminder');
+      const c = MentorAction(message: 'Study', type: 'tip');
 
-      expect(a.hashCode, a.hashCode);
+      expect(identical(a, b), isTrue); // canonicalization: equal consts, equal hashCodes
+      expect(a.hashCode, b.hashCode);
+      expect(a == c, isFalse);
     });
 
     test('different instances of same const have same runtimeType', () {

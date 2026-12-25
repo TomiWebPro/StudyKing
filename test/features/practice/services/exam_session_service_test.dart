@@ -1,13 +1,18 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
+import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import '../../../helpers/fakes.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -18,6 +23,7 @@ Question _q({
   QuestionType type = QuestionType.singleChoice,
   String markschemeText = 'A',
   String topicId = 'topic-a',
+  String? topic,
   List<String> options = const [],
   String? explanation,
   int difficulty = 1,
@@ -30,6 +36,7 @@ Question _q({
     difficulty: difficulty,
     subjectId: 'subject-a',
     topicId: topicId,
+    topic: topic,
     markscheme: Markscheme(
       questionId: id,
       correctAnswer: markschemeText,
@@ -45,6 +52,8 @@ Question _q({
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   EvaluationResult? nextResult;
   bool shouldFail = false;
+  int graphCallCount = 0;
+  int textCallCount = 0;
 
   _FakeLlmAnswerEvaluator()
       : super(
@@ -54,10 +63,25 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
         );
 
   @override
+  Future<Result<EvaluationResult>> evaluateTextAnswer({
+    required String question,
+    required String answer,
+    required Markscheme markscheme,
+    List<String> options = const [],
+    String kind = 'written answer',
+  }) async {
+    textCallCount++;
+    if (shouldFail) return Result.failure('eval failed');
+    return Result.success(nextResult ??
+        const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
+  }
+
+  @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
     Markscheme? markscheme,
   ) async {
+    graphCallCount++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -90,6 +114,7 @@ void main() {
   setUpAll(() {
     hivePath = Directory.systemTemp.createTempSync('exam_service_test_').path;
     Hive.init(hivePath);
+    Hive.registerAdapter(SessionAdapter());
   });
 
   tearDownAll(() async {
@@ -216,6 +241,51 @@ void main() {
         );
         expect(result.topicBreakdown, isEmpty);
       });
+
+      test('uses the human-readable topic name when available', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q', topicId: 't1', topic: 'Algebra'),
+              isCorrect: true,
+              timeSpentMs: 100,
+            ),
+            ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q', topicId: 't2', topic: 'Geometry'),
+              isCorrect: false,
+              timeSpentMs: 100,
+            ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.topicBreakdown.keys, containsAll(['Algebra', 'Geometry']));
+        expect(result.topicBreakdown.containsKey('t1'), isFalse);
+        expect(result.topicBreakdown['Algebra'], 1.0);
+        expect(result.topicBreakdown['Geometry'], 0.0);
+      });
+
+      test('falls back to the topic id when the name is missing or blank', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q', topicId: 't1'),
+              isCorrect: true,
+              timeSpentMs: 100,
+            ),
+            ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q', topicId: 't2', topic: '   '),
+              isCorrect: false,
+              timeSpentMs: 100,
+            ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.topicBreakdown.keys, containsAll(['t1', 't2']));
+      });
     });
 
     group('averageTimePerQuestionMs', () {
@@ -237,6 +307,41 @@ void main() {
         final result = ExamResult(
           config: const ExamConfig(durationMinutes: 30, questionCount: 0, subjectId: 's'),
           questionResults: [],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.averageTimePerQuestionMs, 0.0);
+      });
+
+      test('skipped questions do not lower the average', () {
+        // 8 of 10 auto-submitted as skipped with 0 ms: the average must
+        // still be the mean of the answered questions (15 s), not 3 s.
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 10, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(question: _q(id: 'q1', text: 'Q'), isCorrect: true, timeSpentMs: 10000),
+            ExamQuestionResult(question: _q(id: 'q2', text: 'Q'), isCorrect: true, timeSpentMs: 20000),
+            for (var i = 3; i <= 10; i++)
+              ExamQuestionResult(
+                question: _q(id: 'q$i', text: 'Q'),
+                isCorrect: false,
+                timeSpentMs: 0,
+                wasSkipped: true,
+              ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.averageTimePerQuestionMs, 15000.0);
+      });
+
+      test('returns 0.0 when every question was skipped', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(question: _q(id: 'q1', text: 'Q'), isCorrect: false, timeSpentMs: 0, wasSkipped: true),
+            ExamQuestionResult(question: _q(id: 'q2', text: 'Q'), isCorrect: false, timeSpentMs: 0, wasSkipped: true),
+          ],
           startTime: DateTime.now(),
           endTime: DateTime.now(),
         );
@@ -554,6 +659,122 @@ void main() {
       service.dispose();
     });
 
+    test('failed save keeps the exam active with its timer running (#1352)',
+        () async {
+      final service = ExamSessionService(
+        sessionRepo: _FailingSessionRepository(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(service.isActive, isTrue);
+      expect(service.examActiveNotifier.value, isTrue);
+      expect(service.isTimeUp(), isFalse,
+          reason: 'the countdown must still be running');
+      service.dispose();
+    });
+
+    test('finishExam returns failure and persists nothing when student id read fails', () async {
+      final repo = _FakeSessionRepo();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: _FailingStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+
+      const config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 1,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+        ],
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'student id unavailable');
+      // The failed read must not persist a Session under an empty student id.
+      expect(repo.sessions, isEmpty);
+      // The save never happened, so the exam stays active like any failed
+      // finish (#1352) and can be retried.
+      expect(service.isActive, isTrue);
+      service.dispose();
+    });
+
+    test('successful finish deactivates the exam', () async {
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(config: config, questionResults: []);
+
+      expect(result.isSuccess, isTrue);
+      expect(service.isActive, isFalse);
+      expect(service.examActiveNotifier.value, isFalse);
+      service.dispose();
+    });
+
+    test('concurrent finishExam calls share one save (#1352)', () async {
+      final repo = _BlockingSessionRepository();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+      final questionResults = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      final first = service.finishExam(
+        config: config,
+        questionResults: questionResults,
+      );
+      final second = service.finishExam(
+        config: config,
+        questionResults: questionResults,
+      );
+      repo.release();
+      final finished = await Future.wait([first, second]);
+
+      expect(finished.every((r) => r.isSuccess), isTrue);
+      expect(repo.saveCalls, 1,
+          reason: 'duplicate finish calls must share the in-flight save');
+      service.dispose();
+    });
+
     test('finishExam returns success when save succeeds', () async {
       final repo = _FakeSessionRepo();
       final studentIdService = FakeStudentIdService();
@@ -583,6 +804,47 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, isA<ExamResult>());
       expect(result.data!.totalCorrect, 1);
+      service.dispose();
+    });
+
+    test('finishExam excludes skipped questions from questionsAnswered', () async {
+      final repo = _FakeSessionRepo();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+
+      final config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 2,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+          ExamQuestionResult(
+            question: _q(id: 'q2', text: 'Q'),
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+        ],
+      );
+      expect(result.isSuccess, isTrue);
+      expect(
+        repo.sessions.single.questionsAnswered,
+        1,
+        reason: 'a skipped question was never answered and must not '
+            'inflate the average-score denominator',
+      );
       service.dispose();
     });
 
@@ -812,24 +1074,76 @@ void main() {
 
       expect(result.isFailure, isTrue);
     });
+
+    test('evaluateRichAnswer routes graph text answers to the text evaluator (#3738)', () async {
+      final evaluator = _FakeLlmAnswerEvaluator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        evaluator: evaluator,
+      );
+
+      final result = await service.evaluateRichAnswer(
+        QuestionType.graphDrawing,
+        'a line rising to the right',
+        Markscheme(questionId: 'q1', correctAnswer: 'y=x'),
+        questionText: 'Sketch y = x',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(evaluator.textCallCount, 1);
+      expect(evaluator.graphCallCount, 0);
+    });
+
+    test('evaluateRichAnswer keeps graph image answers on the graph evaluator (#3738)', () async {
+      final evaluator = _FakeLlmAnswerEvaluator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        evaluator: evaluator,
+      );
+
+      final result = await service.evaluateRichAnswer(
+        QuestionType.graphDrawing,
+        base64Encode([137, 80, 78, 71, 13, 10, 26, 10]),
+        Markscheme(questionId: 'q1', correctAnswer: 'y=x'),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(evaluator.graphCallCount, 1);
+      expect(evaluator.textCallCount, 0);
+    });
   });
 
   group('ExamSessionService.getSavedExamResults', () {
-    test('returns success with list (empty when no data)', () async {
-      final box = await Hive.openBox('exam_results');
+    late FakeStudentIdService studentIdService;
+
+    setUp(() {
+      studentIdService = FakeStudentIdService();
+    });
+
+    Future<Box<dynamic>> freshExamResultsBox() async {
+      final box = await Hive.openBox<dynamic>('exam_results');
       await box.clear();
-      final result = await ExamSessionService.getSavedExamResults();
+      return box;
+    }
+
+    test('returns success with list (empty when no data)', () async {
+      await freshExamResultsBox();
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
       expect(result.isSuccess, isTrue);
       expect(result.data, isA<List<Map<String, dynamic>>>());
       expect(result.data, isEmpty);
-      await box.clear();
     });
 
     test('returns failure when Hive box contains corrupted data', () async {
-      final box = await Hive.openBox('exam_results');
-      await box.clear();
+      final box = await freshExamResultsBox();
       await box.put('corrupt', 'not_a_map');
-      final result = await ExamSessionService.getSavedExamResults();
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
       expect(result.isFailure, isTrue);
       expect(result.error, isNotNull);
       expect(result.data, isNull);
@@ -837,16 +1151,36 @@ void main() {
     });
 
     test('failure Result is distinguishable from empty success (not [] )', () async {
-      final box = await Hive.openBox('exam_results');
-      await box.clear();
+      final box = await freshExamResultsBox();
       await box.put('bad', 12345);
-      final failureResult = await ExamSessionService.getSavedExamResults();
+      final failureResult = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
       expect(failureResult.isFailure, isTrue);
       final successEmpty = Result.success(<Map<String, dynamic>>[]);
       expect(successEmpty.isSuccess, isTrue);
       expect(failureResult.isSuccess, isFalse);
       expect(successEmpty.isFailure, isFalse);
       await box.clear();
+    });
+
+    test('returns failure when the student id is unavailable', () async {
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: _UnavailableStudentIdService(),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('returns failure when the student id is empty', () async {
+      // An empty id must never degrade into "no filter" and show every
+      // profile's exams (#1498).
+      studentIdService.setStudentId('');
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
     });
 
     test('saved exam results are readable after reopening the Hive box', () async {
@@ -857,22 +1191,31 @@ void main() {
         await Hive.box('exam_results').close();
       }
       await Hive.deleteBoxFromDisk('exam_results');
-      var box = await Hive.openBox('exam_results');
+      var box = await Hive.openBox<dynamic>('exam_results');
       await box.put('exam_old', {
         'id': 'exam_old',
+        'studentId': 'test-student',
         'result': {'startTime': '2026-06-01T10:00:00.000', 'accuracy': 50.0},
       });
       await box.put('exam_new', {
         'id': 'exam_new',
+        'studentId': 'test-student',
         'result': {'startTime': '2026-07-01T10:00:00.000', 'accuracy': 80.0},
+      });
+      await box.put('exam_other_student', {
+        'id': 'exam_other_student',
+        'studentId': 'another-student',
+        'result': {'startTime': '2026-08-01T10:00:00.000', 'accuracy': 90.0},
       });
       // Close and reopen so Hive deserialises the values from disk as
       // Map<dynamic, dynamic> - the shape that used to throw on cast and
       // made the history look empty after a restart.
       await box.close();
-      box = await Hive.openBox('exam_results');
+      box = await Hive.openBox<dynamic>('exam_results');
 
-      final result = await ExamSessionService.getSavedExamResults();
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
 
       expect(result.isSuccess, isTrue);
       expect(result.data, hasLength(2));
@@ -882,9 +1225,148 @@ void main() {
       expect(
         result.data!.map((e) => e['id']).toList(),
         ['exam_new', 'exam_old'],
-        reason: 'newest exam first',
+        reason: 'newest exam first, another student excluded',
       );
       await box.clear();
+    });
+
+    test('lists only the current student exams (#2111)', () async {
+      final box = await freshExamResultsBox();
+      await box.put('exam_a', {
+        'id': 'exam_a',
+        'studentId': 'student-a',
+        'result': <String, dynamic>{},
+      });
+      await box.put('exam_b', {
+        'id': 'exam_b',
+        'studentId': 'student-b',
+        'result': <String, dynamic>{},
+      });
+
+      studentIdService.setStudentId('student-a');
+      final asA = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
+      expect(asA.isSuccess, isTrue);
+      expect(asA.data!.map((e) => e['id']).toList(), ['exam_a']);
+
+      studentIdService.setStudentId('student-b');
+      final asB = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
+      expect(asB.isSuccess, isTrue);
+      expect(asB.data!.map((e) => e['id']).toList(), ['exam_b']);
+      await box.clear();
+    });
+
+    group('legacy entries without a stored studentId', () {
+      test('stay readable when their exam session has the current id',
+          () async {
+        final examBox = await freshExamResultsBox();
+        await examBox.put('exam_legacy', {
+          'id': 'exam_legacy',
+          'result': {'startTime': '2026-07-01T10:00:00.000'},
+        });
+        final sessionsBox =
+            await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await sessionsBox.put(
+          'exam_legacy',
+          Session(
+            id: 'exam_legacy',
+            studentId: 'test-student',
+            startTime: DateTime(2026, 7, 1, 10),
+          ),
+        );
+
+        final result = await ExamSessionService.getSavedExamResults(
+          studentIdService: studentIdService,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((e) => e['id']).toList(), ['exam_legacy']);
+        await examBox.clear();
+        await sessionsBox.clear();
+      });
+
+      test('are hidden when their exam session belongs to another student',
+          () async {
+        final examBox = await freshExamResultsBox();
+        await examBox.put('exam_legacy', {
+          'id': 'exam_legacy',
+          'result': {'startTime': '2026-07-01T10:00:00.000'},
+        });
+        final sessionsBox =
+            await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await sessionsBox.put(
+          'exam_legacy',
+          Session(
+            id: 'exam_legacy',
+            studentId: 'another-student',
+            startTime: DateTime(2026, 7, 1, 10),
+          ),
+        );
+
+        final result = await ExamSessionService.getSavedExamResults(
+          studentIdService: studentIdService,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+        await examBox.clear();
+        await sessionsBox.clear();
+      });
+
+      test('are hidden when no session can attribute them', () async {
+        final examBox = await freshExamResultsBox();
+        await examBox.put('exam_orphan', {
+          'id': 'exam_orphan',
+          'result': {'startTime': '2026-07-01T10:00:00.000'},
+        });
+
+        final result = await ExamSessionService.getSavedExamResults(
+          studentIdService: studentIdService,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+        await examBox.clear();
+      });
+    });
+
+    test('finishExam persists the student id with the saved exam result',
+        () async {
+      final box = await freshExamResultsBox();
+      studentIdService.setStudentId('student-a');
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: studentIdService,
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      service.startExam(
+        const ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1'),
+      );
+
+      final result = await service.finishExam(
+        config: const ExamConfig(
+          durationMinutes: 30,
+          questionCount: 1,
+          subjectId: 'sub1',
+        ),
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(box.values, hasLength(1));
+      final saved = Map<String, dynamic>.from(box.values.single as Map);
+      expect(saved['studentId'], 'student-a');
+      await box.clear();
+      service.dispose();
     });
 
     test('finishExam propagates the original session failure', () async {
@@ -906,6 +1388,307 @@ void main() {
       service.dispose();
     });
   });
+
+  group('ExamSessionService plan adherence', () {
+    test('records exactly one adherence row after a successful finish',
+        () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final clock = _MutableClock(DateTime(2024, 6, 15, 12, 0));
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: clock,
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 'sub1');
+      service.startExam(config);
+      clock.advance(const Duration(minutes: 7));
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+          // Skipped questions are not answered work: never counted.
+          ExamQuestionResult(
+            question: _q(id: 'q2', text: 'Q'),
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(orchestrator.calls, hasLength(1));
+      expect(orchestrator.calls.single.studentId, 'test-student');
+      expect(orchestrator.calls.single.actualQuestions, 1);
+      expect(orchestrator.calls.single.actualMinutes, 7);
+      service.dispose();
+    });
+
+    test('clamps elapsed minutes to 1..480', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final clock = _MutableClock(DateTime(2024, 6, 15, 12, 0));
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: clock,
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+
+      // Under a minute -> 1, never 0.
+      service.startExam(config);
+      clock.advance(const Duration(seconds: 20));
+      await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+      expect(orchestrator.calls.single.actualMinutes, 1);
+
+      // Ten hours -> 480.
+      service.startExam(config);
+      clock.advance(const Duration(hours: 10));
+      await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+      expect(orchestrator.calls[1].actualMinutes, 480);
+      service.dispose();
+    });
+
+    test('does not record adherence when the session save fails', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FailingSessionRepository(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(orchestrator.calls, isEmpty);
+      service.dispose();
+    });
+
+    test('a retried finish does not write a second adherence row', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+      final results = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      await service.finishExam(config: config, questionResults: results);
+      await service.finishExam(config: config, questionResults: results);
+
+      expect(orchestrator.calls, hasLength(1),
+          reason: 'the same exam must never be counted twice');
+      service.dispose();
+    });
+
+    test('the next exam records again (guard resets in startExam)', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      final results = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      service.startExam(config);
+      await service.finishExam(config: config, questionResults: results);
+      service.startExam(config);
+      await service.finishExam(config: config, questionResults: results);
+
+      expect(orchestrator.calls, hasLength(2));
+      service.dispose();
+    });
+
+    test('an adherence failure does not fail the exam finish', () async {
+      final orchestrator = _RecordingPlanOrchestrator(fail: true);
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(orchestrator.calls, hasLength(1));
+      service.dispose();
+    });
+  });
+
+  group('resumed exam start cap (#3707)', () {
+    test('a draft older than the exam duration is capped to that duration',
+        () async {
+      final repo = _FakeSessionRepo();
+      final now = DateTime(2024, 6, 15, 12, 0);
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(now),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+
+      service.startExam(
+        config,
+        startedAt: now.subtract(const Duration(days: 2)),
+      );
+
+      expect(
+        service.examStartTime,
+        now.subtract(const Duration(minutes: 30)),
+        reason: 'days of downtime must not be credited to the countdown',
+      );
+
+      final result =
+          await service.finishExam(config: config, questionResults: []);
+
+      expect(result.isSuccess, isTrue);
+      expect(repo.sessions, hasLength(1));
+      expect(
+        repo.sessions.single.actualDurationMs,
+        const Duration(minutes: 30).inMilliseconds,
+        reason: 'the saved session is bounded by the exam duration',
+      );
+      service.dispose();
+    });
+
+    test('a draft still inside the duration keeps its original start', () {
+      final now = DateTime(2024, 6, 15, 12, 0);
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(now),
+      );
+      final startedAt = now.subtract(const Duration(minutes: 10));
+
+      service.startExam(
+        const ExamConfig(
+            durationMinutes: 30, questionCount: 1, subjectId: 'sub1'),
+        startedAt: startedAt,
+      );
+
+      expect(service.examStartTime, startedAt);
+      service.dispose();
+    });
+  });
+}
+
+class _UnavailableStudentIdService extends FakeStudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('no student id');
+}
+
+class _MutableClock implements Clock {
+  DateTime current;
+  _MutableClock(this.current);
+  void advance(Duration duration) => current = current.add(duration);
+  @override
+  DateTime now() => current;
+}
+
+class _RecordedActivity {
+  final String studentId;
+  final int actualMinutes;
+  final int actualQuestions;
+  const _RecordedActivity({
+    required this.studentId,
+    required this.actualMinutes,
+    required this.actualQuestions,
+  });
+}
+
+class _RecordingPlanOrchestrator extends PlanAdherenceOrchestrator {
+  _RecordingPlanOrchestrator({this.fail = false})
+      : super(
+          adherenceRepository: null,
+          planRepository: null,
+          planService: null,
+          masteryService: null,
+          l10n: null,
+        );
+
+  final bool fail;
+  final List<_RecordedActivity> calls = [];
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async {
+    calls.add(_RecordedActivity(
+      studentId: studentId,
+      actualMinutes: actualMinutes,
+      actualQuestions: actualQuestions,
+    ));
+    return fail ? Result.failure('adherence failed') : Result.success(null);
+  }
 }
 
 class _FailingSessionRepository extends SessionRepository {
@@ -927,11 +1710,33 @@ class _FailingSessionRepository extends SessionRepository {
   }
 }
 
+class _BlockingSessionRepository extends SessionRepository {
+  _BlockingSessionRepository()
+      : super(clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)));
+
+  final Completer<void> _gate = Completer<void>();
+  int saveCalls = 0;
+
+  void release() => _gate.complete();
+
+  @override
+  Future<Result<void>> save(String key, Session item) async {
+    saveCalls++;
+    await _gate.future;
+    return Result.success(null);
+  }
+}
+
 class _FixedClock implements Clock {
   final DateTime fixed;
   _FixedClock(this.fixed);
   @override
   DateTime now() => fixed;
+}
+
+class _FailingStudentIdService extends FakeStudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('student id unavailable');
 }
 
 class _FakeSessionRepo extends SessionRepository {

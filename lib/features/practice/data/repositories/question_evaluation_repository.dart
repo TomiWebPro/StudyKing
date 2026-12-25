@@ -3,13 +3,21 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 class QuestionEvaluationRepository extends Repository<QuestionEvaluation> {
   QuestionEvaluationRepository() : super(boxName: HiveBoxNames.questionEvaluations);
   static final Logger _logger = const Logger('QuestionEvaluationRepository');
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.questionEvaluations);
+  Future<Result<void>> init() async {
+    final result = await Result.capture(
+      () => openBox(HiveBoxNames.questionEvaluations),
+      context: 'QuestionEvaluationRepository.init',
+    );
+    if (result.isFailure) {
+      _logger.w('Failed to initialize question evaluations box', result.error);
+    }
+    return result;
   }
 
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async {
@@ -39,18 +47,30 @@ class QuestionEvaluationRepository extends Repository<QuestionEvaluation> {
     required String questionId,
     String? markscheme,
     String? correctAnswer,
-    List<String>? options,
     String? explanation,
   }) async {
     try {
       final existing = box.get(questionId);
-      if (existing != null) return Result.success(null);
+      // A real evaluation wins; an empty placeholder may still be upgraded
+      // by a later migration that carries the actual markscheme.
+      if (existing != null && existing.correctAnswer.normalized.isNotEmpty) {
+        return Result.success(null);
+      }
+
+      // Legacy MCQ `options` are the choices, not correct answers, so they
+      // are never migrated as acceptable answers. Without any answer data
+      // there is nothing worth persisting.
+      final hasLegacyData = (markscheme?.normalized.isNotEmpty ?? false) ||
+          (correctAnswer?.normalized.isNotEmpty ?? false) ||
+          (explanation?.normalized.isNotEmpty ?? false);
+      if (!hasLegacyData) {
+        return Result.success(null);
+      }
 
       final evaluation = QuestionEvaluation.fromLegacy(
         questionId: questionId,
         markscheme: markscheme,
         correctAnswer: correctAnswer,
-        options: options,
         explanation: explanation,
       );
       await box.put(questionId, evaluation);
