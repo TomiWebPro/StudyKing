@@ -1023,6 +1023,36 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backupAndRestore => 'Backup & Restore';
 
   @override
+  String get storageRecoveryNeeded =>
+      'Some study records could not be read during the storage upgrade';
+
+  @override
+  String storageRecoveryDescription(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records were preserved safely in encrypted quarantine.',
+      one: '1 record was preserved safely in encrypted quarantine.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageRecoveryComplete => 'All preserved records were recovered.';
+
+  @override
+  String storageRecoveryPartial(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records were recovered; the rest stay in quarantine.',
+      one: '1 record was recovered; the rest stay in quarantine.',
+      zero: 'The records could not be recovered yet and stay in quarantine.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get backupAndRestoreTooltip => 'Backup & Restore';
 
   @override
@@ -1961,7 +1991,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Weak Areas (Accuracy < 60%)';
+  String get weakAreasAccuracy => 'Weak Areas (Accuracy < 70%)';
 
   @override
   String get uploadContent => 'Upload Content';
@@ -4531,6 +4561,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String welcomeBackExtendedDays(int days) {
+    return 'Welcome back! It\'s been $days days - let\'s start with one short, focused session.';
+  }
+
+  @override
   String get absenceDetectedTitle => 'Absence Detected';
 
   @override
@@ -4617,6 +4652,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dismissAllMissed => 'Dismiss All Missed';
+
+  @override
+  String get dismissAllMissedConfirm =>
+      'Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.';
 
   @override
   String get dismissSession => 'Dismiss session';
@@ -5221,6 +5260,36 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backupBoxDbVersion => 'DB Version';
 
   @override
+  String get backupBoxBulkIngestionJobs => 'Bulk Ingestion';
+
+  @override
+  String get backupBoxConceptMaps => 'Concept Maps';
+
+  @override
+  String get backupBoxFlashcards => 'Flashcards';
+
+  @override
+  String get backupBoxIdleTasks => 'Idle Tasks';
+
+  @override
+  String get backupBoxLearningPreferences => 'Learning Preferences';
+
+  @override
+  String get backupBoxLessonFeedback => 'Lesson Feedback';
+
+  @override
+  String get backupBoxLessonRecaps => 'Lesson Recaps';
+
+  @override
+  String get backupBoxPlanAdvisorSuggestions => 'Plan Advisor Suggestions';
+
+  @override
+  String get backupBoxPlanContext => 'Plan Context';
+
+  @override
+  String get backupBoxStudyGuides => 'Study Guides';
+
+  @override
   String get apiKeyPlaintextWarning =>
       'Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.';
 
@@ -5652,6 +5721,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get reprocess => 'Reprocess';
+
+  @override
+  String get sourceProcessingInterrupted =>
+      'Processing was interrupted by an app restart. Reprocess this source to continue.';
 
   @override
   String sourcesCount(int count) {
@@ -7211,6 +7284,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get uploadPhotoOfWork => 'Upload a photo of your work';
+
+  @override
+  String get describeYourGraphAnswer => 'Describe your graph answer...';
 
   @override
   String get interpretingImage => 'Interpreting image…';

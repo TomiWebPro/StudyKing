@@ -3,8 +3,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -14,6 +16,7 @@ import 'package:studyking/core/services/display_name_resolver.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/services/proactive_engagement_triggers.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -365,6 +368,14 @@ class _RecordingSessionRepo extends SessionRepository {
   @override
   Future<Result<void>> save(String key, Session item) async {
     _saved.add(item);
+    // Keep the backing store in sync so reads after a sweep (e.g.
+    // PlannerService.getMissedLessons) observe finalized records.
+    final index = _sessions.indexWhere((s) => s.id == item.id);
+    if (index >= 0) {
+      _sessions[index] = item;
+    } else {
+      _sessions.add(item);
+    }
     return Result.success(null);
   }
 
@@ -775,6 +786,12 @@ class _FailingLessonReminderNotificationService extends NotificationService {
 
 /// Nudge repository stub whose writes always fail, used to verify the
 /// scheduler does not notify about nudges it could not persist.
+class _FailingInitNudgeRepo extends EngagementNudgeRepository {
+  @override
+  Future<Result<void>> init() async =>
+      Result.failure('simulated nudge box open failure');
+}
+
 class _FailingNudgeRepository extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> createAttempts = [];
 
@@ -1024,6 +1041,67 @@ class _FixedClock implements Clock {
   DateTime now() => fixed;
 }
 
+/// Session repo backed by a shared map: a `save` from the arm pass is visible
+/// to the planner loader on the next read, mirroring the Hive box in
+/// production.
+class _SharedSessionRepo extends SessionRepository {
+  final Map<String, Session> sessions = {};
+
+  @override
+  Future<Result<Session?>> get(String key) async =>
+      Result.success(sessions[key]);
+
+  @override
+  Future<Result<void>> save(String key, Session item) async {
+    sessions[key] = item;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Session>>> getAll() async =>
+      Result.success(sessions.values.toList());
+}
+
+/// Planner stub whose scheduled lessons are the shared repo's current rows,
+/// so a persisted `reminderScheduled` flag is observed by the send pass.
+class _SharedLessonPlanner extends PlannerService {
+  final _SharedSessionRepo repo;
+
+  _SharedLessonPlanner(this.repo);
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async =>
+      Result.success(repo.sessions.values.toList());
+
+  @override
+  Future<Result<int>> reconcileLessonReminders() async => Result.success(0);
+}
+
+/// Notification stub recording OS lesson-alarm arming separately from
+/// foreground lesson reminders, with switches for the delivery gate (#1221)
+/// and for arming failures.
+class _ArmingNotificationService extends _FakeNotificationService {
+  final List<({String sessionId, String lessonTitle, DateTime startTime})>
+  armedLessonReminders = [];
+  bool suppressArming = false;
+  bool failArming = false;
+
+  @override
+  Future<Result<int?>> scheduleLessonReminder({
+    required String sessionId,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    if (failArming) return Result.failure('simulated arm failure');
+    if (suppressArming) return Result.success(null);
+    armedLessonReminders.add((
+      sessionId: sessionId,
+      lessonTitle: lessonTitle,
+      startTime: startTime,
+    ));
+    return Result.success(NotificationService.lessonNotificationId(sessionId));
+  }
+}
 /// Clock stub the test can move forward, used to exercise the weekly digest's
 /// calendar-day cadence without waiting real time.
 class _MutableClock implements Clock {
@@ -1187,6 +1265,30 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('simulated adherence box open failure'));
         // A failed init must not leave the scheduler claiming to be ready.
+        expect(s.isInitialized, isFalse);
+        s.dispose();
+      });
+
+      test('a failed nudge box open is reported as an init failure', () async {
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FailingInitNudgeRepo(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await s.init();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated nudge box open failure'));
         expect(s.isInitialized, isFalse);
         s.dispose();
       });
@@ -2819,10 +2921,65 @@ void main() {
         expect(finalized.endTime, staleSession.startTime.add(const Duration(minutes: 45)));
       });
 
+      test('reopens a stale started tutoring lesson instead of cancelling it (#3662)',
+          () async {
+        final staleTutoring = Session(
+          id: 'stale-tutoring',
+          studentId: 'test-student',
+          type: SessionType.tutoring,
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.inProgress,
+          tutorSessionId: 'tutor-stale',
+        );
+        final sessionRepo = _RecordingSessionRepo([staleTutoring]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await finalizeScheduler.init();
+        expect(result.isSuccess, true);
+
+        // The booked lesson is reopened instead of being cancelled with an
+        // end time, which would hide it from both the scheduled and the
+        // missed list.
+        expect(sessionRepo.savedSessions, hasLength(1));
+        final reopened = sessionRepo.savedSessions.single;
+        expect(reopened.id, 'stale-tutoring');
+        expect(reopened.status, SessionStatus.planned);
+        expect(reopened.endTime, isNull);
+        expect(reopened.completed, false);
+
+        // The reopened row surfaces through the missed-lessons workflow.
+        final planner = PlannerService(
+          sessionRepo: _RecordingSessionRepo([reopened]),
+          fixedStudentId: 'test-student',
+        );
+        final missed = await planner.getMissedLessons();
+        expect(missed.isSuccess, true);
+        expect(missed.data!.map((s) => s.id), contains('stale-tutoring'));
+      });
+
       test('leaves a planned lesson older than the cutoff untouched so it stays missed', () async {
+        // A scheduled (never-started) lesson is a tutoring session:
+        // PlannerService.scheduleLesson persists type tutoring. Focus/
+        // practice sessions are only persisted once started.
         final plannedMissed = Session(
           id: 'planned-missed',
           studentId: 'test-student',
+          type: SessionType.tutoring,
           startTime: DateTime.now().subtract(const Duration(hours: 25)),
           plannedDurationMinutes: 45,
           status: SessionStatus.planned,
@@ -2868,6 +3025,52 @@ void main() {
         final surfaced = missed.data!.singleWhere((s) => s.id == 'planned-missed');
         expect(surfaced.status, SessionStatus.planned);
         expect(surfaced.endTime, isNull);
+      });
+
+      test('finalizes a legacy planned-status started focus session and keeps it out of missed lessons (#1029)', () async {
+        // Exactly as the pre-fix StudyTimerService.startSession persisted
+        // an abandoned session: type focus, status planned (the model
+        // default), endTime null, startTime = when it was started.
+        final legacyOrphan = Session(
+          id: 'focus_1718000000000_25m',
+          studentId: 'test-student',
+          type: SessionType.focus,
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 25,
+          status: SessionStatus.planned,
+        );
+        final sessionRepo = _RecordingSessionRepo([legacyOrphan]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await finalizeScheduler.init();
+        expect(result.isSuccess, true);
+
+        expect(sessionRepo.savedSessions.map((s) => s.id), ['focus_1718000000000_25m']);
+        final finalized = sessionRepo.savedSessions.single;
+        expect(finalized.status, SessionStatus.cancelled);
+        expect(finalized.completed, false);
+        expect(finalized.endTime, legacyOrphan.startTime.add(const Duration(minutes: 25)));
+
+        // Finalized (endTime set, not completed) so it no longer surfaces
+        // as a missed lesson that dismissAllMissed could mark completed.
+        final planner = PlannerService(sessionRepo: sessionRepo, fixedStudentId: 'test-student');
+        final missed = await planner.getMissedLessons();
+        expect(missed.isSuccess, true);
+        expect(missed.data!.map((s) => s.id), isNot(contains('focus_1718000000000_25m')));
       });
 
       test('leaves recent open sessions and already-finished sessions untouched', () async {
@@ -5787,6 +5990,113 @@ void main() {
         expect(notif.planAdjustmentLowDays, hasLength(1));
       });
 
+    });
+  });
+  group('pre-lesson arm/send ordering (#3709)', () {
+    late DateTime now;
+    late _FixedClock clock;
+    late _SharedSessionRepo sessionRepo;
+    late _SharedLessonPlanner planner;
+    late _ArmingNotificationService notif;
+
+    setUpAll(() async {
+      await initializeDateFormatting('en');
+    });
+
+    setUp(() {
+      now = DateTime(2026, 12, 20, 9, 0);
+      clock = _FixedClock(now);
+      sessionRepo = _SharedSessionRepo();
+      planner = _SharedLessonPlanner(sessionRepo);
+      notif = _ArmingNotificationService();
+      // One unarmed lesson inside the pre-lesson window.
+      sessionRepo.sessions['lesson-1'] = Session(
+        id: 'lesson-1',
+        studentId: 'test-student',
+        topicId: 'algebra',
+        startTime: now.add(const Duration(hours: 2)),
+        status: SessionStatus.planned,
+      );
+    });
+
+    EngagementScheduler buildScheduler() {
+      return EngagementScheduler(
+        tracker: _FakeTracker(),
+        masteryService: _FakeMasteryForScheduler(),
+        notificationService: notif,
+        nudgeRepository: _FakeNudgeRepository(),
+        adherenceRepository: _FakeAdherenceRepo(),
+        sessionRepository: sessionRepo,
+        plannerService: planner,
+        proactiveTriggers: ProactiveEngagementTriggers(
+          sessionRepository: sessionRepo,
+          dueReviewCountLoader: ({DateTime? asOf}) async => Result.success(0),
+          scheduledLessonsLoader: planner.getScheduledLessons,
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        ),
+        config: const EngagementSchedulerConfig(
+          checkHour: 9,
+          checkMinute: 0,
+          studentId: 'test-student',
+        ),
+        l10n: lookupAppLocalizations(const Locale('en')),
+        clock: clock,
+      );
+    }
+
+    test('one morning tick arms the OS alarm and never also sends the '
+        'foreground nudge for the same lesson', () async {
+      final scheduler = buildScheduler();
+
+      await scheduler.runMorningChecksNow();
+
+      expect(notif.armedLessonReminders.map((r) => r.sessionId), ['lesson-1']);
+      expect(
+        notif.lessonReminders,
+        isEmpty,
+        reason: 'the armed OS alarm already delivers this lesson reminder',
+      );
+      expect(sessionRepo.sessions['lesson-1']!.reminderScheduled, isTrue);
+      scheduler.dispose();
+    });
+
+    test(
+      'a delivery-gate-suppressed arm still sends the foreground nudge',
+      () async {
+        notif.suppressArming = true;
+        final scheduler = buildScheduler();
+
+        await scheduler.runMorningChecksNow();
+
+        expect(notif.armedLessonReminders, isEmpty);
+        expect(notif.lessonReminders, hasLength(1));
+        expect(sessionRepo.sessions['lesson-1']!.reminderScheduled, isFalse);
+        scheduler.dispose();
+      },
+    );
+
+    test('the periodic tick arms before it sends', () {
+      fakeAsync((async) {
+        final scheduler = buildScheduler();
+        // The periodic timer keeps running after this call; the test drives
+        // it through fakeAsync, so the returned Future is intentionally not
+        // awaited (it only completes after the timer is set up).
+        unawaited(
+          scheduler.startProactiveTriggerChecks(
+            interval: const Duration(minutes: 15),
+          ),
+        );
+        async.flushMicrotasks();
+        async.elapse(const Duration(minutes: 15));
+        async.flushMicrotasks();
+
+        expect(notif.armedLessonReminders.map((r) => r.sessionId), [
+          'lesson-1',
+        ]);
+        expect(notif.lessonReminders, isEmpty);
+        scheduler.dispose();
+      });
     });
   });
 }

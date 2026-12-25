@@ -1745,6 +1745,30 @@ abstract class AppLocalizations {
   /// **'Backup & Restore'**
   String get backupAndRestore;
 
+  /// Title of the quarantine warning tile in settings
+  ///
+  /// In en, this message translates to:
+  /// **'Some study records could not be read during the storage upgrade'**
+  String get storageRecoveryNeeded;
+
+  /// Subtitle of the quarantine warning tile, with the number of preserved records
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 record was preserved safely in encrypted quarantine.} other{{count} records were preserved safely in encrypted quarantine.}}'**
+  String storageRecoveryDescription(int count);
+
+  /// Snackbar when every quarantined record was moved back into its box
+  ///
+  /// In en, this message translates to:
+  /// **'All preserved records were recovered.'**
+  String get storageRecoveryComplete;
+
+  /// Snackbar when only some quarantined records could be recovered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{The records could not be recovered yet and stay in quarantine.} =1{1 record was recovered; the rest stay in quarantine.} other{{count} records were recovered; the rest stay in quarantine.}}'**
+  String storageRecoveryPartial(int count);
+
   /// Semantic tooltip for backup and restore action
   ///
   /// In en, this message translates to:
@@ -3358,7 +3382,7 @@ abstract class AppLocalizations {
   /// Section title for weak areas with accuracy threshold
   ///
   /// In en, this message translates to:
-  /// **'Weak Areas (Accuracy < 60%)'**
+  /// **'Weak Areas (Accuracy < 70%)'**
   String get weakAreasAccuracy;
 
   /// Title for upload screen
@@ -7512,6 +7536,12 @@ abstract class AppLocalizations {
   /// **'Welcome back! You\'ve been away for {days, plural, =1{1 day} other{{days} days}}.'**
   String welcomeBackDays(int days);
 
+  /// Welcome back message after a longer (14+ days) absence
+  ///
+  /// In en, this message translates to:
+  /// **'Welcome back! It\'s been {days} days - let\'s start with one short, focused session.'**
+  String welcomeBackExtendedDays(int days);
+
   /// Title for absence detection banner
   ///
   /// In en, this message translates to:
@@ -7607,6 +7637,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Dismiss All Missed'**
   String get dismissAllMissed;
+
+  /// Confirmation message before dismissing all missed lessons
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.'**
+  String get dismissAllMissedConfirm;
 
   /// Row action to dismiss a single stale session
   ///
@@ -8566,6 +8602,66 @@ abstract class AppLocalizations {
   /// **'DB Version'**
   String get backupBoxDbVersion;
 
+  /// Backup box display name for bulk ingestion jobs
+  ///
+  /// In en, this message translates to:
+  /// **'Bulk Ingestion'**
+  String get backupBoxBulkIngestionJobs;
+
+  /// Backup box display name for concept maps
+  ///
+  /// In en, this message translates to:
+  /// **'Concept Maps'**
+  String get backupBoxConceptMaps;
+
+  /// Backup box display name for flashcards
+  ///
+  /// In en, this message translates to:
+  /// **'Flashcards'**
+  String get backupBoxFlashcards;
+
+  /// Backup box display name for idle background tasks
+  ///
+  /// In en, this message translates to:
+  /// **'Idle Tasks'**
+  String get backupBoxIdleTasks;
+
+  /// Backup box display name for learning preferences
+  ///
+  /// In en, this message translates to:
+  /// **'Learning Preferences'**
+  String get backupBoxLearningPreferences;
+
+  /// Backup box display name for lesson feedback
+  ///
+  /// In en, this message translates to:
+  /// **'Lesson Feedback'**
+  String get backupBoxLessonFeedback;
+
+  /// Backup box display name for lesson recaps
+  ///
+  /// In en, this message translates to:
+  /// **'Lesson Recaps'**
+  String get backupBoxLessonRecaps;
+
+  /// Backup box display name for plan advisor suggestions
+  ///
+  /// In en, this message translates to:
+  /// **'Plan Advisor Suggestions'**
+  String get backupBoxPlanAdvisorSuggestions;
+
+  /// Backup box display name for the active plan selection
+  ///
+  /// In en, this message translates to:
+  /// **'Plan Context'**
+  String get backupBoxPlanContext;
+
+  /// Backup box display name for study guides
+  ///
+  /// In en, this message translates to:
+  /// **'Study Guides'**
+  String get backupBoxStudyGuides;
+
   /// Warning when exporting backup with sensitive data included
   ///
   /// In en, this message translates to:
@@ -9242,6 +9338,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reprocess'**
   String get reprocess;
+
+  /// Reason stored on a source whose processing was interrupted by a previous app process
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was interrupted by an app restart. Reprocess this source to continue.'**
+  String get sourceProcessingInterrupted;
 
   /// Label showing number of sources with pluralization
   ///
@@ -11676,6 +11778,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload a photo of your work'**
   String get uploadPhotoOfWork;
+
+  /// Hint text for the typed alternative when answering a graph drawing question
+  ///
+  /// In en, this message translates to:
+  /// **'Describe your graph answer...'**
+  String get describeYourGraphAnswer;
 
   /// Status label shown while a student-uploaded image is being interpreted by vision
   ///
