@@ -955,13 +955,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Flexible(
-                    child: Text(
-                      l10n.sessionNumber(_allSessions.length - position),
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: AppWeight.title,
-                      ),
+                  Text(
+                    l10n.sessionNumber(_allSessions.length - position),
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: AppWeight.title,
                     ),
                   ),
                   Icon(icon, size: 14, color: color),
