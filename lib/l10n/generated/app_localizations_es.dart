@@ -2196,9 +2196,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get adjustPlan => 'Ajustar plan';
 
   @override
-  String get dismiss => 'Descartar';
-
-  @override
   String get voiceInput => 'Entrada de voz';
 
   @override
@@ -4708,6 +4705,9 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get dismissStaleSessionConfirmation =>
       '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
+
+  @override
+  String get dismiss => 'Descartar';
 
   @override
   String get keepSession => 'Conservar sesión';

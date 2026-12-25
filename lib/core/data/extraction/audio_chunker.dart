@@ -498,7 +498,7 @@ class AudioChunker {
   /// [AudioContainer.unknown]; callers sniffing a prefix of an ID3-tagged
   /// file should re-sniff at the first-frame offset (see
   /// `TranscriptionPipeline`).
-  static AudioContainer detectContainer(Uint8List b) {
+  static AudioContainer _detectContainer(Uint8List b) {
     // Skip a leading ID3v2 tag (common on real MP3 files) so detection and
     // frame scanning start at the first real audio frame.
     int start = 0;
