@@ -103,6 +103,7 @@ class FakeContentPipeline extends ContentPipeline {
     List<String> oldQuestionIds = const [],
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     callCount++;
     capturedTitles.add(title);
@@ -141,6 +142,7 @@ class FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    String? pickedFilePath,
   }) async {
     callCount++;
     capturedTitles.add(title);

@@ -9,6 +9,7 @@ import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -183,8 +184,25 @@ class DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     return Result.capture(() async {
+      // #3496: `file://` content is only opened when the app itself got that
+      // exact path from the file picker. Pasted text and restored sources can
+      // carry arbitrary paths (`file:///home/<user>/.ssh/id_rsa`), so anything
+      // not matching the picker path is rejected before any file is touched.
+      if (firstUntrustedLocalFileUri([rawContent, sourceUrl], pickedFilePath) !=
+          null) {
+        _logger.w(
+          'Refusing to open a local file reference that did not come from '
+          'the file picker',
+        );
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'file_uri_untrusted',
+          errorMessage: untrustedLocalFileUriMessage,
+        );
+      }
       late ExtractionResult result;
       switch (sourceType) {
         case SourceType.pdf:
@@ -203,23 +221,23 @@ class DocumentExtractor {
           if (_isFileUri(rawContent)) {
             result = await _extractTextFile(rawContent);
           } else {
-          result = _looksLikeUrl(rawContent)
-              ? ExtractionResult(
-                  text: '',
-                  extractionMethod: 'web_no_content',
-                  errorMessage:
-                      'This web URL could not be scraped for readable '
-                      'content. Fetch the page text first or paste the material '
-                      'directly.',
-                )
-              : ExtractionResult(text: rawContent, extractionMethod: 'direct');
+            result = _looksLikeUrl(rawContent)
+                ? ExtractionResult(
+                    text: '',
+                    extractionMethod: 'web_no_content',
+                    errorMessage:
+                        'This web URL could not be scraped for readable '
+                        'content. Fetch the page text first or paste the material '
+                        'directly.',
+                  )
+                : ExtractionResult(text: rawContent, extractionMethod: 'direct');
           }
           break;
         case SourceType.webPage:
           result = _extractWebPage(rawContent, sourceUrl);
           break;
         case SourceType.image:
-          result = await _extractImage(rawContent);
+          result = await _extractImage(rawContent, pickedFilePath);
           break;
         case SourceType.video:
           result = await _extractVideo(rawContent, sourceUrl);
@@ -1357,10 +1375,14 @@ class DocumentExtractor {
     return ExtractionResult(text: rawContent, extractionMethod: 'web_direct');
   }
 
-  Future<ExtractionResult> _extractImage(String rawContent) async {
+  Future<ExtractionResult> _extractImage(
+    String rawContent,
+    String? pickedFilePath,
+  ) async {
     final ocrResult = await _ocrExtractor.extractText(
       rawContent: rawContent,
       sourceUrl: null,
+      pickedFilePath: pickedFilePath,
     );
 
     if (ocrResult.text.isNotEmpty) {
