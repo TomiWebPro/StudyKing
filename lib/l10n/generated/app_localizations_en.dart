@@ -1961,7 +1961,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Weak Areas (Accuracy < 60%)';
+  String get weakAreasAccuracy => 'Weak Areas (Accuracy < 70%)';
 
   @override
   String get uploadContent => 'Upload Content';

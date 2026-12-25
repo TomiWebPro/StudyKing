@@ -3361,7 +3361,7 @@ abstract class AppLocalizations {
   /// Section title for weak areas with accuracy threshold
   ///
   /// In en, this message translates to:
-  /// **'Weak Areas (Accuracy < 60%)'**
+  /// **'Weak Areas (Accuracy < 70%)'**
   String get weakAreasAccuracy;
 
   /// Title for upload screen
