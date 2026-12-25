@@ -265,6 +265,16 @@ class IdleTask {
 
 class IdleExecutor with InitGate {
   static final Logger _logger = const Logger('IdleExecutor');
+
+  /// Maximum execution attempts for one idle task before it is given up as
+  /// poisoned (issue #1685).
+  ///
+  /// [IdleTask.attempts] is persisted and incremented on every start, but a
+  /// task that crashes the process is restored with `isRunning` reset and
+  /// would be retried forever otherwise. Once a task reaches this cap it is
+  /// marked terminal with an explanatory error instead of being re-run.
+  static const int maxAttempts = 3;
+
   final LlmTaskManager? _llmTaskManager;
   final SystemMonitorService? _systemMonitor;
 
@@ -694,7 +704,11 @@ class IdleExecutor with InitGate {
       ..isCompleted = false
       ..isRunning = false
       ..error = null
-      ..deferredReason = null;
+      ..deferredReason = null
+      // An explicit student Retry grants a fresh attempt budget: a task that
+      // already hit the retry cap (#1685) must actually run again instead of
+      // being re-failed by the cap check before it ever starts.
+      ..attempts = 0;
     _logger.d('Re-queued idle task "$sourceId" after portal retry');
     unawaited(_persist());
     _notify();
@@ -1084,6 +1098,22 @@ class IdleExecutor with InitGate {
       // A listener may have cancelled this task while an earlier deferral
       // was notified; never act on entries no longer in the queue.
       if (!_queue.contains(candidate)) continue;
+      // Retry cap (issue #1685): [IdleTask.attempts] is persisted, so a task
+      // that crashes the process on every run comes back after each restart
+      // with isRunning reset and would be re-run forever. Once its attempt
+      // budget is spent, mark it terminal (failed) instead of selecting it
+      // again; other waiting tasks still get their turn.
+      if (candidate.attempts >= maxAttempts) {
+        candidate.error = 'Gave up after ${candidate.attempts} attempts';
+        candidate.isCompleted = true;
+        _logger.w(
+          'Idle task "${candidate.description}" exceeded the retry cap '
+          '(${candidate.attempts}/$maxAttempts attempts); marking it failed',
+        );
+        unawaited(_persist());
+        _notify();
+        continue;
+      }
       try {
         final reason = _deferralReasonFor(candidate);
         if (reason != null) {
@@ -1199,6 +1229,11 @@ class IdleExecutor with InitGate {
             'Deferring idle task "${next.description}" (deferrable result)',
           );
           next.error = null;
+          // A deferral is a gate, not a failed attempt: hand back only the
+          // attempt this run added, so a legitimately deferred task is never
+          // killed by the retry cap while its crash history survives
+          // (issue #1685).
+          if (next.attempts > 0) next.attempts -= 1;
           if (taskId.isNotEmpty) {
             manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
           }

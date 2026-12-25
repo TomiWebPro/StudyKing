@@ -278,6 +278,20 @@ class LlmTaskManager with InitGate {
         _logger.w('Skipping malformed persisted LLM task entry', e);
       }
     }
+    // Restore chronologically (issue #2401). Hive iterates string keys
+    // lexicographically, so the raw box order is task_10 < task_1000 < task_11
+    // < task_2 < task_9 - not append order. The portal renders the list
+    // newest-first from the end and [_pruneTasksOverCap] treats the head as
+    // the oldest terminal task, so both would be wrong after a reload once
+    // counters reach four digits. Sort by startTime, then by the numeric id
+    // counter (ids are `task_<counter>_<millis>`) so same-millisecond tasks
+    // keep their creation order.
+    loaded.sort((a, b) {
+      final byStart = a.startTime.compareTo(b.startTime);
+      if (byStart != 0) return byStart;
+      final byCounter = _idCounter(a.id).compareTo(_idCounter(b.id));
+      return byCounter != 0 ? byCounter : a.id.compareTo(b.id);
+    });
     // Reconcile only the persisted tasks: anything restored as
     // running/queued died with the previous process (issue #1678).
     // Pre-init tasks created in THIS process are genuinely live and must
@@ -304,14 +318,18 @@ class LlmTaskManager with InitGate {
       ..addAll(loaded.where((t) => !existingIds.contains(t.id)))
       ..addAll(preInit);
     if (_tasks.isNotEmpty) {
-      final maxId = _tasks.map((t) {
-        final parts = t.id.split('_');
-        return parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
-      }).fold(0, (a, b) => a > b ? a : b);
+      final maxId = _tasks.map((t) => _idCounter(t.id)).fold(0, (a, b) => a > b ? a : b);
       _counter = maxId;
     }
     _migrateLegacyParentLinks();
     return reconciled;
+  }
+
+  /// Numeric creation counter encoded in a task id (`task_<counter>_<millis>`),
+  /// or 0 for ids that do not follow that scheme.
+  static int _idCounter(String id) {
+    final parts = id.split('_');
+    return parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
   }
 
   /// One-time migration of records persisted before explicit lineage existed
