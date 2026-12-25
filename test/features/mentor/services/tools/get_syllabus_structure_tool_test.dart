@@ -19,6 +19,31 @@ void main() {
       mastery = FakeMasteryGraphService();
     });
 
+    test('returns an error, not zero progress, when the student id read fails',
+        () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService:
+            FakeStudentIdService('student-1', 'student box unavailable'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(result.containsKey('subjectCount'), isFalse);
+      expect(result.containsKey('subjects'), isFalse);
+      expect(mastery.allMasteryCallCount, 0);
+    });
+
     test('lists all subjects with topic counts and progress', () async {
       final subject = Subject(
         id: 's1',
@@ -52,6 +77,23 @@ void main() {
       expect(first['topicCount'], equals(2));
       expect(first['completedTopics'], equals(1));
       expect(first['overallProgress'], equals(0.5));
+    });
+
+    test('empty ids behave like omitted ones (#2140)', () async {
+      subjectRepo = FakeSubjectRepository([Subject(id: 's1', name: 'Math')]);
+      topicRepo = FakeTopicRepository();
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: FakeTopicDependencyRepository(),
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'subjectId': '', 'topicId': ''});
+
+      expect(result['error'], isNull);
+      expect(result['subjectCount'], 1);
     });
 
     test('returns topic details with mastery and prerequisites', () async {
@@ -336,10 +378,83 @@ void main() {
 
       final result = await buildTool().execute({'includeProgress': false});
 
-      expect(mastery.allMasteryCallCount, equals(0));
+        expect(mastery.allMasteryCallCount, equals(0));
       final first = (result['subjects'] as List).first as Map<String, dynamic>;
       expect(first.containsKey('completedTopics'), isFalse);
       expect(first.containsKey('overallProgress'), isFalse);
+    });
+
+    test('includeProgress:false still reads the student id when readiness '
+        'needs mastery (#4082)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: FakeStudentIdService(
+          'student-1',
+          'student box unavailable',
+        ),
+      );
+
+      // includePrerequisites defaults to true, so readiness reads mastery
+      // even though progress display is off: a failed id read must surface
+      // as an error instead of querying mastery as the empty student.
+      final result = await tool.execute({
+        'subjectId': 's1',
+        'includeProgress': false,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(result.containsKey('topics'), isFalse);
+      expect(mastery.allMasteryCallCount, 0);
+    });
+
+    test('structure-only request needs no student id when prerequisites are '
+        'off (#4082)', () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository([
+        Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+      dependencyRepo = FakeTopicDependencyRepository();
+
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService: FakeStudentIdService(
+          'student-1',
+          'student box unavailable',
+        ),
+      );
+
+      // Neither progress nor readiness reads mastery here, so the broken id
+      // service must not fail a pure structure query.
+      final result = await tool.execute({
+        'subjectId': 's1',
+        'includeProgress': false,
+        'includePrerequisites': false,
+      });
+
+      expect(result['subjectId'], equals('s1'));
+      expect(result['topics'], hasLength(1));
+      expect(mastery.allMasteryCallCount, 0);
     });
 
     test('reports a subject read failure instead of "Subject not found" '
@@ -499,6 +614,43 @@ void main() {
 
       expect(result['error'], contains('Failed to load prerequisites'));
       expect(result['error'], contains('dep read failed'));
+    });
+
+    group('arg coercion (#739)', () {
+      test('accepts a numeric subjectId and string bool without throwing',
+          () async {
+        subjectRepo = FakeSubjectRepository();
+        topicRepo = FakeTopicRepository();
+        dependencyRepo = FakeTopicDependencyRepository();
+
+        final result = await buildTool()
+            .execute({'subjectId': 42, 'includeProgress': 'false'});
+
+        // 42 coerces to "42": a structured not-found error, never a TypeError.
+        expect(result['error'], contains('Subject not found: 42'));
+      });
+
+      test('coerced includeProgress=false omits progress fields', () async {
+        subjectRepo = FakeSubjectRepository([
+          Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+        ]);
+        topicRepo = FakeTopicRepository();
+        dependencyRepo = FakeTopicDependencyRepository();
+        mastery.allMastery = [
+          MasteryState.initial(studentId: 'student-1', topicId: 't1')
+              .copyWith(readinessScore: 0.9),
+        ];
+
+        final result = await buildTool().execute({'includeProgress': '0'});
+
+        final entry =
+            (result['subjects'] as List).first as Map<String, dynamic>;
+        expect(entry['topicCount'], equals(1));
+        expect(entry.containsKey('overallProgress'), isFalse);
+        expect(entry.containsKey('completedTopics'), isFalse);
+        // includeProgress=false must also skip the mastery scan entirely.
+        expect(mastery.allMasteryCallCount, equals(0));
+      });
     });
   });
 }

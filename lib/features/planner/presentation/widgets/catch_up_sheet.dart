@@ -74,7 +74,7 @@ class CatchUpSheet extends StatelessWidget {
                     Navigator.pop(context);
                     onStrategy('redistribute:all');
                   },
-                  icon: const Icon(Icons.refresh),
+                  icon: Icon(Icons.refresh, size: ResponsiveUtils.iconSize(context, 18)),
                   label: Text(l10n.catchUpRedistribute),
                 ),
               ),
@@ -86,7 +86,7 @@ class CatchUpSheet extends StatelessWidget {
                     Navigator.pop(context);
                     onStrategy('extend');
                   },
-                  icon: const Icon(Icons.date_range),
+                  icon: Icon(Icons.date_range, size: ResponsiveUtils.iconSize(context, 18)),
                   label: Text(l10n.catchUpExtend(daysAway)),
                 ),
               ),
@@ -104,7 +104,7 @@ class CatchUpSheet extends StatelessWidget {
                     Navigator.pop(context);
                     onStrategy('regenerate');
                   },
-                  icon: const Icon(Icons.restart_alt),
+                  icon: Icon(Icons.restart_alt, size: ResponsiveUtils.iconSize(context, 18)),
                   label: Text(l10n.regeneratePlan),
                 ),
               ),

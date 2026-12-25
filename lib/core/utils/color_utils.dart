@@ -23,6 +23,30 @@ class ColorUtils {
     return blackContrast >= whiteContrast ? Colors.black : Colors.white;
   }
 
+  /// WCAG contrast ratio between two opaque colours (1.0 to 21.0).
+  ///
+  /// 3:1 is the minimum for non-text UI (icons, strokes, controls) and
+  /// 4.5:1 for body text.
+  static double contrastRatio(Color a, Color b) {
+    final la = _relativeLuminance(a);
+    final lb = _relativeLuminance(b);
+    final lighter = math.max(la, lb);
+    final darker = math.min(la, lb);
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+
+  /// [candidates] that stay visible (>= [minContrast]) on [background],
+  /// in their original order.
+  static List<Color> contrastingPalette(
+    Iterable<Color> candidates,
+    Color background, {
+    double minContrast = 3.0,
+  }) {
+    return candidates
+        .where((color) => contrastRatio(color, background) >= minContrast)
+        .toList();
+  }
+
   static const List<String> availableColors = [
     '#2196F3',
     '#4CAF50',

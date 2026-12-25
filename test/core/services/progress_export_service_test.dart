@@ -24,9 +24,11 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 
-/// Captures the [ShareParams] the export service hands to share_plus.
+import '../utils/csv_utils_test.dart' show parseCsvRow, parseFirstCsvRecord;
+
 /// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
@@ -120,6 +122,9 @@ class _FakeAttemptRepository implements AttemptRepository {
 
   @override
   bool get isOpen => true;
+
+  @override
+  Future<Result<void>> ensureOpen() async => Result.success(null);
 
   @override
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
@@ -346,6 +351,9 @@ class _FailingAttemptRepository implements AttemptRepository {
   bool get isOpen => true;
 
   @override
+  Future<Result<void>> ensureOpen() async => Result.success(null);
+
+  @override
   Future<Result<List<StudentAttempt>>> getByStudentAndSubject(String studentId, String subjectId) async => Result.success([]);
 
   @override
@@ -454,6 +462,87 @@ Set<int> _extractToUnicodeCodepoints(List<int> pdfBytes) {
     }
   }
   return codepoints;
+}
+
+/// Every text run drawn into the PDF's content streams, in drawing order,
+/// paired with the fill colour in effect for it. The `pdf` package writes
+/// `r g b rg` before a run and splits a sentence into one run per word, so
+/// callers match runs by their drawn text.
+List<MapEntry<String, Color>> _extractPdfTextRuns(List<int> pdfBytes) {
+  final raw = latin1.decode(pdfBytes);
+  final runs = <MapEntry<String, Color>>[];
+  final streamRegex = RegExp(r'stream\r?\n(.*?)\r?\nendstream', dotAll: true);
+  final tokenRegex = RegExp(
+    r'([\d.]+) ([\d.]+) ([\d.]+) rg|\[((?:[^\[\]]|\\.)*)\]\s*TJ',
+  );
+  final literalRegex = RegExp(r'\(((?:[^()\\]|\\.)*)\)');
+  for (final match in streamRegex.allMatches(raw)) {
+    String content;
+    try {
+      content = latin1.decode(zlib.decode(latin1.encode(match.group(1)!)));
+    } catch (e) {
+      // Streams that are not zlib-deflated (metadata, font binaries)
+      // carry no drawn text.
+      debugPrint('Skipping non-deflate PDF stream: $e');
+      continue;
+    }
+    var ink = const Color(0xFF000000);
+    for (final token in tokenRegex.allMatches(content)) {
+      if (token.group(1) != null) {
+        ink = Color.fromARGB(
+          255,
+          (double.parse(token.group(1)!) * 255).round(),
+          (double.parse(token.group(2)!) * 255).round(),
+          (double.parse(token.group(3)!) * 255).round(),
+        );
+      } else {
+        // A TJ array may interleave kerning numbers with several
+        // literals; they form one drawn run.
+        final text = literalRegex
+            .allMatches(token.group(4)!)
+            .map((m) => m.group(1)!)
+            .join()
+            .replaceAll(r'\(', '(')
+            .replaceAll(r'\)', ')')
+            .replaceAll(r'\\', '\\');
+        runs.add(MapEntry(text, ink));
+      }
+    }
+  }
+  return runs;
+}
+
+/// Asserts every drawn occurrence of [sentence] renders at >= [minContrast]
+/// against the white page, matching its words run by run.
+void _expectTextContrast(
+  List<MapEntry<String, Color>> runs,
+  String sentence, {
+  double minContrast = 4.5,
+}) {
+  final words = sentence.split(' ');
+  final starts = <int>[];
+  for (var i = 0; i + words.length <= runs.length; i++) {
+    var matches = true;
+    for (var j = 0; j < words.length && matches; j++) {
+      matches = runs[i + j].key == words[j];
+    }
+    if (matches) starts.add(i);
+  }
+  expect(starts, isNotEmpty, reason: '"$sentence" was not drawn');
+  for (final start in starts) {
+    for (var j = 0; j < words.length; j++) {
+      final ratio = ColorUtils.contrastRatio(
+        runs[start + j].value,
+        const Color(0xFFFFFFFF),
+      );
+      expect(
+        ratio,
+        greaterThanOrEqualTo(minContrast),
+        reason: '"${words[j]}" of "$sentence" is drawn at '
+            '${ratio.toStringAsFixed(2)}:1 on white',
+      );
+    }
+  }
 }
 
 void main() {
@@ -582,6 +671,105 @@ void main() {
         expect(csv.data, isNot(contains('Novato')));
         expect(csv.data, isNot(contains('Competente')));
       });
+
+      test('badge row with embedded quotes round-trips through a CSV parser',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockTracker.badges = [
+          {
+            'name': 'Sharp "Shooter"',
+            'description': 'Answered, "fast"\nand well',
+            'unlockedAt': '2026-01-01T00:00:00.000',
+          },
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final lines = csv.data!.split('\n');
+        final badgeHeader = lines.indexWhere((l) => l == 'Badge Name,Description,Date Unlocked');
+        expect(badgeHeader, isNot(-1));
+        // The badge row may itself contain a quoted newline, so parse the
+        // first record from the raw tail instead of splitting lines.
+        final tail = lines.sublist(badgeHeader + 1).join('\n');
+        final record = parseFirstCsvRecord(tail);
+        expect(record.cells[0], 'Sharp "Shooter"');
+        expect(record.cells[1], 'Answered, "fast"\nand well');
+        // Master renders the badge date as a normalized UTC instant, so the
+        // expectation is computed rather than hardcoded (keep the test
+        // timezone-independent).
+        expect(
+          record.cells[2],
+          DateTime.parse('2026-01-01T00:00:00.000').toUtc().toIso8601String(),
+        );
+      });
+
+      test('badge cells with formula prefixes are neutralized', () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockTracker.badges = [
+          {
+            'name': '=HYPERLINK("http://evil","x")',
+            'description': '+cmd|\'/C calc\'!A0',
+            'unlockedAt': '2026-01-01T00:00:00.000',
+          },
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final lines = csv.data!.split('\n');
+        final badgeHeader = lines.indexWhere((l) => l == 'Badge Name,Description,Date Unlocked');
+        final cells = parseCsvRow(lines[badgeHeader + 1]);
+        expect(cells[0], "'=HYPERLINK(\"http://evil\",\"x\")");
+        expect(cells[1], "'+cmd|'/C calc'!A0");
+        for (final c in cells.sublist(0, 2)) {
+          expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+        }
+      });
+
+      test('attempt rows neutralize formula prefixes in question and subject IDs',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockAttemptRepo.attempts = [
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'student1',
+            questionId: '=HYPERLINK("http://evil","x")',
+            subjectId: '+cmd|\'/C calc\'!A0',
+            timestamp: DateTime(2026, 1, 1),
+          ),
+          StudentAttempt(
+            id: 'a2',
+            studentId: 'student1',
+            questionId: '@evil',
+            subjectId: '-minus',
+            timestamp: DateTime(2026, 1, 2),
+          ),
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final lines = csv.data!.split('\n');
+        final attemptsHeader = lines.indexWhere(
+            (l) => l == 'Question ID,Subject ID,Correct,Time (s),Timestamp');
+        expect(attemptsHeader, isNot(-1));
+        final first = parseCsvRow(lines[attemptsHeader + 1]);
+        expect(first[0], "'=HYPERLINK(\"http://evil\",\"x\")");
+        expect(first[1], "'+cmd|'/C calc'!A0");
+        final second = parseCsvRow(lines[attemptsHeader + 2]);
+        expect(second[0], "'@evil");
+        expect(second[1], "'-minus");
+        for (final c in [...first.sublist(0, 2), ...second.sublist(0, 2)]) {
+          expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+        }
+      });
     });
 
     group('CSV share encoding (#2406)', () {
@@ -677,6 +865,24 @@ void main() {
         final bytes = await service.exportComprehensivePDF("student1", l10n);
         expect(bytes.isSuccess, isTrue);
         expect(bytes.data, isNotEmpty);
+      });
+
+      // #4161: the empty-state sentences were drawn in grey500 (2.68:1 on
+      // white), below the WCAG 4.5:1 bar for body text, while neighbouring
+      // metadata in the same report already used grey600 (4.61:1).
+      test('empty-state sentences meet the 4.5:1 text contrast bar on white',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 0, 'correctAttempts': 0, 'accuracy': 0.0,
+          'avgTimePerQuestion': 0.0, 'totalStudyTimeHours': 0.0,
+          'weeklyActivity': 0, 'dailyActivity': 0, 'topicsStudied': 0,
+        };
+        final bytes = await service.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final runs = _extractPdfTextRuns(bytes.data!);
+        for (final sentence in [l10n.pdfNoMasteryData, l10n.pdfNoBadges]) {
+          _expectTextContrast(runs, sentence);
+        }
       });
 
       // #2000: non-Latin topic and badge text must be drawn as text
@@ -1111,6 +1317,15 @@ void main() {
           'Date range: 1/1/2026 to 1/10/2026',
         );
       });
+
+      test('returns a placeholder for an empty attempt list instead of '
+          'throwing', () async {
+        expect(
+          () => ProgressExportService.dateRangeLabel([], l10n),
+          returnsNormally,
+        );
+        expect(ProgressExportService.dateRangeLabel([], l10n), '-');
+      });
     });
 
     group('swallowed Result failures', () {
@@ -1164,7 +1379,15 @@ void main() {
 
         final result = await failingService().shareComprehensiveJSON("student1", "file", l10n);
 
-        expect(result.isSuccess || result.isFailure, isTrue);
+        expect(result.isSuccess, isTrue);
+        // SharePlus binds to SharePlatform.instance on first use, so the
+        // capturing platform installed in setUpAll is the one that receives
+        // the payload (a freshly assigned instance would never be consulted).
+        expect(sharePlatform.calls, hasLength(1),
+            reason: 'the JSON must reach the share sheet, not abort early');
+        expect(sharePlatform.calls.single.files, hasLength(1));
+        expect(sharePlatform.calls.single.files!.single.mimeType,
+            'application/json');
         final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
         expect(warnings, isNotEmpty);
         expect(warnings.any((l) => l.contains('getBadges')), isTrue);

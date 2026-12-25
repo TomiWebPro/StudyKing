@@ -5,13 +5,23 @@ import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 
 class LessonRepository extends Repository<Lesson> {
   LessonRepository() : super(boxName: HiveBoxNames.lessons);
   static final Logger _logger = const Logger('LessonRepository');
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.lessons);
+  /// `addBlock` is a read-modify-write of the whole [Lesson], so overlapping
+  /// appends must be serialized or the later save overwrites the earlier
+  /// block list with a stale copy (lost update, #1843). This is the shared
+  /// primitive from `core/utils/serialized_write_queue.dart`, not a private
+  /// copy, so future fixes to the queue reach every caller.
+  static final SerializedWriteQueue _writeQueue = SerializedWriteQueue();
+
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.lessons);
+    }, context: 'LessonRepository.init');
   }
 
   Future<Result<void>> create(Lesson lesson) async {
@@ -78,23 +88,24 @@ class LessonRepository extends Repository<Lesson> {
     }
   }
 
-  Future<Result<void>> addBlock(LessonBlock block) async {
-    try {
-      final lessonResult = await get(block.lessonId);
-      if (lessonResult.isFailure) {
-        return Result.failure(lessonResult.error);
+  Future<Result<void>> addBlock(LessonBlock block) {
+    return _writeQueue.run(block.lessonId, () async {
+      try {
+        final lessonResult = await get(block.lessonId);
+        if (lessonResult.isFailure) {
+          return Result.failure(lessonResult.error);
+        }
+        final lesson = lessonResult.data;
+        if (lesson == null) {
+          return Result.failure('Lesson_not_found: ${block.lessonId}');
+        }
+        final updated = lesson.copyWith(blocks: [...lesson.blocks, block]);
+        return await save(lesson.id, updated);
+      } catch (e) {
+        _logger.w('Error adding block to lesson', e);
+        return Result.failure(e.toString());
       }
-      final lesson = lessonResult.data;
-      if (lesson == null) {
-        return Result.failure('Lesson_not_found: ${block.lessonId}');
-      }
-      final updated = lesson.copyWith(blocks: [...lesson.blocks, block]);
-      final saved = await save(lesson.id, updated);
-      return saved;
-    } catch (e) {
-      _logger.w('Error adding block to lesson', e);
-      return Result.failure(e.toString());
-    }
+    });
   }
 
   Future<Result<List<LessonBlock>>> getBlocksForLesson(String lessonId) async {

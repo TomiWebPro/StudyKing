@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
@@ -31,7 +32,7 @@ class PrerequisiteCheckService {
   Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
     required String topicId,
     required String studentId,
-    double masteryThreshold = 0.8,
+    double masteryThreshold = MasteryThresholds.defaultThreshold,
   }) async {
     try {
       await _topicRepository.init();
@@ -57,7 +58,10 @@ class PrerequisiteCheckService {
       final masteredIds = <String>{};
       if (masteryResult.isSuccess) {
         for (final state in masteryResult.data!) {
-          if (state.masteryLevel.index >= 3) {
+          if (MasteryThresholds.isLevelMastered(
+            state.masteryLevel,
+            threshold: masteryThreshold,
+          )) {
             masteredIds.add(state.topicId);
           }
         }

@@ -50,11 +50,11 @@ class SubjectPracticeTab extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Semantics(
-            label: l10n.practiceMode,
+            label: l10n.spacedRepetition,
             child: OutlinedButton.icon(
               onPressed: onStartSpacedRepetition,
               icon: const Icon(Icons.repeat),
-              label: Text(l10n.practiceMode),
+              label: Text(l10n.spacedRepetition),
             ),
           ),
         ],

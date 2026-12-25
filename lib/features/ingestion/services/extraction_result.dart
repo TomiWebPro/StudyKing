@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:studyking/core/data/models/source_figure.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 
 class ExtractionResult {
@@ -12,6 +13,13 @@ class ExtractionResult {
   final int? durationSeconds;
   final String? mimeType;
   final String? errorMessage;
+
+  /// Structured classification of [errorMessage] (#1087).
+  ///
+  /// Callers must branch on this kind, never on the human-readable
+  /// [errorMessage]: messages are localized/rewritten freely, kinds are the
+  /// protocol. `null` for a non-error result or an unclassified failure.
+  final ResultErrorKind? errorKind;
   final List<SourceChunk> chunks;
 
   /// Images (figures, charts, diagrams) discovered during extraction. `null`
@@ -29,6 +37,13 @@ class ExtractionResult {
   /// large). Set when [truncated] is `true`.
   final String? truncationNote;
 
+  /// Non-fatal problems that did not discard the extracted text (e.g. some
+  /// ASR chunks failed but the rest transcribed). Unlike [errorMessage] these
+  /// keep the result successful; the pipeline persists them into
+  /// `extractionMeta` and surfaces them on [Source.errorMessage] so the
+  /// student is told part of the material failed (#2147).
+  final List<String> warnings;
+
   ExtractionResult({
     required this.text,
     this.extractionMethod = 'direct',
@@ -38,10 +53,12 @@ class ExtractionResult {
     this.durationSeconds,
     this.mimeType,
     this.errorMessage,
+    this.errorKind,
     this.chunks = const [],
     this.figures = const [],
     this.truncated = false,
     this.truncationNote,
+    this.warnings = const [],
   });
 
   bool get isError => errorMessage != null;
@@ -56,6 +73,8 @@ class ExtractionResult {
     if (durationSeconds != null) meta['durationSeconds'] = durationSeconds;
     if (mimeType != null) meta['mimeType'] = mimeType;
     if (errorMessage != null) meta['errorMessage'] = errorMessage;
+    if (warnings.isNotEmpty) meta['warnings'] = warnings;
+    if (errorKind != null) meta['errorKind'] = errorKind!.name;
     if (truncated) {
       meta['truncated'] = true;
       if (truncationNote != null) meta['truncationNote'] = truncationNote;

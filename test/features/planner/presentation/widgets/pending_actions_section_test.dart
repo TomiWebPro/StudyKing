@@ -123,7 +123,11 @@ void main() {
       // now disabled and a second tap does not call accept again.
       expect(service.acceptCalls, 1);
       final acceptButton = tester.widget<IconButton>(
-          find.widgetWithIcon(IconButton, Icons.check_circle));
+        find.ancestor(
+          of: find.byTooltip('Accept'),
+          matching: find.byType(IconButton),
+        ),
+      );
       expect(acceptButton.onPressed, isNull);
 
       completer.complete();

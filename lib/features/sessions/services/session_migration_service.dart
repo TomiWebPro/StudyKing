@@ -115,6 +115,9 @@ class SessionMigrationService {
     for (final key in migratedKeys) {
       await source.delete(key);
     }
+    // Flushed before the one-shot flag is: otherwise a crash could keep the
+    // flag and bring the drained rows back for good (#3935).
+    await source.flush();
     if (skipped > 0) {
       _logger.w('Kept $skipped invalid or duplicate session rows');
     }

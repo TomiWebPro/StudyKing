@@ -13,7 +13,10 @@ import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 
 class WebScraper {
-  final http.Client _httpClient;
+  /// Injected HTTP client (tests / callers that own one). Production leaves
+  /// this `null` so each fetch goes through [SsrfGuard.guardedGet], which
+  /// pins the connection to the validated address.
+  final http.Client? _httpClient;
   final PublicHostResolver _hostResolver;
   final ScrapeCache? _cache;
   final Duration politenessDelay;
@@ -38,7 +41,7 @@ class WebScraper {
     PublicHostResolver? hostResolver,
     this.politenessDelay = Duration.zero,
     this.bodyTimeout = Timeouts.apiCall,
-  })  : _httpClient = httpClient ?? http.Client(),
+  })  : _httpClient = httpClient,
         _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
         _cache = cache;
 
@@ -61,86 +64,107 @@ class WebScraper {
 
       await _enforcePoliteness();
 
-      // Manual redirect handling is shared with the OCR and audio downloads
-      // (SsrfGuard.fetchFollowingRedirects): every hop's host passes the SSRF
-      // guard before a request is sent to it. The cache check above stays
-      // first: entries are only ever written below, after the initial URL has
-      // passed the guard.
-      final guarded = await SsrfGuard.fetchFollowingRedirects(
-        uri: uri,
-        client: _httpClient,
-        allowedSchemes: const {'http', 'https'},
-        hostResolver: _hostResolver,
-        headers: {'User-Agent': ApiConfig.userAgent},
-        timeout: Timeouts.apiCall,
-      );
-      if (guarded.isFailure) {
-        final error = guarded.error ?? 'unknown fetch error';
-        _logger.w('Web scrape fetch failed: $error');
-        if (error.startsWith(SsrfGuard.blockedHostFailure)) {
+      // Manual redirect handling (mirroring OcrExtractor._downloadBounded):
+      // the HTTP client must not follow redirects itself, because every
+      // hop's host has to pass the SSRF guard before a request is sent to
+      // it. The cache check above stays first: entries are only ever
+      // written below, after the initial URL has passed the guard.
+      var current = uri;
+      for (var hop = 0; hop <= 5; hop++) {
+        final http.StreamedResponse response;
+        try {
+          response = await SsrfGuard.guardedGet(
+            current,
+            allowedSchemes: const {'http', 'https'},
+            hostResolver: _hostResolver,
+            client: _httpClient,
+            headers: {'User-Agent': ApiConfig.userAgent},
+          ).timeout(Timeouts.apiCall);
+        } on SsrfBlockedException {
+          _logger.w('Blocked web scrape URL by SSRF guard: ${current.host}');
           return Result.failure(
             'Invalid URL: private or internal addresses are not allowed',
           );
         }
-        return Result.failure('Failed to fetch page: $error');
-      }
-      final response = guarded.data!.response;
-      if (response.statusCode != 200) {
-        await response.stream.listen(null).cancel();
-        return Result.failure(
-          'Failed to fetch page (status code: ${response.statusCode})',
-        );
-      }
-      if ((response.contentLength ?? 0) > _maxResponseBytes) {
-        await response.stream.listen(null).cancel();
-        return Result.failure('Web page exceeds the download size limit');
-      }
-      final mediaType = _tryParseMediaType(response.headers['content-type']);
-      if (mediaType != null && !_isSupportedMediaType(mediaType)) {
-        await response.stream.listen(null).cancel();
-        final mimeType = mediaType.mimeType.normalized;
-        _logger.w('Rejected unsupported Content-Type: $mimeType');
-        return Result.failure('Unsupported content type: $mimeType');
-      }
-      final bytes = BytesBuilder(copy: false);
-      final bodyDeadline = Stopwatch()..start();
-      await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
-        // The per-event timeout above restarts on every chunk, so it
-        // never fires for a slow-drip server. Check the wall-clock
-        // deadline per chunk instead; returning cancels the stream
-        // subscription (#1642).
-        if (bodyDeadline.elapsed > bodyTimeout) {
-          _logger.w(
-            'Aborted web page download after ${bodyTimeout.inMilliseconds}ms '
-            '(body did not finish within the deadline)',
-          );
-          return Result.failure('Web page download timed out');
+        final isRedirectStatus = response.statusCode == 301 ||
+            response.statusCode == 302 ||
+            response.statusCode == 303 ||
+            response.statusCode == 307 ||
+            response.statusCode == 308;
+        if (isRedirectStatus) {
+          final location = response.headers['location'];
+          await response.stream.listen(null).cancel();
+          if (location == null || location.normalized.isEmpty) {
+            return Result.failure(
+              'Failed to fetch page (status code: ${response.statusCode})',
+            );
+          }
+          if (hop == 5) {
+            return Result.failure('Failed to fetch page: too many redirects');
+          }
+          current = current.resolve(location);
+          continue;
         }
-        if (bytes.length + chunk.length > _maxResponseBytes) {
+        if (response.statusCode != 200) {
+          await response.stream.listen(null).cancel();
+          return Result.failure(
+            'Failed to fetch page (status code: ${response.statusCode})',
+          );
+        }
+        if ((response.contentLength ?? 0) > _maxResponseBytes) {
+          await response.stream.listen(null).cancel();
           return Result.failure('Web page exceeds the download size limit');
         }
-        bytes.add(chunk);
-      }
-      final body = _decodeBody(bytes.takeBytes(), mediaType);
-      final isPlainText = mediaType?.mimeType.normalized == 'text/plain';
-      final extracted =
-          isPlainText ? body.trim() : DocumentExtractor.stripHtmlToText(body);
-      if (extracted.isEmpty) {
-        return Result.failure(
-          'No readable content found on the page',
-        );
-      }
+        final mediaType =
+            _tryParseMediaType(response.headers['content-type']);
+        if (mediaType != null && !_isSupportedMediaType(mediaType)) {
+          await response.stream.listen(null).cancel();
+          final mimeType = mediaType.mimeType.normalized;
+          _logger.w('Rejected unsupported Content-Type: $mimeType');
+          return Result.failure('Unsupported content type: $mimeType');
+        }
+        final bytes = BytesBuilder(copy: false);
+        final bodyDeadline = Stopwatch()..start();
+        await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
+          // The per-event timeout above restarts on every chunk, so it
+          // never fires for a slow-drip server. Check the wall-clock
+          // deadline per chunk instead; returning cancels the stream
+          // subscription (#1642).
+          if (bodyDeadline.elapsed > bodyTimeout) {
+            _logger.w(
+              'Aborted web page download after ${bodyTimeout.inMilliseconds}ms '
+              '(body did not finish within the deadline)',
+            );
+            return Result.failure('Web page download timed out');
+          }
+          if (bytes.length + chunk.length > _maxResponseBytes) {
+            return Result.failure('Web page exceeds the download size limit');
+          }
+          bytes.add(chunk);
+        }
+        final body = _decodeBody(bytes.takeBytes(), mediaType);
+        final isPlainText = mediaType?.mimeType.normalized == 'text/plain';
+        final extracted = isPlainText
+            ? body.trim()
+            : DocumentExtractor.stripHtmlToText(body);
+        if (extracted.isEmpty) {
+          return Result.failure(
+            'No readable content found on the page',
+          );
+        }
 
-      final metadata = isPlainText
-          ? const PageMetadata()
-          : DocumentExtractor.extractPageMetadata(body);
-      final page = ScrapedPage(content: extracted, metadata: metadata);
+        final metadata = isPlainText
+            ? const PageMetadata()
+            : DocumentExtractor.extractPageMetadata(body);
+        final page = ScrapedPage(content: extracted, metadata: metadata);
 
-      if (_cache != null) {
-        await _cache.put(url, page);
+        if (_cache != null) {
+          await _cache.put(url, page);
+        }
+
+        return Result.success(page);
       }
-
-      return Result.success(page);
+      return Result.failure('Failed to fetch page: too many redirects');
     } catch (e) {
       _logger.w('Web scrape error', e);
       return Result.failure(e.toString());
@@ -316,6 +340,6 @@ class WebScraper {
   }
 
   void dispose() {
-    _httpClient.close();
+    _httpClient?.close();
   }
 }

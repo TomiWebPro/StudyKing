@@ -38,6 +38,14 @@ class MasteryCalculationService {
     }
 
     final now = _clock.now();
+    // A first-ever attempt has no history: a never-attempted state carries
+    // the epoch sentinel in lastAttempt (#2450), not a real timestamp.
+    // Score it as attempted now so forgetting risk, readiness recency and
+    // review urgency start from a fresh attempt instead of maximum
+    // staleness. Any real lastAttempt (even an old one) is kept as-is.
+    final lastAttempt = current.lastAttempt.isAfter(MasteryState.neverAttempted)
+        ? current.lastAttempt
+        : now;
 
     final weakSubtopics = [...current.weakSubtopics];
     if (subtopicId != null && !isCorrect && !weakSubtopics.contains(subtopicId)) {
@@ -47,16 +55,16 @@ class MasteryCalculationService {
     final accuracy = _updateAccuracy(correctAttempts, totalAttempts);
     final confidenceTrend = _updateConfidenceTrend(recentConfidence);
     final speedTrend = _updateSpeedTrend(averageTimeMs);
-    final forgettingRisk = _updateForgettingRisk(accuracy, current.lastAttempt, now);
+    final forgettingRisk = _updateForgettingRisk(accuracy, lastAttempt, now);
     final masteryLevel = _updateMasteryLevel(accuracy, currentStreak, totalAttempts);
     final readinessScore = _updateReadinessScore(
       accuracy,
       currentStreak,
       confidenceTrend,
-      current.lastAttempt,
+      lastAttempt,
       now,
     );
-    final reviewUrgency = _updateReviewUrgency(forgettingRisk, current.lastAttempt, now);
+    final reviewUrgency = _updateReviewUrgency(forgettingRisk, lastAttempt, now);
 
     return MasteryState(
       studentId: current.studentId,
