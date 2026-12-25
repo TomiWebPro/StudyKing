@@ -5413,6 +5413,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupBoxPlanContext => 'Contexto del plan';
 
   @override
+  String get backupBoxChunkEmbeddings => 'Embeddings de fragmentos';
+
+  @override
   String get backupBoxStudyGuides => 'Guías de estudio';
 
   @override

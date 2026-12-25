@@ -62,10 +62,19 @@ Future<void> _exportBackupExcludingSensitiveData(WidgetTester tester) async {
   await scrollToWidget(tester, find.widgetWithText(ListTile, 'Export Backup'));
   await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Exclude sensitive data'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilledButton, 'Export Backup').last);
-  await tester.pump();
+  // Walk the export dialogs: mode (safe default), any skipped/unreadable
+  // warning, then the encryption-password sheet. Each primary action is
+  // labelled Export Backup; stop once the export has started (no dialog).
+  for (var i = 0; i < 4; i++) {
+    final action = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(FilledButton, 'Export Backup'),
+    );
+    if (action.evaluate().isEmpty) break;
+    await tester.tap(action.last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 /// Pumps the fake clock together with the real event loop until [done]

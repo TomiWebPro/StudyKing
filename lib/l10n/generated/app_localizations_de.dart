@@ -5380,6 +5380,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get backupBoxPlanContext => 'Plankontext';
 
   @override
+  String get backupBoxChunkEmbeddings => 'Chunk-Einbettungen';
+
+  @override
   String get backupBoxStudyGuides => 'Lernleitfäden';
 
   @override

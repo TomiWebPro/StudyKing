@@ -8759,6 +8759,12 @@ abstract class AppLocalizations {
   /// **'Plan Context'**
   String get backupBoxPlanContext;
 
+  /// No description provided for @backupBoxChunkEmbeddings.
+  ///
+  /// In en, this message translates to:
+  /// **'Chunk Embeddings'**
+  String get backupBoxChunkEmbeddings;
+
   /// Backup box display name for study guides
   ///
   /// In en, this message translates to:

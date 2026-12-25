@@ -5128,6 +5128,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backupBoxPlanContext => '计划上下文';
 
   @override
+  String get backupBoxChunkEmbeddings => '分块嵌入';
+
+  @override
   String get backupBoxStudyGuides => '学习指南';
 
   @override
