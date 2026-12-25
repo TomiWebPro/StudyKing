@@ -132,6 +132,7 @@ void main() {
         overrides: [
           lessonFeedbackRepositoryProvider
               .overrideWithValue(FakeLessonFeedbackRepository([item])),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
         child: const MaterialApp(
           locale: Locale('en'),
@@ -164,6 +165,7 @@ void main() {
         overrides: [
           lessonFeedbackRepositoryProvider
               .overrideWithValue(FakeLessonFeedbackRepository([item])),
+          studentIdValueProvider.overrideWithValue('s1'),
         ],
         child: MaterialApp(
           locale: const Locale('en'),
