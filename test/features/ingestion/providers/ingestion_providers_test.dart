@@ -88,6 +88,11 @@ class _BehavioralFakeQuestionRepo extends QuestionRepository {
   Future<Result<Question?>> get(String id) async => Result.success(_questions.where((q) => q.id == id).firstOrNull);
 }
 
+class _RecordingScrapeCache extends HiveScrapeCache {
+  @override
+  Future<void> dispose() async {}
+}
+
 class _FakeHttpClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -505,6 +510,46 @@ void main() {
         final a = container.read(webScraperProvider);
         final b = container.read(webScraperProvider);
         expect(a, same(b));
+      });
+
+      test('behavioral: scraper uses the scrape cache provider', () {
+        final cache = _RecordingScrapeCache();
+        final container = ProviderContainer(
+          overrides: [scrapeCacheProvider.overrideWithValue(cache)],
+        );
+        addTearDown(container.dispose);
+
+        final scraper = container.read(webScraperProvider);
+
+        expect(scraper.cache, same(cache));
+      });
+
+      test('behavioral: container dispose closes the scrape cache box',
+          () async {
+        final dir = await Directory.systemTemp.createTemp();
+        addTearDown(() async {
+          await Hive.close();
+          await dir.delete(recursive: true);
+        });
+        Hive.init(dir.path);
+        final container = ProviderContainer();
+        final cache = container.read(scrapeCacheProvider);
+        await cache.put(
+          'u',
+          const ScrapedPage(content: 'c', metadata: PageMetadata()),
+        );
+        expect(Hive.isBoxOpen('web_scraper_cache'), isTrue);
+
+        container.dispose();
+
+        // onDispose is synchronous, the box close it starts is not: wait for
+        // it instead of assuming a teardown ordering.
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (Hive.isBoxOpen('web_scraper_cache') &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(Hive.isBoxOpen('web_scraper_cache'), isFalse);
       });
 
       test('behavioral: fetches content through overridden HTTP client', () async {
