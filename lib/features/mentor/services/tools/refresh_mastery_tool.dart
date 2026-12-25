@@ -11,10 +11,9 @@ import 'package:studyking/core/utils/token_estimator.dart';
 /// Refresh mastery analysis as an off-period prep task (Vision Next-Term
 /// §4.1, §4.3).
 ///
-/// Identifies weak topics and at-risk questions, producing readiness
-/// scoring and mastery-refresh proposals for the mentor to review. Proposals
-/// are returned, never silently committed — follow-up actions require mentor
-/// confirmation per `agent_must_read.md` §Mentor.
+/// Identifies weak topics and at-risk questions and reports their counts for
+/// the mentor to review. This is a read-only summary: no readiness scores or
+/// proposed actions are produced, and nothing is committed.
 ///
 /// This tool is [PrepCpuClass.light] — it only reads existing data, no LLM
 /// calls — so it proceeds immediately even under CPU pressure.
@@ -45,8 +44,9 @@ class RefreshMasteryTool extends PrepTool {
 
   @override
   String get description =>
-      'Analyze weak topics and at-risk questions, then produce readiness '
-      'scoring and mastery-refresh proposals for the mentor to review.';
+      'Summarize weak topics and at-risk questions for the mentor to review. '
+      'Returns counts only (weakTopicCount, atRiskQuestionCount) - no '
+      'readiness scores or proposed actions are produced.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -65,15 +65,11 @@ class RefreshMasteryTool extends PrepTool {
     Map<String, dynamic> args, {
     Map<String, dynamic> context = const {},
   }) {
-    // Light task: the payload is the student scope plus the mastery summary
-    // the service reads; no LLM call is made.
-    return TokenEstimator.estimateCall(
-      input: {
-        'tool': name,
-        'schema': parameters,
-        'arguments': args,
-      },
-    );
+    // No LLM call: the tool only reads mastery data, so it declares a zero
+    // token estimate. The IdleExecutor cap gate is skipped for zero-estimate
+    // tasks (the master switch still applies) - otherwise an exhausted
+    // background cap would defer this free task forever (#2027).
+    return const TokenEstimate(input: 0, output: 0);
   }
 
   @override
@@ -148,7 +144,6 @@ class RefreshMasteryTool extends PrepTool {
         'studentId': studentId,
         'weakTopicCount': stats.weakTopics.length,
         'atRiskQuestionCount': stats.atRiskQuestions.length,
-        'needsReviewTopics': stats.weakTopics.length,
       };
     } catch (e) {
       _logger.w('Mastery refresh failed: $e', e);

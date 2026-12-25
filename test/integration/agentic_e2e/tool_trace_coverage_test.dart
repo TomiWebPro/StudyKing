@@ -1009,7 +1009,6 @@ void main() {
         expect(resultMap['studentId'], 'mastery-student');
         expect(resultMap['weakTopicCount'], 2);
         expect(resultMap['atRiskQuestionCount'], 1);
-        expect(resultMap['needsReviewTopics'], 2);
       });
     });
 
