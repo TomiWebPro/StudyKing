@@ -33,7 +33,23 @@ enum ShellTab { home, subjects, practice, mentor, focus }
 /// (e.g. the getting-started checklist) can navigate between tabs.
 final shellTabProvider = StateProvider<ShellTab>((ref) => ShellTab.home);
 
-final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
+/// Asks the shell for the first page of a tab. [shellTabProvider] alone brings
+/// back whatever was left open there, which is not what an entry like
+/// "Start practice" promises. Every request is a new object, so the same one
+/// can be made twice.
+class ShellTabRequest {
+  ShellTabRequest(this.tab);
+
+  final ShellTab tab;
+}
+
+final shellTabRequestProvider = StateProvider<ShellTabRequest?>((ref) => null);
+
+/// Tells the first page of a tab that its tab was chosen again while the page
+/// was open, so that it can go back to its top.
+final shellTabReselectedProvider = StateProvider<ShellTabRequest?>(
+  (ref) => null,
+);
 
 final apiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
@@ -75,6 +91,7 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
+    dailyCapMinutesProvider: () => ref.read(settingsProvider).dailyCapMinutes,
     // Without it reconcileLessonReminders does nothing (#3365).
     notificationService: ref.watch(notificationServiceProvider),
   );
@@ -119,6 +136,7 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   })();
   final studentId = ref.watch(studentIdValueProvider);
   final scheduler = EngagementScheduler(
+    dailyCapMinutes: () => ref.read(settingsProvider).dailyCapMinutes,
     tracker: ref.watch(studyProgressTrackerProvider),
     masteryService: ref.watch(masteryGraphServiceProvider),
     notificationService: ref.watch(notificationServiceProvider),
@@ -158,7 +176,10 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
     // service (and so construction touches no Hive box).
     isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
   );
-  service.setAppLocalizations(ref.watch(l10nProvider) ?? (() {
+  // Read, not watched: a new service would also replace the study timer that
+  // uses it, and a session may be running there. The listener below keeps the
+  // texts up to date.
+  service.setAppLocalizations(ref.read(l10nProvider) ?? (() {
     _appProvidersLogger.w(
         'l10nProvider returned null for notificationServiceProvider, using English fallback');
     return lookupAppLocalizations(const Locale('en'));

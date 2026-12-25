@@ -42,6 +42,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
   String createTask({
     required String feature,
     required String modelId,
+    String? parentTaskId,
     String? description,
     String? taskType,
     String? sessionId,
@@ -1378,7 +1379,7 @@ void main() {
       await tester.tap(find.byType(DropdownMenu<String>).first);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('mentor').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'mentor').last);
       await tester.pumpAndSettle();
 
       // Only the mentor task card should remain
@@ -1408,7 +1409,7 @@ void main() {
       // Filter to mentor
       await tester.tap(find.byType(DropdownMenu<String>).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('mentor').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'mentor').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Type: mentor'), findsOneWidget);
@@ -1417,7 +1418,7 @@ void main() {
       // Clear filter
       await tester.tap(find.byType(DropdownMenu<String>).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('All types').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'All types').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Type: mentor'), findsOneWidget);
@@ -1518,7 +1519,9 @@ void main() {
       // Open dropdown and select the localized 'PDF → Knowledge base' option
       await tester.tap(find.byType(DropdownMenu<String>).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('PDF → Knowledge base').last);
+      await tester.tap(
+        find.widgetWithText(MenuItemButton, 'PDF → Knowledge base').last,
+      );
       await tester.pumpAndSettle();
 
       // Only the pdf_ingestion task should remain
@@ -1619,12 +1622,47 @@ void main() {
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('sess_001').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
       await tester.pumpAndSettle();
 
       // Only the sess_001 task should remain
       expect(find.byType(Card), findsOneWidget);
       expect(find.text('sess_001'), findsWidgets);
+    });
+
+    testWidgets(
+        'session filter keeps tasks without a sessionId and hides other sessions',
+        (tester) async {
+      // Regression (issue #900): the documented contract says tasks without
+      // a sessionId are always shown regardless of the selected session
+      // filter; only tasks carrying a different sessionId are hidden.
+      await tester.binding.setSurfaceSize(const Size(1200, 2000));
+      addTearDown(() async => tester.binding.setSurfaceSize(null));
+
+      manager.createTask(feature: 'feature-sess-one', modelId: 'gpt-4', sessionId: 'sess_001');
+      manager.createTask(feature: 'feature-sess-two', modelId: 'gpt-4', sessionId: 'sess_002');
+      manager.createTask(feature: 'feature-no-session', modelId: 'gpt-4');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pumpAndSettle();
+
+      expect(find.text('feature-sess-one'), findsOneWidget);
+      expect(find.text('feature-sess-two'), findsOneWidget);
+      expect(find.text('feature-no-session'), findsOneWidget);
+
+      // Open the session filter dropdown (it is the second DropdownMenu)
+      await tester.tap(find.byType(DropdownMenu<String>).last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
+      await tester.pumpAndSettle();
+
+      // The matching-session task and the session-less task remain; the
+      // task from the other session is hidden.
+      expect(find.text('feature-sess-one'), findsOneWidget);
+      expect(find.text('feature-no-session'), findsOneWidget);
+      expect(find.text('feature-sess-two'), findsNothing);
+      expect(find.byType(Card), findsNWidgets(2));
     });
 
     testWidgets('clearing session filter shows all tasks again', (tester) async {
@@ -1637,7 +1675,7 @@ void main() {
       // Filter to sess_001 via the session dropdown (second DropdownMenu)
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('sess_001').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
       await tester.pumpAndSettle();
 
       expect(find.byType(Card), findsOneWidget);
@@ -1645,7 +1683,7 @@ void main() {
       // Clear filter — reopen the session dropdown and select 'All sessions'
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('All sessions').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'All sessions').last);
       await tester.pumpAndSettle();
 
       expect(find.byType(Card), findsNWidgets(2));
@@ -1700,7 +1738,7 @@ void main() {
       // Filter by taskType 'tutor' (first DropdownMenu)
       await tester.tap(find.byType(DropdownMenu<String>).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('tutor').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'tutor').last);
       await tester.pumpAndSettle();
 
       // Should show 2 tutor tasks
@@ -1709,7 +1747,7 @@ void main() {
       // Now also filter by session 'sess_001' (second DropdownMenu)
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('sess_001').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
       await tester.pumpAndSettle();
 
       // Only the tutor task with sess_001 should remain
@@ -1752,7 +1790,7 @@ void main() {
 
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('sess_001').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Session Usage'), findsOneWidget);
@@ -1774,7 +1812,7 @@ void main() {
 
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('sess_001').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Session Usage'), findsOneWidget);
@@ -1842,6 +1880,44 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('No LLM tasks yet'), findsOneWidget);
       expect(find.byType(DropdownMenu<String>), findsNWidgets(2));
+    });
+
+    testWidgets(
+        'wide desktop places filter dropdowns below AppBar with room for labels',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      manager.createTask(
+        feature: 'chat',
+        modelId: 'gpt-4',
+        taskType: 'mentor',
+        sessionId: 'sess_001',
+      );
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      final appBar = find.byType(AppBar);
+      final dropdowns = find.byType(DropdownMenu<String>);
+      expect(dropdowns, findsNWidgets(2));
+      expect(
+        find.descendant(of: appBar, matching: dropdowns),
+        findsNothing,
+      );
+
+      final appBarRect = tester.getRect(appBar);
+      final firstRect = tester.getRect(dropdowns.first);
+      final secondRect = tester.getRect(dropdowns.last);
+      expect(firstRect.top, greaterThanOrEqualTo(appBarRect.bottom));
+      expect(secondRect.top, greaterThanOrEqualTo(appBarRect.bottom));
+      expect(firstRect.width, greaterThanOrEqualTo(200));
+      expect(secondRect.width, greaterThanOrEqualTo(200));
     });
   });
 }

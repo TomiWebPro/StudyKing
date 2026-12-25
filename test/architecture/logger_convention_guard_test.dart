@@ -22,10 +22,10 @@ const Map<String, String> allowedModuleLoggers = <String, String>{
       'used by top-level locale resolution',
   'lib/core/data/atomic_box_batch.dart:_logger':
       'used by top-level batch helpers',
+  'lib/core/utils/element_wise_decode.dart:_logger':
+      'fallback logger for the top-level element-wise decode helpers',
   'lib/core/services/llm_answer_evaluator.dart:_gradingParserLogger':
       'used by the top-level grading response parser',
-  'lib/features/settings/presentation/settings_screen.dart:_aboutDialogLogger':
-      'used by a top-level dialog helper',
   'lib/features/focus_mode/providers/focus_mode_providers.dart:_focusModeLogger':
       'used by top-level provider callbacks only',
   'lib/features/subjects/providers/topic_repository_provider.dart:_logger':
@@ -33,6 +33,8 @@ const Map<String, String> allowedModuleLoggers = <String, String>{
   'lib/features/subjects/providers/subjects_list_provider.dart:_subjectListLogger':
       'used by top-level provider callbacks only',
   'lib/features/planner/providers/adherence_providers.dart:_logger':
+      'used by top-level provider callbacks only',
+  'lib/features/planner/providers/planner_providers.dart:_logger':
       'used by top-level provider callbacks only',
   'lib/features/planner/providers/syllabus_providers.dart:_logger':
       'used by top-level provider callbacks only',

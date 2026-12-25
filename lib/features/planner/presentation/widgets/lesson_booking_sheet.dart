@@ -296,7 +296,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Row(
                   children: [

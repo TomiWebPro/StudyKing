@@ -54,7 +54,15 @@ final dashboardInitProvider = FutureProvider<void>((ref) async {
       'engagementAdherenceRepo',
       () => ref.watch(engagementAdherenceRepoProvider).init(),
     );
-    await ref.watch(engagementNudgeRepoProvider).init();
+    // The nudge box is optional for the dashboard: log and continue instead
+    // of taking the whole init down (regression-covered).
+    final nudgeResult = await ref.watch(engagementNudgeRepoProvider).init();
+    if (nudgeResult.isFailure) {
+      _dashboardLogger.w(
+        'Dashboard init step failed; continuing',
+        nudgeResult.error,
+      );
+    }
   } catch (e, st) {
     _dashboardLogger.w('Dashboard init failed; surfacing error state', e, st);
     rethrow;
@@ -415,6 +423,18 @@ final dashboardSyllabusProgressProvider =
   }
 });
 
+/// Whether there is a question at all. What cannot be read is not reported as
+/// missing.
+Future<bool> _hasQuestions(Ref ref) async {
+  try {
+    final result = await ref.watch(questionRepositoryProvider).getAll();
+    return result.isFailure || (result.data?.isNotEmpty ?? true);
+  } catch (e) {
+    _dashboardLogger.w('Failed to look for questions', e);
+    return true;
+  }
+}
+
 final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgress, String>((ref, studentId) async {
   try {
     final subjectRepo = ref.watch(subjectRepositoryProvider);
@@ -438,6 +458,7 @@ final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgre
     return ChecklistProgress(
       hasSubjects: hasSubjects,
       hasSources: hasSources,
+      hasQuestions: hasSources && await _hasQuestions(ref),
       hasPracticeSessions: hasPracticeSessions,
       hasScheduledLessons: hasScheduledLessons,
     );

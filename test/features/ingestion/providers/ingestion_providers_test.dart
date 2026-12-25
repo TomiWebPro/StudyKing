@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
+import 'dart:async' show Completer;
 import 'dart:io' show Directory, InternetAddress, HttpClient, HttpOverrides;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -85,6 +86,11 @@ class _BehavioralFakeQuestionRepo extends QuestionRepository {
 
   @override
   Future<Result<Question?>> get(String id) async => Result.success(_questions.where((q) => q.id == id).firstOrNull);
+}
+
+class _RecordingScrapeCache extends HiveScrapeCache {
+  @override
+  Future<void> dispose() async {}
 }
 
 class _FakeHttpClient extends http.BaseClient {
@@ -504,6 +510,46 @@ void main() {
         final a = container.read(webScraperProvider);
         final b = container.read(webScraperProvider);
         expect(a, same(b));
+      });
+
+      test('behavioral: scraper uses the scrape cache provider', () {
+        final cache = _RecordingScrapeCache();
+        final container = ProviderContainer(
+          overrides: [scrapeCacheProvider.overrideWithValue(cache)],
+        );
+        addTearDown(container.dispose);
+
+        final scraper = container.read(webScraperProvider);
+
+        expect(scraper.cache, same(cache));
+      });
+
+      test('behavioral: container dispose closes the scrape cache box',
+          () async {
+        final dir = await Directory.systemTemp.createTemp();
+        addTearDown(() async {
+          await Hive.close();
+          await dir.delete(recursive: true);
+        });
+        Hive.init(dir.path);
+        final container = ProviderContainer();
+        final cache = container.read(scrapeCacheProvider);
+        await cache.put(
+          'u',
+          const ScrapedPage(content: 'c', metadata: PageMetadata()),
+        );
+        expect(Hive.isBoxOpen('web_scraper_cache'), isTrue);
+
+        container.dispose();
+
+        // onDispose is synchronous, the box close it starts is not: wait for
+        // it instead of assuming a teardown ordering.
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (Hive.isBoxOpen('web_scraper_cache') &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(Hive.isBoxOpen('web_scraper_cache'), isFalse);
       });
 
       test('behavioral: fetches content through overridden HTTP client', () async {
@@ -981,12 +1027,20 @@ void main() {
     });
 
     group('bulkIngestionServiceProvider', () {
-      ProviderContainer buildContainer({List<Override> overrides = const []}) {
+      ProviderContainer buildContainer({
+        List<Override> overrides = const [],
+        Future<Box<dynamic>> Function(String name)? boxOpener,
+      }) {
         final meter = _FakeUsageMeter();
         final repository = _SeededBudgetRepository(PrepBudget.defaults);
         return ProviderContainer(
           overrides: [
             ...overrides,
+            // Deterministic jobs-box open by default: tests must not depend
+            // on Hive being initialised (or on box-open timing) (#4148).
+            bulkIngestionBoxOpenerProvider.overrideWithValue(
+              boxOpener ?? (name) async => _InMemoryBox(),
+            ),
             llmServiceProvider.overrideWithValue(
               LlmService(
                 config: const LlmConfiguration(
@@ -1037,13 +1091,52 @@ void main() {
       });
 
       test(
+          'locale change keeps the service but resolves the live pipeline '
+          'per job (#4066, #1983)', () async {
+        final container = buildContainer();
+        addTearDown(container.dispose);
+
+        final serviceBefore = container.read(bulkIngestionServiceProvider);
+        final pipelineBefore = container.read(contentPipelineProvider);
+        expect(
+          identical(serviceBefore.resolvePipelineForNextJob(), pipelineBefore),
+          isTrue,
+        );
+
+        // A language switch rebuilds contentPipelineProvider (it watches
+        // localeProvider), which disposes the previous document extractor and
+        // closes its OCR/transcription HTTP clients.
+        container.read(localeProvider.notifier).state = const Locale('es');
+
+        final pipelineAfter = container.read(contentPipelineProvider);
+        expect(
+          identical(pipelineBefore, pipelineAfter),
+          isFalse,
+          reason: 'the locale switch must rebuild the pipeline',
+        );
+        expect(
+          identical(serviceBefore.resolvePipelineForNextJob(), pipelineAfter),
+          isTrue,
+          reason: 'queued bulk jobs must run on the live pipeline, never the '
+              'captured one whose extractor clients are closed (#4066)',
+        );
+        expect(
+          identical(
+            container.read(bulkIngestionServiceProvider),
+            serviceBefore,
+          ),
+          isTrue,
+          reason: 'the service itself must stay stable (#1983)',
+        );
+      });
+
+      test(
           'a failed jobs-box open is exposed on the stable service '
           '(#4120, #1983)', () async {
-        final container = buildContainer(overrides: [
-          bulkIngestionBoxOpenerProvider.overrideWithValue(
-            (name) => Future<Box<dynamic>>.error(StateError('box unavailable')),
-          ),
-        ]);
+        final container = buildContainer(
+          boxOpener: (name) =>
+              Future<Box<dynamic>>.error(StateError('box unavailable')),
+        );
         addTearDown(container.dispose);
 
         final service = container.read(bulkIngestionServiceProvider);
@@ -1063,6 +1156,71 @@ void main() {
           reason: 'a persistence failure must not recreate the service',
         );
       });
+
+      test(
+          'a jobs-box open completing after container dispose does not '
+          'notify the disposed service (#4148)', () async {
+        final boxGate = Completer<Box<dynamic>>();
+        final container = buildContainer(boxOpener: (name) => boxGate.future);
+        final service = container.read(bulkIngestionServiceProvider);
+
+        // The provider fires init() unawaited; tear the owner down while the
+        // box open is still pending, then let it complete.
+        container.dispose();
+        boxGate.complete(_InMemoryBox());
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+      });
+
+      test(
+          'a jobs-box open failing after container dispose does not notify '
+          'the disposed service (#4148)', () async {
+        final boxGate = Completer<Box<dynamic>>();
+        final container = buildContainer(boxOpener: (name) => boxGate.future);
+        final service = container.read(bulkIngestionServiceProvider);
+
+        container.dispose();
+        boxGate.completeError(StateError('late box failure'));
+        await pumpEventQueue();
+
+        expect(service.persistenceInitResult, isNotNull);
+        expect(service.persistenceInitResult!.isFailure, isTrue);
+        expect(
+          service.persistenceInitResult!.error,
+          contains('late box failure'),
+        );
+      });
     });
   });
+}
+
+/// Minimal in-memory Hive box: [BulkIngestionService] only uses
+/// `isOpen`, `values`, `keys`, `put` and `delete` on the jobs box.
+class _InMemoryBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> _storage = {};
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  Iterable<dynamic> get keys => _storage.keys;
+
+  @override
+  Iterable<dynamic> get values => _storage.values;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    _storage[key] = value;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    _storage.remove(key);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }

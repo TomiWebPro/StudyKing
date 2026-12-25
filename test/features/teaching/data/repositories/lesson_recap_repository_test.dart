@@ -88,8 +88,44 @@ void main() {
     });
 
     tearDown(() async {
-      await repo.box.close();
+      // A test may close the box to simulate a storage failure.
+      if (repo.isOpen) await repo.box.close();
       await Hive.deleteBoxFromDisk('lesson_recaps');
+    });
+
+    test('init returns failure instead of throwing on a box type mismatch',
+        () async {
+      await repo.box.close();
+      final wrongBox = await Hive.openBox('lesson_recaps');
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      await wrongBox.close();
+      // Restore a correctly typed box so the shared tearDown can close it.
+      expect((await repo.init()).isSuccess, isTrue);
+    });
+
+    test('a failed getAll propagates instead of looking like "no recap"',
+        () async {
+      await repo.saveRecap(
+          makeRecap(id: 'h1', sessionId: 'sess-F', lessonId: 'LF'));
+      // Closing the box makes every subsequent read fail.
+      await repo.box.close();
+
+      final bySession = await repo.getBySession('sess-F');
+      final byLesson = await repo.getByLesson('LF');
+      final byStudent = await repo.getStudentRecaps('student-1');
+
+      expect(bySession.isFailure, isTrue,
+          reason: 'storage failure must not be reported as success(null)');
+      expect(byLesson.isFailure, isTrue,
+          reason: 'storage failure must not be reported as success(null)');
+      expect(byStudent.isFailure, isTrue,
+          reason: 'storage failure must not be reported as success([])');
+      expect(bySession.error, isNotNull);
+      expect(byLesson.error, isNotNull);
+      expect(byStudent.error, isNotNull);
+      expect(bySession, isNot(isA<SuccessResult<LessonRecapModel?>>()));
+      expect(byStudent, isNot(isA<SuccessResult<List<LessonRecapModel>>>()));
     });
 
     test('saveRecap persists and getBySession returns it', () async {

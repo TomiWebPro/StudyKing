@@ -13,12 +13,14 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal, PersonalLearningPlan;
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/export_section.dart';
@@ -339,6 +341,8 @@ class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     return SM2Result(
       nextReview: DateTime.now(),
@@ -459,6 +463,7 @@ Widget _buildTestApp(
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
   List<Override> extraOverrides = const [],
+  ThemeData? theme,
   Locale locale = const Locale('en'),
   double textScale = 1.0,
 }) {
@@ -507,6 +512,7 @@ Widget _buildTestApp(
       ),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: locale,
@@ -812,6 +818,56 @@ void main() {
     });
 
     group('header', () {
+      testWidgets('the 1999 interface opens with its cover', (tester) async {
+        Widget app(ThemeData? theme) => _buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          theme: theme,
+        );
+
+        await tester.pumpWidget(app(null));
+        await tester.pumpAndSettle();
+        expect(find.byType(ArchiveCover), findsNothing);
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: app(
+              AppTheme.archive1999Theme(
+                brightness: Brightness.dark,
+                fontSize: 16,
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(ArchiveCover), findsOneWidget);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DashboardScreen)),
+        );
+        // Its tab brings the page back to the cover.
+        final page = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byType(RefreshIndicator),
+            matching: find.byType(Scrollable),
+          ).first,
+        ).position;
+        page.jumpTo(400);
+        container.read(shellTabReselectedProvider.notifier).state =
+            ShellTabRequest(ShellTab.home);
+        await tester.pump();
+        expect(page.pixels, 0);
+
+        await tester.tap(find.text('Start Practice'));
+        expect(
+          container.read(shellTabRequestProvider)?.tab,
+          ShellTab.practice,
+        );
+      });
+
       testWidgets('shows dashboard title', (tester) async {
         final masteryService = FakeMasteryGraphService();
         final tracker = FakeStudyProgressTracker();
@@ -1122,7 +1178,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsNothing);
         expect(
           find.text('No topic data yet. Start studying to see your progress!'),
           findsNothing,
@@ -1156,7 +1212,7 @@ void main() {
     });
 
     group('weak areas', () {
-      testWidgets('shows weak topics when accuracy < 60%', (tester) async {
+      testWidgets('shows weak topics below the canonical 70% threshold', (tester) async {
         final masteryService = FakeMasteryGraphService(allMastery: [
           _masteryState(topicId: 'topic-weak-1', accuracy: 0.3, totalAttempts: 5),
           _masteryState(topicId: 'topic-weak-2', accuracy: 0.45, totalAttempts: 3),
@@ -1181,7 +1237,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsOneWidget);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsOneWidget);
         expect(find.text('30%'), findsAtLeast(1));
         expect(find.text('45%'), findsAtLeast(1));
       });
@@ -1203,14 +1259,14 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsNothing);
       });
 
-      testWidgets('topic at exactly 60% is NOT weak', (tester) async {
+      testWidgets('topic at exactly 70% is NOT weak', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
           masteryService: FakeMasteryGraphService(allMastery: [
-            _masteryState(topicId: 'boundary', accuracy: 0.6, totalAttempts: 5),
+            _masteryState(topicId: 'boundary', accuracy: 0.7, totalAttempts: 5),
           ]),
           tracker: FakeStudyProgressTracker(),
           instrumentation: FakeInstrumentationService(),
@@ -1218,14 +1274,14 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsNothing);
       });
 
-      testWidgets('topic slightly below 60% IS weak', (tester) async {
+      testWidgets('topic slightly below 70% IS weak', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
           masteryService: FakeMasteryGraphService(allMastery: [
-            _masteryState(topicId: 'almost', accuracy: 0.59, totalAttempts: 5),
+            _masteryState(topicId: 'almost', accuracy: 0.69, totalAttempts: 5),
           ]),
           tracker: FakeStudyProgressTracker(),
           instrumentation: FakeInstrumentationService(),
@@ -1233,8 +1289,8 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsOneWidget);
-        expect(find.text('59%'), findsAtLeast(1));
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsOneWidget);
+        expect(find.text('69%'), findsAtLeast(1));
       });
 
       testWidgets('limits to 5 weak topics', (tester) async {
@@ -1259,7 +1315,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsOneWidget);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsOneWidget);
         expect(find.text('Practice All Weak Areas'), findsOneWidget);
       });
 

@@ -113,19 +113,28 @@ void main() {
     });
 
     group('markCompleted', () {
-      test('marks pending action as completed', () async {
+      test('completes a claimed (executing) action', () async {
         await repository.create(createTestAction(id: 'a1', studentId: 's1'));
-        await repository.markCompleted('a1');
-        final result = await repository.get('a1');
-        expect(result.data?.status, 'completed');
+        await repository.markExecuting('a1');
+        final result = await repository.markCompleted('a1');
+        expect(result.isSuccess, isTrue);
+        final stored = await repository.get('a1');
+        expect(stored.data?.status, 'completed');
       });
 
-      test('does nothing for non-existent action', () async {
+      test('refuses a pending action and leaves it pending', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        final result = await repository.markCompleted('a1');
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'pending');
+      });
+
+      test('returns failure for non-existent action and leaves others untouched', () async {
         await repository.create(createTestAction(id: 'a1', studentId: 's1'));
 
         final result = await repository.markCompleted('none');
 
-        expect(result.isSuccess, isTrue);
+        expect(result.isFailure, isTrue);
         // The unrelated action keeps its status.
         expect((await repository.get('a1')).data?.status, 'pending');
       });
@@ -134,13 +143,25 @@ void main() {
     group('markRejected', () {
       test('marks pending action as rejected', () async {
         await repository.create(createTestAction(id: 'a1', studentId: 's1'));
-        await repository.markRejected('a1');
-        final result = await repository.get('a1');
-        expect(result.data?.status, 'rejected');
+        final result = await repository.markRejected('a1');
+        expect(result.isSuccess, isTrue);
+        final stored = await repository.get('a1');
+        expect(stored.data?.status, 'rejected');
       });
 
-      test('does nothing for non-existent action', () async {
-        await repository.markRejected('none');
+      test('refuses an executing action and leaves it executing', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        await repository.markExecuting('a1');
+        final result = await repository.markRejected('a1');
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'executing',
+            reason: 'a dismiss during execution must never overwrite the '
+                'in-flight status');
+      });
+
+      test('returns failure for non-existent action', () async {
+        final result = await repository.markRejected('none');
+        expect(result.isFailure, isTrue);
       });
     });
 
@@ -360,6 +381,53 @@ void main() {
       expect((await repository.get('c3')).data?.status, 'pending');
       await repository.releaseClaim('missing');
     });
+
+    test('only the legal transitions are accepted (full table)', () async {
+      const statuses = [
+        'pending',
+        'executing',
+        'completed',
+        'rejected',
+        'executed-unconfirmed',
+      ];
+      const allowed = {
+        'pending->executing',
+        'pending->rejected',
+        'executing->pending',
+        'executing->completed',
+        'executing->executed-unconfirmed',
+        'executed-unconfirmed->rejected',
+      };
+      Future<Result<void>> transition(String id, String to) {
+        switch (to) {
+          case 'executing':
+            return repository.markExecuting(id);
+          case 'pending':
+            return repository.markPending(id);
+          case 'rejected':
+            return repository.markRejected(id);
+          case 'completed':
+            return repository.markCompleted(id);
+          case 'executed-unconfirmed':
+            return repository.markExecutedUnconfirmed(id);
+        }
+        throw ArgumentError.value(to);
+      }
+
+      for (final from in statuses) {
+        for (final to in statuses) {
+          final id = '$from-to-$to';
+          await repository.create(
+              createTestAction(id: id, studentId: 's1', status: from));
+          final result = await transition(id, to);
+          final legal = allowed.contains('$from->$to');
+          expect(result.isSuccess, legal, reason: '$from -> $to');
+          expect((await repository.get(id)).data?.status,
+              legal ? to : from,
+              reason: '$from -> $to');
+        }
+      }
+    });
   });
 
   group('error handling', () {
@@ -468,7 +536,7 @@ void main() {
   group('write failure propagation', () {
     test('markCompleted returns failure when the write fails', () async {
       final box = _WriteFailingPendingActionBox();
-      box.seed(createTestAction(id: 'a1', studentId: 's1'));
+      box.seed(createTestAction(id: 'a1', studentId: 's1', status: 'executing'));
       final repo = PendingActionRepository();
       repo.attachBox(box);
       final result = await repo.markCompleted('a1');
