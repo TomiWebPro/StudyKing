@@ -7888,6 +7888,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get enterModelId => 'Introduzca el ID del modelo';
 
   @override
+  String get secureEndpointRequired =>
+      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
+
+  @override
   String get acceptableAnswersLabel =>
       'Respuestas aceptables (separadas por comas, opcional)';
 
