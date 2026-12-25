@@ -587,6 +587,41 @@ void main() {
       service.dispose();
     });
 
+    test('finishExam returns failure and persists nothing when student id read fails', () async {
+      final repo = _FakeSessionRepo();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: _FailingStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+
+      const config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 1,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+        ],
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'student id unavailable');
+      // The failed read must not persist a Session under an empty student id.
+      expect(repo.sessions, isEmpty);
+      // The save never happened, so the exam stays active like any failed
+      // finish (#1352) and can be retried.
+      expect(service.isActive, isTrue);
+      service.dispose();
+    });
+
     test('successful finish deactivates the exam', () async {
       final service = ExamSessionService(
         sessionRepo: _FakeSessionRepo(),
@@ -668,6 +703,47 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, isA<ExamResult>());
       expect(result.data!.totalCorrect, 1);
+      service.dispose();
+    });
+
+    test('finishExam excludes skipped questions from questionsAnswered', () async {
+      final repo = _FakeSessionRepo();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+
+      final config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 2,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+          ExamQuestionResult(
+            question: _q(id: 'q2', text: 'Q'),
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+        ],
+      );
+      expect(result.isSuccess, isTrue);
+      expect(
+        repo.sessions.single.questionsAnswered,
+        1,
+        reason: 'a skipped question was never answered and must not '
+            'inflate the average-score denominator',
+      );
       service.dispose();
     });
 
@@ -1277,6 +1353,11 @@ class _FixedClock implements Clock {
   _FixedClock(this.fixed);
   @override
   DateTime now() => fixed;
+}
+
+class _FailingStudentIdService extends FakeStudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('student id unavailable');
 }
 
 class _FakeSessionRepo extends SessionRepository {

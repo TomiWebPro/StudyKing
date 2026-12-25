@@ -13,6 +13,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show
@@ -64,7 +65,7 @@ class _FakeQuestionRepo extends QuestionRepository {
   }
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async {
@@ -105,6 +106,25 @@ class _FakeQuestionRepo extends QuestionRepository {
     return Result.success(null);
   }
 
+  /// When set, creates stay pending until the test completes it, so a test
+  /// can attempt a second import while the first save loop is in flight.
+  Completer<bool>? createGate;
+
+  @override
+  Future<Result<bool>> createIfTextUnique(Question question) async {
+    final gate = createGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    if (_createShouldFail) return Result.failure('Hive write failed');
+    final text = question.text.trim().toLowerCase();
+    if (_questions.any((q) => q.text.trim().toLowerCase() == text)) {
+      return Result.success(false);
+    }
+    _questions.add(question);
+    return Result.success(true);
+  }
+
   @override
   Future<Result<void>> setValidationStatus(
     String questionId,
@@ -124,7 +144,7 @@ class _FakeSubjectRepo extends SubjectRepository {
   _FakeSubjectRepo(this._subjects);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => getAllShouldFail
@@ -159,7 +179,7 @@ class _FakeSourceRepo extends SourceRepository {
   _FakeSourceRepo(this._sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async =>
@@ -998,6 +1018,50 @@ void main() {
       expect(find.text('Solve for x: 2x + 3 = 7'), findsOneWidget);
     });
 
+    testWidgets(
+      'no-match empty state offers Clear filters and restores the full list',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(mockQuestions),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: _FakeSourceRepo([]),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Narrow to Physics (q1, q3), then search for something absent.
+        await tester.tap(find.text('All subjects').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ListTile, 'Physics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Questions: 2'), findsOneWidget);
+
+        final searchField = find.byType(TextField).first;
+        await tester.enterText(searchField, 'zzz');
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No questions match your filters'), findsOneWidget);
+        expect(find.text('No Questions Available'), findsNothing);
+        expect(find.text('Clear filters'), findsOneWidget);
+
+        await tester.tap(find.text('Clear filters'));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<TextField>(searchField).controller?.text, isEmpty);
+        expect(find.text('Questions: 3'), findsOneWidget);
+        expect(find.text('What is Newton\'s first law?'), findsOneWidget);
+        expect(
+          find.text('What is the chemical formula for water?'),
+          findsOneWidget,
+        );
+        expect(find.text('Solve for x: 2x + 3 = 7'), findsOneWidget);
+      },
+    );
+
     testWidgets('filter by subject and search together', (tester) async {
       await tester.pumpWidget(
         _buildWidget(
@@ -1647,6 +1711,8 @@ void main() {
 
       expect(find.text('No Questions Available'), findsOneWidget);
       expect(find.byIcon(Icons.help_outline), findsOneWidget);
+      // An empty bank has nothing to clear: no reset action is offered (#4038).
+      expect(find.text('Clear filters'), findsNothing);
     });
 
     testWidgets(
@@ -1674,6 +1740,35 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Questions: 3'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'subject filter rows expose their selected state to semantics (#3949)',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(mockQuestions),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: _FakeSourceRepo([]),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('All subjects').last);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getSemantics(find.widgetWithText(ListTile, 'All subjects')),
+          isSemantics(hasSelectedState: true, isSelected: true),
+        );
+        expect(
+          tester.getSemantics(find.widgetWithText(ListTile, 'Physics')),
+          isSemantics(hasSelectedState: true, isSelected: false),
+        );
+        semantics.dispose();
       },
     );
 
@@ -3889,5 +3984,151 @@ void main() {
         expect(markscheme.acceptableAnswers, isEmpty);
       },
     );
+  });
+
+  group('in-flight import guard', () {
+    testWidgets('a second text import cannot start while the first saves',
+        (tester) async {
+      final stored = <Question>[];
+      final repo = _FakeQuestionRepo(stored);
+      final gate = Completer<bool>();
+      repo.createGate = gate;
+      await tester.pumpWidget(
+        _buildWidget(
+          questionRepo: repo,
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> startImport(String text) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byType(PopupMenuButton<String>),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import Backup'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          text,
+        );
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      await startImport('First import?');
+      // The first save loop is now awaiting the repository gate.
+      expect(stored, isEmpty);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(PopupMenuButton<String>),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final importItem = tester.widget<PopupMenuItem<String>>(
+        find.widgetWithText(PopupMenuItem<String>, 'Import Backup'),
+      );
+      expect(importItem.enabled, isFalse);
+      await tester.tap(find.text('Import Backup'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+
+      gate.complete(true);
+      await tester.pumpAndSettle();
+      expect(stored.length, 1);
+    });
+  });
+
+  group('QuestionBankScreen - practice UI correctness', () {
+    // #2517: the type sheet was a non-scrollable Column in a capped sheet.
+    testWidgets('type filter sheet scrolls and its last option is tappable on a 640 dp screen',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 640);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(mockQuestions),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo(sources),
+      ));
+      await tester.pumpAndSettle();
+
+      // The type chip is the first "All types" chip (model chip is second).
+      await tester.tap(find.text('All types').first);
+      await tester.pumpAndSettle();
+
+      // No RenderFlex overflow while laying the 12-option sheet out.
+      expect(tester.takeException(), isNull);
+
+      final l10n = AppLocalizationsEn();
+      final lastType = QuestionType.values.last;
+      final lastLabel = questionTypeLabel(lastType, l10n);
+
+      final sheetScrollable = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text(lastLabel),
+        60,
+        scrollable: sheetScrollable,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text(lastLabel));
+      await tester.pumpAndSettle();
+
+      // Sheet closed and the selected type is now the chip label.
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text(lastLabel), findsOneWidget);
+    });
+
+    // #2520: the edit dialog kept source ids from the previous subject.
+    testWidgets('switching subject in the edit dialog saves no source ids from the old subject',
+        (tester) async {
+      final repo = _FakeQuestionRepo(List.from(mockQuestions));
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo(sources),
+      ));
+      await tester.pumpAndSettle();
+
+      // q1 belongs to Physics and has source src1 ("Physics Textbook").
+      await tester.tap(find.text('What is Newton\'s first law?'));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+
+      // Subject dropdown is the first dropdown of the edit dialog.
+      await _chooseDialogDropdown(tester, 0, 'Chemistry');
+      await tester.pumpAndSettle();
+
+      // Chemistry has no sources: the stale chip is gone from the form.
+      expect(find.text('Physics Textbook'), findsNothing);
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final saved = repo._questions.firstWhere((q) => q.id == 'q1');
+      expect(saved.subjectId, 'sub2');
+      expect(saved.sourceIds, isEmpty);
+    });
   });
 }

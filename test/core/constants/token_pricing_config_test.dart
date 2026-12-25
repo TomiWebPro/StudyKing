@@ -66,4 +66,74 @@ void main() {
       expect(cost, closeTo(expected, 1e-12));
     });
   });
+
+  group('model price registration', () {
+    tearDown(TokenPricingConfig.clearModelPricing);
+
+    test('built-in model pricing resolves through the single table', () {
+      expect(
+        TokenPricingConfig.pricingFor(
+          TokenPricingConfig.jevModel,
+          DateTime.utc(2026),
+        ),
+        isNotNull,
+      );
+    });
+
+    test('unknown models have no entry', () {
+      expect(TokenPricingConfig.pricingFor('ghost-model', DateTime.utc(2026)),
+          isNull);
+    });
+
+    test('registered model pricing is returned by pricingFor', () {
+      TokenPricingConfig.registerModelPricing(
+        'pricey-model',
+        (_) => const TokenPricingConfig(
+          inputCostPerToken: 0.00003,
+          outputCostPerToken: 0.00006,
+        ),
+      );
+
+      final pricing =
+          TokenPricingConfig.pricingFor('pricey-model', DateTime.utc(2026));
+      expect(pricing, isNotNull);
+      expect(pricing!.calculateTotalCost(1000000, 500000, 0),
+          closeTo(60.0, 1e-9));
+    });
+
+    test('re-registering a model overwrites the previous pricing', () {
+      TokenPricingConfig.registerModelPricing(
+        'flip-model',
+        (_) => const TokenPricingConfig(inputCostPerToken: 0.001),
+      );
+      TokenPricingConfig.registerModelPricing(
+        'flip-model',
+        (_) => const TokenPricingConfig(inputCostPerToken: 0.002),
+      );
+
+      expect(
+        TokenPricingConfig.pricingFor('flip-model', DateTime.utc(2026))!
+            .inputCostPerToken,
+        0.002,
+      );
+    });
+
+    test('clearModelPricing drops registered models but keeps built-ins', () {
+      TokenPricingConfig.registerModelPricing(
+        'temp-model',
+        (_) => const TokenPricingConfig(),
+      );
+      TokenPricingConfig.clearModelPricing();
+
+      expect(TokenPricingConfig.pricingFor('temp-model', DateTime.utc(2026)),
+          isNull);
+      expect(
+        TokenPricingConfig.pricingFor(
+          TokenPricingConfig.jevModel,
+          DateTime.utc(2026),
+        ),
+        isNotNull,
+      );
+    });
+  });
 }

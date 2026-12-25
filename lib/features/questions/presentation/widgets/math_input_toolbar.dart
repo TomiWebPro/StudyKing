@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -9,11 +10,16 @@ class MathInputToolbar extends StatelessWidget {
   final bool showPreview;
   final String? previewExpression;
 
+  /// When false every symbol button is inert, so a graded answer cannot be
+  /// edited through the toolbar (#2454).
+  final bool enabled;
+
   const MathInputToolbar({
     super.key,
     required this.controller,
     this.showPreview = true,
     this.previewExpression,
+    this.enabled = true,
   });
 
   // Insert the backslash-prefixed forms understood by MathExpressionWidget so
@@ -56,6 +62,13 @@ class MathInputToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final colorScheme = Theme.of(context).colorScheme;
+    final background = enabled
+        ? colorScheme.surfaceContainerHighest
+        : colorScheme.surfaceContainerHighest.withValues(alpha: 0.4);
+    final foreground = enabled
+        ? colorScheme.onSurface
+        : colorScheme.onSurface.withValues(alpha: 0.38);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -71,8 +84,9 @@ class MathInputToolbar extends StatelessWidget {
                 padding: const EdgeInsets.all(2),
                 child: Semantics(
                   button: true,
+                  enabled: enabled,
                   label: label,
-                  onTap: onTap,
+                  onTap: enabled ? onTap : null,
                   excludeSemantics: true,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(
@@ -81,20 +95,20 @@ class MathInputToolbar extends StatelessWidget {
                     ),
                     child: Material(
                       color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(AppRadius.resolve(6)),
                       child: InkWell(
-                        onTap: onTap,
-                        borderRadius: BorderRadius.circular(6),
+                        onTap: enabled ? onTap : null,
+                        borderRadius: BorderRadius.circular(AppRadius.resolve(6)),
                         child: Center(
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                             decoration: BoxDecoration(
-                              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(6),
+                              color: background,
+                              borderRadius: BorderRadius.circular(AppRadius.resolve(6)),
                             ),
                             child: Text(
                               entry.$2,
-                              style: const TextStyle(fontSize: 14, fontFamily: 'monospace'),
+                              style: TextStyle(fontSize: 14, fontFamily: 'monospace', color: foreground),
                             ),
                           ),
                         ),

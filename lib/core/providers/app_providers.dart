@@ -33,9 +33,25 @@ enum ShellTab { home, subjects, practice, mentor, focus }
 /// (e.g. the getting-started checklist) can navigate between tabs.
 final shellTabProvider = StateProvider<ShellTab>((ref) => ShellTab.home);
 
-final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
+/// Asks the shell for the first page of a tab. [shellTabProvider] alone brings
+/// back whatever was left open there, which is not what an entry like
+/// "Start practice" promises. Every request is a new object, so the same one
+/// can be made twice.
+class ShellTabRequest {
+  ShellTabRequest(this.tab);
 
-final fontSizeProvider = StateProvider<double>((ref) => 16.0);
+  final ShellTab tab;
+}
+
+final shellTabRequestProvider = StateProvider<ShellTabRequest?>((ref) => null);
+
+/// Tells the first page of a tab that its tab was chosen again while the page
+/// was open, so that it can go back to its top.
+final shellTabReselectedProvider = StateProvider<ShellTabRequest?>(
+  (ref) => null,
+);
+
+final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
 final apiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
@@ -77,6 +93,8 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
+    // Without it reconcileLessonReminders does nothing (#3365).
+    notificationService: ref.watch(notificationServiceProvider),
   );
 });
 
@@ -86,9 +104,14 @@ final engagementSchedulerConfigProvider =
   // resolves once the persisted id is loaded instead of minting an unpersisted
   // UUID from a service whose box is not open yet.
   final id = ref.watch(studentIdValueProvider);
-  return EngagementSchedulerConfig(
-    studentId: id.isEmpty ? EngagementSchedulerConfig.fallbackStudentId : id,
-  );
+  if (!isUsableSchedulerStudentId(id)) {
+    _appProvidersLogger.w(
+      'engagementSchedulerConfigProvider: no usable persisted student id '
+      'yet (empty or \'default\'); the scheduler will refuse to create '
+      'nudges until the real id loads',
+    );
+  }
+  return EngagementSchedulerConfig(studentId: id);
 });
 
 /// Resolves entity ids to display names for user-facing nudge and
@@ -100,6 +123,12 @@ final displayNameResolverProvider = Provider<DisplayNameResolver>((ref) {
   );
 });
 
+/// The single EngagementScheduler owned by this provider.
+///
+/// The widget tree must use this configured instance for manual
+/// "check nudges now" runs: a second, lazily-created scheduler never receives
+/// settings or `init()`, so it would ignore the notification toggles and
+/// reuse notification ids / timestamp nudge ids owned by the real scheduler.
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
@@ -123,8 +152,9 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     // silent no-op in the shipped app.
     spacedRepetitionService: ref.watch(spacedRepetitionServiceProvider),
     // Vision: proactive nudges/backfill/weekly digest belong to the persisted
-    // student. Without this config the scheduler falls back to `'default'`,
-    // so every nudge it persists is invisible to the real student.
+    // student. Without this config the scheduler has no usable student id
+    // and refuses to persist any nudge, so nothing is silently attributed
+    // to a student that does not exist.
     config: ref.watch(engagementSchedulerConfigProvider),
     l10n: l10n ?? defaultL10n,
   );
@@ -146,7 +176,10 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
     // service (and so construction touches no Hive box).
     isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
   );
-  service.setAppLocalizations(ref.watch(l10nProvider) ?? (() {
+  // Read, not watched: a new service would also replace the study timer that
+  // uses it, and a session may be running there. The listener below keeps the
+  // texts up to date.
+  service.setAppLocalizations(ref.read(l10nProvider) ?? (() {
     _appProvidersLogger.w(
         'l10nProvider returned null for notificationServiceProvider, using English fallback');
     return lookupAppLocalizations(const Locale('en'));
