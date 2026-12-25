@@ -30,6 +30,13 @@ class InlinePracticeWidget extends ConsumerStatefulWidget {
   final FocusSessionType sessionType;
   final void Function(int correct, int total, Map<String, TopicAccuracy> perTopicAccuracies) onComplete;
 
+  /// Called once when the last question is answered and the summary is
+  /// shown, with the same data [onComplete] receives. Lets the parent
+  /// persist the session when the user closes through its own header X
+  /// instead of the summary's Close (#2198).
+  final void Function(int correct, int total, Map<String, TopicAccuracy> perTopicAccuracies)?
+      onSummaryShown;
+
   /// Clock used to measure how long each question is displayed before it
   /// is submitted. Injectable so tests can advance time deterministically;
   /// defaults to the system clock in production.
@@ -43,6 +50,7 @@ class InlinePracticeWidget extends ConsumerStatefulWidget {
     this.sessionType = FocusSessionType.spacedRepetition,
     this.clock,
     required this.onComplete,
+    this.onSummaryShown,
   });
 
   bool get isQuickPractice => sessionType == FocusSessionType.quickPractice;
@@ -284,6 +292,8 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
   void _finish() {
     setState(() => _isComplete = true);
+    widget.onSummaryShown?.call(
+        _correctCount, _questions.length, _perTopicAccuracies);
   }
 
   void _handleClose() {
