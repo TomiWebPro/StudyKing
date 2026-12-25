@@ -46,12 +46,11 @@ class _SubjectSelectionScreenState
   bool _isLoading = false;
   String _selectedColor = ColorUtils.defaultColorHex;
 
-  /// Id of the subject row already written by a previous Save attempt.
+  /// Id of the subject row that survived a failed rollback.
   ///
   /// The subject is persisted before the seed topics are created; when a
-  /// later step fails the form stays open for a retry (#3713). Reusing the
-  /// id keeps that retry an update of the same row instead of a second
-  /// subject.
+  /// later step fails and rollback cannot delete the row, the retry must
+  /// update the same subject (#3713).
   String? _persistedSubjectId;
 
   @override
@@ -126,6 +125,8 @@ class _SubjectSelectionScreenState
         'Rollback: failed to delete subject $subjectId',
         deleteSubjectResult.error,
       );
+    } else {
+      _persistedSubjectId = null;
     }
     _announceChange();
   }

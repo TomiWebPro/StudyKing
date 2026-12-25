@@ -193,6 +193,15 @@ class _FakeTopicRepository extends TopicRepository {
   }
 }
 
+/// The first subject write succeeds but rollback cannot remove the row.
+class _FailedRollbackSubjectRepository extends _RecordingSubjectRepository {
+  _FailedRollbackSubjectRepository(super.box);
+
+  @override
+  Future<Result<void>> delete(String key) async =>
+      Result.failure('Subject deletion failed');
+}
+
 /// Topic repository whose atomic seed write fails once, then recovers:
 /// reproduces the partial save where the subject row exists but seeding
 /// failed and the form stays open for a retry (#3713).
@@ -1023,10 +1032,10 @@ void main() {
         expect(find.text('Subject Detail Mock'), findsOneWidget);
       });
 
-      testWidgets('retrying Save after a seed failure keeps one subject',
+      testWidgets('retrying Save after a failed seed rollback keeps one subject',
           (tester) async {
         final box = _FakeSubjectBox();
-        final repo = _RecordingSubjectRepository(box);
+        final repo = _FailedRollbackSubjectRepository(box);
         final failingTopics = _FailOnceTopicRepository();
 
         await tester.pumpWidget(_buildTestApp(repo, extraOverrides: [
@@ -1046,8 +1055,7 @@ void main() {
           }
         }
 
-        // First Save: the subject row is persisted, then seeding fails, so
-        // the form stays open with the error and Save enabled again.
+        // The seed write and rollback both fail, leaving the subject row.
         await tester.tap(find.text('Save'));
         await tester.pump();
         await pumpUntil(
