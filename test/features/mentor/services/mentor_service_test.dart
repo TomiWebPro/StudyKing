@@ -479,6 +479,11 @@ MentorService createMentorService({
   );
 }
 
+class _FailingInitNudgeRepo extends EngagementNudgeRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('nudge box failed');
+}
+
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> _nudges = [];
   Result<List<EngagementNudgeModel>>? _recentResult;
@@ -494,7 +499,7 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
   void setMarkResult(Result<void> result) => _markResult = result;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async {
@@ -1497,6 +1502,15 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(agent.initMemoryCalls, 1,
             reason: 'initMemory must be awaited in production, not left to tests');
+      });
+
+      test('returns failure when the nudge repository init fails', () async {
+        final service = createMentorService(nudgeRepo: _FailingInitNudgeRepo());
+
+        final result = await service.initialize();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('nudge box failed'));
       });
 
       test('keeps initializing when LongTermMemory init fails (#1832)',
