@@ -309,3 +309,66 @@ bool _onlyRestDaysBetween(
   }
   return day == later;
 }
+
+/// Mean adherence score per calendar day from per-session entries.
+///
+/// Adherence records are written per finished session (several per
+/// day), so day-based stats must first collapse them to one mean value
+/// per calendar day.
+Map<DateTime, double> meanScoreByDay(
+    Iterable<({DateTime date, double score})> entries) {
+  final totals = <DateTime, double>{};
+  final counts = <DateTime, int>{};
+  for (final entry in entries) {
+    final day = entry.date.dateOnly;
+    totals[day] = (totals[day] ?? 0.0) + entry.score;
+    counts[day] = (counts[day] ?? 0) + 1;
+  }
+  return {
+    for (final day in totals.keys) day: totals[day]! / counts[day]!,
+  };
+}
+
+/// The consecutive low-adherence calendar days ending before today,
+/// newest first (#2303, complete-day semantics).
+///
+/// [dayScores] maps calendar midnights to their mean score, [now] is
+/// the current instant and [restDays] are neutral exactly as in
+/// [adherenceStreaks] (skipped by the anchor and the walk):
+/// - **partial today** (a record exists and is below [threshold]): not
+///   counted - the walk starts at yesterday, so today can never extend
+///   the streak while it is in progress;
+/// - **finished today** (a record exists and is at/above [threshold]):
+///   the low run ended today, so the result is empty;
+/// - **absent today** (no record yet): yesterday's run is still
+///   current.
+///
+/// Calendar days are stepped by [addCalendarDays] (wall-clock
+/// construction), never by elapsed `Duration` arithmetic, so 23h/25h
+/// DST-transition days step correctly. A missing or non-low day breaks
+/// the chain, so stale records from weeks ago never surface as a
+/// current streak.
+List<DateTime> lowAdherenceStreakDays(
+  Map<DateTime, double> dayScores,
+  DateTime now, {
+  double threshold = 0.5,
+  Set<DateTime> restDays = const {},
+}) {
+  final today = now.dateOnly;
+  final rest = restDays.map((d) => d.dateOnly).toSet();
+  final todayScore = rest.contains(today) ? null : dayScores[today];
+  if (todayScore != null && todayScore >= threshold) return const [];
+  final days = <DateTime>[];
+  var expected = addCalendarDays(today, -1);
+  while (true) {
+    if (rest.contains(expected)) {
+      expected = addCalendarDays(expected, -1);
+      continue;
+    }
+    final score = dayScores[expected];
+    if (score == null || score >= threshold) break;
+    days.add(expected);
+    expected = addCalendarDays(expected, -1);
+  }
+  return days;
+}

@@ -172,6 +172,7 @@ class _FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
@@ -250,6 +251,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
@@ -306,6 +308,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
@@ -362,6 +365,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
@@ -427,6 +431,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
@@ -494,6 +499,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
@@ -1703,34 +1709,134 @@ void main() {
     });
 
     group('URL mode upload', () {
-      testWidgets('uploads URL content through pipeline',
+      // #495/#496: a URL submit must ingest the scraped page text as a
+      // webPage source with the URL kept as sourceUrl — never the bare URL
+      // (and never a file type inferred from the URL path).
+      testWidgets('uploads scraped URL text, not the bare URL (#495)',
           (tester) async {
         final pipeline = _FakeContentPipeline();
 
         await tester.pumpWidget(_buildWidget(pipeline: pipeline));
         await tester.pump();
 
-        // Switch to URL mode
         await tester.tap(find.text('URL / Link'));
         await tester.pump();
 
-        // Enter title and URL
         await tester.enterText(find.byType(TextField).first, 'Web Notes');
         await tester.pump();
 
         await enterTextInLastField(tester, 'https://example.com/article');
         await tester.pump();
 
-        // Submit via Upload & Analyze
-        final uploadButton = find.widgetWithText(FilledButton, 'Upload & Analyze');
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
         await tester.ensureVisible(uploadButton);
         await tester.pump();
         await tester.tap(uploadButton);
-        await tester.pump();
+        await tester.pumpAndSettle();
 
         expect(pipeline.processUploadCalled, isTrue);
         expect(pipeline.lastTitle, 'Web Notes');
-        expect(pipeline.lastContent, 'https://example.com/article');
+        expect(pipeline.lastContent,
+            'Fetched content for https://example.com/article');
+        expect(pipeline.lastSourceUrl, 'https://example.com/article');
+        expect(pipeline.lastSourceType, SourceType.webPage);
+      });
+
+      testWidgets(
+          'submits text from Fetch & Scrape while staying in URL mode (#495)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        pipeline.fetchAndScrapeContent = 'Scraped page text about cells';
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/article');
+        await tester.pump();
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('URL content fetched successfully'), findsOneWidget);
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastContent, 'Scraped page text about cells');
+        expect(pipeline.lastSourceUrl, 'https://example.com/article');
+        expect(pipeline.lastSourceType, SourceType.webPage);
+      });
+
+      testWidgets('pdf URL is a webPage, never a pdf source (#496)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(
+            tester, 'https://example.com/notes.pdf');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastSourceType, SourceType.webPage);
+        expect(pipeline.lastSourceType, isNot(SourceType.pdf));
+        expect(pipeline.lastContent,
+            'Fetched content for https://example.com/notes.pdf');
+        expect(pipeline.lastContent,
+            isNot('https://example.com/notes.pdf'));
+        expect(pipeline.lastSourceUrl, 'https://example.com/notes.pdf');
+      });
+
+      testWidgets('failed scrape on submit rejects the bare URL (#495/#496)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        pipeline.fetchAndScrapeReturnsSuccess = false;
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/article');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isFalse);
+        expect(find.textContaining('Failed to fetch URL: Server error'),
+            findsOneWidget);
       });
 
       testWidgets(
@@ -2622,6 +2728,40 @@ void main() {
         });
       }
 
+      testWidgets(
+          'does not scrape a media URL on submit; submits the URL as content',
+          (tester) async {
+        // A failed scrape must not reject a media URL: image/audio/video
+        // links go straight to their extractor, never through the page
+        // scraper (#498/#2605).
+        final pipeline = _FakeContentPipeline()
+          ..fetchAndScrapeReturnsSuccess = false;
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Video Notes');
+        await tester.pump();
+        const url = 'https://cdn.example.com/lecture.m3u8';
+        await enterTextInLastField(tester, url);
+
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pump();
+
+        expect(pipeline.fetchAndScrapeUrlCalled, isFalse);
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastSourceType, SourceType.video);
+        expect(pipeline.lastContent, url);
+        expect(pipeline.lastSourceUrl, url);
+      });
+
       testWidgets('infers video source type for YouTube shorts URLs (#1641)',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -2648,7 +2788,7 @@ void main() {
         expect(pipeline.lastSourceType, SourceType.video);
       });
 
-      testWidgets('keeps plain web URLs as external resources',
+      testWidgets('keeps plain web URLs on the web page path',
           (tester) async {
         final pipeline = _FakeContentPipeline();
 
@@ -2668,7 +2808,10 @@ void main() {
         await tester.tap(saveOnlyButton);
         await tester.pump();
 
-        expect(pipeline.lastSourceType, SourceType.externalResource);
+        // #496: URL input is a web page (not a file type inferred from the
+        // path); #498 still routes video URLs to the video path, which the
+        // sibling tests above pin.
+        expect(pipeline.lastSourceType, SourceType.webPage);
       });
     });
   });

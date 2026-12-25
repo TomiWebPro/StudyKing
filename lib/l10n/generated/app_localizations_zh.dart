@@ -659,6 +659,30 @@ class AppLocalizationsZh extends AppLocalizations {
   String get colorBlueGrey => '蓝灰色';
 
   @override
+  String get colorBlack => '黑色';
+
+  @override
+  String get colorRed => '红色';
+
+  @override
+  String get colorBrown => '棕色';
+
+  @override
+  String get colorGrey => '灰色';
+
+  @override
+  String get colorDefaultInk => '默认墨水';
+
+  @override
+  String get strokeWidthThin => '细笔画';
+
+  @override
+  String get strokeWidthMedium => '中等笔画';
+
+  @override
+  String get strokeWidthThick => '粗笔画';
+
+  @override
   String get profile => '个人资料';
 
   @override
@@ -920,6 +944,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get retry => '重试';
 
   @override
+  String get retryNotAllowed => '无法重试此任务——只有失败的任务才能重试';
+
+  @override
   String get signOutConfirmation => '确定要退出登录吗？';
 
   @override
@@ -960,6 +987,33 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backupAndRestore => '备份与恢复';
+
+  @override
+  String get storageRecoveryNeeded => '存储升级期间无法读取部分学习记录';
+
+  @override
+  String storageRecoveryDescription(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '有 $count 条记录已安全保存在加密隔离区中。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageRecoveryComplete => '所有保留的记录均已恢复。';
+
+  @override
+  String storageRecoveryPartial(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已恢复 $count 条记录；其余仍留在隔离区。',
+      zero: '这些记录暂时无法恢复，仍留在隔离区。',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get backupAndRestoreTooltip => '备份与恢复';
@@ -1025,6 +1079,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get importNothingRestored => '没有恢复任何内容：所选记录都被跳过了。';
+
+  @override
+  String importSkippedBoxes(String boxes) {
+    return '因跳过记录而未改动：$boxes';
+  }
 
   @override
   String importRestoredWithMigrationError(String error) {
@@ -1436,6 +1495,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get quickGuideIsThinking => '快速指南正在思考…';
+
+  @override
+  String get assistantResponding => '助手正在回复';
+
+  @override
+  String get assistantResponseComplete => '回复完成';
 
   @override
   String get suggestedPrompts => '推荐提问';
@@ -2054,9 +2119,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get adjustPlan => '调整计划';
 
   @override
-  String get dismiss => '忽略';
-
-  @override
   String get voiceInput => '语音输入';
 
   @override
@@ -2631,6 +2693,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get accuracyTrend => '正确率趋势';
+
+  @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return '最近 $count 次尝试的正确率趋势：答对 $correct 题（正确率 $percent），最近一次 $last。';
+  }
 
   @override
   String get loadingSyllabusProgress => '正在加载大纲进度…';
@@ -4025,6 +4097,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get calendar => '日历';
 
   @override
+  String get calendarRestDay => '休息日';
+
+  @override
+  String get calendarMilestoneDeadline => '里程碑截止日期';
+
+  @override
   String get redistribute => '重新分配';
 
   @override
@@ -4350,6 +4428,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String welcomeBackExtendedDays(int days) {
+    return '欢迎回来！已经 $days 天了——让我们从一次简短、专注的学习开始吧。';
+  }
+
+  @override
   String get absenceDetectedTitle => '检测到学习中断';
 
   @override
@@ -4433,10 +4516,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dismissAllMissed => '忽略所有错过的课程';
 
   @override
+  String get dismissAllMissedConfirm => '忽略所有错过的课程？它们将被标记为已取消，且无法撤销。';
+
+  @override
   String get dismissSession => '忽略这次学习';
 
   @override
   String get dismissStaleSessionConfirmation => '确定要忽略这次学习吗？它会按目前已学习的时间标记为完成。';
+
+  @override
+  String get dismiss => '忽略';
 
   @override
   String get keepSession => '保留';
@@ -4800,6 +4889,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get defaultLessonGoal => '理解这个主题';
 
   @override
+  String get lessonPlanDefaultNotice => '我们无法为这份课程计划进行定制，因此正在使用该主题的标准计划。';
+
+  @override
   String get sectionIntroduction => '引入';
 
   @override
@@ -4881,6 +4973,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return '以下记录无法读取，将不会包含在此备份中：$records。仍要导出吗？';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return '备份已保存，但无法分享。文件：$path';
   }
 
   @override
@@ -4998,6 +5095,36 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backupBoxDbVersion => '数据库版本';
+
+  @override
+  String get backupBoxBulkIngestionJobs => '批量导入';
+
+  @override
+  String get backupBoxConceptMaps => '概念图';
+
+  @override
+  String get backupBoxFlashcards => '抽认卡';
+
+  @override
+  String get backupBoxIdleTasks => '空闲任务';
+
+  @override
+  String get backupBoxLearningPreferences => '学习偏好';
+
+  @override
+  String get backupBoxLessonFeedback => '课程反馈';
+
+  @override
+  String get backupBoxLessonRecaps => '课程回顾';
+
+  @override
+  String get backupBoxPlanAdvisorSuggestions => '计划顾问建议';
+
+  @override
+  String get backupBoxPlanContext => '计划上下文';
+
+  @override
+  String get backupBoxStudyGuides => '学习指南';
 
   @override
   String get apiKeyPlaintextWarning =>
@@ -5405,6 +5532,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get reprocess => '重新处理';
+
+  @override
+  String get sourceProcessingInterrupted => '处理因应用重启而中断。请重新处理此来源以继续。';
 
   @override
   String sourcesCount(int count) {
@@ -5837,6 +5967,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get answerOptions => '答案选项';
 
   @override
+  String markOptionCorrect(int number) {
+    return '将选项 $number 标记为正确';
+  }
+
+  @override
   String get addOption => '添加选项';
 
   @override
@@ -5944,6 +6079,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String importFailedWithError(String error) {
     return '导入失败：$error';
+  }
+
+  @override
+  String legacyApiKeysNotPreserved(String error) {
+    return '备份已恢复，但无法保存其中的旧版 API 密钥：$error';
   }
 
   @override
@@ -6890,6 +7030,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get uploadPhotoOfWork => '上传你的作业照片';
+
+  @override
+  String get describeYourGraphAnswer => '描述你的图表答案…';
 
   @override
   String get interpretingImage => '正在识别图片…';

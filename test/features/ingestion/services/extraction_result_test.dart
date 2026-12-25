@@ -96,6 +96,23 @@ void main() {
         expect(meta.containsKey('durationSeconds'), isFalse);
         expect(meta.containsKey('mimeType'), isFalse);
       });
+
+      test('persists warnings when present (#2147)', () {
+        final result = ExtractionResult(
+          text: 'partial transcript',
+          extractionMethod: 'chunked_asr_partial',
+          warnings: const ['1 of 3 chunk(s) failed ASR transcription: 429'],
+        );
+        final meta = result.toMetaJson();
+
+        expect(meta['warnings'],
+            ['1 of 3 chunk(s) failed ASR transcription: 429']);
+      });
+
+      test('omits warnings when empty', () {
+        final result = ExtractionResult(text: 'test');
+        expect(result.toMetaJson().containsKey('warnings'), isFalse);
+      });
     });
 
     group('chunksToJson', () {

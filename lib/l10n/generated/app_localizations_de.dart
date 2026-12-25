@@ -687,6 +687,30 @@ class AppLocalizationsDe extends AppLocalizations {
   String get colorBlueGrey => 'Blaugrau';
 
   @override
+  String get colorBlack => 'Schwarz';
+
+  @override
+  String get colorRed => 'Rot';
+
+  @override
+  String get colorBrown => 'Braun';
+
+  @override
+  String get colorGrey => 'Grau';
+
+  @override
+  String get colorDefaultInk => 'Standardtinte';
+
+  @override
+  String get strokeWidthThin => 'Dünne Strichstärke';
+
+  @override
+  String get strokeWidthMedium => 'Mittlere Strichstärke';
+
+  @override
+  String get strokeWidthThick => 'Dicke Strichstärke';
+
+  @override
   String get profile => 'Profil';
 
   @override
@@ -961,6 +985,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get retry => 'Erneut versuchen';
 
   @override
+  String get retryNotAllowed =>
+      'Diese Aufgabe kann nicht wiederholt werden – nur fehlgeschlagene Aufgaben können wiederholt werden';
+
+  @override
   String get signOutConfirmation => 'Möchtest du dich wirklich abmelden?';
 
   @override
@@ -1001,6 +1029,42 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get backupAndRestore => 'Sichern & Wiederherstellen';
+
+  @override
+  String get storageRecoveryNeeded =>
+      'Einige Lerndatensätze konnten während des Speicher-Upgrades nicht gelesen werden';
+
+  @override
+  String storageRecoveryDescription(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count Datensätze wurden sicher in der verschlüsselten Quarantäne aufbewahrt.',
+      one:
+          '1 Datensatz wurde sicher in der verschlüsselten Quarantäne aufbewahrt.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageRecoveryComplete =>
+      'Alle erhaltenen Datensätze wurden wiederhergestellt.';
+
+  @override
+  String storageRecoveryPartial(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count Datensätze wurden wiederhergestellt; der Rest bleibt in Quarantäne.',
+      one:
+          '1 Datensatz wurde wiederhergestellt; der Rest bleibt in Quarantäne.',
+      zero:
+          'Die Datensätze konnten noch nicht wiederhergestellt werden und bleiben in Quarantäne.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get backupAndRestoreTooltip => 'Sichern & Wiederherstellen';
@@ -1072,6 +1136,11 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'Nichts wiederhergestellt: Alle gewählten Einträge wurden übersprungen.';
+
+  @override
+  String importSkippedBoxes(String boxes) {
+    return 'Unverändert, weil Datensätze übersprungen wurden: $boxes';
+  }
 
   @override
   String importRestoredWithMigrationError(String error) {
@@ -1491,6 +1560,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get quickGuideIsThinking => 'Kurzhilfe denkt nach …';
+
+  @override
+  String get assistantResponding => 'Assistent antwortet';
+
+  @override
+  String get assistantResponseComplete => 'Antwort abgeschlossen';
 
   @override
   String get suggestedPrompts => 'Vorschläge';
@@ -2125,9 +2200,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get adjustPlan => 'Plan anpassen';
 
   @override
-  String get dismiss => 'Schließen';
-
-  @override
   String get voiceInput => 'Spracheingabe';
 
   @override
@@ -2732,6 +2804,16 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get accuracyTrend => 'Verlauf der Genauigkeit';
+
+  @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Genauigkeitstrend der letzten $count Versuche: $correct richtig ($percent Genauigkeit), zuletzt $last.';
+  }
 
   @override
   String get loadingSyllabusProgress => 'Lehrplanfortschritt wird geladen …';
@@ -4208,6 +4290,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get calendar => 'Kalender';
 
   @override
+  String get calendarRestDay => 'Ruhetag';
+
+  @override
+  String get calendarMilestoneDeadline => 'Meilenstein-Frist';
+
+  @override
   String get redistribute => 'Neu verteilen';
 
   @override
@@ -4553,6 +4641,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String welcomeBackExtendedDays(int days) {
+    return 'Willkommen zurück! Es sind $days Tage vergangen – lass uns mit einer kurzen, fokussierten Einheit beginnen.';
+  }
+
+  @override
   String get absenceDetectedTitle => 'Lernpause bemerkt';
 
   @override
@@ -4642,11 +4735,18 @@ class AppLocalizationsDe extends AppLocalizations {
   String get dismissAllMissed => 'Alle verpassten verwerfen';
 
   @override
+  String get dismissAllMissedConfirm =>
+      'Alle verpassten Lektionen verwerfen? Sie werden als abgesagt markiert und das lässt sich nicht rückgängig machen.';
+
+  @override
   String get dismissSession => 'Sitzung verwerfen';
 
   @override
   String get dismissStaleSessionConfirmation =>
       'Möchtest du diese Sitzung wirklich verwerfen? Sie wird mit der bisherigen Lernzeit als beendet markiert.';
+
+  @override
+  String get dismiss => 'Schließen';
 
   @override
   String get keepSession => 'Sitzung behalten';
@@ -5038,6 +5138,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get defaultLessonGoal => 'Das Thema verstehen';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'Wir konnten diesen Lernplan nicht anpassen, daher wird ein Standardplan für das Thema verwendet.';
+
+  @override
   String get sectionIntroduction => 'Einleitung';
 
   @override
@@ -5119,6 +5223,11 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return 'Diese Einträge ließen sich nicht lesen und fehlen in der Sicherung: $records. Trotzdem exportieren?';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return 'Sicherung gespeichert, konnte aber nicht geteilt werden. Datei: $path';
   }
 
   @override
@@ -5236,6 +5345,36 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get backupBoxDbVersion => 'DB-Version';
+
+  @override
+  String get backupBoxBulkIngestionJobs => 'Massenimport';
+
+  @override
+  String get backupBoxConceptMaps => 'Konzeptkarten';
+
+  @override
+  String get backupBoxFlashcards => 'Lernkarten';
+
+  @override
+  String get backupBoxIdleTasks => 'Leerlaufaufgaben';
+
+  @override
+  String get backupBoxLearningPreferences => 'Lernpräferenzen';
+
+  @override
+  String get backupBoxLessonFeedback => 'Lektionsfeedback';
+
+  @override
+  String get backupBoxLessonRecaps => 'Lektionszusammenfassungen';
+
+  @override
+  String get backupBoxPlanAdvisorSuggestions => 'Planberater-Vorschläge';
+
+  @override
+  String get backupBoxPlanContext => 'Plankontext';
+
+  @override
+  String get backupBoxStudyGuides => 'Lernleitfäden';
 
   @override
   String get apiKeyPlaintextWarning =>
@@ -5673,6 +5812,10 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get reprocess => 'Neu verarbeiten';
+
+  @override
+  String get sourceProcessingInterrupted =>
+      'Die Verarbeitung wurde durch einen App-Neustart unterbrochen. Verarbeite diese Quelle erneut, um fortzufahren.';
 
   @override
   String sourcesCount(int count) {
@@ -6120,6 +6263,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get answerOptions => 'Antwortoptionen';
 
   @override
+  String markOptionCorrect(int number) {
+    return 'Option $number als richtig markieren';
+  }
+
+  @override
   String get addOption => 'Option hinzufügen';
 
   @override
@@ -6230,6 +6378,11 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String importFailedWithError(String error) {
     return 'Import fehlgeschlagen: $error';
+  }
+
+  @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'Die Sicherung wurde wiederhergestellt, aber ihre alten API-Schlüssel konnten nicht gespeichert werden: $error';
   }
 
   @override
@@ -7235,6 +7388,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get uploadPhotoOfWork => 'Foto deiner Arbeit hochladen';
+
+  @override
+  String get describeYourGraphAnswer => 'Beschreibe deine Diagrammantwort …';
 
   @override
   String get interpretingImage => 'Bild wird gelesen …';

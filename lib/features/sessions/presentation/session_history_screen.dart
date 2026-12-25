@@ -910,7 +910,6 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
 
   Widget _buildSessionsList(ThemeData theme) {
     final l10n = AppLocalizations.of(context)!;
-    final phone = ResponsiveUtils.breakpointOf(context).isMobile;
     return SliverList.separated(
       itemCount: _filteredSessions.length,
       separatorBuilder: (context, index) => hasRoomBehind(context)
@@ -956,25 +955,16 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(
-                    l10n.sessionNumber(_allSessions.length - position),
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.title,
+                  Flexible(
+                    child: Text(
+                      l10n.sessionNumber(_allSessions.length - position),
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.title,
+                      ),
                     ),
                   ),
                   Icon(icon, size: 14, color: color),
-                  if (isStale)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.errorContainer,
-                        borderRadius: AppRadius.circularSm,
-                      ),
-                      child: Text(l10n.staleSessionLabel,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onErrorContainer,
-                          )),
-                    ),
                 ],
               ),
               subtitle: Column(
@@ -982,27 +972,54 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                 children: [
                   const SizedBox(height: 4),
                   ..._sessionFacts(session),
-                  if (isStale && phone) _dismissButton(session),
-                ],
-              ),
-              trailing: isStale && phone ? null : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
                   if (isStale)
-                    _dismissButton(session, flush: false)
-                  else ...[
-                    Text(
-                      formatDurationFromContext(context, session.actualDuration),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: AppWeight.emphasis,
-                        color: theme.colorScheme.primary,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.errorContainer,
+                              borderRadius: AppRadius.circularSm,
+                            ),
+                            child: Text(l10n.staleSessionLabel,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onErrorContainer,
+                                )),
+                          ),
+                          _dismissButton(session, flush: false),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    _sessionControl(session),
-                  ],
                 ],
               ),
+              // The stale chip and its dismiss action live in the subtitle:
+              // keeping the wide labelled button in the trailing slot left
+              // the title row ~70px and overflowed it at phone widths
+              // (#3398). Non-stale rows keep the duration/delete trailing.
+              trailing: isStale
+                  ? null
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            formatDurationFromContext(context, session.actualDuration),
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: AppWeight.emphasis,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _sessionControl(session),
+                      ],
+                    ),
               isThreeLine: true,
             ),
           ),
@@ -1012,8 +1029,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     );
   }
 
-  /// On a phone it stands under the facts: beside the title there is no room
-  /// for it.
+  /// The dismiss action of a stale session, under its facts.
   Widget _dismissButton(Session session, {bool flush = true}) =>
       TextButton.icon(
         onPressed: () => _dismissStaleSession(session),

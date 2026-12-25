@@ -15,6 +15,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -74,6 +75,20 @@ class PipelineCancelToken {
   }
 }
 
+/// Local-file byte access used when hashing `file://` content (#3402).
+///
+/// Hashing must never buffer a whole upload: [length] is a metadata stat
+/// (zero bytes read) used to enforce [DocumentExtractor.maxInputBytes]
+/// before reading, and [openRead] streams the bytes in bounded chunks.
+/// Injectable so tests can prove both without multi-megabyte fixtures.
+class ContentHashFileReader {
+  const ContentHashFileReader();
+
+  Future<int> length(String path) => File(path).length();
+
+  Stream<List<int>> openRead(String path) => File(path).openRead();
+}
+
 class ContentPipeline {
   final LlmService _llmService;
   final JevDocumentService? _jev;
@@ -95,6 +110,7 @@ class ContentPipeline {
   final ChunkedContentProcessor _chunkedProcessor;
   final SubjectRepository _subjectRepository;
   final QuestionValidator _questionValidator;
+  final ContentHashFileReader _contentHashFileReader;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
@@ -115,6 +131,7 @@ class ContentPipeline {
     ChunkedContentProcessor? chunkedProcessor,
     SubjectRepository? subjectRepository,
     QuestionValidator? questionValidator,
+    ContentHashFileReader? contentHashFileReader,
     required String transcriptionModelId,
     required String localeName,
     AsrEngine? asrEngine,
@@ -139,6 +156,8 @@ class ContentPipeline {
             ),
         _subjectRepository = subjectRepository ?? SubjectRepository(),
         _questionValidator = questionValidator ?? const QuestionValidator(),
+        _contentHashFileReader =
+            contentHashFileReader ?? const ContentHashFileReader(),
         _localeName = localeName,
         _feature = feature;
 
@@ -288,12 +307,28 @@ class ContentPipeline {
   /// duplicate and a moved file looked new. Hash the file bytes instead,
   /// falling back to the URI hash when the file cannot be read (extraction
   /// will surface a readable error for that case anyway).
+  ///
+  /// The upload is never buffered whole (#3402): [DocumentExtractor]'s
+  /// byte ceiling is checked from the file length first - a metadata stat
+  /// that reads zero bytes - and accepted files are hashed from a streamed
+  /// read. A file above the ceiling is hashed by URI only; extraction still
+  /// rejects it with the canonical `file_too_large` message, so the pipeline
+  /// and the extractor cannot disagree about the limit.
   Future<String> _computeContentHash(String content) async {
     if (!kIsWeb && content.startsWith('file://')) {
       final path = content.substring('file://'.length);
       try {
-        final bytes = await File(path).readAsBytes();
-        return sha256.convert(bytes).toString();
+        final length = await _contentHashFileReader.length(path);
+        if (length > _documentExtractor.maxInputBytes) {
+          _logger.w(
+            'Not hashing "${redactPath(path)}" ($length bytes): above the '
+            '${_documentExtractor.maxInputBytes}-byte ingestion ceiling; '
+            'hashing the URI instead',
+          );
+          return sha256.convert(utf8.encode(content)).toString();
+        }
+        return (await sha256.bind(_contentHashFileReader.openRead(path)).first)
+            .toString();
       } catch (e) {
         _logger.w(
           'Failed to read $path for duplicate hashing; hashing the URI instead',
@@ -440,6 +475,7 @@ class ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     // #3335: reprocessing a source that already has extracted text must
     // not run that text through media extraction again (an image would be
     // OCR'd on its own OCR output). When non-null the text is used as the
@@ -449,6 +485,12 @@ class ContentPipeline {
   }) {
     final runToken = cancelToken ?? PipelineCancelToken();
     _latestRunToken = runToken;
+    // #3371: a reprocess queued behind another run must be cancellable by
+    // the source it owns even before it starts. Otherwise deleting the
+    // source cancels nothing and the run re-creates the row when it starts.
+    if (existingSourceId != null) {
+      _runSourceIds[runToken] = existingSourceId;
+    }
     return _serialised(() {
       _activeRunToken = runToken;
       return _processFullPipeline(
@@ -475,6 +517,7 @@ class ContentPipeline {
         onProgress: onProgress,
         existingSourceId: existingSourceId,
         oldQuestionIds: oldQuestionIds,
+        keepOldQuestions: keepOldQuestions,
         reuseExtractedText: reuseExtractedText,
         runToken: runToken,
       ).whenComplete(() {
@@ -509,6 +552,7 @@ class ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     required PipelineCancelToken runToken,
   }) async {
@@ -772,13 +816,29 @@ class ContentPipeline {
         );
       }
 
+      // #2147: partial extraction failures (e.g. some ASR chunks failed but a
+      // transcript was produced) are warnings, not errors: keep the text and
+      // record the failed chunks on the persisted source instead of reporting
+      // a clean success.
+      final warningNotes = extractionResult.warnings;
+      if (warningNotes.isNotEmpty) {
+        _logger.w(
+          'Extraction produced warnings for source ${source.id}: '
+          '${warningNotes.join(' | ')}',
+        );
+      }
+      final noteText = [
+        if (truncationNote != null) truncationNote,
+        ...warningNotes,
+      ].join(' ');
+
       updated = updated.copyWith(
         extractedText: extractionResult.text,
         extractionMethod: extractionResult.extractionMethod,
-        errorMessage: truncationNote != null
+        errorMessage: noteText.isNotEmpty
             ? (updated.errorMessage.isEmpty
-                ? truncationNote
-                : '${updated.errorMessage} $truncationNote')
+                ? noteText
+                : '${updated.errorMessage} $noteText')
             : updated.errorMessage,
         chunks: _chunksToJson(chunks),
         // #1898: keep stored figures when this extraction found none;
@@ -1030,6 +1090,25 @@ class ContentPipeline {
           );
         }
 
+        // Cancelled during generation (#1770): check before the
+        // save/stale-delete phase so a partial bank never replaces the
+        // old one. Keep the existing bank linked and mark the source
+        // failed instead of leaving it in a non-terminal status.
+        if (runToken.isCancelled || _chunkedProcessor.isCancelled) {
+          final cancelled = updated.copyWith(
+            generatedQuestionIds: oldQuestionIds.isNotEmpty
+                ? List<String>.from(oldQuestionIds)
+                : updated.generatedQuestionIds,
+          );
+          _logger.w(
+            'Pipeline cancelled while generating questions for source '
+            '$sourceId; keeping ${oldQuestionIds.length} existing '
+            'question(s), discarding ${questionIds.length} partial '
+            'question(s)',
+          );
+          return await _cancelledRunResult(cancelled);
+        }
+
         // Surface failed question persists (#826): a discarded create
         // Result must never let the source complete as if every generated
         // question reached the bank.
@@ -1070,7 +1149,10 @@ class ContentPipeline {
 
         if (questionIds.isNotEmpty) {
           updated = updated.copyWith(
-            generatedQuestionIds: questionIds,
+            // Keep validation scoped to this run while linking the full bank.
+            generatedQuestionIds: keepOldQuestions
+                ? {...questionIds, ...oldQuestionIds}.toList()
+                : questionIds,
           );
           final questionsSave = await _saveSource(updated);
           if (questionsSave.isFailure) {
@@ -1080,7 +1162,8 @@ class ContentPipeline {
           // persisted BEFORE any stale question is removed, so a failed
           // regeneration can never empty the bank. Only delete stale ids
           // that were actually superseded by the new bank.
-          for (final oldId in oldQuestionIds) {
+          final staleIds = keepOldQuestions ? const <String>[] : oldQuestionIds;
+          for (final oldId in staleIds) {
             if (questionIds.contains(oldId)) continue;
             final deleteResult = await _questionRepository.delete(oldId);
             if (deleteResult.isFailure) {
@@ -1505,6 +1588,7 @@ class ContentPipeline {
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
     List<String>? oldQuestionIds,
+    bool keepOldQuestions = false,
   }) async {
     final hasExtractedText = source.extractedText.isNotEmpty;
     final textToProcess =
@@ -1541,14 +1625,17 @@ class ContentPipeline {
       onProgress: onProgress,
       existingSourceId: source.id,
       oldQuestionIds: oldIds,
+      keepOldQuestions: keepOldQuestions,
     );
   }
 
-  /// Validating stage (#2746): re-reads every persisted question and
-  /// transitions it `pending -> approved` when it passes the shared
-  /// [QuestionValidator], or `-> needsReview` (with reasons) when it does
-  /// not. Questions that cannot be re-read stay pending and are reported
-  /// as warnings rather than silently approved.
+  /// Validating stage (#2746): re-reads every persisted question and keeps
+  /// it `pending` when it passes the shared [QuestionValidator], or moves it
+  /// to `needsReview` (with reasons) when it does not. Passing structure
+  /// never approves a question (#3309) - the answer key is still unverified.
+  /// Already-approved (human-reviewed) questions are left alone. Questions
+  /// that cannot be re-read stay pending and are reported as warnings rather
+  /// than silently approved.
   Future<_QuestionValidationOutcome> _validateGeneratedQuestions(
     Source source,
     List<String> questionIds,
@@ -1591,8 +1678,12 @@ class ContentPipeline {
       }
       final targetStatus = _questionValidator.statusForReasons(reasons);
 
+      // Never downgrade a human-approved question: the structural pass has
+      // no authority over an already-reviewed key (#3309).
+      final isHumanApproved =
+          question.validationStatus == ValidationStatus.approved;
       var saved = true;
-      if (question.validationStatus != targetStatus) {
+      if (!isHumanApproved && question.validationStatus != targetStatus) {
         final updateResult = await _questionRepository.setValidationStatus(
           questionId,
           targetStatus,
@@ -1755,6 +1846,18 @@ class ContentPipeline {
   /// retry for.
   Future<Result<Source>> _cancelledRunResult(Source source) async {
     final message = _l10n.pipelineErrorCancelled;
+    // #3371: the cancel may have been caused by deleting this very source.
+    // Persisting a terminal status for a row that is gone would re-create it,
+    // so only save when the source still exists (an unreadable row keeps the
+    // previous best-effort behaviour).
+    final existing = await _sourceRepository.get(source.id);
+    if (existing.isSuccess && existing.data == null) {
+      _logger.d(
+        'Pipeline cancelled for deleted source ${source.id}; '
+        'not re-creating it',
+      );
+      return Result.failure(message);
+    }
     final cancelled = source.copyWith(
       processingStatus: ProcessingStatus.failed.name,
       errorMessage: source.errorMessage.isEmpty
@@ -2432,24 +2535,8 @@ class ContentPipeline {
         extraValidator: validator,
       );
 
-  List<Map<String, dynamic>> _parseQuestionResponse(String response) {
-    try {
-      final cleaned = response
-          .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
-          .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
-          .trim();
-      final decoded = jsonDecode(cleaned);
-      if (decoded is List) {
-        return decoded.cast<Map<String, dynamic>>();
-      }
-      if (decoded is Map && decoded['questions'] is List) {
-        return List<Map<String, dynamic>>.from(decoded['questions']);
-      }
-    } catch (e) {
-      _logger.w('Failed to parse question response', e);
-    }
-    return [];
-  }
+  List<Map<String, dynamic>> _parseQuestionResponse(String response) =>
+      QuestionParser().parse(response);
 
   void dispose() {
     _webScraper.dispose();

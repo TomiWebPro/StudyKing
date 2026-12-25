@@ -1,9 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
@@ -509,12 +506,6 @@ void main() {
     });
 
     test('examSessionServiceProvider finishExam saves session to repository', () async {
-      final tempDir = Directory.systemTemp.createTempSync('provider_exam_test_');
-      try {
-        Hive.init(tempDir.path);
-      } catch (e) {
-        debugPrint('Ignored test fixture error: $e');
-      }
       final fakeSessionRepo = FakeSessionRepository();
       final fakeStudentId = FakeStudentIdService();
       fakeStudentId.setStudentId('test-student');
@@ -549,12 +540,6 @@ void main() {
       expect(allSessionsResult.data!.length, 1);
       expect(allSessionsResult.data!.first.subjectId, 'sub-1');
       expect(allSessionsResult.data!.first.completed, isTrue);
-      await Hive.deleteFromDisk();
-      try {
-        tempDir.deleteSync(recursive: true);
-      } catch (e) {
-        debugPrint('Ignored test fixture error: $e');
-      }
     });
 
     test('readinessScorerProvider scoreQuestions uses seeded mastery data', () async {
@@ -574,6 +559,7 @@ void main() {
         overrides: [
           masteryGraphServiceProvider.overrideWithValue(seededService),
           studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
+          attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
         ],
       );
       addTearDown(container.dispose);
@@ -641,6 +627,64 @@ void main() {
       expect(scored.first.conceptMastered, isTrue);
       expect(scored.first.conceptMasteryLevel, closeTo(0.75, 1e-9));
       expect(scored.first.score, inInclusiveRange(0.0, 1.0));
+    });
+
+    test('readinessScorerProvider boosts a variant of a seeded wrong question',
+        () async {
+      final now = DateTime(2026, 5, 1);
+      final attemptRepo = FakeAttemptRepository()
+        ..addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 'test-student',
+          questionId: 'wrong',
+          subjectId: 'sub-1',
+          isCorrect: false,
+          timestamp: now,
+        ));
+
+      final container = ProviderContainer(
+        overrides: [
+          masteryGraphServiceProvider
+              .overrideWithValue(_SeededMasteryGraphService()),
+          studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
+          attemptRepositoryProvider.overrideWithValue(attemptRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final scorer = container.read(readinessScorerProvider);
+      final variantOfWrong = Question(
+        id: 'variant',
+        subjectId: 'sub-1',
+        topicId: 't-1',
+        text: 'variant of the wrong question',
+        type: QuestionType.singleChoice,
+        difficulty: 2,
+        variantIds: ['wrong'],
+        createdAt: now,
+        updatedAt: now,
+      );
+      final unrelated = Question(
+        id: 'unrelated',
+        subjectId: 'sub-1',
+        topicId: 't-1',
+        text: 'unrelated question',
+        type: QuestionType.singleChoice,
+        difficulty: 2,
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final scored =
+          (await scorer.scoreQuestions([variantOfWrong, unrelated])).data!;
+
+      final variantScore =
+          scored.firstWhere((s) => s.question.id == 'variant').score;
+      final unrelatedScore =
+          scored.firstWhere((s) => s.question.id == 'unrelated').score;
+      // The production provider wires the attempt repo, so a variant of a
+      // recently-wrong concept carries the wrong-variant boost.
+      expect(variantScore, greaterThan(unrelatedScore));
     });
 
     test('spacedRepetitionEngineProvider maps confidence to grade correctly', () {
@@ -914,7 +958,17 @@ class FakeQuestionEvaluationRepository extends QuestionEvaluationRepository {
 }
 
 class FakeAttemptRepository extends AttemptRepository {
+  final List<StudentAttempt> _attempts = [];
+
   FakeAttemptRepository();
+
+  void addAttempt(StudentAttempt attempt) => _attempts.add(attempt);
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.success(
+        _attempts.where((a) => a.studentId == studentId).toList(),
+      );
 }
 
 class FakeMasteryGraphService extends MasteryGraphService {

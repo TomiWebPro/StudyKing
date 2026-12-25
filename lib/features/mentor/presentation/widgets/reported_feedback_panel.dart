@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/status_icon.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -122,18 +123,26 @@ class _ReportedFeedbackTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sentimentIcon = item.sentimentEnum == FeedbackSentiment.positive
+    final sentiment = item.sentimentEnum;
+    final sentimentIcon = sentiment == FeedbackSentiment.positive
         ? Icons.thumb_up_outlined
-        : item.sentimentEnum == FeedbackSentiment.negative
+        : sentiment == FeedbackSentiment.negative
         ? Icons.thumb_down_outlined
         : Icons.remove_outlined;
+    // Colour follows sentiment (#2060): only negative feedback is an
+    // error; positive and neutral entries must not render in red.
+    final sentimentColor = sentiment == FeedbackSentiment.positive
+        ? theme.colorScheme.primary
+        : sentiment == FeedbackSentiment.negative
+        ? theme.colorScheme.error
+        : theme.colorScheme.onSurfaceVariant;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(sentimentIcon, size: AppIconSize.inline, color: theme.colorScheme.error),
+          Icon(sentimentIcon, size: AppIconSize.inline, color: sentimentColor),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -151,14 +160,14 @@ class _ReportedFeedbackTile extends StatelessWidget {
                       const SizedBox(width: 4),
                       Row(
                         children: List.generate(5, (i) {
-                          return Icon(
+                          return StatusIcon(
                             i < item.starRating
                                 ? Icons.star_rounded
                                 : Icons.star_outline_rounded,
                             size: AppIconSize.small,
-                            color: i < item.starRating
-                                ? Colors.amber
-                                : theme.colorScheme.onSurfaceVariant,
+                            tone: i < item.starRating
+                                ? StatusTone.warning
+                                : StatusTone.neutral,
                           );
                         }),
                       ),

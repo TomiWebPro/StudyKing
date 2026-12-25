@@ -1688,12 +1688,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     final archive = R99Style.maybeOf(context);
     // Figures without a frame, or beside each other in frames with nothing but
     // a figure in them, need less room than cards.
-    final columns =
-        ResponsiveUtils.breakpointOf(context).isLg ||
-            hasRoomBehind(context) &&
-                MediaQuery.textScalerOf(context).scale(16) < 21
-        ? 3
-        : 2;
+    final columns = hasRoomBehind(context)
+        ? (ResponsiveUtils.breakpointOf(context).isLg ||
+                  MediaQuery.textScalerOf(context).scale(16) < 21
+              ? 3
+              : 2)
+        : (ResponsiveUtils.breakpointOf(context).isXs ? 2 : 3);
     final gap = ResponsiveUtils.verticalSpacing(context);
     final valueStyle = archive == null
         ? AppTheme.kpiStyle(context)

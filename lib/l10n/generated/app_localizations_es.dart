@@ -691,6 +691,30 @@ class AppLocalizationsEs extends AppLocalizations {
   String get colorBlueGrey => 'Gris azulado';
 
   @override
+  String get colorBlack => 'Negro';
+
+  @override
+  String get colorRed => 'Rojo';
+
+  @override
+  String get colorBrown => 'Marrón';
+
+  @override
+  String get colorGrey => 'Gris';
+
+  @override
+  String get colorDefaultInk => 'Tinta predeterminada';
+
+  @override
+  String get strokeWidthThin => 'Trazo fino';
+
+  @override
+  String get strokeWidthMedium => 'Trazo medio';
+
+  @override
+  String get strokeWidthThick => 'Trazo grueso';
+
+  @override
   String get profile => 'Perfil';
 
   @override
@@ -964,6 +988,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get retry => 'Reintentar';
 
   @override
+  String get retryNotAllowed =>
+      'No se puede reintentar esta tarea: solo se pueden reintentar las tareas fallidas';
+
+  @override
   String get signOutConfirmation => '¿Está seguro de que desea cerrar sesión?';
 
   @override
@@ -1004,6 +1032,40 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupAndRestore => 'Copia de seguridad';
+
+  @override
+  String get storageRecoveryNeeded =>
+      'Algunos registros de estudio no se pudieron leer durante la actualización del almacenamiento';
+
+  @override
+  String storageRecoveryDescription(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count registros se conservaron de forma segura en cuarentena cifrada.',
+      one: '1 registro se conservó de forma segura en cuarentena cifrada.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageRecoveryComplete =>
+      'Se recuperaron todos los registros conservados.';
+
+  @override
+  String storageRecoveryPartial(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Se recuperaron $count registros; el resto permanece en cuarentena.',
+      one: 'Se recuperó 1 registro; el resto permanece en cuarentena.',
+      zero:
+          'Los registros aún no se pudieron recuperar y permanecen en cuarentena.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get backupAndRestoreTooltip => 'Copia de seguridad y restaurar';
@@ -1074,6 +1136,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String importSkippedBoxes(String boxes) {
+    return 'Sin tocar porque se omitieron registros: $boxes';
+  }
 
   @override
   String importRestoredWithMigrationError(String error) {
@@ -1498,6 +1565,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get quickGuideIsThinking => 'Guía Rápida está pensando...';
+
+  @override
+  String get assistantResponding => 'El asistente está respondiendo';
+
+  @override
+  String get assistantResponseComplete => 'Respuesta completa';
 
   @override
   String get suggestedPrompts => 'Sugerencias';
@@ -1943,7 +2016,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 60 %)';
+  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 70 %)';
 
   @override
   String get uploadContent => 'Subir contenido';
@@ -2136,9 +2209,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get adjustPlan => 'Ajustar plan';
-
-  @override
-  String get dismiss => 'Descartar';
 
   @override
   String get voiceInput => 'Entrada de voz';
@@ -2499,7 +2569,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get aboutApplicationName => 'StudyKing';
 
   @override
-  String get aboutVersion => 'v1.0.0';
+  String get aboutVersion => 'Versión no disponible';
 
   @override
   String get aboutLegalese => '© 2026 StudyKing.';
@@ -2748,6 +2818,16 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get accuracyTrend => 'Tendencia de precisión';
+
+  @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Tendencia de precisión en los últimos $count intentos: $correct correctos ($percent de precisión), último $last.';
+  }
 
   @override
   String get loadingSyllabusProgress =>
@@ -4240,6 +4320,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get calendar => 'Calendario';
 
   @override
+  String get calendarRestDay => 'Día de descanso';
+
+  @override
+  String get calendarMilestoneDeadline => 'Fecha límite de hito';
+
+  @override
   String get redistribute => 'Redistribuir';
 
   @override
@@ -4589,6 +4675,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String welcomeBackExtendedDays(int days) {
+    return '¡Bienvenido de nuevo! Han pasado $days días. Empecemos con una sesión corta y enfocada.';
+  }
+
+  @override
   String get absenceDetectedTitle => 'Ausencia detectada';
 
   @override
@@ -4678,11 +4769,18 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dismissAllMissed => 'Descartar todas las perdidas';
 
   @override
+  String get dismissAllMissedConfirm =>
+      '¿Descartar todas las lecciones perdidas? Se marcarán como canceladas y no se puede deshacer.';
+
+  @override
   String get dismissSession => 'Descartar sesión';
 
   @override
   String get dismissStaleSessionConfirmation =>
       '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
+
+  @override
+  String get dismiss => 'Descartar';
 
   @override
   String get keepSession => 'Conservar sesión';
@@ -5073,6 +5171,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get defaultLessonGoal => 'Comprender el tema';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'No pudimos adaptar este plan de clase, así que se usará un plan estándar para el tema.';
+
+  @override
   String get sectionIntroduction => 'Introducción';
 
   @override
@@ -5154,6 +5256,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return 'Copia de seguridad guardada, pero no se pudo compartir. Archivo: $path';
   }
 
   @override
@@ -5271,6 +5378,37 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupBoxDbVersion => 'Versión de la BD';
+
+  @override
+  String get backupBoxBulkIngestionJobs => 'Ingesta masiva';
+
+  @override
+  String get backupBoxConceptMaps => 'Mapas conceptuales';
+
+  @override
+  String get backupBoxFlashcards => 'Tarjetas de repaso';
+
+  @override
+  String get backupBoxIdleTasks => 'Tareas en segundo plano';
+
+  @override
+  String get backupBoxLearningPreferences => 'Preferencias de aprendizaje';
+
+  @override
+  String get backupBoxLessonFeedback => 'Comentarios de lecciones';
+
+  @override
+  String get backupBoxLessonRecaps => 'Resúmenes de clases';
+
+  @override
+  String get backupBoxPlanAdvisorSuggestions =>
+      'Sugerencias del asesor de planes';
+
+  @override
+  String get backupBoxPlanContext => 'Contexto del plan';
+
+  @override
+  String get backupBoxStudyGuides => 'Guías de estudio';
 
   @override
   String get apiKeyPlaintextWarning =>
@@ -5715,6 +5853,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get reprocess => 'Reprocesar';
+
+  @override
+  String get sourceProcessingInterrupted =>
+      'El procesamiento se interrumpió por un reinicio de la aplicación. Reprocesa esta fuente para continuar.';
 
   @override
   String sourcesCount(int count) {
@@ -6163,6 +6305,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get answerOptions => 'Opciones de respuesta';
 
   @override
+  String markOptionCorrect(int number) {
+    return 'Marcar la opción $number como correcta';
+  }
+
+  @override
   String get addOption => 'Agregar opción';
 
   @override
@@ -6274,6 +6421,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String importFailedWithError(String error) {
     return 'Importación fallida: $error';
+  }
+
+  @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'La copia de seguridad se restauró, pero sus claves de API heredadas no se pudieron guardar: $error';
   }
 
   @override
@@ -7282,6 +7434,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get uploadPhotoOfWork => 'Sube una foto de tu trabajo';
+
+  @override
+  String get describeYourGraphAnswer => 'Describe tu gráfico con texto...';
 
   @override
   String get interpretingImage => 'Interpretando imagen…';
