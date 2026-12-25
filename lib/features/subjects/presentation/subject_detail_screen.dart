@@ -20,6 +20,7 @@ import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -250,14 +251,11 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                     ],
                                   ),
                                 ),
-                                Semantics(
-                                  label: l10n.settings,
-                                  child: IconButton(
-                                    icon: const Icon(Icons.more_vert),
-                                    color: theme.colorScheme.onPrimary,
-                                    tooltip: l10n.moreOptions,
-                                    onPressed: () => _showMoreOptions(),
-                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.more_vert),
+                                  color: theme.colorScheme.onPrimary,
+                                  tooltip: l10n.moreOptions,
+                                  onPressed: () => _showMoreOptions(),
                                 ),
                               ],
                             ),
@@ -693,6 +691,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.sessionDetails),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -704,12 +703,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             if (correct > 0)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(l10n.correctOf(correct, questions)),
-                  ],
-                ),
+                child: Text(l10n.correctOf(correct, questions)),
               ),
           ],
         ),
@@ -727,10 +721,18 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label),
-          Text(value, style: const TextStyle(fontWeight: AppWeight.emphasis)),
+          Expanded(child: Text(label)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: AppWeight.emphasis),
+            ),
+          ),
         ],
       ),
     );
@@ -759,7 +761,11 @@ class _SubjectSourcesTab extends ConsumerStatefulWidget {
 
 class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
   static final Logger _logger = const Logger('SubjectDetailScreen.SubjectSourcesTab');
-  SourceRepository get _sourceRepo => widget.sourceRepository ?? SourceRepository();
+  // One repository instance for the whole tab lifetime; falls back to the
+  // shared ingestion provider instead of constructing a new repository on
+  // every access.
+  late final SourceRepository _sourceRepo =
+      widget.sourceRepository ?? ref.read(ingestionSourceRepositoryProvider);
   List<_SourceItem> _items = [];
   bool _isLoading = true;
   bool _loadFailed = false;
