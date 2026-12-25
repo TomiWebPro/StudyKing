@@ -3,6 +3,26 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
+/// How far text may scale, by the role it plays. This is the single owner of
+/// the per-role caps: call sites ask for a role instead of re-deriving a
+/// clamp from [MediaQuery.textScalerOf] inline.
+enum TextScaleRole {
+  /// Glyphs and glyph-sized decorations that must keep pace with the text
+  /// around them (icons, progress rings).
+  icon(1.5),
+
+  /// Compact chrome labels in fixed-height slots (bottom navigation).
+  label(1.35),
+
+  /// Reading text: the documented app-wide 1.0-2.0 range.
+  body(2.0);
+
+  const TextScaleRole(this.maxScaleFactor);
+
+  /// Largest multiple of the unscaled size this role may render at.
+  final double maxScaleFactor;
+}
+
 enum ScreenBreakpoint {
   xs,
   sm,
@@ -32,9 +52,13 @@ class ResponsiveUtils {
     return ScreenBreakpoint.lg;
   }
 
-  /// Full-region loading indicator. Inline progress stays small.
-  static double loadingSize(BuildContext context) =>
-      breakpointOf(context).isTablet ? 48 : 36;
+  /// Full-region loading indicator. Inline progress stays small. The ring
+  /// keeps pace with text like an icon so a scaled label never overtakes it.
+  static double loadingSize(BuildContext context) => scaleFor(
+    context,
+    TextScaleRole.icon,
+    breakpointOf(context).isTablet ? 48 : 36,
+  );
 
   // Widths describe the usable content between screen gutters. ScreenAppBar
   // and centeredPadding take these values directly. Use the form width for
@@ -64,8 +88,25 @@ class ResponsiveUtils {
     return padding + EdgeInsets.symmetric(horizontal: extra);
   }
 
+  /// Scales [base] for [role]: never below its 1.0x size, never above the
+  /// role's cap.
+  static double scaleFor(
+    BuildContext context,
+    TextScaleRole role,
+    double base,
+  ) => MediaQuery.textScalerOf(
+    context,
+  ).scale(base).clamp(base, base * role.maxScaleFactor);
+
+  /// Applies [role]'s cap to every text style below [child].
+  static Widget withTextScaleRole(TextScaleRole role, Widget child) =>
+      MediaQuery.withClampedTextScaling(
+        maxScaleFactor: role.maxScaleFactor,
+        child: child,
+      );
+
   static double iconSize(BuildContext context, double base) =>
-      MediaQuery.textScalerOf(context).scale(base).clamp(base, base * 1.5);
+      scaleFor(context, TextScaleRole.icon, base);
 
   /// Equal-height cards within each row, with the final row sharing all columns.
   static Widget cardRows(
