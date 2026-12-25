@@ -227,6 +227,7 @@ ProactiveEngagementTriggers _buildTriggers({
   _FakeSessionRepository? sessions,
   _FakeSpacedRepetitionService? spaced,
   _FakePlannerService? planner,
+  RestDaysLoader? restDaysLoader,
   DateTime? now,
   Clock? clock,
 }) {
@@ -241,6 +242,7 @@ ProactiveEngagementTriggers _buildTriggers({
       return Result.success((dueResult.data ?? []).length);
     },
     scheduledLessonsLoader: () => plannerFake.getScheduledLessons(),
+    restDaysLoader: restDaysLoader,
     l10n: lookupAppLocalizations(const Locale('en')),
     clock: resolvedClock,
   );
@@ -264,6 +266,49 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data!.consecutiveDays, 4);
         expect(result.data!.studiedToday, isFalse);
+        expect(result.data!.atRisk, isTrue);
+      },
+    );
+
+    test(
+      'a planned rest day today preserves the streak and is not at risk '
+      '(#3958)',
+      () async {
+        final now = _defaultNow;
+        final sessions = _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(4, now: now);
+        final triggers = _buildTriggers(
+          sessions: sessions,
+          now: now,
+          restDaysLoader: () async => Result.success({now.dateOnly}),
+        );
+
+        final result = await triggers.checkStreakAtRisk();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.consecutiveDays, 4);
+        expect(result.data!.studiedToday, isFalse);
+        expect(result.data!.atRisk, isFalse);
+      },
+    );
+
+    test(
+      'a failed rest-day read falls back to no rest days, never a zeroed '
+      'streak (#3958)',
+      () async {
+        final now = _defaultNow;
+        final sessions = _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(4, now: now);
+        final triggers = _buildTriggers(
+          sessions: sessions,
+          now: now,
+          restDaysLoader: () async => Result.failure('plan boom'),
+        );
+
+        final result = await triggers.checkStreakAtRisk();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.consecutiveDays, 4);
         expect(result.data!.atRisk, isTrue);
       },
     );
@@ -1052,6 +1097,44 @@ void main() {
     );
 
     test(
+      'two lessons on one topic are each notified once, not merged',
+      () async {
+        // #3753: the in-memory dedupe key must be per lesson, not per
+        // localized message - two lessons can share topic, title and
+        // minute-precision start time.
+        final now = DateTime(2026, 3, 30, 9);
+        final start = now.add(const Duration(hours: 5));
+        Session lesson(String id) => Session(
+              id: id,
+              studentId: 's1',
+              topicId: 'topic-shared',
+              startTime: start,
+              status: SessionStatus.planned,
+              tutorMetadata: TutorMetadata(topicTitle: 'Shared topic'),
+            );
+        final planner = _FakePlannerService()
+          ..lessons = [lesson('l1'), lesson('l2')];
+        final nudges = _FakeSchedulerNudgeRepo();
+        final notif = _FakeSchedulerNotificationService();
+        final scheduler = buildScheduler(
+          sessions: _FakeSessionRepository(),
+          spaced: _FakeSpacedRepetitionService(),
+          planner: planner,
+          nudges: nudges,
+          notif: notif,
+          now: now,
+        );
+
+        await scheduler.sendProactiveTriggerNudges();
+        expect(notif.lessons, hasLength(2));
+
+        // A repeated tick must not stack duplicates.
+        await scheduler.sendProactiveTriggerNudges();
+        expect(notif.lessons, hasLength(2));
+      },
+    );
+
+    test(
       'morning check fires proactive nudges without a direct send call',
       () async {
         final now = DateTime(2026, 3, 30, 9);
@@ -1339,6 +1422,28 @@ void main() {
       expect(notif.mentored, 1);
     });
 
+    test('starting again does not postpone the next check (#3758)', () async {
+      final nudges = _FakeSchedulerNudgeRepo();
+      final scheduler = buildScheduler(
+        sessions: _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(2),
+        spaced: _FakeSpacedRepetitionService(),
+        planner: _FakePlannerService(),
+        nudges: nudges,
+        notif: _FakeSchedulerNotificationService(),
+      );
+      const interval = Duration(milliseconds: 400);
+      await scheduler.startProactiveTriggerChecks(interval: interval);
+      try {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await scheduler.startProactiveTriggerChecks(interval: interval);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(nudges.stored, isNotEmpty);
+      } finally {
+        await scheduler.stopProactiveTriggerChecks();
+      }
+    });
+
     test('periodic timer fires a send without opening chat', () async {
       final sessions = _FakeSessionRepository()
         ..allSessions = _streakEndingYesterday(2);
@@ -1473,6 +1578,7 @@ class _FakeSchedulerAdherenceRepo extends PlanAdherenceRepository {
   Future<Result<int>> getConsecutiveLowAdherenceDays(
     String studentId, {
     double threshold = 0.5,
+    Set<DateTime> restDays = const {},
   }) async {
     return Result.success(0);
   }

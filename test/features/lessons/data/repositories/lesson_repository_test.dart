@@ -14,8 +14,7 @@ class _FakeLessonRepository extends LessonRepository {
   final Map<String, LessonBlock> _blockStorage = {};
 
   @override
-  Future<void> init() async {
-  }
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async {
@@ -436,6 +435,30 @@ void main() {
         expect(lesson.data!.subjectId, 'original-sub');
         expect(lesson.data!.topicId, 'original-topic');
       });
+
+      test('two concurrent addBlock calls keep both blocks', () async {
+        await repo.create(createTestLesson(id: 'concurrent-lesson'));
+        final first = repo.addBlock(LessonBlock(
+          id: 'cb1',
+          subjectId: 'math',
+          lessonId: 'concurrent-lesson',
+          type: LessonBlockType.text,
+          content: 'First',
+        ));
+        final second = repo.addBlock(LessonBlock(
+          id: 'cb2',
+          subjectId: 'math',
+          lessonId: 'concurrent-lesson',
+          type: LessonBlockType.example,
+          content: 'Second',
+        ));
+
+        final results = await Future.wait([first, second]);
+
+        expect(results.every((r) => r.isSuccess), isTrue);
+        final blocksResult = await repo.getBlocksForLesson('concurrent-lesson');
+        expect(blocksResult.data!.map((b) => b.id).toSet(), {'cb1', 'cb2'});
+      });
     });
 
     group('getBlocksForLesson', () {
@@ -602,9 +625,11 @@ void main() {
     });
 
     group('init', () {
-      test('error during init is logged and rethrown', () async {
+      test('error during init returns Result.failure instead of throwing', () async {
         final repo = _FailingInitLessonRepository();
-        await expectLater(repo.init(), throwsException);
+        final result = await repo.init();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to open box'));
       });
     });
 

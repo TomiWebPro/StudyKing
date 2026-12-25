@@ -1,3 +1,4 @@
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -136,6 +137,21 @@ class _ClosedBoxQuestionRepository extends QuestionRepository {
       );
 }
 
+/// Repository whose reads fail like a closed or corrupt Hive box:
+/// `Result.failure` with null data, the shape #2466 confused with notFound.
+class _FailingReadQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<Question?>> get(String key) async {
+    return Result.failure('questions box read failed');
+  }
+
+  @override
+  Box<Question> get box => _FakeBox<Question>();
+
+  @override
+  bool get isOpen => true;
+}
+
 class FakeAttemptRepository extends AttemptRepository {
   final _FakeBox<StudentAttempt> _box = _FakeBox<StudentAttempt>();
 
@@ -175,6 +191,8 @@ class _SpyEngine extends SpacedRepetitionEngine {
   bool scheduleCalled = false;
   String? lastQuestionId;
   int? lastGrade;
+  Duration? lastMinInterval;
+  Duration? lastMaxInterval;
 
   @override
   SM2Result scheduleReview({
@@ -182,15 +200,21 @@ class _SpyEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     scheduleCalled = true;
     lastQuestionId = questionId;
     lastGrade = grade;
+    lastMinInterval = minInterval;
+    lastMaxInterval = maxInterval;
     return super.scheduleReview(
       questionId: questionId,
       grade: grade,
       currentData: currentData,
       now: now,
+      minInterval: minInterval,
+      maxInterval: maxInterval,
     );
   }
 }
@@ -250,10 +274,37 @@ void main() {
       expect(updated.srDataJson!, contains('"log"'));
     });
 
+    test('passes the persisted SR interval bounds to the engine', () async {
+      questionRepo._storage['q1'] = _makeQuestion('q1');
+
+      final result = await service.updateNextReviewDate('q1', 0.95);
+
+      expect(result.isSuccess, isTrue);
+      expect(spyEngine.scheduleCalled, isTrue);
+      // No settings box is open in this test, so the engine receives the
+      // SrConfig defaults; with a box open it receives the stored values.
+      expect(spyEngine.lastMinInterval, const Duration(days: 1));
+      expect(spyEngine.lastMaxInterval, const Duration(days: 365));
+    });
+
     test('returns a failure when the question does not exist', () async {
       final result = await service.updateNextReviewDate('missing', 0.9);
       expect(result.isFailure, isTrue);
       expect(result.error, contains('notFound'));
+    });
+
+    test('propagates a storage read failure instead of reporting notFound',
+        () async {
+      final failingService = SpacedRepetitionService(
+        questionRepo: _FailingReadQuestionRepository(),
+        attemptRepo: attemptRepo,
+      );
+
+      final result = await failingService.updateNextReviewDate('q1', 0.9);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'questions box read failed');
+      expect(result.error, isNot(contains('notFound')));
     });
   });
 
@@ -402,6 +453,45 @@ void main() {
         expect(check.data, dueIds.contains(entry.id),
             reason: 'queue and single check disagree on ${entry.id}');
       }
+    });
+
+    test('isDue boundary: exactly now and past are due, future is not',
+        () {
+      final now = DateTime(2026, 6, 1, 12);
+      expect(SpacedRepetitionService.isDue(now, now), isTrue,
+          reason: 'scheduled time reached');
+      expect(
+          SpacedRepetitionService.isDue(
+              now.subtract(const Duration(hours: 1)), now),
+          isTrue,
+          reason: 'one hour overdue');
+      expect(
+          SpacedRepetitionService.isDue(
+              now.add(const Duration(minutes: 1)), now),
+          isFalse,
+          reason: 'one minute in the future');
+      expect(SpacedRepetitionService.isDue(null, now), isTrue,
+          reason: 'never practiced');
+    });
+
+    test(
+        'a question 30 minutes overdue is counted by the badge and served by the session',
+        () async {
+      final now = DateTime.now();
+      questionRepo._storage['soon'] = _makeQuestion('soon',
+          nextReview: now.subtract(const Duration(minutes: 30)));
+      questionRepo._storage['future'] = _makeQuestion('future',
+          nextReview: now.add(const Duration(days: 1)));
+      questionRepo._storage['new'] = _makeQuestion('new');
+
+      final badge = await service.getSubjectDueCount('math');
+      final session = await service.getPracticeQuestions('math');
+      final counts = await service.getPracticeCountsBySubject(['math']);
+
+      expect(badge.data, 2,
+          reason: '30-minute-overdue + never practiced');
+      expect(session.data!.map((q) => q.id).toSet(), {'soon', 'new'});
+      expect(counts.data!['math'], 2);
     });
   });
 
@@ -667,6 +757,50 @@ void main() {
     });
   });
 
+  group('SpacedRepetitionService.getQuestionsDueForReview daily limit', () {
+    late FakeQuestionRepository questionRepo;
+
+    SpacedRepetitionService serviceWithLimit(int limit) =>
+        SpacedRepetitionService(
+          questionRepo: questionRepo,
+          attemptRepo: FakeAttemptRepository(),
+          dailyReviewLimit: () => limit,
+        );
+
+    setUp(() {
+      questionRepo = FakeQuestionRepository();
+    });
+
+    void seedDue(int count) {
+      for (var i = 0; i < count; i++) {
+        questionRepo._storage['q$i'] =
+            _makeQuestion('q$i', nextReview: DateTime(2020, 1, i + 1));
+      }
+    }
+
+    test('caps the due queue at the injected daily review limit', () async {
+      seedDue(8);
+      final result = await serviceWithLimit(5)
+          .getQuestionsDueForReview(asOf: DateTime(2026, 1, 1));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(5));
+      // Most-overdue first: the cap keeps the most urgent reviews.
+      expect(result.data!.first.id, 'q0');
+      expect(result.data!.last.id, 'q4');
+    });
+
+    test('returns the whole queue when the limit is 0 (unlimited)', () async {
+      seedDue(8);
+      final result = await serviceWithLimit(0)
+          .getQuestionsDueForReview(asOf: DateTime(2026, 1, 1));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(8));
+    });
+  });
+
+
   group('SpacedRepetitionService.getPracticeCountsBySubject', () {
     late FakeQuestionRepository questionRepo;
     late SpacedRepetitionService service;
@@ -769,3 +903,4 @@ class _FailingSpacedRepetitionService extends SpacedRepetitionService {
     return Result.failure('inner failure');
   }
 }
+

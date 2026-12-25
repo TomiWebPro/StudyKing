@@ -124,4 +124,44 @@ void main() {
       expect(AdapterDecodeUtils.safeStringMap({'a': 1, 2: 'x'}), isNull);
     });
   });
+
+  group('AdapterDecodeUtils.safeString (#2740)', () {
+    test('returns a String unchanged', () {
+      expect(
+        AdapterDecodeUtils.safeString('badge', fallback: '', context: 'test'),
+        'badge',
+      );
+    });
+
+    test('null (legacy frame without the field) uses the fallback', () {
+      expect(
+        AdapterDecodeUtils.safeString(null, fallback: 'x', context: 'test'),
+        'x',
+      );
+    });
+
+    test('wrong-typed value uses the fallback instead of throwing', () {
+      expect(
+        AdapterDecodeUtils.safeString(42, fallback: '', context: 'test'),
+        '',
+      );
+      expect(
+        AdapterDecodeUtils.safeString({'a': 1}, fallback: 'x', context: 'test'),
+        'x',
+      );
+    });
+  });
+
+  group('AdapterDecodeUtils.enumOrNull (#2578)', () {
+    test('returns the value at a valid index', () {
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, 1), _Sample.beta);
+    });
+
+    test('out-of-range, null and wrong-typed values return null', () {
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, 99), isNull);
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, -1), isNull);
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, null), isNull);
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, 'beta'), isNull);
+    });
+  });
 }

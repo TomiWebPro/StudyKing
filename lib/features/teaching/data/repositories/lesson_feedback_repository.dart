@@ -13,15 +13,26 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
       : _uuid = uuid ?? const Uuid(),
         super(boxName: HiveBoxNames.lessonFeedback);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.lessonFeedback);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.lessonFeedback);
+    }, context: 'LessonFeedbackRepository.init');
   }
 
   Future<Result<void>> saveFeedback(LessonFeedbackModel feedback) async {
     try {
       if (!isOpen) {
         _logger.w('lessonFeedback box not open; attempting lazy open');
-        await openBox(HiveBoxNames.lessonFeedback);
+        final initResult = await init();
+        if (initResult.isFailure) {
+          _logger.w(
+            'Failed to initialize lessonFeedback box',
+            initResult.error,
+          );
+          return Result.failure(
+            'Failed to save lesson feedback: ${initResult.error}',
+          );
+        }
       }
       if (!isOpen) {
         return Result.failure('Lesson feedback box unavailable');
@@ -121,6 +132,9 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
     }, context: 'getByMessage');
   }
 
+  /// All reported feedback across every student. Unscoped by design for
+  /// an explicit global/admin view only (#2818); user-facing providers
+  /// must use [getReportedByStudent] for the active student instead.
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
     if (!isOpen) {
       _logger.w('Lesson feedback box unavailable');

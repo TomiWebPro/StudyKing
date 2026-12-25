@@ -33,6 +33,7 @@ class _ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     if (_script.isEmpty) return Result.success('done');
@@ -120,6 +121,14 @@ void main() {
 
       expect(pendingRepo.actions, hasLength(2));
       expect(second['pendingActionId'], isNot(equals(first['pendingActionId'])));
+    });
+
+    test('proposals made in quick succession never share an id', () async {
+      for (var days = 1; days <= 20; days++) {
+        await tool.execute({...proposalArgs(), 'daysValue': days});
+      }
+
+      expect(pendingRepo.actions, hasLength(20));
     });
 
     test('ignores a caller-supplied confirmationToken', () async {

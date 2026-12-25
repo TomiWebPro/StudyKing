@@ -275,6 +275,77 @@ void main() {
     });
 
     // -----------------------------------------------------------------------
+    // createIfTextUnique
+    // -----------------------------------------------------------------------
+    group('createIfTextUnique', () {
+      test('creates a question when the text is new', () async {
+        final result = await repository.createIfTextUnique(createTestQuestion());
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isTrue);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('skips a stored duplicate ignoring case and whitespace', () async {
+        await repository.create(
+          createTestQuestion(id: 'q1', text: 'What is 2+2?'),
+        );
+
+        final result = await repository.createIfTextUnique(
+          createTestQuestion(id: 'q2', text: '  what is 2+2?  '),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isFalse);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('two overlapping creates persist the text once', () async {
+        final results = await Future.wait([
+          repository.createIfTextUnique(
+            createTestQuestion(id: 'a', text: 'Same question?'),
+          ),
+          repository.createIfTextUnique(
+            createTestQuestion(id: 'b', text: 'same question?'),
+          ),
+        ]);
+
+        expect(results.where((result) => result.data == true).length, 1);
+        expect(results.where((result) => result.data == false).length, 1);
+        expect((await repository.getAll()).data!.length, 1);
+      });
+
+      test('returns failure when box is not open', () async {
+        final repo = QuestionRepository();
+        repo.attachBox(_UnopenableBox());
+
+        final result = await repo.createIfTextUnique(createTestQuestion());
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Question_box_not_open');
+      });
+
+      test('returns failure when box.put throws', () async {
+        final repo = QuestionRepository();
+        repo.attachBox(_ThrowingBox());
+
+        final result = await repo.createIfTextUnique(createTestQuestion());
+
+        expect(result.isFailure, isTrue);
+      });
+
+      test('releases the text reservation after a failed create', () async {
+        final throwing = QuestionRepository();
+        throwing.attachBox(_ThrowingBox());
+        await throwing.createIfTextUnique(createTestQuestion());
+
+        final result = await repository.createIfTextUnique(createTestQuestion());
+
+        expect(result.data, isTrue);
+      });
+    });
+
+    // -----------------------------------------------------------------------
     // get (inherited from Repository)
     // -----------------------------------------------------------------------
     group('get', () {
@@ -722,15 +793,50 @@ void main() {
         );
         final before = await repository.get('ai-1');
         expect(before.data!.validationStatus, ValidationStatus.pending);
+        expect(before.data!.answerVerification, AnswerVerification.unverified);
 
         final result = await repository.setValidationStatus(
           'ai-1',
           ValidationStatus.approved,
+          answerVerification: AnswerVerification.verified,
+          verificationSource: VerificationSource.humanReview,
         );
 
         expect(result.isSuccess, isTrue);
         final after = await repository.get('ai-1');
         expect(after.data!.validationStatus, ValidationStatus.approved);
+        // #3309: status and verification land in the same write.
+        expect(after.data!.answerVerification, AnswerVerification.verified);
+        expect(
+          after.data!.verificationSource,
+          VerificationSource.humanReview,
+        );
+      });
+
+      test('omitted verification keeps the stored value (#3309)', () async {
+        await repository.create(
+          Question(
+            id: 'ai-3',
+            text: 'AI question',
+            type: QuestionType.typedAnswer,
+            subjectId: 's1',
+            topicId: 't1',
+            answerVerification: AnswerVerification.verified,
+            verificationSource: VerificationSource.automatedCheck,
+            createdAt: DateTime(2026, 5, 12),
+            updatedAt: DateTime(2026, 5, 12),
+          ),
+        );
+
+        await repository.setValidationStatus('ai-3', ValidationStatus.pending);
+
+        final after = await repository.get('ai-3');
+        expect(after.data!.validationStatus, ValidationStatus.pending);
+        expect(after.data!.answerVerification, AnswerVerification.verified);
+        expect(
+          after.data!.verificationSource,
+          VerificationSource.automatedCheck,
+        );
       });
 
       test('can return an approved question to the review queue', () async {
@@ -792,6 +898,123 @@ void main() {
     });
 
     // -----------------------------------------------------------------------
+    // answer verification invalidation (#3309)
+    // -----------------------------------------------------------------------
+    group('answer verification invalidation', () {
+      Question verified({String id = 'v-1', String text = 'Verified?'}) =>
+          createTestQuestion(
+            id: id,
+            text: text,
+            markscheme: createTestMarkscheme(),
+          ).copyWith(
+            answerVerification: AnswerVerification.verified,
+            verificationSource: VerificationSource.humanReview,
+          );
+
+      test('resets a verified key when the markscheme answer changes',
+          () async {
+        await repository.create(verified());
+
+        final stored = (await repository.get('v-1')).data!;
+        final result = await repository.save(
+          'v-1',
+          stored.copyWith(markscheme: createTestMarkscheme(answer: 'Lyon')),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final after = (await repository.get('v-1')).data!;
+        expect(after.markscheme!.correctAnswer, 'Lyon');
+        expect(after.answerVerification, AnswerVerification.unverified);
+        expect(after.verificationSource, VerificationSource.none);
+      });
+
+      test('resets when only the question text changes', () async {
+        await repository.create(verified());
+
+        final stored = (await repository.get('v-1')).data!;
+        await repository.save('v-1', stored.copyWith(text: 'Rewritten?'));
+
+        final after = (await repository.get('v-1')).data!;
+        expect(after.text, 'Rewritten?');
+        expect(after.answerVerification, AnswerVerification.unverified);
+        expect(after.verificationSource, VerificationSource.none);
+      });
+
+      test('resets when the options change', () async {
+        await repository.create(verified());
+
+        final stored = (await repository.get('v-1')).data!;
+        await repository.save('v-1', stored.copyWith(options: const ['A', 'B']));
+
+        final after = (await repository.get('v-1')).data!;
+        expect(after.answerVerification, AnswerVerification.unverified);
+        expect(after.verificationSource, VerificationSource.none);
+      });
+
+      test('keeps verification for writes that do not change grading content',
+          () async {
+        await repository.create(verified());
+
+        final stored = (await repository.get('v-1')).data!;
+        final result = await repository.save(
+          'v-1',
+          stored.copyWith(nextReview: DateTime(2026, 6, 1)),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final after = (await repository.get('v-1')).data!;
+        expect(after.answerVerification, AnswerVerification.verified);
+        expect(after.verificationSource, VerificationSource.humanReview);
+      });
+
+      test('a later approval can re-verify the edited key', () async {
+        await repository.create(verified());
+        final stored = (await repository.get('v-1')).data!;
+        await repository.save(
+          'v-1',
+          stored.copyWith(markscheme: createTestMarkscheme(answer: 'Lyon')),
+        );
+
+        final result = await repository.setValidationStatus(
+          'v-1',
+          ValidationStatus.approved,
+          answerVerification: AnswerVerification.verified,
+          verificationSource: VerificationSource.humanReview,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final after = (await repository.get('v-1')).data!;
+        expect(after.answerVerification, AnswerVerification.verified);
+        expect(after.verificationSource, VerificationSource.humanReview);
+      });
+
+      test('updateMarkscheme resets the verification it replaces', () async {
+        await repository.create(verified());
+
+        final result = await repository.updateMarkscheme(
+          'v-1',
+          createTestMarkscheme(answer: 'Rome'),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final after = (await repository.get('v-1')).data!;
+        expect(after.markscheme!.correctAnswer, 'Rome');
+        expect(after.answerVerification, AnswerVerification.unverified);
+        expect(after.verificationSource, VerificationSource.none);
+      });
+
+      test('a new question keeps the verification it is created with',
+          () async {
+        final result = await repository.create(verified(id: 'new-1'));
+
+        expect(result.isSuccess, isTrue);
+        final after = (await repository.get('new-1')).data!;
+        expect(after.answerVerification, AnswerVerification.verified);
+        expect(after.verificationSource, VerificationSource.humanReview);
+      });
+    });
+
+    // -----------------------------------------------------------------------
     // delete (inherited from Repository)
     // -----------------------------------------------------------------------
     group('delete', () {
@@ -802,7 +1025,14 @@ void main() {
       });
 
       test('does not throw for non-existent question', () async {
-        await repository.delete('none');
+        await repository.create(createTestQuestion(id: 'keep'));
+
+        final result = await repository.delete('none');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('none')).data, isNull);
+        // The unrelated question must survive the no-op delete.
+        expect((await repository.get('keep')).data, isNotNull);
       });
 
       test('delete does not affect other questions', () async {

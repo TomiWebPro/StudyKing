@@ -28,6 +28,7 @@ class FakeLlmForEvaluator extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     if (shouldThrow) throw Exception('Simulated LLM throw');
     if (shouldFail) return Result.failure('LLM failure');

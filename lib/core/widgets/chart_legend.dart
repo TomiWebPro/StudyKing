@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 
 const double _labelGap = 6;
 
@@ -110,7 +111,7 @@ class ChartRampSwatch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = color.computeLuminance() > 0.4 ? Colors.black : Colors.white;
+    final ink = ColorUtils.contrastingTextColor(color);
     return Container(
       width: size,
       height: size,

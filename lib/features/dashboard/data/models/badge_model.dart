@@ -2,9 +2,13 @@ import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 @HiveType(typeId: 8)
 class BadgeModel extends HiveObject {
+  static final Logger _logger = const Logger('BadgeModel');
+
+
   @HiveField(0)
   final String id;
 
@@ -51,16 +55,27 @@ class BadgeModel extends HiveObject {
         'criteria': criteria,
       };
 
-  factory BadgeModel.fromJson(Map<String, dynamic> json) => BadgeModel(
-    id: json['id'] as String,
-    studentId: json['studentId'] as String,
-    name: json['name'] as String,
-    description: json['description'] as String,
-    iconName: json['iconName'] as String? ?? 'emoji_events',
-    category: json['category'] as String? ?? 'general',
-    unlockedAt: json['unlockedAt'] != null ? DateTime.parse(json['unlockedAt'] as String) : null,
-    criteria: json['criteria'] is Map ? Map<String, dynamic>.from(json['criteria'] as Map) : null,
-  );
+  factory BadgeModel.fromJson(Map<String, dynamic> json) {
+    final unlockedAt = json['unlockedAt'] != null
+        ? DateTime.tryParse(json['unlockedAt'] as String)
+        : null;
+    if (unlockedAt == null) {
+      _logger.w(
+        'BadgeModel ${json['id']} is missing a valid unlockedAt; '
+        'using epoch sentinel instead of current time',
+      );
+    }
+    return BadgeModel(
+      id: json['id'] as String,
+      studentId: json['studentId'] as String,
+      name: json['name'] as String,
+      description: json['description'] as String,
+      iconName: json['iconName'] as String? ?? 'emoji_events',
+      category: json['category'] as String? ?? 'general',
+      unlockedAt: unlockedAt ?? DateTimeCodec.unknown,
+      criteria: json['criteria'] is Map ? Map<String, dynamic>.from(json['criteria'] as Map) : null,
+    );
+  }
 }
 
 class BadgeDefinitions {
@@ -90,6 +105,8 @@ class BadgeDefinitions {
       checkKey: 'accuracyExact',
       checkOperator: CheckOperator.greaterOrEqual,
       checkValue: 90,
+      // One lucky answer is not 90% accuracy (#539).
+      minAttempts: 20,
     ),
     BadgeDefinition(
       id: 'daily_streak',
@@ -111,7 +128,8 @@ class BadgeDefinitions {
       id: 'week_streak',
       iconName: 'calendar_month',
       category: 'consistency',
-      checkKey: 'weeklyActivity',
+      // "A full week" means seven different days, not seven answers (#539).
+      checkKey: 'activeDaysLast7',
       checkOperator: CheckOperator.greaterOrEqual,
       checkValue: 7,
     ),
@@ -144,6 +162,9 @@ class BadgeDefinition {
   final CheckOperator checkOperator;
   final num checkValue;
 
+  /// Fewest attempts before the badge can unlock at all.
+  final int minAttempts;
+
   const BadgeDefinition({
     required this.id,
     String? name,
@@ -153,11 +174,16 @@ class BadgeDefinition {
     required this.checkKey,
     required this.checkOperator,
     required this.checkValue,
+    this.minAttempts = 0,
   }) : _name = name, _description = description;
 
   bool isSatisfiedBy(Map<String, dynamic> stats) {
     final value = stats[checkKey];
     if (value == null) return false;
+    if (minAttempts > 0 &&
+        ((stats['totalAttempts'] as num?) ?? 0) < minAttempts) {
+      return false;
+    }
 
     final numValue = value is String ? num.tryParse(value) ?? 0 : value as num;
 

@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/questions/presentation/widgets/file_upload_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -14,6 +17,26 @@ Widget buildApp(Widget widget) {
     home: Scaffold(body: widget),
   );
 }
+
+/// Flattens the whole semantics tree into a list of node data.
+List<SemanticsData> allSemanticsData(WidgetTester tester) {
+  final result = <SemanticsData>[];
+  void visit(SemanticsNode node) {
+    result.add(node.getSemanticsData());
+    node.visitChildren((child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+  return result;
+}
+
+/// Every node exposed to assistive technologies as a button.
+List<SemanticsData> buttonNodes(WidgetTester tester) => allSemanticsData(tester)
+    .where((data) => data.flagsCollection.isButton == true)
+    .toList();
 
 /// Hand-written fake that keeps the platform pick in flight until the test
 /// completes it, so tests can dispose the widget mid-pick.
@@ -200,6 +223,39 @@ void main() {
       expect(find.text('notes.txt'), findsOneWidget);
     });
 
+    testWidgets('submits the exact bytes of a real temp file', (tester) async {
+      final previous = FilePickerPlatform.instance;
+      final picker = FakePendingFilePickerPlatform();
+      FilePickerPlatform.instance = picker;
+      addTearDown(() => FilePickerPlatform.instance = previous);
+      final dir = Directory.systemTemp.createTempSync('file_upload_widget_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/essay.png')
+        ..writeAsBytesSync(<int>[
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3,
+        ]);
+      String? submission;
+      await tester.pumpWidget(buildApp(FileUploadWidget(
+        currentAnswer: null,
+        isSubmitted: false,
+        onAnswerChanged: (value) => submission = value,
+      )));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Upload file'));
+      picker.completePick(FilePickerResult([PlatformFile(
+        name: file.uri.pathSegments.last,
+        path: file.path,
+        size: file.lengthSync(),
+        readStream: Stream<List<int>>.value(file.readAsBytesSync()),
+      )]));
+      await tester.pumpAndSettle();
+
+      final parts = submission!.split('||');
+      expect(parts.first, 'essay.png');
+      // The persisted payload must be the file's real bytes, so the
+      // evaluator can type it from magic bytes (#2143).
+      expect(base64Decode(parts.last), file.readAsBytesSync());
+    });
+
     group('dispose mid-flight', () {
       testWidgets('skips setState and answer callback when disposed while pick is in flight',
           (tester) async {
@@ -252,6 +308,55 @@ void main() {
           FilePickerPlatform.instance = previousPlatform;
           debugPrint = previousDebugPrint;
         }
+      });
+    });
+
+    group('semantics (#3784)', () {
+      testWidgets('exposes exactly one button node labelled by the visible text',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(
+          buildApp(
+            FileUploadWidget(
+              currentAnswer: null,
+              isSubmitted: false,
+              onAnswerChanged: (_) {},
+            ),
+          ),
+        );
+
+        final nodes = allSemanticsData(tester);
+        final buttons = buttonNodes(tester);
+        expect(buttons, hasLength(1), reason: 'no nested duplicate button node');
+        expect(buttons.single.label, 'Upload file');
+        expect(buttons.single.hasAction(SemanticsAction.tap), isTrue);
+        expect(
+          nodes.where((data) => data.hasAction(SemanticsAction.tap)),
+          hasLength(1),
+        );
+
+        handle.dispose();
+      });
+
+      testWidgets('keeps one button node when a file is attached',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(
+          buildApp(
+            FileUploadWidget(
+              currentAnswer: 'notes.txt||/tmp/notes.txt',
+              isSubmitted: false,
+              onAnswerChanged: (_) {},
+            ),
+          ),
+        );
+
+        final buttons = buttonNodes(tester);
+        expect(buttons, hasLength(1), reason: 'no nested duplicate button node');
+        expect(buttons.single.label, 'File attached');
+        expect(buttons.single.hasAction(SemanticsAction.tap), isTrue);
+
+        handle.dispose();
       });
     });
   });

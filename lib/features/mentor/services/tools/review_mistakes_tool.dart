@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -76,15 +77,12 @@ class ReviewMistakesTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) {
-      _logger.w('review_mistakes called with no studentId');
-      return {
-        'success': false,
-        'error': 'no_student_id',
-        'message': 'No student is currently active. Cannot review mistakes.',
-      };
-    }
+    // A failed/empty student id is an error, never a query id.
+    final (:studentId, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
 
     final subjectId =
         (args['subjectId']?.toString() ?? '').normalized.ifEmpty(
@@ -130,7 +128,7 @@ class ReviewMistakesTool extends AgentTool {
         daysBack > 0 ? DateTime.now().subtract(Duration(days: daysBack)) : null;
 
     final result = await _mistakeReviewService.getMistakesFromSession(
-      studentId: studentId,
+      studentId: studentId!,
       subjectId: subjectId,
       after: after,
     );
@@ -176,13 +174,18 @@ class ReviewMistakesTool extends AgentTool {
     final question = mistake.question;
     final topic = question.topic;
     final markschemePoints = question.markscheme?.markschemePoints;
+    final userAnswer = mistake.attempt?.userAnswer ?? '';
     return {
       'questionId': question.id,
       'questionText': question.text,
       'concept': question.topicId,
       if (topic != null && topic.isNotEmpty) 'topic': topic,
       'subjectId': question.subjectId,
-      'userAnswer': mistake.attempt?.userAnswer ?? '',
+      // Binary answers (drawings/images) are never replayed into the model
+      // context: they are persisted as a descriptor, and legacy raw payloads
+      // are dropped here too (#3798).
+      if (userAnswer.isNotEmpty && !isBinaryAnswer(userAnswer))
+        'userAnswer': userAnswer,
       'correctAnswer': mistake.correctAnswer,
       'explanation': mistake.explanation,
       'markschemeExplanation': mistake.explanation,

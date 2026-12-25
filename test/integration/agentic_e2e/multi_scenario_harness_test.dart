@@ -181,13 +181,17 @@ void main() {
         description: 'Four-tool sequence: weak->plan->schedule->stats',
       ),
       _ScenarioDef(
-        name: 'malformed_args_degradation',
+        name: 'malformed_args_rejected',
         script: [
           'TOOL_CALL: record\nARGUMENTS: {this is invalid json}',
           'Proceeding with empty arguments.',
         ],
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
-        passVerifier: (r) => r.toolCalls.isEmpty && r.content.isNotEmpty && r.error == null,
+        // #396: malformed args never execute; the model gets a parse-error
+        // observation and its retry turn becomes the final content.
+        passVerifier: (r) => r.toolCalls.isEmpty &&
+            r.content.contains('Proceeding with empty arguments.') &&
+            r.error == null,
         description: 'Malformed JSON args are not executed',
       ),
       _ScenarioDef(
@@ -214,8 +218,10 @@ void main() {
         name: 'max_iterations_guard',
         script: List.generate(AgentLoop.maxIterations + 1, (_) => 'TOOL_CALL: record\nARGUMENTS: {}'),
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
+        // #397: cap exhaustion reports the limit, not fabricated success.
         passVerifier: (r) => r.toolCalls.length == AgentLoop.maxIterations &&
-            r.content.contains('completed the required actions'),
+            r.content.contains('stopped after 10 tool steps without finishing') &&
+            !r.content.contains('completed the required actions'),
         description: 'Max iterations guard prevents infinite loops',
       ),
       _ScenarioDef(
