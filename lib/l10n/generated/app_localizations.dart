@@ -2563,6 +2563,18 @@ abstract class AppLocalizations {
   /// **'Quick Guide is thinking...'**
   String get quickGuideIsThinking;
 
+  /// Screen-reader status while an AI reply streams into the chat
+  ///
+  /// In en, this message translates to:
+  /// **'Assistant is responding'**
+  String get assistantResponding;
+
+  /// Screen-reader announcement once an AI reply has finished streaming
+  ///
+  /// In en, this message translates to:
+  /// **'Response complete'**
+  String get assistantResponseComplete;
+
   /// Label for suggested prompt chips
   ///
   /// In en, this message translates to:
