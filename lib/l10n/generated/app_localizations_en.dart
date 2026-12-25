@@ -1961,7 +1961,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Weak Areas (Accuracy < 60%)';
+  String get weakAreasAccuracy => 'Weak Areas (Accuracy < 70%)';
 
   @override
   String get uploadContent => 'Upload Content';
@@ -4622,6 +4622,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dismissAllMissed => 'Dismiss All Missed';
+
+  @override
+  String get dismissAllMissedConfirm =>
+      'Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.';
 
   @override
   String get dismissSession => 'Dismiss session';
