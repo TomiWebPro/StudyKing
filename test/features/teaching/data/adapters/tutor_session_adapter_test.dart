@@ -40,6 +40,8 @@ void main() {
         totalMessages: 30,
         totalTokensUsed: 5000,
         lessonId: 'lesson-1',
+        evaluatedExercisesJson:
+            '[{"questionText":"q","studentAnswer":"a","result":{"score":0.9,"explanation":"ok"},"evaluatedAt":"2026-12-19T09:00:00.000Z"}]',
       );
 
       final writeCache = <int, dynamic>{};
@@ -67,6 +69,28 @@ void main() {
       expect(restored.totalMessages, session.totalMessages);
       expect(restored.totalTokensUsed, session.totalTokensUsed);
       expect(restored.lessonId, session.lessonId);
+      expect(restored.evaluatedExercisesJson, session.evaluatedExercisesJson);
+    });
+
+    test('defaults the checkpoint field for rows written before it existed',
+        () {
+      final adapter = TutorSessionAdapter();
+      final session = TutorSession(
+        id: 'ts-legacy',
+        studentId: 'student1',
+        subjectId: 'subj1',
+        topicId: 'topic1',
+        topicTitle: 'Legacy',
+        startTime: DateTime.utc(2024, 6, 15, 10, 0),
+      );
+      // A pre-#3495 row has no field 20 at all.
+      final writeCache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(writeCache), session);
+      writeCache.remove(20);
+
+      final restored = adapter.read(TestBinaryReader(writeCache));
+
+      expect(restored.evaluatedExercisesJson, '[]');
     });
 
     test('read and write round-trips with null endTime', () {

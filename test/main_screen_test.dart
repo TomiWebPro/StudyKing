@@ -1688,7 +1688,7 @@ void main() {
         expect(tutorRepo.lastRequestedStudentId, 'test-student');
 
         await tester.tap(
-          find.widgetWithText(FilledButton, l10n.discardAndExit),
+          find.widgetWithText(TextButton, l10n.discardAndExit),
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));

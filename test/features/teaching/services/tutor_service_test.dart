@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +37,7 @@ import 'package:studyking/features/practice/services/spaced_repetition_service.d
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
@@ -116,6 +118,17 @@ class FakeTutorSessionRepository extends TutorSessionRepository {
         .where((s) =>
             s.studentId == studentId && s.status == SessionStatus.inProgress)
         .toList());
+  }
+
+  /// Mirrors the real repository's overwrite-by-id semantics: the last saved
+  /// copy of a session is the persisted one.
+  @override
+  Future<Result<TutorSession?>> getSession(String id) async {
+    TutorSession? latest;
+    for (final session in _sessions) {
+      if (session.id == id) latest = session;
+    }
+    return Result.success(latest);
   }
 }
 
@@ -3749,6 +3762,122 @@ void main() {
         final session = await tutorService.getActiveSession('student-1');
         expect(session.data, isNotNull);
         expect(session.data!.status, equals(SessionStatus.inProgress));
+      });
+    });
+
+    group('mid-lesson checkpoint and resume (#3495)', () {
+      // A fresh service sharing the same storage simulates a process death:
+      // nothing lives in memory, only the persisted TutorSession row does.
+      TutorService freshService() => TutorService(
+            database: database,
+            llmService: llmService,
+            masteryService: masteryService,
+            spacedRepetitionService: FakeSpacedRepetitionService(),
+            modelId: 'test-model',
+            exerciseEvaluator: exerciseEvaluator,
+            conversationRepository: conversationRepo,
+            planOrchestrator: FakePlanAdherenceOrchestrator(),
+            masteryRecorder: masteryRecorder,
+            learningAnalytics: learningAnalytics,
+          );
+
+      Future<ConversationManager> startWithTwoExercises() async {
+        exerciseEvaluator.score = 0.9;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        exerciseEvaluator.score = 0.2;
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 3').toList();
+        return manager;
+      }
+
+      test('checkpoint persists answered exercises on the in-progress row',
+          () async {
+        final manager = await startWithTwoExercises();
+        expect(manager.evaluatedExercises, hasLength(2));
+
+        final result = await tutorService.checkpointSession();
+
+        expect(result.isSuccess, isTrue);
+        final stored = await tutorSessionRepo.getSession(manager.sessionId);
+        expect(stored.data, isNotNull);
+        expect(stored.data!.status, SessionStatus.inProgress);
+        expect(stored.data!.endTime, isNull);
+        expect(stored.data!.evaluatedExercisesJson, isNot('[]'));
+      });
+
+      test('a resumed lesson after a restart records each answer exactly once',
+          () async {
+        final manager = await startWithTwoExercises();
+        await tutorService.checkpointSession();
+
+        final restarted = freshService();
+        final resumed = await restarted.resumeLesson(
+          sessionId: manager.sessionId,
+          localeName: 'en',
+        );
+
+        expect(resumed.isSuccess, isTrue);
+        expect(resumed.data!.evaluatedExercises, hasLength(2));
+        expect(resumed.data!.exerciseCount, 2);
+        expect(resumed.data!.evaluatedExercises.first.studentAnswer, '2x = 4');
+        expect(resumed.data!.evaluatedExercises.last.studentAnswer, 'x = 3');
+
+        await restarted.endLesson();
+
+        // Exactly one attempt per pre-restart answer, not zero and not four.
+        expect(masteryRecorder.recordedAttempts, hasLength(2));
+        final stored = await tutorSessionRepo.getSession(manager.sessionId);
+        expect(stored.data!.status, SessionStatus.completed);
+        // Cleared after recording: a stale copy can never write through twice.
+        expect(stored.data!.evaluatedExercisesJson, '[]');
+      });
+
+      test('refuses to resume a completed session and does not re-record',
+          () async {
+        final manager = await startWithTwoExercises();
+        await tutorService.endLesson();
+        expect(masteryRecorder.recordedAttempts, hasLength(2));
+
+        final restarted = freshService();
+        final resumed = await restarted.resumeLesson(
+          sessionId: manager.sessionId,
+          localeName: 'en',
+        );
+
+        expect(resumed.isFailure, isTrue);
+        expect(masteryRecorder.recordedAttempts, hasLength(2));
+      });
+
+      test('a corrupt checkpoint entry is skipped, the rest still resume',
+          () async {
+        final manager = await startWithTwoExercises();
+        await tutorService.checkpointSession();
+        final stored = await tutorSessionRepo.getSession(manager.sessionId);
+        final encoded = jsonDecode(stored.data!.evaluatedExercisesJson) as List;
+        await tutorSessionRepo.saveSession(stored.data!.copyWith(
+          evaluatedExercisesJson: jsonEncode([
+            encoded.first,
+            {'studentAnswer': 'cannot be graded'},
+          ]),
+        ));
+
+        final restarted = freshService();
+        final resumed = await restarted.resumeLesson(
+          sessionId: manager.sessionId,
+          localeName: 'en',
+        );
+
+        expect(resumed.isSuccess, isTrue);
+        expect(resumed.data!.evaluatedExercises, hasLength(1));
       });
     });
 
