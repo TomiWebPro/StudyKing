@@ -1,4 +1,5 @@
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -6,7 +7,6 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/token_estimator.dart';
-import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Refresh mastery analysis as an off-period prep task (Vision Next-Term
 /// §4.1, §4.3).
@@ -84,13 +84,16 @@ class RefreshMasteryTool extends PrepTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final explicitStudentId = args['studentId'] as String? ?? '';
-    final studentId = explicitStudentId.isNotEmpty
-        ? explicitStudentId
-        : (_studentIdService.getStudentId().data ?? '');
-
+    final explicitStudentId = (args['studentId'] as String? ?? '').trim();
+    var studentId = explicitStudentId;
     if (studentId.isEmpty) {
-      return {'success': false, 'error': 'No student ID available'};
+      // A failed/empty student id is an error, never a query id.
+      final (studentId: id, error: readError) = AgentTool.readStudentId(
+        _studentIdService.getStudentId(),
+        tool: name,
+      );
+      if (readError != null) return readError;
+      studentId = id!;
     }
 
     // Vision §4.2: consult the preparation budget. Light tasks (no LLM calls)
