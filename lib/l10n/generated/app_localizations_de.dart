@@ -4732,9 +4732,6 @@ class AppLocalizationsDe extends AppLocalizations {
       'Möchtest du diese Sitzung wirklich verwerfen? Sie wird mit der bisherigen Lernzeit als beendet markiert.';
 
   @override
-  String get dismiss => 'Schließen';
-
-  @override
   String get keepSession => 'Sitzung behalten';
 
   @override

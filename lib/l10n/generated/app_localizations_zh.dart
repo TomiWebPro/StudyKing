@@ -4510,9 +4510,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dismissStaleSessionConfirmation => '确定要忽略这次学习吗？它会按目前已学习的时间标记为完成。';
 
   @override
-  String get dismiss => '忽略';
-
-  @override
   String get keepSession => '保留';
 
   @override

@@ -573,7 +573,6 @@
   "noPlanForToday": "Heute kein Plan",
   "planAdjustmentSuggested": "Seit {count,plural,=1{1 Tag} other{{count} Tagen}} hältst du dich wenig an den Plan. Möchtest du deinen Lernplan anpassen?",
   "adjustPlan": "Plan anpassen",
-  "dismiss": "Schließen",
   "voiceInput": "Spracheingabe",
   "captureImage": "Bild aufnehmen",
   "camera": "Kamera",

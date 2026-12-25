@@ -7723,12 +7723,6 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
   String get dismissStaleSessionConfirmation;
 
-  /// Affirmative button that dismisses the stale session
-  ///
-  /// In en, this message translates to:
-  /// **'Dismiss'**
-  String get dismiss;
-
   /// Negative button that keeps the stale session
   ///
   /// In en, this message translates to:

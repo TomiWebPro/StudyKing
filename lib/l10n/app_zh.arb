@@ -573,7 +573,6 @@
   "noPlanForToday": "今天没有计划",
   "planAdjustmentSuggested": "你已经有 {count,plural,other{{count} 天}}计划执行率偏低。要调整学习计划吗？",
   "adjustPlan": "调整计划",
-  "dismiss": "忽略",
   "voiceInput": "语音输入",
   "captureImage": "拍摄图片",
   "camera": "相机",

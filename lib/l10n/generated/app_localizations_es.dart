@@ -4765,9 +4765,6 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
 
   @override
-  String get dismiss => 'Descartar';
-
-  @override
   String get keepSession => 'Conservar sesión';
 
   @override
