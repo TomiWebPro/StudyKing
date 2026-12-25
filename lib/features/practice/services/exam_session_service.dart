@@ -175,6 +175,10 @@ class ExamSessionService {
   bool get isActive => _isActive;
   DateTime get examStartTime => _examStartTime;
 
+  /// The current time on the same clock the countdown uses, so callers
+  /// deciding whether a resumed exam is still live agree with the timer.
+  DateTime get now => _clock.now();
+
   List<Question> selectQuestions({
     required List<Question> pool,
     required ExamConfig config,
@@ -289,8 +293,17 @@ class ExamSessionService {
     ];
   }
 
-  void startExam(ExamConfig config) {
-    _examStartTime = _clock.now();
+  void startExam(ExamConfig config, {DateTime? startedAt}) {
+    // A resumed exam keeps its original start so the countdown reflects the
+    // time already spent instead of restarting the full duration (#3482).
+    // It is capped at the exam's own duration: a draft older than the time
+    // limit is already over, and the downtime between launches must never
+    // be credited to the saved session or its countdown (#3707).
+    final now = _clock.now();
+    final duration = Duration(minutes: config.durationMinutes);
+    final start = startedAt ?? now;
+    _examStartTime =
+        now.difference(start) > duration ? now.subtract(duration) : start;
     _isActive = true;
     examActiveNotifier.value = true;
     timeRemainingNotifier.value = Duration(minutes: config.durationMinutes);
@@ -399,7 +412,18 @@ class ExamSessionService {
         wasAutoSubmitted: autoSubmitted,
       );
 
-      final studentId = _studentIdService.getStudentId().data ?? '';
+      // A failed read used to collapse to '' and persist the exam session
+      // under no student, hiding it from every per-student history/export
+      // query. Surface the failure instead of masking it.
+      final studentIdResult = _studentIdService.getStudentId();
+      final studentId = studentIdResult.data;
+      if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
+        _logger.w(
+          'Student id unavailable; not saving exam session or result',
+          studentIdResult.error,
+        );
+        return Result.failure(studentIdResult.error ?? 'Student id unavailable');
+      }
       final session = Session(
         id: 'exam_${_examStartTime.millisecondsSinceEpoch}',
         studentId: studentId,
@@ -408,7 +432,9 @@ class ExamSessionService {
         startTime: _examStartTime,
         endTime: endTime,
         actualDurationMs: endTime.difference(_examStartTime).inMilliseconds,
-        questionsAnswered: questionResults.length,
+        // Skipped questions were never answered: counting them inflates the
+        // denominator of getSubjectStats' average score (#2180).
+        questionsAnswered: questionResults.where((r) => !r.wasSkipped).length,
         correctAnswers: result.totalCorrect,
         completed: true,
         tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],

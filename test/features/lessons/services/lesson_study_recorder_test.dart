@@ -35,24 +35,20 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   bool fail = false;
 
   @override
-  Future<Result<void>> recordAttempt({
+  Future<Result<void>> recordTopicAttempt({
     required String studentId,
     required String topicId,
-    required String questionId,
     required bool isCorrect,
     required int confidence,
     required int timeSpentMs,
     String? subtopicId,
     String? subjectId,
-    DateTime? sm2NextReview,
-    DateTime? now,
   }) async {
     if (fail) return Result.failure('mastery write failed');
     attempts.add({
       'studentId': studentId,
       'topicId': topicId,
       'subjectId': subjectId,
-      'questionId': questionId,
       'isCorrect': isCorrect,
       'confidence': confidence,
       'timeSpentMs': timeSpentMs,
@@ -152,8 +148,8 @@ void main() {
       expect(session.startTime, now.subtract(const Duration(minutes: 12, seconds: 30)));
     });
 
-    test('feeds graded answers to mastery with lesson-scoped question ids and '
-        'skips ungraded ones', () async {
+    test('feeds graded answers to topic mastery and skips ungraded ones',
+        () async {
       final result = await recorder.recordStudy(
         studentId: 'st1',
         lesson: _lesson(),
@@ -168,9 +164,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(masteryService.attempts, hasLength(2));
-      expect(masteryService.attempts[0]['questionId'], 'lesson_l1_b1');
       expect(masteryService.attempts[0]['isCorrect'], isTrue);
-      expect(masteryService.attempts[1]['questionId'], 'lesson_l1_b3');
       expect(masteryService.attempts[1]['isCorrect'], isFalse);
       // Ungraded answers still count as answered questions for the session.
       expect(sessionRepo.saved.single.questionsAnswered, 3);

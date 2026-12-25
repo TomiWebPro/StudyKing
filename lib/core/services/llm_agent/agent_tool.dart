@@ -4,6 +4,7 @@ import 'package:meta/meta.dart' show protected;
 
 import '../../errors/result.dart';
 import '../../utils/logger.dart';
+import '../../utils/string_extensions.dart';
 import '../../utils/token_estimator.dart';
 import '../llm_task_manager.dart';
 import '../prep_budget.dart';
@@ -91,36 +92,150 @@ abstract class AgentTool {
 
   /// Tolerantly parse an integer tool argument.
   ///
-  /// LLMs routinely emit JSON strings for numeric parameters despite the
-  /// `"type": "integer"` schema (e.g. `{"days": "30"}`). Accept a `num`
-  /// or a numeric string; return null when the argument is absent or
-  /// unparseable. Untrusted LLM input must never be downcast with
-  /// `as num?` — that throws on a string.
-  static int? intArg(Map<String, dynamic> args, String key) {
-    final value = args[key];
-    if (value == null) return null;
-    if (value is num) return value.toInt();
-    return int.tryParse(value.toString());
-  }
+  /// Thin front door for [LlmNum.intOrNull]; see the shared codec for the
+  /// accepted spellings and the logging of rejected values.
+  static int? intArg(Map<String, dynamic> args, String key) =>
+      LlmNum.intOrNull(args[key], field: key);
 
   /// Parse an integer tool argument and clamp it to [[min], [max]].
   ///
-  /// LLM-emitted numbers are untrusted: a negative `limit` makes
-  /// `Iterable.take` throw `RangeError`, and a huge one bypasses the
-  /// intended cap. Returns [fallback] (also clamped) when the argument
-  /// is absent or unparseable, so defaults are unchanged.
+  /// Thin front door for [LlmNum.boundedInt]; the codec logs any raw value
+  /// it replaces with [fallback] instead of silently using the default.
   static int boundedIntArg(
     Map<String, dynamic> args,
     String key, {
     required int fallback,
     required int min,
     required int max,
-  }) {
-    final value = intArg(args, key) ?? fallback;
-    if (value < min) return min;
-    if (value > max) return max;
-    return value;
+  }) =>
+      LlmNum.boundedInt(
+        args[key],
+        fallback: fallback,
+        min: min,
+        max: max,
+        field: key,
+      );
+
+  /// Tolerantly parse a string tool argument.
+  ///
+  /// LLMs routinely emit numbers for string ids (e.g. `{"subjectId": 42}`).
+  /// Accept a `String` or a `num` (converted via `toString()`); return null
+  /// when the argument is absent or of an unexpected type. Untrusted LLM
+  /// input must never be downcast with `as String?` - that throws on a num.
+  static String? stringArg(Map<String, dynamic> args, String key) {
+    final value = args[key];
+    if (value == null) return null;
+    if (value is String) return value;
+    if (value is num) return value.toString();
+    return null;
   }
+
+  /// Tolerantly parse a boolean tool argument.
+  ///
+  /// LLMs routinely emit `"false"` (string) or `0`/`1` (number) for boolean
+  /// parameters despite the `"type": "boolean"` schema. Accept a `bool`, a
+  /// `"true"`/`"false"` string (case-insensitive, trimmed), or a `num`
+  /// (`0` -> false, any other number -> true); return null when the argument
+  /// is absent or unparseable. Untrusted LLM input must never be downcast
+  /// with `as bool?` - that throws on a string.
+  static bool? boolArg(Map<String, dynamic> args, String key) {
+    final value = args[key];
+    if (value == null) return null;
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final normalized = value.normalized;
+      if (normalized == 'true' || normalized == '1') return true;
+      if (normalized == 'false' || normalized == '0') return false;
+      return null;
+    }
+    return null;
+  }
+}
+
+/// The single decoder for LLM-emitted numeric values.
+///
+/// Models routinely emit numbers as strings (`"30"`), as integral doubles
+/// (`30.0`), with stray whitespace (`" 5 "`) or even `NaN`. Every layer that
+/// reads them (tool arguments, `ConfirmationGate` fingerprints, model JSON
+/// decoders such as `LessonSection.fromJson`) must agree on what counts as a
+/// number, otherwise the same value is a number in one layer and a missing
+/// value in another (silently replaced by a local default). Do not add local
+/// re-implementations; extend this codec instead.
+abstract final class LlmNum {
+  static final Logger _logger = const Logger('LlmNum');
+
+  /// Decodes [value] to a finite [num], or null.
+  ///
+  /// Accepts a [num] or a numeric string after trimming. Rejects NaN and
+  /// Infinity: they cannot be encoded as JSON and poison arithmetic.
+  static num? tryNum(Object? value) {
+    if (value == null) return null;
+    final num? parsed;
+    if (value is num) {
+      parsed = value;
+    } else {
+      parsed = num.tryParse(value.toString().trim());
+    }
+    if (parsed == null || !parsed.isFinite) return null;
+    return parsed;
+  }
+
+  /// Decodes an integer argument, or null when it is absent/unparseable.
+  ///
+  /// A finite number is truncated toward zero (`30.7` -> 30), matching the
+  /// historical `num.toInt()` behaviour for JSON numbers. A raw value that
+  /// is present but rejected is logged instead of silently becoming null.
+  static int? intOrNull(Object? value, {String? field}) {
+    final parsed = tryNum(value);
+    if (parsed == null) {
+      if (value != null) {
+        _logger.w('${_label(field)}ignored non-numeric value "$value"');
+      }
+      return null;
+    }
+    return parsed.toInt();
+  }
+
+  /// Decodes an integer argument and clamps it to [[min], [max]].
+  ///
+  /// LLM-emitted numbers are untrusted: a negative `limit` makes
+  /// `Iterable.take` throw `RangeError`, and a huge one bypasses the intended
+  /// cap. Returns [fallback] (also clamped) when the argument is absent or
+  /// unparseable; a rejected raw value is logged with the default it was
+  /// replaced by, never dropped silently.
+  static int boundedInt(
+    Object? value, {
+    required int fallback,
+    required int min,
+    required int max,
+    String? field,
+  }) {
+    final clampedFallback =
+        fallback < min ? min : (fallback > max ? max : fallback);
+    final parsed = tryNum(value);
+    if (parsed == null) {
+      if (value != null) {
+        _logger.w(
+          '${_label(field)}ignored non-numeric value "$value"; '
+          'using default $clampedFallback',
+        );
+      }
+      return clampedFallback;
+    }
+    final intValue = parsed.toInt();
+    if (intValue < min) {
+      _logger.d('${_label(field)}clamped $intValue to minimum $min');
+      return min;
+    }
+    if (intValue > max) {
+      _logger.d('${_label(field)}clamped $intValue to maximum $max');
+      return max;
+    }
+    return intValue;
+  }
+
+  static String _label(String? field) => field == null ? '' : '$field: ';
 }
 
 class ToolRegistry {
