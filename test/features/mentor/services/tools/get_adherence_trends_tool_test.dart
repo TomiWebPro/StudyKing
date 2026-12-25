@@ -49,6 +49,25 @@ void main() {
       studentIdService = FakeStudentIdService('student-1');
     });
 
+    test(
+        'returns an error, not empty adherence data, when the student id '
+        'read fails', () async {
+      repo = FakePlanAdherenceRepository();
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService:
+            FakeStudentIdService('student-1', 'student box unavailable'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(result.containsKey('recommendation'), isFalse);
+      expect(result.containsKey('averageAdherence'), isFalse);
+    });
+
     group('architecture boundary', () {
       test('tool does not import other features', () {
         // Regression guard for the feature→feature import rule enforced by

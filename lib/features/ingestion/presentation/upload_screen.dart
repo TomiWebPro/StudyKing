@@ -79,6 +79,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   bool _isFetchingUrl = false;
   int _urlFetchGeneration = 0;
   bool _useFilePicker = false;
+
+  /// The URL (trimmed) that [_contentController] was scraped from, so a
+  /// later submit only reuses that text for the URL it belongs to (#495).
+  String? _scrapedUrl;
   bool _generateQuestions = true;
   bool _generateLessons = false;
   bool _generateSlideDecks = false;
@@ -171,14 +175,44 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   /// Maps a raw pipeline failure to its user-friendly localized message
   /// (#944) so codes such as `DUPLICATE:<id>:<title>` never reach the UI.
-  /// Falls back to the raw message if the pipeline cannot be resolved.
-  String _friendlyUploadError(Object? error) {
+  /// Returns null when the pipeline has no known mapping (#1991) so the
+  /// banner can show a generic localized message instead of raw exception
+  /// text or internal ids.
+  String? _friendlyUploadError(Object? error) {
     try {
-      return _getPipeline().userFriendlyError(error ?? '');
+      return _getPipeline().userFriendlyErrorOrNull(error ?? '');
     } catch (e) {
       _logger.w('Failed to map upload error to a friendly message', e);
-      return '$error';
+      return null;
     }
+  }
+
+  /// Reads the student id for the current upload. Returns null (and shows a
+  /// real error) when the id cannot be read, instead of ingesting under
+  /// `studentId: ''` and hiding the failure (#2238).
+  String? _resolveStudentId() {
+    String id;
+    final fixed = widget.fixedStudentId;
+    if (fixed != null) {
+      id = fixed;
+    } else {
+      final result = ref.read(studentIdServiceProvider).getStudentId();
+      if (result.isFailure) {
+        _logger.w('Failed to read student id: ${result.error}');
+        if (mounted) {
+          setState(() => _error = _UploadError.studentIdUnavailable);
+        }
+        return null;
+      }
+      id = result.data ?? '';
+    }
+    if (id.isEmpty) {
+      if (mounted) {
+        setState(() => _error = _UploadError.fillRequiredFields);
+      }
+      return null;
+    }
+    return id;
   }
 
   /// Resolves the current upload error against [l10n] at build time so the
@@ -190,7 +224,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       case _UploadError.modelNotConfigured:
         return l10n.modelNotConfigured;
       case _UploadError.uploadFailed:
-        return l10n.uploadFailed(_errorDetail);
+        return l10n.uploadFailed(
+          _errorDetail.isEmpty ? l10n.pipelineErrorUnexpected : _errorDetail,
+        );
+      case _UploadError.studentIdUnavailable:
+        return l10n.studentIdUnavailable;
       case null:
         return '';
     }
@@ -217,7 +255,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
     setState(() {
       _error = _UploadError.uploadFailed;
-      _errorDetail = _friendlyUploadError(error);
+      _errorDetail = _friendlyUploadError(error) ?? '';
       _isUploading = false;
       _isCancelling = false;
       _runToken = null;
@@ -439,6 +477,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _titleController.clear();
       _contentController.clear();
       _urlController.clear();
+      _scrapedUrl = null;
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -458,7 +497,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Future<void> _fetchUrlContent(String url) async {
+    if (_isFetchingUrl) return;
     final pipeline = _getPipeline();
+    final trimmedUrl = url.trim();
     // The fetch can outlive the input it was started for: the student may
     // switch to paste mode, type, or start another fetch meanwhile. Tag each
     // request and apply its response only while it is still the newest one
@@ -468,7 +509,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     setState(() => _isFetchingUrl = true);
 
     try {
-      final result = await pipeline.fetchAndScrapeUrl(url);
+      final result = await pipeline.fetchAndScrapeUrl(trimmedUrl);
       if (!mounted) return;
       if (generation != _urlFetchGeneration ||
           !_useUrlInput ||
@@ -477,14 +518,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         return;
       }
       final l10n = AppLocalizations.of(context)!;
-      if (result.isSuccess && result.data != null) {
+      final scraped = result.data?.trim() ?? '';
+      if (result.isSuccess && scraped.isNotEmpty) {
         setState(() {
           _contentController.text = result.data!;
+          _scrapedUrl = trimmedUrl;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.urlFetchSuccess)),
         );
       } else {
+        setState(() => _scrapedUrl = null);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.urlFetchFailed(result.error ?? l10n.unknownError)),
@@ -495,6 +539,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     } catch (e) {
       _logger.w('URL content fetch failed', e);
       if (mounted && generation == _urlFetchGeneration) {
+        setState(() => _scrapedUrl = null);
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -528,7 +573,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Future<void> _submitContent({bool fullPipeline = false}) async {
-    if (_isUploading) return;
+    if (_isUploading || _isFetchingUrl) return;
     // A new submit supersedes the previous outcome: hide the stale success
     // banner up front so every path (bulk enqueue included) starts clean.
     // The banner is never cleared right after being shown (#1317).
@@ -536,9 +581,21 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       setState(() => _uploadSucceeded = false);
     }
     final title = _titleController.text.trim();
+    // URL mode (#495/#496): submit the scraped page text for this URL when
+    // it is available; the bare URL is only the sourceUrl, never content.
+    // When nothing was scraped yet, the submit path scrapes below before
+    // anything reaches the pipeline.
+    final urlText = _useUrlInput ? _urlController.text.trim() : '';
+    final scrapedForUrl = _contentController.text.trim();
+    final hasScrapedForUrl = _useUrlInput &&
+        urlText.isNotEmpty &&
+        scrapedForUrl.isNotEmpty &&
+        _scrapedUrl != null &&
+        _scrapedUrl!.normalized == urlText.normalized;
     final content = _useUrlInput
-        ? _urlController.text.trim()
+        ? (hasScrapedForUrl ? scrapedForUrl : urlText)
         : _contentController.text.trim();
+    final sourceUrl = _useUrlInput ? urlText : '';
 
     // The title is required on every path, including bulk file upload,
     // which returns before the legacy required-fields guard below.
@@ -554,12 +611,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (_useFilePicker && _selectedFiles.isNotEmpty) {
       final service = _getBulkIngestionService();
       if (service != null) {
-        final studentId = widget.fixedStudentId ??
-            (ref.read(studentIdServiceProvider).getStudentId().data ?? '');
-        if (studentId.isEmpty) {
-          setState(() => _error = _UploadError.fillRequiredFields);
-          return;
-        }
+        final studentId = _resolveStudentId();
+        if (studentId == null) return;
         setState(() => _isUploading = true);
         try {
           await _enqueueBulkFiles(studentId, fullPipeline: fullPipeline);
@@ -599,9 +652,56 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final inferredType = _useFilePicker && _selectedFiles.isNotEmpty
           ? _inferSourceType(_selectedFiles.first.name)
           : _useUrlInput
-              ? _inferSourceType(content)
+              // #496: a URL is a web page, never a document type inferred
+              // from its path extension (a `.pdf` link must not become a
+              // pdf source whose extractor would persist the URL string as
+              // its text). Media URLs keep their real extraction path
+              // (#498 video links, #2605 image/audio/video).
+              ? (_isMediaSourceType(_inferSourceType(content))
+                  ? _inferSourceType(content)
+                  : SourceType.webPage)
               : SourceType.externalResource;
       final sourceType = _resolveUploadSourceType(inferredType);
+
+      // URL mode without a successful scrape for this exact URL (#495):
+      // scrape now and submit the page text. A failed/empty scrape rejects
+      // the submit instead of sending the bare URL as content. File picks
+      // never scrape (their content is the file path, handled below).
+      // Media URLs are exempt: image/audio/video links go straight to their
+      // OCR/ASR/video extractor, and the scraper rejects non-text content
+      // types, so scraping here would block a valid media submit
+      // (#498/#2605).
+      var effectiveContent = content;
+      final submittingFile =
+          _useFilePicker && _selectedFiles.isNotEmpty;
+      final submittingMediaUrl =
+          _useUrlInput && _isMediaSourceType(sourceType);
+      if (_useUrlInput &&
+          !submittingFile &&
+          !hasScrapedForUrl &&
+          !submittingMediaUrl) {
+        final scrapeResult = await pipeline.fetchAndScrapeUrl(urlText);
+        if (!mounted) return;
+        final scraped = scrapeResult.data?.trim() ?? '';
+        if (scrapeResult.isFailure || scraped.isEmpty) {
+          _logger.w(
+            'URL scrape on submit failed for $urlText',
+            scrapeResult.error,
+          );
+          setState(() {
+            _error = _UploadError.uploadFailed;
+            _errorDetail = l10n.urlFetchFailed(
+              scrapeResult.error ?? l10n.unknownError,
+            );
+            _isUploading = false;
+          });
+          _processingStopwatch.stop();
+          return;
+        }
+        effectiveContent = scraped;
+        _contentController.text = scrapeResult.data!;
+        _scrapedUrl = urlText;
+      }
 
       // Save Only (fullPipeline: false) must never run the LLM pipeline,
       // even when generation toggles are on (several default to on). The
@@ -693,7 +793,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
         final actualContent = (_useFilePicker && _selectedFiles.isNotEmpty)
             ? 'file://${_selectedFiles.first.path}'
-            : content;
+            : effectiveContent;
+
+        final studentId = _resolveStudentId();
+        if (studentId == null) return;
 
         final stageOrder = ProcessingStatus.values
             .where((s) => s != ProcessingStatus.pending && s != ProcessingStatus.failed)
@@ -705,12 +808,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           title: title,
           content: actualContent,
           type: sourceType,
-          studentId: widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? ''),
+          studentId: studentId,
           classificationModelId: classificationModelId,
           summarizationModelId: summarizationModelId,
           generationModelId: generationModelId,
           subjectId: _selectedSubjectId ?? '',
-          sourceUrl: _useUrlInput ? content : '',
+          sourceUrl: sourceUrl,
           possibleTopics: possibleTopics,
           generateQuestions: _generateQuestions,
           generateLessons: _generateLessons,
@@ -748,15 +851,18 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       } else {
         final actualContent = (_useFilePicker && _selectedFiles.isNotEmpty)
             ? 'file://${_selectedFiles.first.path}'
-            : content;
+            : effectiveContent;
+
+        final studentId = _resolveStudentId();
+        if (studentId == null) return;
 
         final result = await pipeline.processUpload(
           title: title,
           content: actualContent,
           type: sourceType,
-          studentId: widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? ''),
+          studentId: studentId,
           subjectId: _selectedSubjectId ?? '',
-          sourceUrl: _useUrlInput ? content : '',
+          sourceUrl: sourceUrl,
         );
         if (!mounted) return;
         if (result.isFailure) {
@@ -782,6 +888,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _urlController.clear();
         _selectedFiles = [];
         _useFilePicker = false;
+        _scrapedUrl = null;
       });
       if (mounted) {
         final sourceId = _lastSourceId;
@@ -831,13 +938,20 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       if (!mounted) return;
       setState(() {
         _error = _UploadError.uploadFailed;
-        _errorDetail = _friendlyUploadError(e);
+        _errorDetail = _friendlyUploadError(e) ?? '';
         _isUploading = false;
         _isCancelling = false;
         _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
       });
+    } finally {
+      _processingStopwatch.stop();
+      // Re-enable the buttons only once the run has actually returned
+      // (#1990) - notably after a cooperative cancel resolves.
+      if (mounted && _isUploading) {
+        setState(() => _isUploading = false);
+      }
     }
   }
 
@@ -1313,7 +1427,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
-                        onPressed: _isUploading ? null : () => _submitContent(fullPipeline: true),
+                        onPressed: (_isUploading || _isFetchingUrl)
+                            ? null
+                            : () => _submitContent(fullPipeline: true),
                         icon: _isUploading
                             ? ResponsiveUtils.loaderInTouchTarget()
                             : const Icon(Icons.cloud_upload),
@@ -1329,7 +1445,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: _isUploading
+                        onPressed: (_isUploading || _isFetchingUrl)
                             ? null
                             : () => _submitContent(fullPipeline: false),
                         icon: const Icon(Icons.save),
@@ -1569,4 +1685,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 }
 
-enum _UploadError { fillRequiredFields, modelNotConfigured, uploadFailed }
+enum _UploadError {
+  fillRequiredFields,
+  modelNotConfigured,
+  uploadFailed,
+  studentIdUnavailable,
+}

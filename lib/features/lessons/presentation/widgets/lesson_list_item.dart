@@ -14,19 +14,40 @@ class LessonListItem extends StatelessWidget {
   /// Vertical inset ListTile applies around the title column.
   static const double _tileVerticalPadding = 16;
 
+  /// Meta style for the block-count line. Available rows use the caption
+  /// role ([TextTheme.labelMedium]); unavailable rows keep their established
+  /// [TextTheme.labelLarge] weight and ink.
+  static TextStyle? _metaStyle(
+    BuildContext context, {
+    required bool unavailable,
+  }) {
+    final textTheme = Theme.of(context).textTheme;
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return unavailable
+        ? textTheme.labelLarge?.copyWith(
+            color: muted,
+            fontWeight: FontWeight.w600,
+          )
+        : textTheme.labelMedium?.copyWith(color: muted);
+  }
+
   /// Height the tile needs for a one-line title and a one-line meta row at
   /// the current text scale - what the loading skeleton must reserve.
   ///
   /// Mirrors the tile's own math ([firstLineHeight] from `titleSmall`, the
-  /// `labelLarge` meta line) so the skeleton never collapses to a fixed
-  /// [rowHeight] when text scales up. Titles or chips that wrap still grow
-  /// the real tile beyond this floor: ListTile treats `minTileHeight` as a
-  /// minimum, and the skeleton has no content to measure.
+  /// caption-role meta line from [_metaStyle]) so the skeleton never
+  /// collapses to a fixed [rowHeight] when text scales up. Unavailable rows
+  /// keep the taller `labelLarge` meta; that rare case may exceed this
+  /// floor: ListTile treats `minTileHeight` as a minimum, and the skeleton
+  /// has no content to measure.
   static double estimatedHeight(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
     final textTheme = Theme.of(context).textTheme;
     final titleStyle = textTheme.titleSmall!;
-    final metaStyle = textTheme.labelLarge ?? titleStyle;
+    final metaStyle =
+        _metaStyle(context, unavailable: false) ??
+        textTheme.labelLarge ??
+        titleStyle;
     final firstLine =
         scaler.scale(titleStyle.fontSize!) * (titleStyle.height ?? 1.3);
     final metaLine =
@@ -56,10 +77,11 @@ class LessonListItem extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final unavailable = lesson.blocks.isEmpty;
-    final textStyle = Theme.of(context).textTheme.labelLarge?.copyWith(
-      color: unavailable ? muted : Theme.of(context).colorScheme.onSurface,
-      fontWeight: FontWeight.w600,
-    );
+    // Block-count meta is a caption, not a second label (#226): labelMedium
+    // (12sp w500) in onSurfaceVariant restores the title > meta > chip
+    // hierarchy. Unavailable rows already render the intended caption role
+    // (muted ink), so their established style is kept unchanged.
+    final textStyle = _metaStyle(context, unavailable: unavailable);
     final titleStyle = Theme.of(context).textTheme.titleSmall!;
     final firstLineHeight =
         MediaQuery.textScalerOf(context).scale(titleStyle.fontSize!) *

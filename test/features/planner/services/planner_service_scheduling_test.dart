@@ -168,10 +168,11 @@ void main() {
           dailyCapMinutesProvider: () => cap,
         );
 
-    Future<void> seedPlannedLesson(DateTime day, int minutes) async {
+    Future<void> seedPlannedLesson(DateTime day, int minutes,
+        {String student = 'test-student'}) async {
       final seeded = Session(
         id: 'already-booked-$minutes',
-        studentId: 'test-student',
+        studentId: student,
         subjectId: 'sub_physics',
         topicId: 'topic-seeded',
         type: SessionType.tutoring,
@@ -182,6 +183,26 @@ void main() {
       );
       await sessionRepo.save(seeded.id, seeded);
     }
+
+    test('another profile cannot block a slot or exhaust the cap', () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final start = DateTime(day.year, day.month, day.day, 10);
+      await seedPlannedLesson(start, 60, student: 'other');
+      final planner = cappedService(60);
+      final result = await planner.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: start,
+        durationMinutes: 30,
+      );
+      expect(result.isSuccess, isTrue, reason: result.error);
+      final conflict = await planner.hasSchedulingConflict(
+        startTime: start,
+        durationMinutes: 30,
+      );
+      expect(conflict.data, isTrue);
+    });
 
     test('booking past the daily cap is blocked and books nothing', () async {
       final day = DateTime.now().add(const Duration(days: 2));
@@ -346,6 +367,29 @@ void main() {
     test('returns false when session does not exist', () async {
       final result = await service.cancelLesson('nonexistent-session');
       expect(result.data, isFalse);
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('returns failure (not false) when reading the session fails', () async {
+      sessionRepo.returnFailureOnGet = true;
+      final result = await service.cancelLesson('some-session');
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotNull);
+    });
+
+    test('returns failure (not false) when saving the cancellation fails',
+        () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final lessons = (await service.getScheduledLessons()).data!;
+      sessionRepo.returnFailureOnSave = true;
+      final result = await service.cancelLesson(lessons.first.id);
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotNull);
     });
 
     test('returns failure when get throws', () async {
@@ -406,6 +450,37 @@ void main() {
         durationMinutes: 30,
       );
       expect(result.data, isFalse);
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('returns failure (not false) when reading the session fails', () async {
+      sessionRepo.returnFailureOnGet = true;
+      final result = await service.rescheduleLesson(
+        sessionId: 'some-session',
+        newStartTime: DateTime.now().add(const Duration(days: 2)),
+        durationMinutes: 30,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotNull);
+    });
+
+    test('returns failure (not false) when saving the reschedule fails',
+        () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final lessons = (await service.getScheduledLessons()).data!;
+      sessionRepo.returnFailureOnSave = true;
+      final result = await service.rescheduleLesson(
+        sessionId: lessons.first.id,
+        newStartTime: DateTime.now().add(const Duration(days: 3)),
+        durationMinutes: 30,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotNull);
     });
 
     test('refuses when the session start changed since the proposal',

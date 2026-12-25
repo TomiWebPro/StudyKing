@@ -73,7 +73,8 @@ class _PendingProbeNotificationService extends NotificationService {
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(defaultModelForProvider(LlmProvider.openRouter),
+          equals(openRouterDefaultModel));
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });
@@ -1074,7 +1075,9 @@ class _SchedulerMentor extends MentorService {
         );
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
+  }) async {
     return Result.success([]);
   }
 }

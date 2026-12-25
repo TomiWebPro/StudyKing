@@ -928,7 +928,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Version unavailable'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'The student is doing well. Accelerate pace.'));
     test('accuracy', () => expect(l10n.accuracy, 'Accuracy'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Accuracy Trend'));
@@ -2692,7 +2692,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Versión no disponible'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'El estudiante lo está haciendo bien. Acelere el ritmo.'));
     test('accuracy', () => expect(l10n.accuracy, 'Precisión'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Tendencia de precisión'));

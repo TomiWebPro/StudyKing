@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/countdown.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -183,8 +184,21 @@ class R99Room extends StatefulWidget {
 }
 
 class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
-  static const _pan = Duration(milliseconds: 850);
-  static const _panCurve = Cubic(0.34, 0.03, 0.14, 1);
+  /// The camera is pulled by a spring as the object is, but a heavy camera
+  /// does not swing over. It is nearly at rest when the object lands.
+  static final SpringDescription _pan = SpringDescription.withDurationAndBounce(
+    duration: const Duration(milliseconds: 760),
+  );
+
+  /// The ground is there when the page turns in, and gone before the window
+  /// comes back.
+  static final SpringDescription _slide =
+      SpringDescription.withDurationAndBounce(
+        duration: const Duration(milliseconds: 460),
+      );
+
+  /// Nobody sees the last tenth of a pixel.
+  static const Tolerance _near = Tolerance(distance: 5e-4, velocity: 0.01);
 
   /// Both stand at 0 for a cover and at 1 for a sheet. The sheet is drawn over
   /// the room behind the object and never overtakes it; on the way back it is
@@ -248,20 +262,41 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
 
   double get _goal => widget.page == R99Page.sheet ? 1 : 0;
 
-  void _go() {
-    if (!mounted) return;
-    final goal = _goal, way = (goal - _camera.value).abs();
-    if (way == 0 && _sheet.value == goal) return;
-    // A change of mind has less far to go.
-    _camera.animateTo(goal, duration: _pan * (0.5 + way / 2), curve: _panCurve);
-    _sheet.animateTo(
-      goal,
-      // The ground is there when the page turns in, and gone before the
-      // window comes back.
-      duration: _pan * (0.5 + way / 2) * (goal == 1 ? 0.65 : 0.6),
-      curve: Curves.easeInOutCubic,
+  /// Lays a picture of the size of [wide] at [t] of the way to [close].
+  static Matrix4 _between(Rect wide, Rect close, double t) {
+    final place = Rect.lerp(wide, close, t)!;
+    return Matrix4.translationValues(place.left, place.top, 0)..scaleByDouble(
+      place.width / wide.width,
+      place.height / wide.height,
+      1,
+      1,
     );
   }
+
+  void _go() {
+    if (!mounted) return;
+    final goal = _goal;
+    if (_camera.value == goal && _sheet.value == goal) return;
+    _pull(_camera, _pan, goal);
+    _pull(_sheet, _slide, goal);
+  }
+
+  /// Lets [spring] pull [controller] to [goal], from where it is and with the
+  /// speed it has.
+  static void _pull(
+    AnimationController controller,
+    SpringDescription spring,
+    double goal,
+  ) => controller.animateWith(
+    SpringSimulation(
+      spring,
+      controller.value,
+      goal,
+      controller.velocity,
+      tolerance: _near,
+      snapToEnd: true,
+    ),
+  );
 
   @override
   void dispose() {
@@ -302,78 +337,85 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
                   ColoredBox(color: style.background),
                   AnimatedBuilder(
                     animation: _camera,
-                    builder: (context, child) => Stack(
-                      children: [
-                        Positioned.fromRect(
-                          rect: Rect.lerp(wide, close, _camera.value)!,
-                          child: child!,
-                        ),
-                      ],
+                    // The picture is laid out and painted once, and then only
+                    // moved: a layout for every step costs more than a frame
+                    // may take.
+                    builder: (context, child) => Transform(
+                      transform: _between(wide, close, _camera.value),
+                      child: child,
                     ),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        AnimatedSwitcher(
-                          duration: still
-                              ? Duration.zero
-                              : const Duration(milliseconds: 560),
-                          switchInCurve: Curves.easeOut,
-                          // Day stays whole underneath until night covers it;
-                          // fading both would dip to black.
-                          switchOutCurve: const Threshold(0),
-                          layoutBuilder: (current, previous) => Stack(
-                            fit: StackFit.expand,
-                            children: [...previous, ?current],
-                          ),
-                          child: R99Morph(
-                            key: ValueKey(style.brightness),
-                            plate: plate,
-                            brightness: style.brightness,
-                            onHung: () {
-                              if (!_hung) setState(() => _hung = true);
-                            },
-                            onStand: (plate) {
-                              if (mounted && plate != _standing) {
-                                setState(() => _standing = plate);
-                              }
-                            },
-                          ),
-                        ),
-                        if (widget.remaining case final remaining? when !still)
-                          R99Sand(
-                            time: remaining,
-                            stands:
-                                plate == R99Plate.focus && _standing == plate,
-                            brightness: style.brightness,
-                          ),
-                        // Above the sand, which lies in the same light.
-                        R99Lamplight(
-                          lit:
-                              style.isDark &&
-                              _hung &&
-                              (cover || aside > 0 || band > 0),
-                        ),
-                        // Beside a sheet the window is out of the picture.
-                        TickerMode(
-                          enabled: seen,
-                          child: AnimatedOpacity(
-                            opacity: _hung ? 1 : 0,
-                            duration: still ? Duration.zero : R99Motion.enter,
-                            curve: Curves.easeOut,
-                            child: R99Window(style: style, clock: clock),
-                          ),
-                        ),
-                        // Up close, or from afar, the wall ends before the
-                        // screen does.
-                        if (aside > 0 || band > 0)
-                          CustomPaint(
-                            painter: _WallEndPainter(
-                              style.background,
-                              _camera,
-                              left: band > 0 && close.left > railWidth,
+                    child: _Fixed(
+                      size: wide.size,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          AnimatedSwitcher(
+                            duration: still
+                                ? Duration.zero
+                                : const Duration(milliseconds: 560),
+                            switchInCurve: Curves.easeOut,
+                            // Day stays whole underneath until night covers it;
+                            // fading both would dip to black.
+                            switchOutCurve: const Threshold(0),
+                            layoutBuilder: (current, previous) => Stack(
+                              fit: StackFit.expand,
+                              children: [...previous, ?current],
+                            ),
+                            child: R99Morph(
+                              key: ValueKey(style.brightness),
+                              plate: plate,
+                              brightness: style.brightness,
+                              // The sand in the glass is drawn over it.
+                              isFirm: () =>
+                                  _standing == R99Plate.focus &&
+                                  widget.remaining?.value != null,
+                              onHung: () {
+                                if (!_hung) setState(() => _hung = true);
+                              },
+                              onStand: (plate) {
+                                if (mounted && plate != _standing) {
+                                  setState(() => _standing = plate);
+                                }
+                              },
                             ),
                           ),
-                      ],
+                          if (widget.remaining case final remaining?
+                              when !still)
+                            R99Sand(
+                              time: remaining,
+                              stands:
+                                  plate == R99Plate.focus && _standing == plate,
+                              brightness: style.brightness,
+                            ),
+                          // Above the sand, which lies in the same light.
+                          R99Lamplight(
+                            lit:
+                                style.isDark &&
+                                _hung &&
+                                (cover || aside > 0 || band > 0),
+                          ),
+                          // Beside a sheet the window is out of the picture.
+                          TickerMode(
+                            enabled: seen,
+                            child: AnimatedOpacity(
+                              opacity: _hung ? 1 : 0,
+                              duration: still ? Duration.zero : R99Motion.enter,
+                              curve: Curves.easeOut,
+                              child: R99Window(style: style, clock: clock),
+                            ),
+                          ),
+                          // Up close, or from afar, the wall ends before the
+                          // screen does.
+                          if (aside > 0 || band > 0)
+                            CustomPaint(
+                              painter: _WallEndPainter(
+                                style.background,
+                                _camera,
+                                left: band > 0 && close.left > railWidth,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                   RepaintBoundary(
@@ -444,6 +486,25 @@ class _R99RoomState extends State<R99Room> with TickerProviderStateMixin {
   }
 }
 
+/// Gives [child] a size of its own, whatever room there is, and a layer, so
+/// that moving it does not paint it again.
+class _Fixed extends StatelessWidget {
+  const _Fixed({required this.size, required this.child});
+
+  final Size size;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => OverflowBox(
+    alignment: Alignment.topLeft,
+    minWidth: size.width,
+    maxWidth: size.width,
+    minHeight: size.height,
+    maxHeight: size.height,
+    child: RepaintBoundary(child: child),
+  );
+}
+
 /// The dark behind a cover that is scrolled. A page beside the figure has the
 /// room lit again.
 class _SinkingPainter extends CustomPainter {
@@ -490,7 +551,7 @@ class _Caption extends StatefulWidget {
 
 class _CaptionState extends State<_Caption>
     with SingleTickerProviderStateMixin {
-  static const _wait = Duration(milliseconds: 640),
+  static const _wait = Duration(milliseconds: 720),
       _out = Duration(milliseconds: 110),
       _in = Duration(milliseconds: 240);
 
@@ -716,6 +777,21 @@ abstract final class _Anchor {
   static const spring = 0.2267, top = 0.0759;
   static const mullion = (0.6850, 0.6908);
   static const bars = [(0.2218, 0.2300), (0.3080, 0.3143), (0.3960, 0.4022)];
+
+  /// The glass, as fractions of the window.
+  static final RainPane pane = RainPane(
+    spring: (spring - top) / (bottom - top),
+    across: [
+      for (final (from, to) in bars)
+        ((from - top) / (bottom - top), (to - top) / (bottom - top)),
+    ],
+    down: [
+      (
+        (mullion.$1 - left) / (right - left),
+        (mullion.$2 - left) / (right - left),
+      ),
+    ],
+  );
 }
 
 /// The living part of the plate: rain between the glazing bars and the hands
@@ -759,27 +835,22 @@ class _R99WindowState extends State<R99Window> {
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
-      ClipPath(
-        clipper: const _PaneClipper(),
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: LayoutBuilder(
-            builder: (context, constraints) => Padding(
-              padding: EdgeInsets.only(
-                left: constraints.maxWidth * _Anchor.left,
-                top: constraints.maxHeight * _Anchor.top,
-                right: constraints.maxWidth * (1 - _Anchor.right),
-                bottom: constraints.maxHeight * (1 - _Anchor.bottom),
-              ),
-              child: R99Rain(
-                color: widget.style.rain.withValues(
-                  alpha: widget.style.isDark ? 1 : 0.85,
-                ),
-                density: 0.5,
-                scale: 0.45,
-                rising: true,
-              ),
+      LayoutBuilder(
+        builder: (context, constraints) => Padding(
+          padding: EdgeInsets.only(
+            left: constraints.maxWidth * _Anchor.left,
+            top: constraints.maxHeight * _Anchor.top,
+            right: constraints.maxWidth * (1 - _Anchor.right),
+            bottom: constraints.maxHeight * (1 - _Anchor.bottom),
+          ),
+          child: R99Rain(
+            color: widget.style.rain.withValues(
+              alpha: widget.style.isDark ? 1 : 0.85,
             ),
+            density: 0.5,
+            scale: 0.45,
+            rising: true,
+            pane: _Anchor.pane,
           ),
         ),
       ),
@@ -793,40 +864,6 @@ class _R99WindowState extends State<R99Window> {
       ),
     ],
   );
-}
-
-/// The glass of the arched window without its bars.
-class _PaneClipper extends CustomClipper<Path> {
-  const _PaneClipper();
-
-  @override
-  Path getClip(Size size) {
-    double x(double v) => v * size.width;
-    double y(double v) => v * size.height;
-    final glass = Path()
-      ..moveTo(x(_Anchor.left), y(_Anchor.bottom))
-      ..lineTo(x(_Anchor.left), y(_Anchor.spring))
-      ..arcToPoint(
-        Offset(x(_Anchor.right), y(_Anchor.spring)),
-        radius: Radius.elliptical(
-          x(_Anchor.right - _Anchor.left) / 2,
-          y(_Anchor.spring - _Anchor.top),
-        ),
-      )
-      ..lineTo(x(_Anchor.right), y(_Anchor.bottom))
-      ..close();
-    final bars = Path()
-      ..addRect(
-        Rect.fromLTRB(x(_Anchor.mullion.$1), 0, x(_Anchor.mullion.$2), y(1)),
-      );
-    for (final (from, to) in _Anchor.bars) {
-      bars.addRect(Rect.fromLTRB(0, y(from), size.width, y(to)));
-    }
-    return Path.combine(PathOperation.difference, glass, bars);
-  }
-
-  @override
-  bool shouldReclip(_PaneClipper oldClipper) => false;
 }
 
 class _HandsPainter extends CustomPainter {

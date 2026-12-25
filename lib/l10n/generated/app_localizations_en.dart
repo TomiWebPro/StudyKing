@@ -683,6 +683,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get colorBlueGrey => 'Blue Grey';
 
   @override
+  String get colorBlack => 'Black';
+
+  @override
+  String get colorRed => 'Red';
+
+  @override
+  String get colorBrown => 'Brown';
+
+  @override
+  String get colorGrey => 'Grey';
+
+  @override
+  String get colorDefaultInk => 'Default ink';
+
+  @override
+  String get strokeWidthThin => 'Thin stroke';
+
+  @override
+  String get strokeWidthMedium => 'Medium stroke';
+
+  @override
+  String get strokeWidthThick => 'Thick stroke';
+
+  @override
   String get profile => 'Profile';
 
   @override
@@ -953,6 +977,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retry => 'Retry';
 
   @override
+  String get retryNotAllowed =>
+      'Cannot retry this task — only failed tasks can be retried';
+
+  @override
   String get signOutConfirmation => 'Are you sure you want to sign out?';
 
   @override
@@ -1063,6 +1091,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'Nothing was restored: every selected record was skipped.';
+
+  @override
+  String importSkippedBoxes(String boxes) {
+    return 'Left untouched because records were skipped: $boxes';
+  }
 
   @override
   String importRestoredWithMigrationError(String error) {
@@ -1481,6 +1514,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get quickGuideIsThinking => 'Quick Guide is thinking...';
+
+  @override
+  String get assistantResponding => 'Assistant is responding';
+
+  @override
+  String get assistantResponseComplete => 'Response complete';
 
   @override
   String get suggestedPrompts => 'Suggested prompts';
@@ -1973,6 +2012,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String uploadFailed(String error) {
     return 'Upload failed: $error';
   }
+
+  @override
+  String get studentIdUnavailable =>
+      'Could not load your student profile. Please try again.';
 
   @override
   String selectedFilesCount(int count) {
@@ -2470,7 +2513,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutApplicationName => 'StudyKing';
 
   @override
-  String get aboutVersion => 'v1.0.0';
+  String get aboutVersion => 'Version unavailable';
 
   @override
   String get aboutLegalese => '© 2026 StudyKing.';
@@ -2687,6 +2730,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get accuracyTrend => 'Accuracy Trend';
+
+  @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Accuracy trend over the last $count attempts: $correct correct ($percent accuracy), latest $last.';
+  }
 
   @override
   String get loadingSyllabusProgress => 'Loading syllabus progress...';
@@ -3218,6 +3271,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String correctAnswerIs(String answer) {
     return 'The correct answer is: $answer';
   }
+
+  @override
+  String get markschemeSteps => 'Marking steps';
 
   @override
   String allStepsFormat(int count) {
@@ -4093,6 +4149,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get failedToRedistributeWorkload => 'Failed to redistribute workload';
 
   @override
+  String get nothingToRedistribute => 'Nothing to redistribute';
+
+  @override
   String get studyPace => 'Study pace';
 
   @override
@@ -4124,6 +4183,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get calendar => 'Calendar';
+
+  @override
+  String get calendarRestDay => 'Rest day';
+
+  @override
+  String get calendarMilestoneDeadline => 'Milestone deadline';
 
   @override
   String get redistribute => 'Redistribute';
@@ -4947,6 +5012,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get defaultLessonGoal => 'Understand the topic';
 
   @override
+  String get lessonPlanDefaultNotice =>
+      'We couldn\'t tailor this lesson plan, so a standard plan for the topic is being used.';
+
+  @override
   String get sectionIntroduction => 'Introduction';
 
   @override
@@ -5028,6 +5097,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupUnreadableRecordsWarning(String records) {
     return 'These records could not be read and will be missing from this backup: $records. Export anyway?';
+  }
+
+  @override
+  String backupCreatedShareFailed(String path) {
+    return 'Backup saved, but it could not be shared. File: $path';
   }
 
   @override
@@ -6019,6 +6093,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get answerOptions => 'Answer Options';
 
   @override
+  String markOptionCorrect(int number) {
+    return 'Mark option $number as correct';
+  }
+
+  @override
   String get addOption => 'Add Option';
 
   @override
@@ -6133,6 +6212,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String importFailedWithError(String error) {
     return 'Import failed: $error';
+  }
+
+  @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'The backup was restored, but its legacy API keys could not be saved: $error';
   }
 
   @override
@@ -7133,6 +7217,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get uploadPhotoOfWork => 'Upload a photo of your work';
 
   @override
+  String get describeYourGraphAnswer => 'Describe your graph answer...';
+
+  @override
   String get interpretingImage => 'Interpreting image…';
 
   @override
@@ -7333,6 +7420,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String pipelineErrorDuplicateTitle(String title) {
     return 'This content was already uploaded as \"$title\". It was not uploaded again.';
   }
+
+  @override
+  String get pipelineErrorUnexpected =>
+      'Something went wrong while processing this upload. Please try again.';
 
   @override
   String get pipelineErrorCancelled => 'Processing was cancelled.';

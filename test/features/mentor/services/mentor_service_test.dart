@@ -1950,6 +1950,47 @@ void main() {
         expect(result.data, isNotEmpty);
         expect(result.data!.first, contains('revision'));
       });
+
+      test('does not write generated nudges into conversation memory '
+          '(#2801)', () async {
+        final mastery = FakeMasteryGraphService();
+        final now = DateTime.now();
+        mastery.setAtRiskResult(Result.success([
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-1', lastAttempt: now, nextReview: now),
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-2', lastAttempt: now, nextReview: now),
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-3', lastAttempt: now, nextReview: now),
+        ]));
+        final service = createMentorService(masteryService: mastery);
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+
+        expect(result.data, isNotEmpty);
+        // The nudge box is the store of record: memory must not gain
+        // a copy, or the mentor screen renders the text twice.
+        final memoryContents =
+            service.memory.getHistory().map((m) => m.content).toList();
+        for (final msg in result.data!) {
+          expect(memoryContents, isNot(contains(msg)));
+        }
+      });
+
+      test('forwards the per-category predicate to the wellbeing '
+          'service (#2800)', () async {
+        final mastery = FakeMasteryGraphService();
+        final now = DateTime.now();
+        mastery.setAtRiskResult(Result.success([
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-1', lastAttempt: now, nextReview: now),
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-2', lastAttempt: now, nextReview: now),
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-3', lastAttempt: now, nextReview: now),
+        ]));
+        final service = createMentorService(masteryService: mastery);
+
+        final result = await service.checkWellbeingAndGenerateNudges(
+          isNudgeEnabled: (nudge) => nudge.nudgeType != 'revision',
+        );
+
+        expect(result.data, isEmpty);
+      });
     });
 
     group('getters', () {
@@ -2027,6 +2068,38 @@ void main() {
         final result = await service.getRecentNudges();
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Nudge storage unavailable'));
+      });
+
+      test('excludes nudges already present in conversation memory '
+          '(#2801)', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setRecentResult(Result.success([
+          EngagementNudgeModel(
+            id: 'nudge-memory-copy',
+            studentId: 'test-student',
+            nudgeType: 'revision',
+            message: 'Time to revise!',
+            sentAt: DateTime.now(),
+            severity: 'low',
+          ),
+          EngagementNudgeModel(
+            id: 'nudge-fresh',
+            studentId: 'test-student',
+            nudgeType: 'revision',
+            message: 'Fresh nudge text',
+            sentAt: DateTime.now(),
+            severity: 'low',
+          ),
+        ]));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+        // One memory entry matching the first nudge record: that
+        // record must not render a second time (#2801).
+        await service.memory.addAssistantMessage('Time to revise!');
+
+        final result = await service.getRecentNudges();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((n) => n.id), ['nudge-fresh']);
       });
     });
 

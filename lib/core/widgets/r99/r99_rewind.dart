@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
@@ -199,11 +201,25 @@ class _R99RewindState extends State<R99Rewind> with TickerProviderStateMixin {
     if (!_covered && ms >= _Beat.covered) {
       _covered = true;
       widget.onCovered();
+      _announceCovered();
     }
     if (_draws == null && ms >= _Beat.draws) {
       _draws = _plate != null;
       _landing = widget.landing?.call();
     }
+  }
+
+  /// The interface has changed where it cannot be seen: says so, because a
+  /// reader would otherwise be swapped without a word.
+  void _announceCovered() {
+    if (!mounted) return;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        widget.caption,
+        Directionality.of(context),
+      ),
+    );
   }
 
   void _finish() {
@@ -267,46 +283,65 @@ class _R99RewindState extends State<R99Rewind> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
-    return Semantics(
-      button: true,
-      label: widget.skipLabel,
-      value: widget.caption,
-      onTap: _skip,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: _skip,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // The eye lets go of the page before the page is gone.
-            AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) {
-                final sigma = 15 * r99Ramp(_ms, 60, 720);
-                return sigma < 0.2 || _ms >= _Beat.hidden
-                    ? const SizedBox.shrink()
-                    : BackdropFilter(
-                        filter: ui.ImageFilter.blur(
-                          sigmaX: sigma,
-                          sigmaY: sigma,
-                          tileMode: TileMode.mirror,
-                        ),
-                        child: const SizedBox.expand(),
-                      );
-              },
-            ),
-            RepaintBoundary(
-              child: CustomPaint(
-                size: Size.infinite,
-                painter: _RewindPainter(
-                  state: this,
-                  pixelRatio: pixelRatio,
-                  repaint: _repaint,
+    return BlockSemantics(
+      child: FocusableActionDetector(
+        autofocus: true,
+        // Enter and space do what a tap does, so the rewind can be left
+        // without a pointer.
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (intent) {
+              _skip();
+              return null;
+            },
+          ),
+        },
+        child: Semantics(
+          button: true,
+          label: widget.skipLabel,
+          value: widget.caption,
+          onTap: _skip,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: _skip,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // The eye lets go of the page before the page is gone.
+                AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, child) {
+                    final sigma = 15 * r99Ramp(_ms, 60, 720);
+                    return sigma < 0.2 || _ms >= _Beat.hidden
+                        ? const SizedBox.shrink()
+                        : BackdropFilter(
+                            filter: ui.ImageFilter.blur(
+                              sigmaX: sigma,
+                              sigmaY: sigma,
+                              tileMode: TileMode.mirror,
+                            ),
+                            child: const SizedBox.expand(),
+                          );
+                  },
                 ),
-              ),
+                RepaintBoundary(
+                  child: CustomPaint(
+                    size: Size.infinite,
+                    painter: _RewindPainter(
+                      state: this,
+                      pixelRatio: pixelRatio,
+                      repaint: _repaint,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

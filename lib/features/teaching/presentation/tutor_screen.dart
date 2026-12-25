@@ -98,7 +98,7 @@ class TutorScreen extends ConsumerStatefulWidget {
 }
 
 class _TutorScreenState extends ConsumerState<TutorScreen>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   static final Logger _logger = const Logger('TutorScreen');
   // Not `final`: the Retry button re-runs `_initializeTutor()` after a
   // failed init, so the field must be re-assignable (re-read from the
@@ -108,6 +108,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   late final ScrollController _scrollController;
   late final FocusNode _inputFocusNode;
   ConversationManager? _manager;
+
+  /// Lesson id captured before [TutorService.endLesson] runs: the service
+  /// clears its active lesson in the end-of-lesson reset, but the summary
+  /// dialog's feedback widget still needs to link its row to the lesson
+  /// (#2446).
+  String? _endedLessonId;
   bool _isInitialized = false;
   bool _showSlides = false;
 
@@ -167,12 +173,28 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _textController = TextEditingController();
     _scrollController = ScrollController();
     _inputFocusNode = FocusNode();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _initializeTutor();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // One semantics for study time (canonical-suspended-study-time): the
+    // lesson clock pauses while the app is not in the foreground, exactly
+    // like focus and practice (#2451).
+    if (!_isInitialized) return;
+    if (state == AppLifecycleState.resumed) {
+      _tutorService.resumeLessonTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _tutorService.pauseLessonTimer();
+    }
   }
 
   Future<void> _initializeTutor() async {
@@ -324,6 +346,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         return;
       }
       _lessonPlan = manager.lessonPlan;
+      final fallbackReason = manager.lessonPlanFallbackReason;
+      if (fallbackReason != null && mounted) {
+        _logger.w('Lesson plan fell back to default: $fallbackReason');
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l10n.lessonPlanDefaultNotice)),
+        );
+      }
       _timer?.cancel();
 
       _deadline = ref
@@ -332,6 +361,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           .add(Duration(minutes: _plannedDurationMinutes));
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
+        // The lesson clock is paused while the app is backgrounded: a tick
+        // that still fires (desktop) must not advance the lesson pacing or
+        // arm the closing transition (#2451).
+        if (_tutorService.isLessonTimerPaused) return;
         setState(() => _elapsedMinutes++);
         if (_elapsedMinutes >= _plannedDurationMinutes && _manager != null) {
           _manager!.transitionToClosing();
@@ -1010,7 +1043,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     _cancelClosingGraceTimer();
     // A reply still streaming must not grade or speak after the save (#3474).
     if (_isSending) _manager!.requestStop();
-    // TutorService.endLesson already generates and stores the session
+    // Capture the lesson id before ending: endLesson resets the service's
+    // active lesson, and the summary dialog's feedback must still be linked
+    // to the lesson that just ended (#2446).
+    _endedLessonId = _tutorService.currentLessonId;    // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
     // duplicate LLM call whose text no caller displays. Its Result is
     // honoured: only a successful save counts as "saved" (#1008).
@@ -1134,6 +1170,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
               LessonFeedbackWidget(
                 studentId: manager.studentId,
                 targetType: 'lesson',
+                lessonId: _endedLessonId,
               ),
             ],
           ),
@@ -1230,6 +1267,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
