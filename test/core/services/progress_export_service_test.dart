@@ -124,6 +124,9 @@ class _FakeAttemptRepository implements AttemptRepository {
   bool get isOpen => true;
 
   @override
+  Future<Result<void>> ensureOpen() async => Result.success(null);
+
+  @override
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
       Result.success(attempts);
 
@@ -346,6 +349,9 @@ class _FailingAttemptRepository implements AttemptRepository {
 
   @override
   bool get isOpen => true;
+
+  @override
+  Future<Result<void>> ensureOpen() async => Result.success(null);
 
   @override
   Future<Result<List<StudentAttempt>>> getByStudentAndSubject(String studentId, String subjectId) async => Result.success([]);

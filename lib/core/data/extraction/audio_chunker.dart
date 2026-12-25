@@ -147,11 +147,6 @@ class AudioChunker {
 
   const AudioChunker({this.targetSeconds = 30});
 
-  /// Detects the container of [bytes], for callers that need to react to the
-  /// container when chunking cannot proceed.
-  static AudioContainer detectContainer(Uint8List bytes) =>
-      _detectContainer(bytes);
-
   AudioChunkResult chunk(Uint8List bytes) {
     if (bytes.isEmpty) {
       return const AudioChunkResult(
@@ -498,7 +493,7 @@ class AudioChunker {
   /// [AudioContainer.unknown]; callers sniffing a prefix of an ID3-tagged
   /// file should re-sniff at the first-frame offset (see
   /// `TranscriptionPipeline`).
-  static AudioContainer _detectContainer(Uint8List b) {
+  static AudioContainer detectContainer(Uint8List b) {
     // Skip a leading ID3v2 tag (common on real MP3 files) so detection and
     // frame scanning start at the first real audio frame.
     int start = 0;
