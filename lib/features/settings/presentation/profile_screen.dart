@@ -10,7 +10,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsReposi
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
-import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
 import 'llm_config_reset.dart';
@@ -659,6 +659,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
                 'settings': settingsRepository.clearSettings,
                 'profile': settingsRepository.clearProfile,
+                // The student id must not survive deletion (#1481): keeping it
+                // makes a restored pre-deletion backup look like the current
+                // account and get silently merged.
+                'student identity': () => ref.read(studentIdServiceProvider).reset(),
                 // Last: this closes Hive and deletes its key, so every
                 // box-backed step above must finish first (#1184).
                 'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
@@ -675,6 +679,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   return;
                 }
               }
+              // Drop the cached id so every reader sees the freshly minted one.
+              ref.invalidate(studentIdProvider);
               if (!context.mounted) return;
               final navigator = Navigator.of(context);
               final messenger = ScaffoldMessenger.of(context);
