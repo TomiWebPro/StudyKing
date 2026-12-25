@@ -846,6 +846,64 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(mastery.initCalls, 0);
     });
+
+    test('surfaces a first-load mastery failure instead of neutral priors '
+        '(#2774)', () async {
+      final questions = [_createQ(id: 'q1', topicId: 't1')];
+      final mastery = _FakeMasteryGraphService(allMastery: const [])
+        ..failAllMastery = true;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.scoreQuestions(questions);
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('surfaces a first-load failure from topicReadiness too (#2774)',
+        () async {
+      final mastery = _FakeMasteryGraphService(allMastery: const [])
+        ..failAllMastery = true;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.topicReadiness();
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('propagates a student-id failure instead of scoring as the empty '
+        'student (#2774)', () async {
+      final questions = [_createQ(id: 'q1', topicId: 't1')];
+      final mastery = _FakeMasteryGraphService(allMastery: const []);
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FailingStudentIdService(),
+      );
+
+      final result = await scorer.scoreQuestions(questions);
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('a successful empty load (new student) still scores with priors '
+        '(#2774)', () async {
+      final questions = [_createQ(id: 'q1', topicId: 't1')];
+      final mastery = _FakeMasteryGraphService(allMastery: const []);
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.scoreQuestions(questions);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(1));
+      expect(result.data!.first.score, greaterThan(0));
+    });
   });
 }
 

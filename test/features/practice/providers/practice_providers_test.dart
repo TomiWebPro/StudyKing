@@ -21,7 +21,12 @@ import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/shared_providers.dart'
+    show SettingsController, settingsProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
+import '../../settings/presentation/settings_screen_test_helpers.dart'
+    show FakeSettingsRepository;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -540,6 +545,50 @@ void main() {
       expect(allSessionsResult.data!.length, 1);
       expect(allSessionsResult.data!.first.subjectId, 'sub-1');
       expect(allSessionsResult.data!.first.completed, isTrue);
+    });
+
+    test('spacedRepetitionEngineProvider applies Settings SR bounds (#2773)',
+        () {
+      // The engine reads the settings record through settingsProvider;
+      // no Hive box is involved (settings-box-bypass rework).
+      final container = ProviderContainer(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => SettingsController(
+              FakeSettingsRepository(),
+              initialSettings: SettingsBox(
+                srMinIntervalDays: 7,
+                srMaxIntervalDays: 30,
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final engine = container.read(spacedRepetitionEngineProvider);
+      final now = DateTime(2026, 5, 1);
+
+      // Minimum floor: first correct review lands at 7 days, not 1.
+      final first = engine.scheduleReview(
+        questionId: 'q1',
+        grade: 5,
+        now: now,
+      );
+      expect(first.updatedData.previousInterval, const Duration(days: 7));
+
+      // Maximum cap: repeated correct reviews saturate at 30 days.
+      QuestionSRData data = const QuestionSRData();
+      for (var i = 0; i < 30; i++) {
+        data = engine
+            .scheduleReview(
+              questionId: 'q1',
+              grade: 5,
+              currentData: data,
+              now: now,
+            )
+            .updatedData;
+      }
+      expect(data.previousInterval, const Duration(days: 30));
     });
 
     test('readinessScorerProvider scoreQuestions uses seeded mastery data', () async {

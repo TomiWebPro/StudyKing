@@ -44,7 +44,7 @@ void main() {
       expect(incorrect.updatedData.repetitions, 0);
       expect(incorrect.updatedData.easeFactor, lessThan(easeAfterCorrect));
       expect(incorrect.updatedData.easeFactor,
-          greaterThanOrEqualTo(SpacedRepetitionEngine.minEaseFactor));
+          greaterThanOrEqualTo(engine.minEaseFactor));
     });
 
     test('ease factor never drops below the configured minimum', () {
@@ -59,7 +59,7 @@ void main() {
             )
             .updatedData;
       }
-      expect(data.easeFactor, SpacedRepetitionEngine.minEaseFactor);
+      expect(data.easeFactor, engine.minEaseFactor);
     });
 
     test('correct reviews grow the interval via SM-2 after the second repetition',
@@ -134,13 +134,13 @@ void main() {
           now: now,
         );
         expect(result.updatedData.previousInterval,
-            lessThanOrEqualTo(SpacedRepetitionEngine.maxInterval));
+            lessThanOrEqualTo(engine.maxInterval));
         data = result.updatedData;
       }
       // After enough correct reviews the interval saturates at the cap
       // rather than growing indefinitely toward multi-year gaps.
       expect(data.previousInterval,
-          SpacedRepetitionEngine.maxInterval);
+          engine.maxInterval);
       expect(data.reviewLog, hasLength(30));
     });
 

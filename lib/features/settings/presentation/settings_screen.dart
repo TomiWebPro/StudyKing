@@ -532,13 +532,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ]),
             _section(l10n.srSectionTitle, [
               _tile(l10n.srMinInterval,
-                  l10n.daysCount(_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)),
+                  l10n.daysCount(settings.srMinIntervalDays),
                   Icons.calendar_today, () => _showSrMinIntervalDialog()),
               _tile(l10n.srMaxInterval,
-                  l10n.daysCount(_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)),
+                  l10n.daysCount(settings.srMaxIntervalDays),
                   Icons.date_range, () => _showSrMaxIntervalDialog()),
               _tile(l10n.srDailyReviewLimit,
-                  _getDailyReviewLimitLabel(l10n),
+                  _getDailyReviewLimitLabel(l10n, settings.srDailyReviewLimit),
                   Icons.looks_one, () => _showSrDailyReviewLimitDialog()),
             ]),
             _section(l10n.focusMode, [
@@ -1238,37 +1238,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  int _getSrValue(String key, int defaultValue) {
-    final result = ref
-        .read(settingsRepositoryProvider)
-        .readAuxiliaryValue<int>(key, defaultValue: defaultValue);
-    if (result.isFailure) {
-      _logger.w('Failed to read SR config value for key "$key"', result.error);
-      return defaultValue;
-    }
-    return result.data!;
-  }
-
-  Future<bool> _setSrValue(String key, int value, AppLocalizations l10n) async {
+  /// Persists SR settings through the canonical settings chain (#2773).
+  ///
+  /// The write goes through [SettingsController.updateSettings], so the
+  /// serialized [SettingsRepository] write path (and its Result handling)
+  /// is honoured instead of writing the Hive box behind its back. A
+  /// failed write is surfaced to the student and leaves the previous
+  /// value in place.
+  Future<bool> _setSrValue(SettingsUpdate update, AppLocalizations l10n) async {
     final messenger = ScaffoldMessenger.of(context);
-    final failureText = l10n.somethingWentWrong;
-    final saveResult = await ref
-        .read(settingsRepositoryProvider)
-        .saveAuxiliaryValue(key, value);
-    if (saveResult.isFailure) {
-      _logger.w('Failed to set SR config', saveResult.error);
+    final result =
+        await ref.read(settingsProvider.notifier).updateSettings(update);
+    if (result.isFailure) {
+      _logger.w('Failed to set SR config: ${result.error}');
       if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(failureText)));
+        messenger.showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
       }
       return false;
     }
-    ref.invalidate(settingsProvider);
     return true;
   }
 
   void _showSrMinIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays);
+    final current = ref.read(settingsProvider).srMinIntervalDays;
     final options = [1, 2, 3, 5, 7, 14, 30];
     showModalBottomSheet(
       context: context,
@@ -1281,7 +1276,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyMinIntervalDays, d, l10n);
+                    final saved = await _setSrValue(
+                        SettingsUpdate(srMinIntervalDays: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))
@@ -1292,7 +1288,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showSrMaxIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays);
+    final current = ref.read(settingsProvider).srMaxIntervalDays;
     final options = [30, 60, 90, 180, 365];
     showModalBottomSheet(
       context: context,
@@ -1305,7 +1301,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyMaxIntervalDays, d, l10n);
+                    final saved = await _setSrValue(
+                        SettingsUpdate(srMaxIntervalDays: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))
@@ -1314,14 +1311,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  String _getDailyReviewLimitLabel(AppLocalizations l10n) {
-    final limit = _getSrValue(SrConfig.keyDailyReviewLimit, SrConfig.defaultDailyReviewLimit);
+  String _getDailyReviewLimitLabel(AppLocalizations l10n, int limit) {
     return limit == 0 ? l10n.noLimit : l10n.questionsCount(limit);
   }
 
   void _showSrDailyReviewLimitDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyDailyReviewLimit, SrConfig.defaultDailyReviewLimit);
+    final current = ref.read(settingsProvider).srDailyReviewLimit;
     final options = [0, 5, 10, 15, 20, 30, 50];
     showModalBottomSheet(
       context: context,
@@ -1334,7 +1330,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyDailyReviewLimit, d, l10n);
+                    final saved = await _setSrValue(
+                        SettingsUpdate(srDailyReviewLimit: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))

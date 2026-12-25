@@ -1,7 +1,7 @@
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
@@ -167,12 +167,6 @@ class ReadinessScorer {
           errorKind: topicResult.errorKind,
         );
       }
-      if (topicResult.data != null) {
-        _topicMasteryMap = {
-          for (final state in topicResult.data!) state.topicId: state,
-        };
-      }
-
       final questionResult =
           await masteryService.getAllQuestionMastery(studentId);
       if (questionResult.isFailure) {
@@ -180,6 +174,14 @@ class ReadinessScorer {
           questionResult.error ?? 'Failed to load question mastery',
           errorKind: questionResult.errorKind,
         );
+      }
+
+      // Swap both maps only once the whole snapshot loaded, so a reload
+      // that fails halfway still serves one consistent snapshot.
+      if (topicResult.data != null) {
+        _topicMasteryMap = {
+          for (final state in topicResult.data!) state.topicId: state,
+        };
       }
       if (questionResult.data != null) {
         _questionMasteryMap = {
@@ -190,14 +192,20 @@ class ReadinessScorer {
       return Result<void>.success(null);
     } catch (e) {
       _logger.w('Error loading mastery data', e);
-      return Result.failure(e.toString(),
-          errorKind: classifyResultError(e));
+      return Result.failure(e.toString(), errorKind: classifyResultError(e));
     }
   }
 
+  /// Scores and orders [questions] by adaptive readiness.
+  ///
+  /// Returns a failure [Result] when the first mastery load fails
+  /// (previously this silently scored with neutral priors); callers
+  /// decide how to degrade. Later reload failures serve the last good
+  /// snapshot and still succeed (see [_ensureDataLoaded]).
   Future<Result<List<ScoredQuestion>>> scoreQuestions(
     List<Question> questions,
   ) async {
+    if (questions.isEmpty) return Result.success(const []);
     final loadResult = await _ensureDataLoaded();
     if (loadResult.isFailure) {
       return Result.failure(
@@ -205,7 +213,6 @@ class ReadinessScorer {
         errorKind: loadResult.errorKind,
       );
     }
-    if (questions.isEmpty) return Result.success([]);
 
     final idToQuestion = {for (final q in questions) q.id: q};
     final wrongSet = wrongQuestionIds ?? const <String>{};
@@ -270,6 +277,8 @@ class ReadinessScorer {
   /// state that drives practice difficulty rather than only raw weak-topic
   /// accuracy. Each entry also carries [TopicReadiness.recentAccuracy] so the
   /// mentor can observe short accuracy trends per topic.
+  /// Like [scoreQuestions], a first-load failure is returned as a
+  /// failure [Result] instead of an empty (unknown-mastery) list (#2774).
   Future<Result<List<TopicReadiness>>> topicReadiness() async {
     final loadResult = await _ensureDataLoaded();
     if (loadResult.isFailure) {

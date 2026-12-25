@@ -368,6 +368,38 @@ void main() {
       expect(first.data!.map((q) => q.id), ['earlier', 'later']);
       expect(second.data!.map((q) => q.id), ['earlier', 'later']);
     });
+
+    test('daily review limit bounds the queue to the most overdue (#2773)',
+        () async {
+      questionRepo._storage['newest'] =
+          _makeQuestion('newest', nextReview: DateTime(2020, 3, 1));
+      questionRepo._storage['oldest'] =
+          _makeQuestion('oldest', nextReview: DateTime(2020, 1, 1));
+      questionRepo._storage['middle'] =
+          _makeQuestion('middle', nextReview: DateTime(2020, 2, 1));
+
+      final limited = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: FakeAttemptRepository(),
+        dailyReviewLimit: 2,
+      );
+      final result =
+          await limited.getQuestionsDueForReview(asOf: DateTime(2026, 1, 1));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.map((q) => q.id), ['oldest', 'middle']);
+    });
+
+    test('zero daily review limit leaves the queue unbounded (#2773)',
+        () async {
+      for (var i = 0; i < 5; i++) {
+        questionRepo._storage['q$i'] =
+            _makeQuestion('q$i', nextReview: DateTime(2020, 1, i + 1));
+      }
+      final result = await service.getQuestionsDueForReview(
+          asOf: DateTime(2026, 1, 1));
+      expect(result.data, hasLength(5));
+    });
   });
 
   group('SpacedRepetitionService due agreement', () {

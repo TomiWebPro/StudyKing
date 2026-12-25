@@ -33,6 +33,10 @@ class SettingsUpdate {
   final String? backupModel;
   final String? ocrMode;
   final bool? weakTopicsEnabled;
+  final int? srMinIntervalDays;
+  final int? srMaxIntervalDays;
+  final int? srDailyReviewLimit;
+  final double? srMinEaseFactor;
   final bool? experimentalModeEnabled;
   final AppUiStyle? uiStyle;
 
@@ -68,6 +72,10 @@ class SettingsUpdate {
     this.backupModel,
     this.ocrMode,
     this.weakTopicsEnabled,
+    this.srMinIntervalDays,
+    this.srMaxIntervalDays,
+    this.srDailyReviewLimit,
+    this.srMinEaseFactor,
     this.experimentalModeEnabled,
     this.uiStyle,
   });
@@ -104,6 +112,10 @@ class SettingsUpdate {
     String? backupModel,
     String? ocrMode,
     bool? weakTopicsEnabled,
+    int? srMinIntervalDays,
+    int? srMaxIntervalDays,
+    int? srDailyReviewLimit,
+    double? srMinEaseFactor,
     bool? experimentalModeEnabled,
     AppUiStyle? uiStyle,
   }) {
@@ -139,6 +151,10 @@ class SettingsUpdate {
       backupModel: backupModel ?? this.backupModel,
       ocrMode: ocrMode ?? this.ocrMode,
       weakTopicsEnabled: weakTopicsEnabled ?? this.weakTopicsEnabled,
+      srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
+      srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
+      srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
+      srMinEaseFactor: srMinEaseFactor ?? this.srMinEaseFactor,
       experimentalModeEnabled:
           experimentalModeEnabled ?? this.experimentalModeEnabled,
       uiStyle: uiStyle ?? this.uiStyle,
@@ -184,6 +200,10 @@ class SettingsUpdate {
     if (weakTopicsEnabled != null) {
       map['weakTopicsEnabled'] = weakTopicsEnabled;
     }
+    if (srMinIntervalDays != null) map['srMinIntervalDays'] = srMinIntervalDays;
+    if (srMaxIntervalDays != null) map['srMaxIntervalDays'] = srMaxIntervalDays;
+    if (srDailyReviewLimit != null) map['srDailyReviewLimit'] = srDailyReviewLimit;
+    if (srMinEaseFactor != null) map['srMinEaseFactor'] = srMinEaseFactor;
     if (experimentalModeEnabled != null) {
       map['experimentalModeEnabled'] = experimentalModeEnabled;
     }

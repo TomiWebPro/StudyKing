@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -228,16 +229,22 @@ class SM2Result {
 
 class SpacedRepetitionEngine {
   static const double defaultEaseFactor = 2.5;
-  static const double minEaseFactor = 1.3;
   static const Duration initialInterval = Duration(days: 1);
   static const Duration secondInterval = Duration(days: 6);
 
-  /// Maximum interval between reviews. SM-2 intervals grow by `prev × EF`
-  /// on every correct review with no inherent upper bound; without a cap a
-  /// well-known item can drift to multi-year gaps and effectively stop being
-  /// reviewed, which defeats "optimize for retention and mastery" (vision §86).
-  /// 200 days keeps every item revisited at least ~twice a year.
-  static const Duration maxInterval = Duration(days: 200);
+  /// User-configurable SM-2 bounds (#2773). Defaults mirror [SrConfig] so
+  /// an engine built without settings behaves exactly as before; the
+  /// practice providers pass the values the user picked in Settings.
+  ///
+  /// [minInterval] floors every scheduled interval; [maxInterval] caps the
+  /// growth branch (SM-2 intervals grow by `prev × EF` with no inherent
+  /// upper bound, so without a cap a well-known item drifts to multi-year
+  /// gaps and effectively stops being reviewed — vision §86). The 200-day
+  /// default keeps every item revisited at least ~twice a year.
+  /// [minEaseFactor] floors the ease factor after grade adjustments.
+  final Duration minInterval;
+  final Duration maxInterval;
+  final double minEaseFactor;
 
   /// Maximum number of [ReviewLogEntry]s retained per question.
   ///
@@ -247,7 +254,25 @@ class SpacedRepetitionEngine {
   /// `Question.srDataJson` for the lifetime of the question.
   static const int maxReviewLogEntries = 50;
 
-  const SpacedRepetitionEngine();
+  const SpacedRepetitionEngine({
+    this.minInterval = SrConfig.defaultMinInterval,
+    this.maxInterval = SrConfig.defaultMaxInterval,
+    this.minEaseFactor = SrConfig.defaultMinEaseFactor,
+  });
+
+  /// Effective bounds, defensively ordered in case stored settings ever
+  /// put the minimum above the maximum.
+  Duration get _effectiveMinInterval => minInterval;
+  Duration get _effectiveMaxInterval =>
+      maxInterval < minInterval ? minInterval : maxInterval;
+
+  /// Clamps [interval] into the configured `[minInterval, maxInterval]`
+  /// window so no scheduling branch can escape the user's settings.
+  Duration _clampInterval(Duration interval) {
+    if (interval < _effectiveMinInterval) return _effectiveMinInterval;
+    if (interval > _effectiveMaxInterval) return _effectiveMaxInterval;
+    return interval;
+  }
 
   SM2Result scheduleReview({
     required String questionId,
@@ -275,14 +300,16 @@ class SpacedRepetitionEngine {
         newInterval = Duration(
           milliseconds: (prevMs * data.easeFactor).round(),
         );
-        if (newInterval > maxInterval) {
-          newInterval = maxInterval;
-        }
       }
     } else {
       newRepetitions = 0;
       newInterval = initialInterval;
     }
+
+    // Apply the user's [minInterval]/[maxInterval] settings to every
+    // branch (#2773): the growth cap, the first/second-review steps and
+    // the failure reset all respect the same configured window.
+    newInterval = _clampInterval(newInterval);
 
     newEaseFactor = data.easeFactor +
         (0.1 - (5 - clampedGrade) * (0.08 + (5 - clampedGrade) * 0.02));

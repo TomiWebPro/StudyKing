@@ -13,6 +13,7 @@ import 'package:studyking/features/practice/services/mistake_review_service.dart
 import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmAnswerEvaluatorProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -50,15 +51,40 @@ final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) 
   final questionRepo = ref.watch(questionRepositoryProvider);
   final attemptRepo = ref.watch(attemptRepositoryProvider);
   final srEngine = ref.watch(spacedRepetitionEngineProvider);
+  // One source of truth for SR settings (#2773): the settings record,
+  // exposed through settingsProvider (never the Hive box directly). Only the
+  // value actually used is selected: watching the whole record rebuilt the
+  // service on every unrelated settings notification.
+  final dailyReviewLimit = ref.watch(
+    settingsProvider.select((settings) => settings.srDailyReviewLimit),
+  );
   return SpacedRepetitionService(
     questionRepo: questionRepo,
     attemptRepo: attemptRepo,
     srEngine: srEngine,
+    dailyReviewLimit: dailyReviewLimit,
   );
 });
 
 final spacedRepetitionEngineProvider = Provider<SpacedRepetitionEngine>((ref) {
-  return SpacedRepetitionEngine();
+  // Wire the Settings-screen SR values into the engine (#2773): before
+  // this the engine always used its built-in 200-day/1.3 defaults and
+  // the settings UI was dead. Selecting only the SR fields rebuilds the
+  // engine when one of them changes, not on every settings notification.
+  final sr = ref.watch(
+    settingsProvider.select(
+      (settings) => (
+        settings.srMinIntervalDays,
+        settings.srMaxIntervalDays,
+        settings.srMinEaseFactor,
+      ),
+    ),
+  );
+  return SpacedRepetitionEngine(
+    minInterval: Duration(days: sr.$1),
+    maxInterval: Duration(days: sr.$2),
+    minEaseFactor: sr.$3,
+  );
 });
 
 final masteryGraphServiceProvider = Provider<MasteryGraphService>((ref) {

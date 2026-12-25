@@ -15,13 +15,20 @@ class SpacedRepetitionService {
   final AttemptRepository _attemptRepo;
   final SpacedRepetitionEngine _srEngine;
 
+  /// User-configured daily review cap (#2773); `0` means unlimited.
+  /// Bounds [getQuestionsDueForReview] (the review queue) to the most
+  /// overdue [_dailyReviewLimit] questions.
+  final int _dailyReviewLimit;
+
   SpacedRepetitionService({
     required QuestionRepository questionRepo,
     required AttemptRepository attemptRepo,
     SpacedRepetitionEngine? srEngine,
+    int dailyReviewLimit = 0,
   })  : _questionRepo = questionRepo,
         _attemptRepo = attemptRepo,
-        _srEngine = srEngine ?? SpacedRepetitionEngine();
+        _srEngine = srEngine ?? SpacedRepetitionEngine(),
+        _dailyReviewLimit = dailyReviewLimit < 0 ? 0 : dailyReviewLimit;
 
   /// Get questions due for review based on next_review date.
   /// Uses [isDue] as the single due predicate.
@@ -33,6 +40,11 @@ class SpacedRepetitionService {
           .compareTo(b.nextReview ?? reviewDate));
       final due =
           all.where((q) => isDue(q.nextReview, reviewDate)).toList();
+      // The queue is sorted most-overdue first, so the daily cap keeps
+      // the most urgent reviews and defers the rest to tomorrow (#2773).
+      if (_dailyReviewLimit > 0 && due.length > _dailyReviewLimit) {
+        return Result.success(due.take(_dailyReviewLimit).toList());
+      }
       return Result.success(due);
     } catch (e) {
       _logger.w('getQuestionsDueForReview failed', e);

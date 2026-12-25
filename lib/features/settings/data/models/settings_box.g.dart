@@ -53,13 +53,17 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       weakTopicsEnabled: fields[33] as bool? ?? true,
       experimentalModeEnabled: fields[34] as bool? ?? false,
       uiStyle: fields[35] as String? ?? 'standard',
+      srMinIntervalDays: fields[36] as int? ?? 1,
+      srMaxIntervalDays: fields[37] as int? ?? 200,
+      srDailyReviewLimit: fields[38] as int? ?? 0,
+      srMinEaseFactor: fields[39] as double? ?? 1.3,
     );
   }
 
   @override
   void write(BinaryWriter writer, SettingsBox obj) {
     writer
-      ..writeByte(34)
+      ..writeByte(38)
       ..writeByte(1)
       ..write(obj.apiBaseUrl)
       ..writeByte(2)
@@ -127,7 +131,15 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       ..writeByte(34)
       ..write(obj.experimentalModeEnabled)
       ..writeByte(35)
-      ..write(obj.uiStyle);
+      ..write(obj.uiStyle)
+      ..writeByte(36)
+      ..write(obj.srMinIntervalDays)
+      ..writeByte(37)
+      ..write(obj.srMaxIntervalDays)
+      ..writeByte(38)
+      ..write(obj.srDailyReviewLimit)
+      ..writeByte(39)
+      ..write(obj.srMinEaseFactor);
   }
 
   @override

@@ -27,8 +27,12 @@ void main() {
       expect(SrConfig.defaultMinIntervalDays, 1);
     });
 
-    test('defaultMaxIntervalDays equals 365', () {
-      expect(SrConfig.defaultMaxIntervalDays, 365);
+    test('defaultMaxIntervalDays matches the engine max-interval cap', () {
+      // The engine capped intervals at 200 days long before the setting was
+      // wired through (#2773); the config default must not promise more than
+      // the engine delivers.
+      expect(SrConfig.defaultMaxIntervalDays, 200);
+      expect(SrConfig.defaultMaxInterval, const Duration(days: 200));
     });
 
     test('defaultDailyReviewLimit equals 0', () {

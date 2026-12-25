@@ -16,6 +16,25 @@ class FlashcardReviewService {
   }) : _flashcardRepository = flashcardRepository,
        _srEngine = srEngine ?? SpacedRepetitionEngine();
 
+  /// Review service whose SR engine uses the settings record's bounds
+  /// (#2773). Callers pass plain values so they do not need to import the
+  /// practice feature's engine or providers.
+  factory FlashcardReviewService.withSrSettings({
+    required FlashcardRepository flashcardRepository,
+    required int minIntervalDays,
+    required int maxIntervalDays,
+    required double minEaseFactor,
+  }) {
+    return FlashcardReviewService(
+      flashcardRepository: flashcardRepository,
+      srEngine: SpacedRepetitionEngine(
+        minInterval: Duration(days: minIntervalDays),
+        maxInterval: Duration(days: maxIntervalDays),
+        minEaseFactor: minEaseFactor,
+      ),
+    );
+  }
+
   Future<Result<List<Flashcard>>> getDueFlashcards({
     String? subjectId,
     String? topicId,

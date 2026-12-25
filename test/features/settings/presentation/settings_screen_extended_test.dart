@@ -5,6 +5,7 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiKeyProvider, selectedModelProvider;
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -463,7 +464,10 @@ void main() {
     testWidgets('shows default SR max interval label', (tester) async {
       await pumpWithSettings(tester);
 
-      expect(find.text('365 days'), findsOneWidget);
+      expect(
+        find.text('${SrConfig.defaultMaxIntervalDays} days'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows no limit for daily review by default', (tester) async {
