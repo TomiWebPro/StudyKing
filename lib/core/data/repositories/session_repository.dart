@@ -177,6 +177,11 @@ class SessionRepository extends Repository<Session> {
   /// window-credit rules so there is exactly one.
   static bool sessionActuallyHappened(Session s) => sessionWasStudied(s);
 
+  /// Lesson identity is independent of whether the session has started.
+  /// A non-tutoring session can still carry explicit lesson links (#1518).
+  static bool isLessonSession(Session s) =>
+      s.type == SessionType.tutoring || s.lessonIds.isNotEmpty;
+
   /// Returns per-subject study time (in milliseconds) for today, keyed by
   /// `subjectId`. Sessions without a `subjectId` are omitted from the map.
   /// This powers the per-subject study-time breakdown injected into the mentor

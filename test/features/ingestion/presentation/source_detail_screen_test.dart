@@ -588,6 +588,51 @@ void main() {
       expect(find.text('Mechanics'), findsNothing);
     });
 
+    // #2484: an assigned topic must be clearable back to unclassified.
+    testWidgets('clearing the topic via the picker persists empty topicId '
+        'and shows the source as unclassified', (tester) async {
+      final mechanics = Topic(
+        id: 't1',
+        subjectId: 'sub1',
+        title: 'Mechanics',
+        description: '',
+        syllabusText: '',
+      );
+      final sourceWithTopic = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        topicId: 't1',
+        createdAt: DateTime(2024, 1, 15),
+      );
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithTopic});
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo([mechanics]),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Mechanics'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.edit));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('None'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Not yet classified'), findsOneWidget);
+      expect(find.text('Mechanics'), findsNothing);
+      final stored = await sourceRepo.get('src1');
+      expect(stored.isSuccess, isTrue);
+      expect(stored.data!.topicId, '');
+    });
+
     testWidgets(
         'topic read failure keeps the source visible and offers inline retry (#2604)',
         (tester) async {

@@ -203,9 +203,12 @@ class LlmConfiguration {
   /// Whether this configuration can perform an LLM call.
   bool get canUseProvider => providerSetupIssue == null;
 
+  /// Whether a usable backup provider is configured: a keyless endpoint
+  /// (Ollama, or a custom provider on loopback/LAN/mDNS) needs no key,
+  /// every other provider needs a non-empty one (#1030, #4092).
   bool get hasBackup =>
       backupProvider != null &&
-      (!requiresApiKeyFor(backupProvider!) ||
+      (isKeylessEndpoint(backupProvider!, backupBaseUrl) ||
           backupApiKey?.isNotEmpty == true);
 
   /// Custom providers have no safe default host: with an empty base URL
@@ -457,6 +460,14 @@ final class LlmStreamDone extends LlmStreamEvent {
 
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
+  static const String _customBaseUrlRequired =
+      'Base URL required for custom provider';
+
+  /// A custom provider has no safe default host (#1893): an empty base URL
+  /// must fail closed rather than substituting another provider's host,
+  /// which would send the custom API key to that host.
+  bool get _missingCustomBaseUrl =>
+      config.provider == LlmProvider.custom && config.baseUrl.trim().isEmpty;
   static String defaultSystemPromptForLocale(String localeName) {
     return lookupAppLocalizations(Locale(localeName)).aiDefaultSystemPrompt;
   }
@@ -1508,6 +1519,13 @@ class LlmService {
         'No model selected. Please go to Settings and select an AI model.',
       );
     }
+    // Fail closed before any HTTP/cache/fallback work (#1893): a custom
+    // provider without a base URL has nowhere safe to send its key. Backup
+    // configs are LlmServices too, so a custom backup gets the same guard.
+    if (_missingCustomBaseUrl) {
+      _logger.w('Custom provider chat aborted: $_customBaseUrlRequired');
+      return Result.failure(_customBaseUrlRequired);
+    }
 
     // Belt-and-braces: the locale boundary (localeProvider /
     // resolveInitialLanguageCode) only hands out supported language codes,
@@ -1752,6 +1770,10 @@ class LlmService {
       );
       return;
     }
+    // #1893 is covered above: providerSetupIssue includes
+    // missingCustomBaseUrl and is yielded as a typed LlmStreamSetupError, so
+    // no HTTP work happens and no English string enters the stream. The
+    // _baseUrl choke point also refuses a missing custom host.
 
     final effectiveSystemPrompt =
         systemPrompt ?? defaultSystemPromptForLocale(localeName);
@@ -2384,12 +2406,14 @@ class LlmService {
     int inputTokens = 0,
     int outputTokens = 0,
     double estimatedCost = 0.0,
+    String modelId = '',
   }) {
     if (taskId.isEmpty) return;
     final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
+        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0,
+            modelId: modelId);
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
@@ -2417,6 +2441,7 @@ class LlmService {
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      modelId: modelId,
     );
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty

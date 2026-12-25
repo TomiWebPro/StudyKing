@@ -298,6 +298,7 @@ class _FakeSessionRepo extends SessionRepository {
   final Map<String, Session> _sessions = {};
   bool _throwOnGetSessions = false;
   bool returnFailureOnGetAll = false;
+  bool returnFailureOnSave = false;
   String? failSaveForId;
   final List<String> savedIds = [];
 
@@ -312,6 +313,7 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<void>> save(String key, Session session) async {
     savedIds.add(session.id);
+    if (returnFailureOnSave) return Result.failure('save session failure');
     if (session.id == failSaveForId) {
       return Result.failure('save failed for ${session.id}');
     }
@@ -788,8 +790,7 @@ _FakeErrorPlannerService _createErrorService({
 ProviderContainer _createContainer({
   PlannerService? service,
   List<Override> extraOverrides = const [],
-}) {
-  final overrides = <Override>[
+}) {  final overrides = <Override>[
     plannerServiceProvider.overrideWithValue(
       service ?? _createService(),
     ),
@@ -798,6 +799,17 @@ ProviderContainer _createContainer({
   final container = ProviderContainer(overrides: overrides);
   addTearDown(container.dispose);
   return container;
+}
+
+class _FakePlansService extends PlannerService {
+  Result<List<PersonalLearningPlan>> _result = Result.success(const []);
+
+  _FakePlansService() : super(fixedStudentId: 'test-student');
+
+  void setResult(Result<List<PersonalLearningPlan>> result) => _result = result;
+
+  @override
+  Future<Result<List<PersonalLearningPlan>>> getPlans() async => _result;
 }
 
 void main() {
@@ -1471,6 +1483,28 @@ void main() {
         );
         expect(result, false);
       });
+      test('sets error when the repository fails to save the cancellation',
+          () async {
+        await notifier.scheduleLesson(
+          topicId: 'topic-1',
+          topicTitle: 'Kinematics',
+          subjectId: 'sub_physics',
+          scheduledTime: DateTime.now().add(const Duration(days: 1)),
+          l10n: l10n,
+        );
+        expect(notifier.currentState.scheduledLessons, hasLength(1));
+        // A failed save is a Result.failure from the service (#2053), so
+        // the provider must surface it instead of silently doing nothing.
+        sessionRepo.returnFailureOnSave = true;
+
+        final success = await notifier.cancelLesson(
+          notifier.currentState.scheduledLessons.first.id,
+          l10n,
+        );
+
+        expect(success, false);
+        expect(notifier.currentState.error, 'Failed to schedule lesson');
+      });
     });
 
     group('rescheduleLesson', () {
@@ -1745,6 +1779,112 @@ void main() {
 
         expect(refusingNotifier.currentState.error, refusal);
         expect(refusingNotifier.currentState.successMessage, isNull);
+      });
+
+      test('acceptPendingAction reloads scheduled lessons after booking',
+          () async {
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-reload-lessons',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime':
+                DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+
+        // Only the pending list used to be reloaded, so a lesson booked by
+        // the executor stayed invisible until the tab was re-entered.
+        await notifier.acceptPendingAction('action-reload-lessons', l10n);
+
+        expect(notifier.currentState.scheduledLessons, hasLength(1));
+        expect(
+          notifier.currentState.scheduledLessons.first.topicId,
+          'topic-1',
+        );
+      });
+
+      test('acceptPendingAction reloads the existing plan', () async {
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-reload-plan',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime':
+                DateTime.now().add(const Duration(hours: 2)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+        expect(notifier.currentState.plan, isNull);
+
+        await notifier.acceptPendingAction('action-reload-plan', l10n);
+
+        expect(notifier.currentState.plan, isNotNull);
+      });
+
+      test('dismissPendingAction reloads the existing plan', () async {
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-dismiss-plan',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+        ));
+        expect(notifier.currentState.plan, isNull);
+
+        await notifier.dismissPendingAction('action-dismiss-plan', l10n);
+
+        expect(notifier.currentState.plan, isNotNull);
       });
     });
 
@@ -3312,6 +3452,58 @@ void main() {
 
       final progress = await container.read(planProgressProvider.future);
       expect(progress.todayProgress, 1.5);
+    });
+  });
+
+  group('plansProvider', () {
+    PersonalLearningPlan buildPlan() => PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 10,
+            totalMinutes: 60,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.5,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        );
+
+    test('returns the loaded plans', () async {
+      final plan = buildPlan();
+      final service = _FakePlansService()
+        ..setResult(Result.success([plan]));
+      final container = _createContainer(service: service);
+
+      final plans = await container.read(plansProvider.future);
+
+      expect(plans, [plan]);
+    });
+
+    test('a genuinely empty plan list stays empty', () async {
+      final container = _createContainer(service: _FakePlansService());
+
+      expect(await container.read(plansProvider.future), isEmpty);
+    });
+
+    test('surfaces a failed plan-list read as an error, not []', () async {
+      // #2370: a failed read must not be indistinguishable from
+      // "no plans", which silently hides the plan switcher.
+      final service = _FakePlansService()
+        ..setResult(Result.failure('plan box read failed'));
+      final container = _createContainer(service: service);
+
+      await expectLater(
+        container.read(plansProvider.future),
+        throwsA(predicate(
+          (e) => e.toString().contains('plan box read failed'),
+        )),
+      );
+      final state = container.read(plansProvider);
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
     });
   });
 }

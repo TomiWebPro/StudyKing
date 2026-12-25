@@ -1075,6 +1075,10 @@
   "@retry": {
     "description": "Button label to retry an operation"
   },
+  "retryNotAllowed": "No se puede reintentar esta tarea: solo se pueden reintentar las tareas fallidas",
+  "@retryNotAllowed": {
+    "description": "Message shown when a task retry is refused because the task did not fail"
+  },
   "signOutConfirmation": "¿Está seguro de que desea cerrar sesión?",
   "@signOutConfirmation": {
     "description": "Confirmation text for sign out"
@@ -1200,6 +1204,15 @@
   "importNothingRestored": "No se restauró nada: todos los registros seleccionados se omitieron.",
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "importSkippedBoxes": "Sin tocar porque se omitieron registros: {boxes}",
+  "@importSkippedBoxes": {
+    "description": "Lists the backup boxes a restore did not overwrite because some of their records were skipped",
+    "placeholders": {
+      "boxes": {
+        "type": "String"
+      }
+    }
   },
   "importRestoredWithMigrationError": "Datos restaurados, pero no se pudieron migrar las sesiones anteriores: {error}. Puede que necesite reiniciar.",
   "@importRestoredWithMigrationError": {
@@ -3105,7 +3118,7 @@
   "@aboutApplicationName": {
     "description": "Application name for About dialog"
   },
-  "aboutVersion": "v1.0.0",
+  "aboutVersion": "Versión no disponible",
   "@aboutVersion": {
     "description": "Application version for About dialog"
   },
@@ -6248,6 +6261,10 @@
   "@defaultLessonGoal": {
     "description": "Default lesson goal text"
   },
+  "lessonPlanDefaultNotice": "No pudimos adaptar este plan de clase, así que se usará un plan estándar para el tema.",
+  "@lessonPlanDefaultNotice": {
+    "description": "Notice shown when the LLM lesson plan was discarded and the generic default plan is used"
+  },
   "sectionIntroduction": "Introducción",
   "@sectionIntroduction": {
     "description": "Default section title for introduction"
@@ -6392,6 +6409,15 @@
     "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
     "placeholders": {
       "records": {
+        "type": "String"
+      }
+    }
+  },
+  "backupCreatedShareFailed": "Copia de seguridad guardada, pero no se pudo compartir. Archivo: {path}",
+  "@backupCreatedShareFailed": {
+    "description": "Snackbar shown when the backup file was created successfully but sharing it failed",
+    "placeholders": {
+      "path": {
         "type": "String"
       }
     }

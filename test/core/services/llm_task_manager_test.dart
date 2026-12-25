@@ -591,7 +591,7 @@ void main() {
       manager.onRetry = (task) => retried = task;
 
       expect(manager.canRetry, isTrue);
-      expect(manager.retryTask(taskId), '');
+      expect(manager.retryTask(taskId), taskId);
       expect(retried, isNotNull);
       expect(retried!.taskType, 'mentor');
       expect(retried!.feature, 'mentor');
@@ -870,7 +870,7 @@ void main() {
       LlmTask? retried;
       manager.onRetry = (task) => retried = task;
 
-      expect(manager.retryTask(taskId), '');
+      expect(manager.retryTask(taskId), taskId);
       expect(retried, isNotNull);
       expect(retried!.sessionId, equals('sess_newton_001'));
       expect(retried!.feature, 'teaching');
@@ -1369,6 +1369,90 @@ void main() {
               'by the in-progress save',
         );
       }
+    });
+  });
+
+  group('restart reconciliation (#391) and retry guard (#392)', () {
+    late LlmTaskManager manager;
+
+    setUp(() async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      manager = LlmTaskManager();
+      await manager.init();
+    });
+
+    test('a persisted running task is failed, not active, after init', () async {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      expect(reloaded.activeTasks, isEmpty);
+      final task = reloaded.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'Interrupted by app restart');
+      expect(task.endTime, isNotNull);
+    });
+
+    test('reconciliation is persisted: running stays failed across re-init', () async {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      await reloaded.persistenceComplete;
+
+      final reread = LlmTaskManager();
+      await reread.init();
+      expect(reread.activeTasks, isEmpty);
+      expect(reread.tasks.firstWhere((t) => t.id == taskId).status, LlmTaskStatus.failed);
+    });
+
+    test('persisted queued tasks are failed on init (#1678)', () async {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      final task = reloaded.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'Interrupted by app restart');
+    });
+
+    test('retryTask refuses non-failed tasks without creating work', () {
+      final queuedId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final runningId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(runningId);
+      final doneId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.completeTask(doneId);
+      final cancelledId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.cancelTask(cancelledId);
+
+      expect(manager.retryTask(queuedId), isEmpty);
+      expect(manager.retryTask(runningId), isEmpty);
+      expect(manager.retryTask(doneId), isEmpty);
+      expect(manager.retryTask(cancelledId), isEmpty);
+      expect(manager.tasks, hasLength(4));
+    });
+
+    test('retryTask on a failed task hands it to the handler without queuing a copy',
+        () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.failTask(taskId, 'boom');
+
+      LlmTask? retried;
+      manager.onRetry = (task) => retried = task;
+      final retryId = manager.retryTask(taskId);
+
+      expect(retryId, taskId);
+      expect(retried?.id, taskId);
+      expect(manager.tasks, hasLength(1),
+          reason: 'the manager is a ledger; the handler owns re-queueing');
     });
   });
 

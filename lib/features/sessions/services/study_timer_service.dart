@@ -7,7 +7,6 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/active_elapsed.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
-import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
@@ -42,6 +41,9 @@ class StudyTimerService {
   Timer? _autoCompleteRetryTimer;
   int _autoCompleteFailures = 0;
   static const int _maxAutoCompleteRetries = 3;
+  /// Daily study cap in minutes injected from the typed settings state
+  /// (0 = no limit). A callback so a settings change applies immediately.
+  final int Function() _dailyCapMinutes;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
   final List<void Function()> _onChange = [];
@@ -52,10 +54,12 @@ class StudyTimerService {
     Clock? clock,
     StudentIdService? studentIdService,
     this.fixedStudentId,
+    int Function()? dailyCapMinutes,
   })  : _repository = repository,
         _notificationService = notificationService,
         _clock = clock ?? SystemClock(),
-        _studentIdService = studentIdService {
+        _studentIdService = studentIdService,
+        _dailyCapMinutes = dailyCapMinutes ?? (() => 0) {
     _activeElapsed = ActiveElapsed(clock: _clock);
   }
 
@@ -108,7 +112,9 @@ class StudyTimerService {
   ///
   /// Suspended time must never reach here: leaving the foreground pauses the
   /// measurement through the app-lifecycle observer instead of letting it
-  /// accrue and reconciling it afterwards.
+  /// accrue and reconciling it afterwards. A backwards clock jump cannot
+  /// drive elapsed time negative: [ActiveElapsed.credit] ignores
+  /// non-positive durations (#1450).
   Result<bool> reconcileElapsedMs(int expectedMs) {
     if (!hasActiveSession || isPaused) return Result.success(false);
     _activeElapsed.credit(Duration(milliseconds: expectedMs));
@@ -123,7 +129,7 @@ class StudyTimerService {
 
   Future<Result<int>> getDailyCapMinutes() async {
     try {
-      return Result.success(SettingsService.getDailyCapMinutes());
+      return Result.success(_dailyCapMinutes());
     } catch (e) {
       _logger.w('Failed to get daily cap minutes', e);
       return Result.failure(e.toString());
@@ -216,12 +222,16 @@ class StudyTimerService {
     }
   }
 
-  Future<Result<int>> getRemainingDailyCapMinutes() async {
+  /// Remaining daily-cap minutes, or `null` when no daily cap is
+  /// configured (cap <= 0) (#1457). The remaining value can be negative
+  /// when the student is already over the cap; `null` keeps "cap
+  /// disabled" distinguishable from that.
+  Future<Result<int?>> getRemainingDailyCapMinutes() async {
     try {
       final capResult = await getDailyCapMinutes();
       if (capResult.isFailure) return Result.failure(capResult.error);
       final capMinutes = capResult.data!;
-      if (capMinutes <= 0) return Result.success(-1);
+      if (capMinutes <= 0) return Result.success(null);
       // Same canonical today total as [isDailyCapReached] (#1458).
       final todayResult = await _repository.getTodayDurationMs(studentId);
       if (todayResult.isFailure) return Result.failure(todayResult.error);
@@ -468,22 +478,22 @@ class StudyTimerService {
     });
   }
 
-  /// Restores the pre-completion state after a failed save, so the
-  /// session is retryable instead of stuck (session already marked
-  /// completed). The tick timer is only restarted when the planned
+  /// Restores the pre-transition state after a failed save (complete or
+  /// cancel), so the session is retryable instead of stuck (record already
+  /// mutated). The tick timer is only restarted when the planned
   /// duration has not been reached yet: re-arming it at the planned
   /// duration would immediately retry the failed completion once per
   /// second (#2253) instead of the bounded backoff in
   /// [_scheduleAutoCompleteRetry].
-  void _restoreAfterFailedComplete(
+  void _restoreAfterFailedSave(
     Session session,
     int elapsedMs,
     bool userPaused,
-    Session completingSession,
+    Session mutatedSession,
   ) {
     // A newer session may have replaced this one while the save was
     // in flight; never clobber it with the stale snapshot.
-    if (!identical(_currentSession, completingSession)) return;
+    if (!identical(_currentSession, mutatedSession)) return;
     _currentSession = session;
     _activeElapsed.start(from: Duration(milliseconds: elapsedMs));
     _isPaused = userPaused;
@@ -527,7 +537,7 @@ class StudyTimerService {
       );
     } catch (e) {
       _logger.w('Failed to persist completed session', e);
-      _restoreAfterFailedComplete(
+      _restoreAfterFailedSave(
         previousSession,
         previousElapsedMs,
         previousUserPaused,
@@ -537,7 +547,7 @@ class StudyTimerService {
     }
     if (saveResult.isFailure) {
       _logger.w('Failed to persist completed session', saveResult.error);
-      _restoreAfterFailedComplete(
+      _restoreAfterFailedSave(
         previousSession,
         previousElapsedMs,
         previousUserPaused,
@@ -622,6 +632,9 @@ class StudyTimerService {
       return Result.failure('No_active_session');
     }
 
+    final previousElapsedMs = elapsedMs;
+    final previousIsPaused = _isPaused;
+
     _timer?.cancel();
     _activeElapsed.pause();
     final now = _clock.now();
@@ -638,10 +651,22 @@ class StudyTimerService {
       saveResult = await _repository.save(cancelled.id, cancelled);
     } catch (e) {
       _logger.w('Failed to persist cancelled session', e);
+      _restoreAfterFailedSave(
+        session,
+        previousElapsedMs,
+        previousIsPaused,
+        cancelled,
+      );
       return Result.failure(e.toString());
     }
     if (saveResult.isFailure) {
       _logger.w('Failed to persist cancelled session', saveResult.error);
+      _restoreAfterFailedSave(
+        session,
+        previousElapsedMs,
+        previousIsPaused,
+        cancelled,
+      );
       return Result.failure(saveResult.error);
     }
 
