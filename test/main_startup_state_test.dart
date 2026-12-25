@@ -1,13 +1,71 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/shared_providers.dart'
+    show databaseProvider, settingsRepositoryProvider;
+import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/main.dart'
-    show initializePreRunApp, runStartupWithTimeout, startupFailureFor;
+    show
+        StartupRepositories,
+        StartupRepositoryPair,
+        initializePreRunApp,
+        runStartupWithTimeout,
+        startupFailureFor;
 
 void main() {
+  test('retry shares repository initialization and installs only once (#3841)',
+      () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final database = container.read(databaseProvider);
+    final settings = SettingsRepository();
+    final pending = Completer<Result<StartupRepositoryPair>>();
+    final repositories = StartupRepositories();
+    var starts = 0;
+    var installs = 0;
+    var generation = 1;
+    container.listen(settingsRepositoryProvider, (_, __) => installs++);
+    Future<Result<SettingsRepository>> launch(int run) =>
+        repositories.initialize(
+          isCurrent: () => generation == run,
+          prepare: () {
+            starts++;
+            return pending.future;
+          },
+        );
+
+    final first = launch(1);
+    generation++;
+    final retry = launch(2);
+    expect(starts, 1);
+    pending.complete(Result.success((database: database, settings: settings)));
+    expect((await first).isFailure, isTrue);
+    expect((await retry).data, same(settings));
+    expect((await launch(2)).data, same(settings));
+    expect(starts, 1);
+    await container.pump();
+    expect(installs, 1);
+  });
+
+  test('failed repository initialization can be retried (#3841)', () async {
+    final repositories = StartupRepositories();
+    var starts = 0;
+    Future<Result<SettingsRepository>> launch() => repositories.initialize(
+          isCurrent: () => true,
+          prepare: () async {
+            starts++;
+            return Result.failure('database unavailable');
+          },
+        );
+    expect((await launch()).isFailure, isTrue);
+    expect((await launch()).isFailure, isTrue);
+    expect(starts, 2);
+  });
+
   group('initializePreRunApp (#1435)', () {
     test('a throwing Hive init becomes a failure Result, never an escape', () async {
       final result = await initializePreRunApp(

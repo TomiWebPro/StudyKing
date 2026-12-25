@@ -375,6 +375,84 @@ void main() async {
   runApp(ProviderScope(child: StudyKingApp(preRunAppFailed: preRunAppFailed)));
 }
 
+@visibleForTesting
+typedef StartupRepositoryPair = ({
+  DatabaseService database,
+  SettingsRepository settings,
+});
+
+/// A timeout can leave repository setup in progress. Retry shares that work,
+/// including credential migration, and only the current run installs the
+/// successfully initialized repositories (#3841, #3384).
+@visibleForTesting
+class StartupRepositories {
+  Future<Result<StartupRepositoryPair>>? _initialization;
+  bool _installed = false;
+
+  Future<Result<SettingsRepository>> initialize({
+    required bool Function() isCurrent,
+    @visibleForTesting Future<Result<StartupRepositoryPair>> Function()? prepare,
+  }) async {
+    final initialization = _initialization ??= (prepare ?? _prepare)();
+    Result<StartupRepositoryPair>? result;
+    try {
+      result = await initialization;
+    } finally {
+      // A failure or exception must leave the next Retry free to start over.
+      if (result?.isSuccess != true &&
+          identical(_initialization, initialization)) {
+        _initialization = null;
+      }
+    }
+    if (!isCurrent()) return _supersededStartupResult();
+    if (result.isFailure) {
+      return Result.failure(result.error, errorKind: result.errorKind);
+    }
+    final repositories = result.data!;
+    if (!_installed) {
+      // Publish only after successful init (#1550).
+      initDatabaseService(repositories.database);
+      initSettingsRepository(repositories.settings);
+      _installed = true;
+    }
+    return Result.success(repositories.settings);
+  }
+
+  Future<Result<StartupRepositoryPair>> _prepare() async {
+    // Run database migrations and open all boxes
+    await HiveInitializer.initialize();
+
+    // Initialize all repositories through DatabaseService
+    final mainDb = DatabaseService(
+      topicRepository: TopicRepository(),
+      questionRepository: QuestionRepository(),
+      attemptRepository: AttemptRepository(),
+      lessonRepository: LessonRepository(),
+      sessionRepository: SessionRepository(),
+      subjectRepository: SubjectRepository(),
+      conversationRepository: ConversationRepository(),
+      tutorSessionRepository: TutorSessionRepository(),
+    );
+    final dbInitResult = await mainDb.init();
+    if (dbInitResult.isFailure) {
+      _mainLogger.w('Failed to init database: ${dbInitResult.error}');
+      return Result<StartupRepositoryPair>.failure(
+        dbInitResult.error ?? 'Database initialization failed',
+      );
+    }
+    // Initialize settings repository
+    final initSettingsRepo = SettingsRepository();
+    final initResult = await initSettingsRepo.init();
+    if (initResult.isFailure) {
+      _mainLogger.w('Failed to init settings: ${initResult.error}');
+      return Result<StartupRepositoryPair>.failure(
+        initResult.error ?? 'Settings initialization failed',
+      );
+    }
+    return Result.success((database: mainDb, settings: initSettingsRepo));
+  }
+}
+
 /// Runs the full startup sequence and reports the outcome as a [Result]
 /// (#2268). Required resources (Hive boxes, database, settings) gate
 /// success: a failure in any of them returns [Result.failure] so the
@@ -394,53 +472,20 @@ void main() async {
 /// before installing singletons or applying settings (#3384).
 Future<Result<void>> _runAppInitialization({
   void Function(SettingsBox)? onSettingsLoaded,
-  bool Function()? isCurrent,
+  required bool Function() isCurrent,
+  required StartupRepositories repositories,
 }) async {
   // A retried startup supersedes this run (#3384): once a newer run has
   // started, stop before installing singletons or applying settings so
   // the late run cannot overwrite the fresh run's state.
-  bool superseded() => isCurrent != null && !isCurrent();
+  bool superseded() => !isCurrent();
   SettingsBox? settings;
   try {
-    // Run database migrations and open all boxes
-    await HiveInitializer.initialize();
-    if (superseded()) return _supersededStartupResult();
-
-    // Initialize all repositories through DatabaseService
-    final mainDb = DatabaseService(
-      topicRepository: TopicRepository(),
-      questionRepository: QuestionRepository(),
-      attemptRepository: AttemptRepository(),
-      lessonRepository: LessonRepository(),
-      sessionRepository: SessionRepository(),
-      subjectRepository: SubjectRepository(),
-      conversationRepository: ConversationRepository(),
-      tutorSessionRepository: TutorSessionRepository(),
-    );
-    final dbInitResult = await mainDb.init();
-    if (dbInitResult.isFailure) {
-      _mainLogger.w('Failed to init database: ${dbInitResult.error}');
-      return Result<void>.failure(
-        dbInitResult.error ?? 'Database initialization failed',
-      );
+    final initialized = await repositories.initialize(isCurrent: isCurrent);
+    if (initialized.isFailure) {
+      return Result<void>.failure(initialized.error, errorKind: initialized.errorKind);
     }
-    // Publish the service only after a successful init: installing it first
-    // left the provider handing out a half-initialized DatabaseService on a
-    // failed startup (#1550).
-    if (superseded()) return _supersededStartupResult();
-    initDatabaseService(mainDb);
-
-    // Initialize settings repository
-    final initSettingsRepo = SettingsRepository();
-    final initResult = await initSettingsRepo.init();
-    if (initResult.isFailure) {
-      _mainLogger.w('Failed to init settings: ${initResult.error}');
-      return Result<void>.failure(
-        initResult.error ?? 'Settings initialization failed',
-      );
-    }
-    if (superseded()) return _supersededStartupResult();
-    initSettingsRepository(initSettingsRepo);
+    final initSettingsRepo = initialized.data!;
 
     // Restore the model prices learned from catalogs in earlier runs: the
     // pricing table is process-local, so without this every launch forgot
@@ -572,8 +617,8 @@ Future<Result<void>> _runAppInitialization({
 /// Outcome of a startup run that a retry superseded (#3384): the newer run
 /// owns the app state, so the old one stops without surfacing a
 /// user-visible failure.
-Result<void> _supersededStartupResult() =>
-    Result<void>.failure('Superseded by a newer startup run');
+Result<T> _supersededStartupResult<T>() =>
+    Result<T>.failure('Superseded by a newer startup run');
 
 /// Maps a startup [error] to the failure [Result] shown on the startup error
 /// screen.
@@ -972,6 +1017,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// shell then offers the existing backup import (#3403).
   bool _restoreEntryPending = false;
   StartupRunHandle? _startupHandle;
+  var _repositories = StartupRepositories();
   Timer? _autoBackupTimer;
 
   // The single EngagementScheduler owned by engagementSchedulerProvider.
@@ -1011,6 +1057,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         ({onSettingsLoaded}) => _runAppInitialization(
               onSettingsLoaded: onSettingsLoaded,
               isCurrent: isCurrent,
+              repositories: _repositories,
             );
     // The real initializer rethrows a storage-key failure (#3403). Turn it
     // back into the message-only failure the screen already showed, while
@@ -1242,6 +1289,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       _resettingLocalData = false;
       // Fresh, empty installation: offer the existing backup import once
       // startup succeeds.
+      _repositories = StartupRepositories();
       _restoreEntryPending = true;
     });
     // Fire-and-forget like master's void _retryStartup(): on this branch
