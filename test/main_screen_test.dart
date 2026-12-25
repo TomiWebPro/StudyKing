@@ -1,3 +1,4 @@
+import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -52,6 +53,7 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
@@ -219,6 +221,16 @@ class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<SettingsBox>> getSettings() async {
     return Result.success(SettingsBox());
+  }
+}
+
+class _FocusVisitSettings extends _FakeSettingsRepository {
+  int visits = 0;
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (update.firstFocusVisit == false) visits++;
+    return Result.success(null);
   }
 }
 
@@ -738,6 +750,8 @@ void main() {
       await LessonFeedbackRepository().init();
       await PlanRepository().init();
       await SessionRepository().init();
+      await FocusSessionRepository().init();
+      await StudentIdService.shared.init();
       await PlanAdherenceRepository().init();
       await RoadmapRepository().init();
       await PendingActionRepository().init();
@@ -843,6 +857,19 @@ void main() {
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(navBar.selectedIndex, 3);
+    });
+
+    testWidgets('only opening Focus consumes its first visit (#3516)',
+        (tester) async {
+      final settings = _FocusVisitSettings();
+      await tester.pumpWidget(_buildTestApp(settingsRepository: settings));
+      await pumpAndSettleSafe(tester);
+      expect(settings.visits, 0);
+
+      await tester.tap(find.text('Focus'));
+      await pumpAndSettleSafe(tester);
+      expect(settings.visits, 1);
+      expect(find.text('Got it'), findsOneWidget);
     });
 
     testWidgets('switching to focus mode tab updates selected index', (

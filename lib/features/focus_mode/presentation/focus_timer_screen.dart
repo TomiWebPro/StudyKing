@@ -61,6 +61,7 @@ class FocusTimerScreen extends ConsumerStatefulWidget {
 class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('FocusTimerScreen');
   late final StudyTimerService _service;
+  bool _initializationStarted = false;
 
   bool _initialized = false;
   int _selectedMinutes = 25;
@@ -128,7 +129,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // duration above 180 would otherwise trip the Slider assert (#2672).
       _selectedMinutes = widget.defaultDurationMinutes!.clamp(1, 180);
     }
-    _initService();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // MainScreen mounts all tabs up front and disables tickers offstage.
+    // A hidden mount must not consume the student's first Focus visit.
+    if (_initializationStarted || !TickerMode.valuesOf(context).enabled) return;
+    _initializationStarted = true;
+    unawaited(_initService());
   }
 
   @override
