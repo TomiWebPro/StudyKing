@@ -40,6 +40,20 @@ void main() {
       await box.clear();
     });
 
+    test('init reconnects a service after its Hive box closes', () async {
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'quiz',
+        quizScore: 0.8,
+      );
+      await Hive.box<LearningPreference>(HiveBoxNames.learningPreferences).close();
+      await service.init();
+
+      final result = await service.getPreference('stu1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.methodEffectivenessScores['quiz'], 0.8);
+    });
+
     test('getPreference returns empty preference for new student', () async {
       final result = await service.getPreference('stu1');
       expect(result.isSuccess, isTrue);

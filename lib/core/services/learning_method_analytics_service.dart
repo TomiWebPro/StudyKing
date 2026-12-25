@@ -36,7 +36,8 @@ class LearningMethodAnalyticsService {
   }) : _box = box;
 
   Future<void> init() async {
-    _box ??= Hive.isBoxOpen(HiveBoxNames.learningPreferences)
+    if (_box?.isOpen == true) return;
+    _box = Hive.isBoxOpen(HiveBoxNames.learningPreferences)
         ? Hive.box<LearningPreference>(HiveBoxNames.learningPreferences)
         : await HiveInitializer.box<LearningPreference>(HiveBoxNames.learningPreferences);
   }
