@@ -4,6 +4,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,7 @@ import 'package:studyking/features/practice/services/practice_session_sizer.dart
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, voiceServiceProvider;
+import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -194,6 +196,58 @@ class _OneMistakeReviewService extends FakeMistakeReviewService {
 }
 
 void main() {
+  testWidgets(
+      'voice button reports listening state and announces start/stop once (#4099)',
+      (tester) async {
+    final announcements = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockDecodedMessageHandler<Object?>(
+      SystemChannels.accessibility,
+      (message) async {
+        final event = message as Map<Object?, Object?>?;
+        if (event?['type'] == 'announce') {
+          final data = event!['data'] as Map<Object?, Object?>;
+          announcements.add(data['message'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => messenger.setMockDecodedMessageHandler<Object?>(
+        SystemChannels.accessibility,
+        null,
+      ),
+    );
+
+    final voice = _RecordingVoiceService();
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([
+        question(
+          id: 'q1',
+          text: 'Q1',
+          type: QuestionType.singleChoice,
+          markschemeText: 'a',
+          options: ['a', 'b'],
+        ),
+      ]),
+      voiceService: voice,
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(_l10n.voiceInput), findsOneWidget);
+
+    await tester.tap(find.byTooltip(_l10n.voiceInput));
+    await tester.pump();
+    expect(find.byTooltip(_l10n.stopRecording), findsOneWidget);
+    expect(announcements, [_l10n.stopRecording]);
+
+    await tester.tap(find.byTooltip(_l10n.stopRecording));
+    await tester.pump();
+    expect(find.byTooltip(_l10n.voiceInput), findsOneWidget);
+    expect(announcements, [_l10n.stopRecording, _l10n.recordingComplete]);
+  });
+
   testWidgets('create question only offers unique topics for this session',
       (tester) async {
     await tester.pumpWidget(sessionAppWithRepo(
@@ -3292,4 +3346,38 @@ class _ControllableQuestionVariantService extends QuestionVariantService {
 class _NoopLlmService implements LlmService {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Toggles real listening state and emits it, like [VoiceService] does.
+class _RecordingVoiceService extends VoiceService {
+  _RecordingVoiceService() : super(platform: TargetPlatform.linux);
+
+  final StreamController<bool> _listeningChanges =
+      StreamController<bool>.broadcast();
+  bool _isListening = false;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  bool get isListening => _isListening;
+
+  @override
+  Stream<bool> get listeningState => _listeningChanges.stream;
+
+  @override
+  Stream<String> get transcribedText => const Stream.empty();
+
+  @override
+  Future<Result<void>> startListening({String? localeName}) async {
+    _isListening = true;
+    _listeningChanges.add(true);
+    return Result.success(null);
+  }
+
+  @override
+  Future<void> stopListening() async {
+    _isListening = false;
+    _listeningChanges.add(false);
+  }
 }

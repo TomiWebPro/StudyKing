@@ -2114,6 +2114,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   const SizedBox(height: 4),
                   Text(l10n.importSkippedRecords(restored.skippedRecords)),
                 ],
+                if (restored.skippedBoxes.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(l10n.importSkippedBoxes(restored.skippedBoxes.join(', '))),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   l10n.importRestartHint,

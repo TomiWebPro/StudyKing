@@ -411,7 +411,10 @@ class DataBackupService {
   /// The returned [RestoreOutcome] reports what was actually applied: in
   /// merge mode records whose key already exists are counted as skipped
   /// instead of being silently dropped, and records without a restorable key
-  /// are skipped (and counted) in both modes.
+  /// are skipped (and counted) in both modes. A box whose records were all
+  /// skipped is left completely untouched, and overwrite mode never deletes
+  /// the current keys of a box that had skipped records, so a restore cannot
+  /// destroy data it could not restore (#4053).
   Future<Result<RestoreOutcome>> applyRestore(
     Map<String, List<Map<String, dynamic>>> data, {
     required bool merge,
@@ -420,6 +423,7 @@ class DataBackupService {
   }) async {
     final writes = <_RestoreWrite>[];
     var skippedRecords = 0;
+    final skippedBoxes = <String>[];
     try {
       for (final entry in data.entries) {
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
@@ -428,6 +432,7 @@ class DataBackupService {
         }
         final target = openRestoreTarget(entry.key);
         final records = <dynamic, dynamic>{};
+        var boxSkipped = 0;
         for (final source in entry.value) {
           final record = Map<String, dynamic>.of(source);
           final storedKey = record.remove('_backupKey');
@@ -469,6 +474,7 @@ class DataBackupService {
               '${entry.key}',
             );
             skippedRecords++;
+            boxSkipped++;
             continue;
           }
           // Hive stores a String key's length as one byte of its UTF-8
@@ -487,6 +493,7 @@ class DataBackupService {
           }
           if (merge && target.containsKey(key)) {
             skippedRecords++;
+            boxSkipped++;
             continue;
           }
           if (records.containsKey(key)) {
@@ -494,6 +501,7 @@ class DataBackupService {
             // counted as skipped rather than failing everything (#563).
             if (storedKey == null && entry.key == HiveBoxNames.settings) {
               skippedRecords++;
+              boxSkipped++;
               continue;
             }
             return Result.failure('Duplicate backup key in ${entry.key}');
@@ -528,6 +536,7 @@ class DataBackupService {
                 stackTrace,
               );
               skippedRecords++;
+              boxSkipped++;
               continue;
             }
             _logger.w(
@@ -544,7 +553,25 @@ class DataBackupService {
           }
           records[key] = value;
         }
-        writes.add(_RestoreWrite(entry.key, target, records));
+        if (boxSkipped > 0) skippedBoxes.add(entry.key);
+        if (records.isEmpty && boxSkipped > 0) {
+          // Every record of this box was skipped. Queueing an empty write
+          // would let overwrite mode delete all current keys of the box
+          // (stale-key deletion is derived from the queued writes) while the
+          // outcome reports "nothing restored" (#4053).
+          continue;
+        }
+        writes.add(
+          _RestoreWrite(
+            entry.key,
+            target,
+            records,
+            // A skipped record could have replaced any current key of this
+            // box, so overwrite mode must not delete the ones it did not
+            // restore (#4053).
+            preserveExisting: boxSkipped > 0,
+          ),
+        );
       }
       await _applyRestoreWrites(writes, merge: merge);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
@@ -557,6 +584,7 @@ class DataBackupService {
             (int total, write) => total + write.records.length,
           ),
           skippedRecords: skippedRecords,
+          skippedBoxes: skippedBoxes,
           // The restore itself is applied; report the migration failure as a
           // partial success so the caller can still refresh its state.
           migrationError: migrated.isFailure ? migrated.error : null,
@@ -924,6 +952,12 @@ class DataBackupService {
 
   static bool _acceptsSettingsValue(Object? key, Object? value) {
     if (key is! String) return false;
+    // Credential records are migrated out of this box as Strings
+    // (`box.get(name) as String?` in SettingsRepository._migrateCredentials),
+    // so anything else would brick the next startup. Prefix keys
+    // (`apiKey_<service>`) can never be table entries, so this branch is the
+    // only complete place to enforce their shape (#4107).
+    if (_isSensitiveSettingsKey(key)) return value is String;
     final contract = _settingsKeyContracts[key];
     if (contract != null) return contract(key, value);
     return _isUncontractedSettingsValue(value);
@@ -1122,13 +1156,16 @@ class DataBackupService {
             write.target.writeAll(write.records)),
       if (!merge)
         for (final write in writes)
-          AtomicBoxStep(write.boxName, write.target, () async {
-            final current = write.target.readAll();
-            final stale = current.keys
-                .where((key) => !write.records.containsKey(key))
-                .toList();
-            if (stale.isNotEmpty) await write.target.deleteKeys(stale);
-          }),
+          // Boxes with skipped records keep their current keys: deleting
+          // them could destroy data the restore could not replace (#4053).
+          if (!write.preserveExisting)
+            AtomicBoxStep(write.boxName, write.target, () async {
+              final current = write.target.readAll();
+              final stale = current.keys
+                  .where((key) => !write.records.containsKey(key))
+                  .toList();
+              if (stale.isNotEmpty) await write.target.deleteKeys(stale);
+            }),
     ]);
     if (failure != null) throw _AtomicBatchException(failure);
   }
@@ -2105,11 +2142,21 @@ class _HiveRestoreTarget implements RestoreTarget {
 }
 
 class _RestoreWrite {
-  const _RestoreWrite(this.boxName, this.target, this.records);
+  const _RestoreWrite(
+    this.boxName,
+    this.target,
+    this.records, {
+    this.preserveExisting = false,
+  });
 
   final String boxName;
   final RestoreTarget target;
   final Map<dynamic, dynamic> records;
+
+  /// When true, overwrite mode writes [records] but does not delete the
+  /// current keys missing from it: at least one record of this box was
+  /// skipped and could have replaced one of them (#4053).
+  final bool preserveExisting;
 }
 
 /// What [DataBackupService.collectAllBoxData] read from Hive.
@@ -2159,6 +2206,7 @@ class RestoreOutcome {
     required this.appliedBoxes,
     required this.appliedRecords,
     required this.skippedRecords,
+    this.skippedBoxes = const [],
     this.migrationError,
   });
 
@@ -2171,6 +2219,11 @@ class RestoreOutcome {
   /// Records left untouched: merge mode already had their key, or the
   /// record carried no restorable key (any mode).
   final int skippedRecords;
+
+  /// Boxes with at least one skipped record. In overwrite mode those boxes
+  /// keep their existing records, so a caller can explain what was left
+  /// untouched instead of reporting a clean overwrite (#4053).
+  final List<String> skippedBoxes;
 
   /// Set when the restore writes succeeded but the follow-up legacy session
   /// migration failed. The data is in place, so this is not a failed restore:

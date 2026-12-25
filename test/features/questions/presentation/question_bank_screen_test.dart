@@ -1018,6 +1018,50 @@ void main() {
       expect(find.text('Solve for x: 2x + 3 = 7'), findsOneWidget);
     });
 
+    testWidgets(
+      'no-match empty state offers Clear filters and restores the full list',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(mockQuestions),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: _FakeSourceRepo([]),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Narrow to Physics (q1, q3), then search for something absent.
+        await tester.tap(find.text('All subjects').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ListTile, 'Physics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Questions: 2'), findsOneWidget);
+
+        final searchField = find.byType(TextField).first;
+        await tester.enterText(searchField, 'zzz');
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No questions match your filters'), findsOneWidget);
+        expect(find.text('No Questions Available'), findsNothing);
+        expect(find.text('Clear filters'), findsOneWidget);
+
+        await tester.tap(find.text('Clear filters'));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<TextField>(searchField).controller?.text, isEmpty);
+        expect(find.text('Questions: 3'), findsOneWidget);
+        expect(find.text('What is Newton\'s first law?'), findsOneWidget);
+        expect(
+          find.text('What is the chemical formula for water?'),
+          findsOneWidget,
+        );
+        expect(find.text('Solve for x: 2x + 3 = 7'), findsOneWidget);
+      },
+    );
+
     testWidgets('filter by subject and search together', (tester) async {
       await tester.pumpWidget(
         _buildWidget(
@@ -1667,6 +1711,8 @@ void main() {
 
       expect(find.text('No Questions Available'), findsOneWidget);
       expect(find.byIcon(Icons.help_outline), findsOneWidget);
+      // An empty bank has nothing to clear: no reset action is offered (#4038).
+      expect(find.text('Clear filters'), findsNothing);
     });
 
     testWidgets(

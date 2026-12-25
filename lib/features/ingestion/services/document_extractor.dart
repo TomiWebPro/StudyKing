@@ -329,25 +329,33 @@ class DocumentExtractor {
   /// the URI path as `extractedText`.
   static bool _isFileUri(String value) => value.startsWith('file://');
 
-  /// Rejects a local file above [maxInputBytes] before any of its bytes are
-  /// buffered (#494, #3355). Returns null when the file is within the ceiling.
+  /// Rejects a local file above the effective ceiling before any of its
+  /// bytes are buffered (#494, #3355, #4140). The effective ceiling is the
+  /// smaller of [maxInputBytes] and the optional [formatCeiling]: a parser
+  /// limit (e.g. [PdfExtractor.maxFileBytes]) must never be widened by the
+  /// generic ingestion ceiling, and a stricter configured ceiling keeps
+  /// winning. Returns null when the file is within the ceiling.
   /// The caller must have checked that [file] exists; a stat failure
   /// propagates to the caller's error handling.
   Future<ExtractionResult?> _rejectOversizedFile(
     File file,
-    String filePath,
-  ) async {
+    String filePath, {
+    int? formatCeiling,
+  }) async {
     final fileLength = await file.length();
-    if (fileLength <= maxInputBytes) return null;
+    final limit = formatCeiling != null && formatCeiling < maxInputBytes
+        ? formatCeiling
+        : maxInputBytes;
+    if (fileLength <= limit) return null;
     _logger.w(
       'Rejecting "$filePath": $fileLength bytes exceeds the '
-      '$maxInputBytes-byte ingestion ceiling',
+      '$limit-byte ingestion ceiling',
     );
     return ExtractionResult(
       text: '',
       extractionMethod: 'file_too_large',
       errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
-          'the ${_formatBytes(maxInputBytes)} limit for a single '
+          'the ${_formatBytes(limit)} limit for a single '
           'source. Split or compress it and try again.',
     );
   }
@@ -639,6 +647,62 @@ class DocumentExtractor {
     return true;
   }
 
+  /// Reads the archive entry [resolvedPath] only if it can still fit the
+  /// per-source figure budget, then applies the same budget gate as every
+  /// other extractor (#4026, #937). The count cap and the entry's declared
+  /// size against the remaining total-byte budget are checked *before*
+  /// `content` inflates the entry, so a document referencing many
+  /// over-budget images is never inflated one by one.
+  ///
+  /// This is the production gate of the DOCX collector; it is
+  /// `@visibleForTesting` only so the pre-read bound can be asserted with a
+  /// counting byte list.
+  @visibleForTesting
+  static bool addArchiveFigureWithinBudget(
+    Archive archive,
+    String resolvedPath,
+    List<SourceFigure> figures, {
+    int pageNumber = 0,
+    String caption = '',
+    String mimeType = '',
+    String source = 'office',
+  }) {
+    if (resolvedPath.isEmpty) return false;
+    if (figures.length >= maxFiguresPerSource) {
+      _logger.w(
+        'Skipping archive figure ${redactPath(resolvedPath)}: per-source '
+        'figure count budget $maxFiguresPerSource reached',
+      );
+      return false;
+    }
+    var totalBytes = 0;
+    for (final kept in figures) {
+      totalBytes += kept.bytes.length;
+    }
+    final remainingBytes = maxTotalFigureBytes - totalBytes;
+    for (final file in archive.files) {
+      if (file.name != resolvedPath) continue;
+      if (file.size > remainingBytes) {
+        _logger.w(
+          'Skipping archive figure ${redactPath(resolvedPath)}: declared '
+          '${file.size} bytes exceeds remaining total figure budget '
+          '$remainingBytes',
+        );
+        return false;
+      }
+      break;
+    }
+    final figure = _readArchiveFigureSafely(
+      archive,
+      resolvedPath,
+      pageNumber: pageNumber,
+      caption: caption,
+      mimeType: mimeType,
+      source: source,
+    );
+    return _addFigureWithinBudget(figures, figure);
+  }
+
   /// Applies [_addFigureWithinBudget] to an existing figure list,
   /// preserving order. Used as the final gate in [_truncateIfExceeds]
   /// so no extraction path can persist figures over budget.
@@ -906,8 +970,16 @@ class DocumentExtractor {
       if (await file.exists()) {
         try {
           // #494: reject oversized inputs before buffering the whole file
-          // (and before the PDF parser makes its second full copy).
-          final oversized = await _rejectOversizedFile(file, filePath);
+          // (and before the PDF parser makes its second full copy). A .pdf
+          // also honors the parser's stricter ceiling (#4140): a 50-100 MB
+          // PDF used to be buffered here only to be rejected as unreadable.
+          final oversized = await _rejectOversizedFile(
+            file,
+            filePath,
+            formatCeiling: _extensionOf(filePath) == 'pdf'
+                ? PdfExtractor.maxFileBytes
+                : null,
+          );
           if (oversized != null) return oversized;
           final bytes = await file.readAsBytes();
           final isZip = bytes.length >= 4 &&
@@ -929,9 +1001,14 @@ class DocumentExtractor {
               }
               final (text, figures) = extracted.data!;
               if (text.isNotEmpty) {
-                final chunks = _chunkContent(text);
+                // #4155: chunks feed chunk classification and question
+                // generation, so strip image placeholders before chunking --
+                // not only on the text field -- to keep the no-leak invariant
+                // for every downstream field. Figures stay as collected.
+                final cleanText = stripImagePlaceholders(text);
+                final chunks = _chunkContent(cleanText);
                 return ExtractionResult(
-                  text: stripImagePlaceholders(text),
+                  text: cleanText,
                   extractionMethod: '${extension}_parsed',
                   pageCount: chunks.isNotEmpty ? chunks.length : null,
                   chunks: chunks,
@@ -1073,6 +1150,27 @@ class DocumentExtractor {
                 errorKind: pdfErrorKind,
                 errorMessage: pdfResult.error ??
                     'The PDF is password-protected and cannot be read.',
+              );
+            }
+            // A known PDF that could not be read (over the parser ceiling,
+            // corrupt, or unreadable bytes) must surface the typed failure
+            // instead of the binary-container gate's "scanned or image-only"
+            // advice, which can never help (#4140). Scoped to .pdf: the
+            // probe above also runs for non-ZIP unknown extensions, which
+            // legitimately fall back to plain text below.
+            if (pdfErrorKind == ResultErrorKind.unreadableFile &&
+                extension == 'pdf') {
+              _logger.w(
+                'PDF extraction reported an unreadable document; '
+                'not falling back to raw file text',
+              );
+              return ExtractionResult(
+                text: '',
+                extractionMethod: 'pdf',
+                errorKind: pdfErrorKind,
+                errorMessage: pdfResult.error ??
+                    'The PDF could not be read. It may be corrupt, '
+                        'password-protected, or too large.',
               );
             }
             if (pdfErrorKind == ResultErrorKind.noTextFound) {
@@ -2209,12 +2307,12 @@ class DocumentExtractor {
       final imagePath = _resolveDocxImagePath(archive, rId);
       if (imagePath.isEmpty) continue;
       if (!seenImagePaths.add(imagePath)) continue;
-      final figure = _readArchiveFigureSafely(
+      addArchiveFigureWithinBudget(
         archive,
         imagePath,
+        figures,
         caption: 'Figure (DOCX)',
       );
-      _addFigureWithinBudget(figures, figure);
     }
   }
 
@@ -2913,11 +3011,13 @@ class DocumentExtractor {
         .where((f) => f.name.startsWith('ppt/slides/slide') && f.name.endsWith('.xml'))
         .toList()
       ..sort(_comparePartNames);
+    // #4119: part names are creation order; iterate presentation order.
+    final orderedSlideFiles = _orderPptxSlides(archive, slideFiles);
 
     var slideNumber = 0;
     var slideCount = 0;
     var failedSlides = 0;
-    for (final slideFile in slideFiles) {
+    for (final slideFile in orderedSlideFiles) {
       slideNumber++;
       slideCount++;
       final String xmlContent;
@@ -2961,6 +3061,65 @@ class DocumentExtractor {
     return Result.success(
       (stripImagePlaceholders(buffer.toString().trim()), figures),
     );
+  }
+
+  /// Orders PPTX slide parts the way the deck presents them (#4119).
+  ///
+  /// PowerPoint keeps part names stable when slides are moved, so
+  /// `ppt/slides/slideN.xml` order is creation order, not the order the
+  /// student sees. The visible order lives in `ppt/presentation.xml`
+  /// `<p:sldIdLst>`, whose `r:id` entries resolve through
+  /// `ppt/_rels/presentation.xml.rels` to the slide parts (the XLSX path
+  /// resolves workbook order the same way, :2590). Slides that metadata
+  /// does not cover keep their part-name order after the resolved ones;
+  /// missing or invalid metadata returns [slideFiles] unchanged.
+  List<ArchiveFile> _orderPptxSlides(
+    Archive archive,
+    List<ArchiveFile> slideFiles,
+  ) {
+    if (slideFiles.length < 2) return slideFiles;
+    final presentationFile = archive.files.firstWhere(
+      (f) => f.name == 'ppt/presentation.xml',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    final relsFile = archive.files.firstWhere(
+      (f) => f.name == 'ppt/_rels/presentation.xml.rels',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    if (presentationFile.size == 0 || relsFile.size == 0) return slideFiles;
+    try {
+      final targets = <String, String>{};
+      for (final rel in XmlDocument.parse(
+        utf8.decode(relsFile.content),
+      ).findAllElements('Relationship')) {
+        final id = rel.getAttribute('Id');
+        final target = rel.getAttribute('Target');
+        if (id == null || target == null) continue;
+        targets[id] = target.startsWith('/')
+            ? _normalizeZipPath(target)
+            : _normalizeZipPath('ppt/$target');
+      }
+      final slidesByName = {for (final file in slideFiles) file.name: file};
+      final ordered = <ArchiveFile>[];
+      final seen = <String>{};
+      // Match the `r:id` (not the numeric `id`) of each listed slide.
+      for (final slideId in XmlDocument.parse(
+        utf8.decode(presentationFile.content),
+      ).findAllElements('sldId', namespace: '*')) {
+        final rId = slideId.getAttribute('r:id');
+        final part = rId != null ? targets[rId] : null;
+        final file = part != null ? slidesByName[part] : null;
+        if (file != null && seen.add(file.name)) ordered.add(file);
+      }
+      if (ordered.isEmpty) return slideFiles;
+      for (final file in slideFiles) {
+        if (seen.add(file.name)) ordered.add(file);
+      }
+      return ordered;
+    } catch (e) {
+      _logger.w('Failed to read PPTX presentation order: $e');
+      return slideFiles;
+    }
   }
 
   /// Resolves [rId] from the relationship part of the slide [slidePath]

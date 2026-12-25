@@ -1222,6 +1222,15 @@
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
   },
+  "importSkippedBoxes": "Left untouched because records were skipped: {boxes}",
+  "@importSkippedBoxes": {
+    "description": "Lists the backup boxes a restore did not overwrite because some of their records were skipped",
+    "placeholders": {
+      "boxes": {
+        "type": "String"
+      }
+    }
+  },
   "importRestoredWithMigrationError": "Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.",
   "@importRestoredWithMigrationError": {
     "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",

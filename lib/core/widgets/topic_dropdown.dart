@@ -38,13 +38,21 @@ class TopicDropdown extends StatelessWidget {
     final dropdown = safeDropdown<String>(
       items: [
         for (final entry in labels.entries)
-          DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+          DropdownMenuItem(
+            value: entry.key,
+            child: Text(
+              entry.value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
       ],
       current: topicId,
       fallback: '',
     );
     return DropdownButtonFormField<String>(
       initialValue: dropdown.value,
+      isExpanded: true,
       decoration: InputDecoration(
         labelText: l10n.topics,
         border: const OutlineInputBorder(),
