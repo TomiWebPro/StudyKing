@@ -86,7 +86,6 @@
     "incorrectAnswerKeywords": "referenced only from test/",
     "inputLabel": "referenced only from test/",
     "instrumentationDataExported": "referenced only from test/",
-    "invalidBackupFile": "referenced only from test/",
     "invalidDrawingData": "referenced only from test/",
     "lessonFallbackContent": "referenced only from test/",
     "lessonFallbackTitle": "referenced only from test/",
@@ -205,7 +204,6 @@
     "toolText": "referenced only from test/",
     "topicSelectionComingSoon": "referenced only from test/",
     "topicsAutoCreated": "referenced only from test/",
-    "topicsLabel": "referenced only from test/",
     "totalHoursPlural": "referenced only from test/",
     "totalTopicsLabel": "referenced only from test/",
     "tutorInitFailed": "referenced only from test/",
@@ -229,6 +227,11 @@
     "visionUnavailable": "referenced only from test/",
     "voiceListeningHint": "referenced only from test/",
     "weakLabel": "referenced only from test/",
-    "welcomeToStudyKing": "referenced only from test/"
+    "welcomeToStudyKing": "referenced only from test/",
+    "fullPracticeSubtitle": "referenced only from test/",
+    "recordAudio": "referenced only from test/",
+    "apiKeyRequiredForUploadTitle": "referenced only from test/",
+    "maybeLater": "referenced only from test/",
+    "apiKeyRequiredForUpload": "referenced only from test/"
   }
 }
