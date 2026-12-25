@@ -4977,6 +4977,7 @@ class _CancelOnCreateTaskManager extends LlmTaskManager {
     String? taskType,
     String? sessionId,
     String? sourceId,
+    String? parentTaskId,
   }) {
     final id = super.createTask(
       feature: feature,
@@ -4985,6 +4986,7 @@ class _CancelOnCreateTaskManager extends LlmTaskManager {
       taskType: taskType,
       sessionId: sessionId,
       sourceId: sourceId,
+      parentTaskId: parentTaskId,
     );
     cancelTask(id);
     return id;

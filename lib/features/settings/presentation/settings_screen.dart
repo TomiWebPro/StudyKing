@@ -32,6 +32,7 @@ import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/settings/presentation/backup_box_labels.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
+import 'package:studyking/features/settings/presentation/widgets/migration_quarantine_tile.dart';
 import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -613,6 +614,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onAutoBackup: _showAutoBackupDialog,
                 isImporting: _importInProgress,
               ),
+              const MigrationQuarantineTile(),
             ]),
             _section(l10n.aboutSection, [
               _tile(l10n.aboutStudyKing, l10n.versionInfo, Icons.info,

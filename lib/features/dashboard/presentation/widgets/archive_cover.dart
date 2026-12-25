@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/r99/r99_minutes.dart';
 import 'package:studyking/core/widgets/r99/r99_print.dart';
 import 'package:studyking/core/widgets/r99/r99_room.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
@@ -14,7 +15,8 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// that `StudyKingShell` paints.
 ///
 /// Everything on it is real: today's date, the time on the tower outside, the
-/// reviews that are due, the week so far and the student's own totals.
+/// reviews that are due, the week so far and the student's own totals. It goes
+/// on with the clock of the device for as long as it is open.
 /// Figures that do not exist yet are left out instead of being shown as zero.
 class ArchiveCover extends StatelessWidget {
   const ArchiveCover({
@@ -46,6 +48,8 @@ class ArchiveCover extends StatelessWidget {
 
   /// Height of the app bar the cover lies under.
   final double topInset;
+
+  /// The local time of the device.
   final DateTime Function() clock;
 
   /// How much of the next section shows below the cover, so it is clear that
@@ -53,7 +57,10 @@ class ArchiveCover extends StatelessWidget {
   static const double _peek = 56;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      R99Minutes(clock: clock, builder: (context, _) => _cover(context));
+
+  Widget _cover(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -325,7 +332,8 @@ class ArchiveCover extends StatelessWidget {
 
   Widget _ruler(BuildContext context) {
     final locale = AppLocalizations.of(context)!.localeName;
-    final today = DateUtils.dateOnly(clock());
+    final now = clock();
+    final today = DateUtils.dateOnly(now);
     final first = MaterialLocalizations.of(context).firstDayOfWeekIndex;
     final since = (today.weekday % 7 - first) % 7;
     final weekday = DateFormat.E(locale);
@@ -335,6 +343,7 @@ class ArchiveCover extends StatelessWidget {
       child: R99WeekRuler(
         style: style,
         today: since,
+        passed: R99WeekRuler.passedAt(now),
         days: [
           for (var i = 0; i < 7; i++)
             if (DateUtils.addDaysToDate(today, i - since) case final day)
