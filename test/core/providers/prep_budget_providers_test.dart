@@ -217,10 +217,50 @@ void main() {
       final controller = container.read(prepBudgetSettingsProvider.notifier);
       await _waitForLoad();
 
-      await controller.setEnabled(false);
+      final result = await controller.setEnabled(false);
 
+      expect(result.isSuccess, isTrue);
       expect(fakeRepo.saveCallCount, 1);
       expect(fakeRepo.current.enabled, isFalse);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse);
+    });
+
+    // Issue #2430: a failed save must not leave an optimistic value on
+    // screen. The setter returns the failure and the visible state keeps the
+    // last persisted budget.
+    test('failed save returns failure and keeps the last persisted state',
+        () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl();
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+      final before = container.read(prepBudgetSettingsProvider);
+
+      fakeRepo.shouldFail = true;
+      final enabled = await controller.setEnabled(false);
+      final cap = await controller.setCategoryCap(PrepCategory.pdfIngestion, 1);
+      final quiet =
+          await controller.setQuietHours(startHour: 22, endHour: 8);
+      final subject = await controller.setSubjectPrepEnabled('math', false);
+
+      for (final result in [enabled, cap, quiet, subject]) {
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Simulated save failure'));
+      }
+      final after = container.read(prepBudgetSettingsProvider);
+      expect(after.enabled, before.enabled);
+      expect(after.caps[PrepCategory.pdfIngestion],
+          before.caps[PrepCategory.pdfIngestion]);
+      expect(after.quietHoursStart, before.quietHoursStart);
+      expect(after.quietHoursEnd, before.quietHoursEnd);
+      expect(after.disabledSubjects, before.disabledSubjects);
+      expect(fakeRepo.current.enabled, before.enabled);
     });
 
     test('setCategoryPercent persists correct token amount', () async {
