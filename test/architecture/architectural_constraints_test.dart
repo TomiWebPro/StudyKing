@@ -822,7 +822,7 @@ void main() {
         // converted back to Result.failure, 3 _LlmTaskCancelled, 1
         // rate-limit StateError, 1 endpoint FormatException, 2 ArgumentError
         // constructor validations).
-        'lib/core/services/llm/llm_chat_service.dart': 39,
+        'lib/core/services/llm/llm_chat_service.dart': 34,
         // Storage adapter logs and rethrows; OnboardingService, its only
         // production caller, converts that to Result.failure because the
         // OnboardingStorage interface returns Future<void>.

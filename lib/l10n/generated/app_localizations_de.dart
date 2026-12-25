@@ -1763,6 +1763,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get apiKeyHint => 'sk-or-v1-...';
 
   @override
+  String get openAiApiKeyHint => 'sk-...';
+
+  @override
+  String get openCodeGoApiKeyHint => 'oc_sk_...';
+
+  @override
   String get apiBaseUrlHint => 'https://openrouter.ai/api/v1';
 
   @override
@@ -7082,6 +7088,14 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get openAiSetupGuide =>
       'platform.openai.com/api-keys öffnen → neuen Schlüssel erstellen → hierher kopieren';
+
+  @override
+  String get openCodeGoSetupGuide =>
+      'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here';
+
+  @override
+  String get openCodeGoApiKeyDescription =>
+      'Sent to OpenCode Go. Get your key from https://opencode.ai/console';
 
   @override
   String get firstPracticeBanner =>
