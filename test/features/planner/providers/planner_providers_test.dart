@@ -298,6 +298,7 @@ class _FakeSessionRepo extends SessionRepository {
   final Map<String, Session> _sessions = {};
   bool _throwOnGetSessions = false;
   bool returnFailureOnGetAll = false;
+  bool returnFailureOnSave = false;
   String? failSaveForId;
   final List<String> savedIds = [];
 
@@ -312,6 +313,7 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<void>> save(String key, Session session) async {
     savedIds.add(session.id);
+    if (returnFailureOnSave) return Result.failure('save session failure');
     if (session.id == failSaveForId) {
       return Result.failure('save failed for ${session.id}');
     }
@@ -1470,6 +1472,28 @@ void main() {
           l10n,
         );
         expect(result, false);
+      });
+      test('sets error when the repository fails to save the cancellation',
+          () async {
+        await notifier.scheduleLesson(
+          topicId: 'topic-1',
+          topicTitle: 'Kinematics',
+          subjectId: 'sub_physics',
+          scheduledTime: DateTime.now().add(const Duration(days: 1)),
+          l10n: l10n,
+        );
+        expect(notifier.currentState.scheduledLessons, hasLength(1));
+        // A failed save is a Result.failure from the service (#2053), so
+        // the provider must surface it instead of silently doing nothing.
+        sessionRepo.returnFailureOnSave = true;
+
+        final success = await notifier.cancelLesson(
+          notifier.currentState.scheduledLessons.first.id,
+          l10n,
+        );
+
+        expect(success, false);
+        expect(notifier.currentState.error, 'Failed to schedule lesson');
       });
     });
 

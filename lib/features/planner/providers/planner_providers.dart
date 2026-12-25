@@ -798,6 +798,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.sessionDeleted);
+      } else if (successResult.isFailure) {
+        // A failed cancel changes nothing, so it must be surfaced instead
+        // of silently doing nothing (#2053).
+        _logger.w('Failed to cancel lesson', successResult.error);
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {

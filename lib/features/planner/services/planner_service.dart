@@ -1631,11 +1631,25 @@ class PlannerService {
     }
   }
 
+  /// Cancels the planned lesson [sessionId].
+  ///
+  /// A read or save failure is a [Result.failure] (#2053): it must never be
+  /// reported as `success(false)`, which is reserved for the genuine
+  /// not-found no-op documented here.
   Future<Result<bool>> cancelLesson(String sessionId) async {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
-      if (result.isFailure || result.data == null) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to read lesson $sessionId for cancellation',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      // Genuine not-found: there is nothing to cancel, so this is a
+      // business no-op, not a failure.
+      if (result.data == null) return Result.success(false);
       // Persist as cancelled, not completed (#2288): completed sessions
       // are credited in today's stats/history, so a cancelled lesson
       // must record completed:false with SessionStatus.cancelled.
@@ -1656,13 +1670,24 @@ class PlannerService {
         }
       }
       final saveResult = await sessionRepo.save(cancelled.id, cancelled);
-      return Result.success(saveResult.isSuccess);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist cancellation of lesson ${cancelled.id}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to cancel lesson', e);
       return Result.failure(e.toString());
     }
   }
 
+  /// Moves the lesson [sessionId] to [newStartTime].
+  ///
+  /// A read or save failure is a [Result.failure] (#2053); `success(false)`
+  /// is reserved for the genuine not-found no-op.
   Future<Result<bool>> rescheduleLesson({
     required String sessionId,
     required DateTime newStartTime,
@@ -1672,7 +1697,16 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
-      if (result.isFailure || result.data == null) return Result.success(false);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to read lesson $sessionId for reschedule',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      // Genuine not-found: nothing to move, so this is a business
+      // no-op, not a failure.
+      if (result.data == null) return Result.success(false);
       // Stale-original guard (#363): the confirmation may be accepted long
       // after it was proposed. Refuse to move a session that was completed,
       // cancelled or already moved elsewhere, so the student never loses
@@ -1770,8 +1804,12 @@ class PlannerService {
         reminderScheduled: false,
       );
       final saveResult = await sessionRepo.save(rescheduled.id, rescheduled);
-      if (!saveResult.isSuccess) {
-        return Result.success(false);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist rescheduled lesson ${rescheduled.id}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
       }
       // Cancel the old OS alarm (same notification id since the
       // session id is unchanged) and re-arm for the new start time.
@@ -1798,7 +1836,7 @@ class PlannerService {
           'the new one was not armed; the stale alarm may still fire',
         );
       }
-      return Result.success(saveResult.isSuccess);
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to reschedule lesson', e);
       return Result.failure(e.toString());
