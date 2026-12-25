@@ -1780,6 +1780,112 @@ void main() {
         expect(refusingNotifier.currentState.error, refusal);
         expect(refusingNotifier.currentState.successMessage, isNull);
       });
+
+      test('acceptPendingAction reloads scheduled lessons after booking',
+          () async {
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-reload-lessons',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime':
+                DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+
+        // Only the pending list used to be reloaded, so a lesson booked by
+        // the executor stayed invisible until the tab was re-entered.
+        await notifier.acceptPendingAction('action-reload-lessons', l10n);
+
+        expect(notifier.currentState.scheduledLessons, hasLength(1));
+        expect(
+          notifier.currentState.scheduledLessons.first.topicId,
+          'topic-1',
+        );
+      });
+
+      test('acceptPendingAction reloads the existing plan', () async {
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-reload-plan',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime':
+                DateTime.now().add(const Duration(hours: 2)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+        expect(notifier.currentState.plan, isNull);
+
+        await notifier.acceptPendingAction('action-reload-plan', l10n);
+
+        expect(notifier.currentState.plan, isNotNull);
+      });
+
+      test('dismissPendingAction reloads the existing plan', () async {
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-dismiss-plan',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+        ));
+        expect(notifier.currentState.plan, isNull);
+
+        await notifier.dismissPendingAction('action-dismiss-plan', l10n);
+
+        expect(notifier.currentState.plan, isNotNull);
+      });
     });
 
     group('regenerateFromAdherence', () {

@@ -18,6 +18,7 @@ import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
 import '../services/planner_service.dart';
 import 'plan_providers.dart' show planProgressProvider, planRevisionProvider;
+import 'adherence_providers.dart' show adherenceSummaryProvider, todayAdherenceProvider;
 import 'syllabus_providers.dart' show syllabusProgressProvider, syllabusProgressForCardsProvider;
 export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressProvider, planRevisionProvider;
 export 'syllabus_providers.dart' show SyllabusProgressData, SyllabusProgressScope, RoadmapListData, syllabusProgressProvider, syllabusProgressForCardsProvider, roadmapListProvider;
@@ -645,6 +646,20 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     }
   }
 
+  /// Reloads every piece of state a pending action can change once it has
+  /// been accepted or dismissed. The executor may book/reschedule lessons,
+  /// regenerate the plan or move adherence, so reloading only the pending
+  /// list left a cancelled lesson visible as active and the plan stale.
+  Future<void> _reloadAfterPendingActionChange() async {
+    await loadPendingActions();
+    await loadScheduledLessons();
+    await loadMissedLessons();
+    await loadExistingPlan();
+    _ref?.invalidate(planProgressProvider);
+    _ref?.invalidate(adherenceSummaryProvider);
+    _ref?.invalidate(todayAdherenceProvider);
+  }
+
   Future<void> acceptPendingAction(String actionId, AppLocalizations l10n) async {
     // Drop double-taps while an accept is in flight so one action can never
     // execute twice; the service adds its own claim for the same reason.
@@ -654,7 +669,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     );
     try {
       final successResult = await _service.acceptPendingAction(actionId);
-      await loadPendingActions();
+      await _reloadAfterPendingActionChange();
       if (successResult.isFailure) {
         // Surface why the confirmation was refused (e.g. the active plan
         // changed since the proposal) instead of a generic failure.
@@ -667,6 +682,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       }
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
+      await _reloadAfterPendingActionChange();
       state = state.copyWith(error: l10n.failedToAcceptAction);
     } finally {
       // copyWith clears messages when they are not passed; preserve them.
@@ -690,7 +706,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       // message fields now, so the reload no longer resets them - clear
       // explicitly and then surface the real outcome instead of silently
       // re-rendering the still-pending card.
-      await loadPendingActions();
+      await _reloadAfterPendingActionChange();
       state = state.clearMessages();
       if (result.isFailure) {
         _logger.w('Failed to dismiss pending action', result.error);
