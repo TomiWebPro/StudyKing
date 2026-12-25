@@ -131,7 +131,7 @@ class RoadmapCard extends StatelessWidget {
             if (stackStatus) ...[const SizedBox(height: 8), status],
             const SizedBox(height: 12),
             ClipRRect(
-              borderRadius: BorderRadius.circular(AppRadius.xs),
+              borderRadius: AppRadius.circularXs,
               child: LinearProgressIndicator(
                 value: progress.clamp(0.0, 1.0),
                 minHeight: AppTheme.regularProgressHeight,
@@ -171,10 +171,11 @@ class RoadmapCard extends StatelessWidget {
               const Divider(height: 1),
               const SizedBox(height: 8),
               ...roadmap.milestones.map(
-                (milestone) => SizedBox(
-                  height: 56,
+                (milestone) => ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 56),
                   child: CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
+                    dense: true,
                     title: Text(
                       milestone.title,
                       style: theme.textTheme.bodySmall?.copyWith(

@@ -31,18 +31,23 @@ class _PendingGrader extends WidgetTestGrader {
 }
 
 void main() {
-  Widget buildApp(Widget widget, {Locale locale = const Locale('en'), LlmAnswerEvaluator? grader}) {
+  Widget buildApp(Widget widget, {Locale locale = const Locale('en'), double textScale = 1.0, LlmAnswerEvaluator? grader}) {
     return MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: locale,
-      home: ProviderScope(
-        overrides: [
-          llmAnswerEvaluatorProvider.overrideWithValue(
-            grader ?? WidgetTestGrader(),
+      home: Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: ProviderScope(
+            overrides: [
+              llmAnswerEvaluatorProvider.overrideWithValue(
+                grader ?? WidgetTestGrader(),
+              ),
+            ],
+            child: Scaffold(body: widget),
           ),
-        ],
-        child: Scaffold(body: widget),
+        ),
       ),
     );
   }
@@ -921,6 +926,28 @@ void main() {
       expect(find.byIcon(Icons.smart_toy), findsNothing);
       expect(find.widgetWithText(FilledButton, 'Submit Answer'), findsNothing);
     });
+
+    testWidgets('action row wraps without overflow at 375x800, 2.0x text scale, es', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(type: LessonBlockType.exercise, content: 'Resuelve la ecuacion', answerKey: 'x=2'),
+          onStartTutor: () {},
+        ),
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+
+      await tester.enterText(find.byType(TextField), 'x=2');
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+
+      final l10n = AppLocalizations.of(tester.element(find.byType(LessonBlockCard)))!;
+      expect(find.text(l10n.submitAnswer).hitTestable(), findsOneWidget);
+    });
   });
 
   group('LessonBlockCard - State persistence', () {
@@ -1165,6 +1192,143 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('First slide'), findsAtLeastNWidgets(1));
       expect(find.text('1 / 2'), findsWidgets);
+    });
+  });
+
+  group('LessonBlockCard - parent-held answer state survives scroll-out', () {
+    // Mirrors LessonDetailScreen: the parent owns one
+    // LessonBlockAnswerState per block id and passes it down, so the
+    // answer must survive the card State being disposed while the
+    // ListView scrolls it off-screen (#951).
+    Widget buildScrollHarness(
+      LessonBlock first,
+      Map<String, LessonBlockAnswerState> states,
+    ) {
+      return buildApp(
+        ListView.builder(
+          itemCount: 20,
+          // Keep-alives would preserve the card State across the scroll, so
+          // the tests below would pass even if the card ignored the
+          // parent-owned state. Disabling them forces the off-screen card
+          // to be disposed, which is the #951 scenario.
+          addAutomaticKeepAlives: false,
+          itemBuilder: (context, i) {
+            if (i == 0) {
+              return LessonBlockCard(
+                key: ValueKey(first.id),
+                block: first,
+                answerState: states.putIfAbsent(
+                  first.id,
+                  LessonBlockAnswerState.new,
+                ),
+              );
+            }
+            return SizedBox(height: 300, child: Text('Filler $i'));
+          },
+        ),
+      );
+    }
+
+    testWidgets('submitted quiz answer survives scrolling away and back',
+        (tester) async {
+      final states = <String, LessonBlockAnswerState>{};
+      await tester.pumpWidget(buildScrollHarness(
+        LessonBlock(
+          id: 'scroll-quiz',
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.quiz,
+          content: 'What is 2+2?',
+          answerKey: '4',
+        ),
+        states,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '4');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Correct'), findsOneWidget);
+
+      // Scroll the quiz well out of view so its State is disposed.
+      await tester.drag(find.byType(ListView), const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Correct'), findsNothing);
+      expect(find.text('What is 2+2?'), findsNothing);
+
+      // Scroll back: the submitted feedback must be restored, not reset
+      // to an unanswered TextField.
+      await tester.drag(find.byType(ListView), const Offset(0, 4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Correct'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Submit Answer'), findsNothing);
+    });
+
+    testWidgets('submitted exercise answer survives scrolling away and back',
+        (tester) async {
+      final states = <String, LessonBlockAnswerState>{};
+      await tester.pumpWidget(buildScrollHarness(
+        LessonBlock(
+          id: 'scroll-exercise',
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.exercise,
+          content: 'Write about gravity',
+        ),
+        states,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Gravity pulls');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Gravity pulls'), findsOneWidget);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Gravity pulls'), findsNothing);
+
+      await tester.drag(find.byType(ListView), const Offset(0, 4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Gravity pulls'), findsOneWidget);
+      expect(find.text('Your Answer'), findsOneWidget);
+    });
+
+    testWidgets('switching answerState re-seeds the text controllers',
+        (tester) async {
+      // The parent can hand the same card a different state object (e.g.
+      // a new student's per-block map); didUpdateWidget must re-seed the
+      // controllers from the incoming state instead of keeping stale text.
+      final quizBlock = LessonBlock(
+        id: 'swap-quiz',
+        subjectId: 's1',
+        lessonId: 'l1',
+        type: LessonBlockType.quiz,
+        content: 'What is 2+2?',
+        answerKey: '4',
+      );
+      Widget buildWith(LessonBlockAnswerState state) => buildApp(
+            LessonBlockCard(
+              key: const ValueKey('swap-card'),
+              block: quizBlock,
+              answerState: state,
+            ),
+          );
+
+      final firstState = LessonBlockAnswerState()..quizAnswer = 'first draft';
+      final secondState = LessonBlockAnswerState()..quizAnswer = 'second draft';
+
+      await tester.pumpWidget(buildWith(firstState));
+      await tester.pumpAndSettle();
+      expect(find.text('first draft'), findsOneWidget);
+
+      await tester.pumpWidget(buildWith(secondState));
+      await tester.pumpAndSettle();
+      expect(find.text('second draft'), findsOneWidget);
+      expect(find.text('first draft'), findsNothing);
     });
   });
 

@@ -101,6 +101,7 @@ class FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
@@ -217,7 +218,7 @@ class _SyncIdleExecutor extends IdleExecutor {
   final List<_EnqueuedPrepTool> enqueuedPrepTools = [];
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -242,6 +243,7 @@ class _SyncIdleExecutor extends IdleExecutor {
       payload: payload,
     ));
     await task();
+    return Result.success(null);
   }
 }
 
@@ -265,7 +267,7 @@ class _CapturingIdleExecutor extends IdleExecutor {
   final List<Future<Map<String, dynamic>> Function()> capturedTasks = [];
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -278,6 +280,7 @@ class _CapturingIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     capturedTasks.add(task);
+    return Result.success(null);
   }
 }
 
@@ -595,6 +598,34 @@ void main() {
         expect(service.failedCount, 1);
         expect(service.jobs.first.error, contains('Invalid API key'));
       });
+
+      test('does not retry a completed-source DUPLICATE error', () async {
+        // Only a completed source produces DUPLICATE (content_pipeline
+        // reuses failed/pending sources for retry instead): it is a
+        // permanent outcome, never a transient one worth retrying.
+        pipeline.failCount = 100; // always fails
+        pipeline.failureError = 'DUPLICATE:src_old:Old Title';
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/duplicate.pdf',
+              fileName: 'duplicate.pdf',
+              title: 'Duplicate',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.isFailed, isTrue);
+        expect(service.jobs.first.retryCount, 0);
+        expect(service.failedCount, 1);
+        expect(service.jobs.first.error, contains('DUPLICATE'));
+      });
     });
 
     group('status counters', () {
@@ -788,6 +819,111 @@ void main() {
         expect(job.isCompleted, isFalse);
         expect(job.isFailed, isFalse);
         expect(job.isPending, isFalse);
+      });
+
+      test('a job runs on the resolved pipeline, not the captured one '
+          '(#4066)', () async {
+        final livePipeline = FakeContentPipeline();
+        var resolutions = 0;
+        final resolvingService = BulkIngestionService(
+          pipeline: pipeline,
+          pipelineResolver: () {
+            resolutions++;
+            return livePipeline;
+          },
+          idleExecutor: executor,
+        );
+
+        await resolvingService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/live.pdf',
+              fileName: 'live.pdf',
+              title: 'Live',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(resolutions, 1);
+        expect(livePipeline.callCount, 1,
+            reason: 'the job must run on the resolved live pipeline');
+        expect(pipeline.callCount, 0,
+            reason: 'the captured pipeline may hold disposed clients (#4066)');
+      });
+
+      test('cancelling a running job signals the pipeline that owns the run '
+          '(#4066)', () async {
+        final livePipeline = FakeContentPipeline();
+        livePipeline.processGate = Completer<void>();
+        final resolvingService = BulkIngestionService(
+          pipeline: pipeline,
+          pipelineResolver: () => livePipeline,
+          idleExecutor: executor,
+        );
+
+        final enqueueFuture = resolvingService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/live_cancel.pdf',
+              fileName: 'live_cancel.pdf',
+              title: 'Live Cancel',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+        await Future.delayed(Duration.zero);
+        final job = resolvingService.jobs.single;
+        expect(job.isRunning, isTrue);
+
+        resolvingService.cancelJob(job.id);
+
+        expect(livePipeline.cancelCallCount, 1,
+            reason: 'the pipeline that owns the run must be signalled');
+        expect(pipeline.cancelCallCount, 0,
+            reason: 'the captured pipeline no longer owns the run');
+
+        livePipeline.processGate!.complete();
+        await enqueueFuture;
+      });
+
+      test('a run that finishes after dispose still ends cleanly', () async {
+        final disposable = BulkIngestionService(
+          pipeline: pipeline,
+          idleExecutor: executor,
+        );
+        pipeline.processGate = Completer<void>();
+        final enqueued = disposable.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/late.pdf',
+              fileName: 'late.pdf',
+              title: 'Late',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+        await Future.delayed(Duration.zero);
+        final job = disposable.jobs.single;
+        expect(job.isRunning, isTrue);
+
+        disposable.dispose();
+        pipeline.processGate!.complete();
+        await enqueued;
+
+        expect(job.isCompleted, isTrue);
       });
 
       test('a running job cancel hits only that run, and the next job starts '
@@ -1140,6 +1276,9 @@ void main() {
         expect(ran, isTrue,
             reason: 'the shared executor must still execute tasks after '
                 'the bulk service that borrowed it was disposed');
+        // enqueue reports persistence only; drain the run's trailing
+        // microtasks (listener notification happens in the task's finally).
+        await pumpEventQueue();
         expect(notifications, greaterThan(0),
             reason: 'executor listeners must not be cleared by the service');
 
@@ -1179,6 +1318,28 @@ void main() {
           printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
         }
       }
+    });
+
+    test(
+        're-init replaces its reconstructor and dispose releases it '
+        '(#2214)', () async {
+      final executor = IdleExecutor();
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+
+      await service.init();
+      expect(executor.taskReconstructorCount, equals(1));
+      await service.init();
+      expect(executor.taskReconstructorCount, equals(1),
+          reason: 'repeated init/provider builds must not grow the registry');
+
+      service.dispose();
+      expect(executor.taskReconstructorCount, equals(0),
+          reason: 'a disposed owner must never be consulted again');
+
+      executor.dispose();
     });
 
     test(
@@ -1240,6 +1401,80 @@ void main() {
       expect(restored.startedAt, equals(DateTime(2024, 1, 1, 10, 5, 0)));
       expect(restored.completedAt, equals(DateTime(2024, 1, 1, 11, 0, 0)));
       expect(restored.sourceId, equals('src_1'));
+    });
+
+    group('BulkIngestionJob.queuedSourceIds (#3739)', () {
+      BulkIngestionJob job({
+        required String id,
+        String? sourceId,
+        BulkJobStatus status = BulkJobStatus.pending,
+      }) {
+        final created = BulkIngestionJob(
+          id: id,
+          fileName: '$id.pdf',
+          title: id,
+          filePath: '/docs/$id.pdf',
+          sourceType: SourceType.pdf,
+          studentId: 'student-1',
+          classificationModelId: 'clf',
+          summarizationModelId: 'sum',
+          generationModelId: 'gen',
+        );
+        created.status = status;
+        created.sourceId = sourceId;
+        return created;
+      }
+
+      test('keeps sources owned by non-terminal jobs', () {
+        final ids = BulkIngestionJob.queuedSourceIds([
+          job(id: 'pending', sourceId: 'src_pending').toPersistJson(),
+          job(
+            id: 'deferred',
+            sourceId: 'src_deferred',
+            status: BulkJobStatus.deferred,
+          ).toPersistJson(),
+          job(
+            id: 'running',
+            sourceId: 'src_running',
+            status: BulkJobStatus.running,
+          ).toPersistJson(),
+        ]);
+
+        expect(ids, {'src_pending', 'src_deferred', 'src_running'});
+      });
+
+      test('ignores terminal jobs and jobs without a source', () {
+        final ids = BulkIngestionJob.queuedSourceIds([
+          job(
+            id: 'completed',
+            sourceId: 'src_completed',
+            status: BulkJobStatus.completed,
+          ).toPersistJson(),
+          job(
+            id: 'failed',
+            sourceId: 'src_failed',
+            status: BulkJobStatus.failed,
+          ).toPersistJson(),
+          job(
+            id: 'cancelled',
+            sourceId: 'src_cancelled',
+            status: BulkJobStatus.cancelled,
+          ).toPersistJson(),
+          job(id: 'nosource').toPersistJson(),
+        ]);
+
+        expect(ids, isEmpty);
+      });
+
+      test('skips unreadable entries instead of hiding every other job', () {
+        final ids = BulkIngestionJob.queuedSourceIds([
+          {'id': 'broken'},
+          'not a map',
+          job(id: 'ok', sourceId: 'src_ok').toPersistJson(),
+        ]);
+
+        expect(ids, {'src_ok'});
+      });
     });
 
     test('portal cancel of a queued ingestion task cancels its job (#577)',
@@ -1681,6 +1916,39 @@ void main() {
       await service.persistenceComplete;
       await executor.persistenceComplete;
     });
+
+    for (final opens in [true, false]) {
+      test(
+          'a jobs box that ${opens ? 'opens' : 'fails to open'} after dispose '
+          'is reported and touches nothing', () async {
+        final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+        await executor.init();
+        final boxGate = Completer<Box<dynamic>>();
+        final service = BulkIngestionService(
+          pipeline: FakeContentPipeline(),
+          idleExecutor: executor,
+          boxOpener: (_) => boxGate.future,
+        );
+        var notified = 0;
+        service.addListener(() => notified++);
+
+        // The provider fires init() unawaited, so its container can be
+        // disposed while the box is still opening.
+        final opening = service.init();
+        service.dispose();
+        if (opens) {
+          boxGate.complete(Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs));
+        } else {
+          boxGate.completeError(StateError('box unavailable'));
+        }
+
+        expect((await opening).isFailure, isTrue);
+        expect(service.persistenceInitResult?.isFailure, isTrue);
+        expect(notified, 0);
+        await service.persistenceComplete;
+        await executor.persistenceComplete;
+      });
+    }
 
     test(
         'job state mutated just before dispose reaches the box (#1902)',

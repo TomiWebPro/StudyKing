@@ -21,6 +21,7 @@ const Map<String, Set<String>> settingsBoxReceivers = {
     'box',
   },
   'lib/features/settings/presentation/settings_screen.dart': {'box'},
+  'lib/core/services/llm/model_pricing_store.dart': {'box'},
   'lib/main.dart': {'box'},
 };
 
@@ -48,6 +49,12 @@ const Map<String, String> parameterKeyExemptions = {
   'lib/features/settings/data/repositories/settings_repository.dart:'
           'value.id':
       'profile-box record key (profile update), not the settings box',
+  'lib/features/settings/data/repositories/settings_repository.dart:'
+          'entry.key':
+      'transaction rollback writes back the entries it snapshotted from '
+      'this same box: every key keeps the shape its own writer stored '
+      '(declared in the contract above, or accepted by the uncontracted '
+      'fallback), and no new key is introduced',
 };
 
 /// Settings keys named by a constant declared outside the scanned file.

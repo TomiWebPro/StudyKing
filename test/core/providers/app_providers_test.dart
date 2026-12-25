@@ -73,7 +73,8 @@ class _PendingProbeNotificationService extends NotificationService {
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(defaultModelForProvider(LlmProvider.openRouter),
+          equals(openRouterDefaultModel));
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });
@@ -101,16 +102,18 @@ void main() {
       expect(container.read(shellTabProvider), equals(ShellTab.home));
     });
 
-    test('themeModeProvider defaults to light', () {
+    test('a tab can be asked for twice', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
-      expect(container.read(themeModeProvider), equals(ThemeMode.light));
-    });
-
-    test('fontSizeProvider defaults to 16', () {
-      final container = ProviderContainer();
-      addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(16.0));
+      final asked = <ShellTab>[];
+      container.listen(shellTabRequestProvider, (_, request) {
+        asked.add(request!.tab);
+      });
+      for (var i = 0; i < 2; i++) {
+        container.read(shellTabRequestProvider.notifier).state =
+            ShellTabRequest(ShellTab.practice);
+      }
+      expect(asked, [ShellTab.practice, ShellTab.practice]);
     });
 
     test('apiKeyProvider defaults to empty', () {
@@ -140,30 +143,30 @@ void main() {
     test('override wiring reads back overridden value', () {
       final container = ProviderContainer(
         overrides: [
-          themeModeProvider.overrideWith((ref) => ThemeMode.dark),
+          shellTabProvider.overrideWith((ref) => ShellTab.practice),
         ],
       );
       addTearDown(() => container.dispose());
-      expect(container.read(themeModeProvider), equals(ThemeMode.dark));
+      expect(container.read(shellTabProvider), equals(ShellTab.practice));
     });
 
     test('override wiring does not affect other providers', () {
       final container = ProviderContainer(
         overrides: [
-          fontSizeProvider.overrideWith((ref) => 20.0),
+          localeProvider.overrideWith((ref) => const Locale('es')),
         ],
       );
       addTearDown(() => container.dispose());
-      expect(container.read(fontSizeProvider), equals(20.0));
-      expect(container.read(themeModeProvider), equals(ThemeMode.light));
+      expect(container.read(localeProvider), equals(const Locale('es')));
+      expect(container.read(shellTabProvider), equals(ShellTab.home));
     });
 
     test('StateProvider returns same instance from same container', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
-      final theme1 = container.read(themeModeProvider);
-      final theme2 = container.read(themeModeProvider);
-      expect(theme1, theme2);
+      final tab1 = container.read(shellTabProvider);
+      final tab2 = container.read(shellTabProvider);
+      expect(tab1, tab2);
     });
 
     test('localeProvider falls back to en for unsupported locale', () {
@@ -727,6 +730,9 @@ class _FakeBadgeRepository implements BadgeRepository {
   bool get isOpen => true;
 
   @override
+  Future<Result<void>> ensureOpen() async => Result.success(null);
+
+  @override
   Future<void> init() async {}
 
   @override
@@ -959,7 +965,7 @@ class _SchedulerNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> _nudges = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel model) async {
@@ -1066,7 +1072,9 @@ class _SchedulerMentor extends MentorService {
         );
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
+  }) async {
     return Result.success([]);
   }
 }

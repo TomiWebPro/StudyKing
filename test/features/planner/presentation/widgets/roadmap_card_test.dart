@@ -221,5 +221,125 @@ void main() {
 
       expect(find.byType(Divider), findsOneWidget);
     });
+
+    group('milestone row height (#240)', () {
+      Widget buildSizedApp(
+        Widget widget, {
+        required Locale locale,
+        required double textScale,
+        double width = 375,
+      }) {
+        return MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: locale,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SizedBox(
+              width: width,
+              child: SingleChildScrollView(child: widget),
+            ),
+          ),
+        );
+      }
+
+      Future<void> pumpPhone(
+        WidgetTester tester, {
+        required Locale locale,
+        required double textScale,
+        double width = 375,
+      }) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(buildSizedApp(
+          RoadmapCard(
+            roadmap: roadmap(milestones: [
+              milestone(
+                title: 'Kinematics and Newton laws',
+                topicsCovered: [
+                  'topic-1',
+                  'topic-2',
+                  'topic-3',
+                  'topic-4',
+                  'topic-5',
+                ],
+              ),
+            ]),
+            onToggleMilestone: (_, __, ___) {},
+          ),
+          locale: locale,
+          textScale: textScale,
+          width: width,
+        ));
+      }
+
+      /// Vertical space the milestone tile's own texts need.
+      double textBlockHeight(WidgetTester tester) {
+        final texts = find.descendant(
+          of: find.byType(CheckboxListTile),
+          matching: find.byType(Text),
+        );
+        var sum = 0.0;
+        for (final element in texts.evaluate()) {
+          sum += (element.renderObject! as RenderBox).size.height;
+        }
+        return sum;
+      }
+
+      for (final locale in const [Locale('en'), Locale('es')]) {
+        for (final textScale in const [1.0, 2.0]) {
+          testWidgets(
+              'milestone tile is never clipped '
+              '(${locale.languageCode}, ${textScale}x)', (tester) async {
+            await pumpPhone(tester, locale: locale, textScale: textScale);
+
+            expect(tester.takeException(), isNull);
+            final tileHeight =
+                tester.getSize(find.byType(CheckboxListTile)).height;
+            expect(tileHeight, greaterThanOrEqualTo(56),
+                reason: 'compact minimum stays 56dp');
+            expect(tileHeight, greaterThan(textBlockHeight(tester)),
+                reason: 'title + subtitle must fit inside the tile');
+          });
+        }
+      }
+
+      testWidgets('rows grow past 56dp at 2.0x instead of clipping',
+          (tester) async {
+        await pumpPhone(tester, locale: const Locale('en'), textScale: 1.0);
+        final oneLine =
+            tester.getSize(find.byType(CheckboxListTile)).height;
+        await pumpPhone(tester, locale: const Locale('en'), textScale: 2.0);
+        final scaled =
+            tester.getSize(find.byType(CheckboxListTile)).height;
+
+        expect(scaled, greaterThan(oneLine));
+        expect(scaled, greaterThan(56));
+      });
+
+      testWidgets('desktop width keeps a consistent unclipped row height',
+          (tester) async {
+        await pumpPhone(
+          tester,
+          locale: const Locale('en'),
+          textScale: 2.0,
+          width: 1200,
+        );
+
+        expect(tester.takeException(), isNull);
+        final tileHeight =
+            tester.getSize(find.byType(CheckboxListTile)).height;
+        expect(tileHeight, greaterThan(textBlockHeight(tester)));
+        expect(tileHeight, lessThan(120),
+            reason: 'no dead vertical space on a wide surface');
+      });
+    });
   });
 }
