@@ -2221,6 +2221,10 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get masteryChangesUnavailable =>
+      'Für diese Einheit sind keine Beherrschungsänderungen verfügbar';
+
+  @override
   String get avgSession => 'Ø Sitzung';
 
   @override

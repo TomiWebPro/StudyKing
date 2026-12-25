@@ -2231,6 +2231,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get masteryChangesUnavailable =>
+      'Cambios de dominio no disponibles para esta sesión';
+
+  @override
   String get avgSession => 'Sesión Prom.';
 
   @override

@@ -2139,6 +2139,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get masteryChangesUnavailable => '本次会话无法获取掌握度变化';
+
+  @override
   String get avgSession => '平均时长';
 
   @override

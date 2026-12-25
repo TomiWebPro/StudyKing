@@ -2767,6 +2767,10 @@
       }
     }
   },
+  "masteryChangesUnavailable": "Mastery changes unavailable for this session",
+  "@masteryChangesUnavailable": {
+    "description": "Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported"
+  },
   "avgSession": "Avg Session",
   "@avgSession": {
     "description": "Metric card label for average session time"

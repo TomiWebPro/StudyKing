@@ -3698,6 +3698,12 @@ abstract class AppLocalizations {
   /// **'Failed to save session: {error}'**
   String failedToSaveSession(String error);
 
+  /// Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported
+  ///
+  /// In en, this message translates to:
+  /// **'Mastery changes unavailable for this session'**
+  String get masteryChangesUnavailable;
+
   /// Metric card label for average session time
   ///
   /// In en, this message translates to:

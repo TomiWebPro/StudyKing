@@ -2726,6 +2726,10 @@
       }
     }
   },
+  "masteryChangesUnavailable": "Cambios de dominio no disponibles para esta sesión",
+  "@masteryChangesUnavailable": {
+    "description": "Se muestra cuando no se pudieron leer las instantáneas de dominio antes/después, así que no se informan cambios de dominio"
+  },
   "avgSession": "Sesión Prom.",
   "@avgSession": {
     "description": "Metric card label for average session time"

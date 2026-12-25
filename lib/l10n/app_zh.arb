@@ -2137,5 +2137,6 @@
   "maxDays": "最多输入 {max} 天",
   "subjectSyllabus": "{subject} 教学大纲",
   "unknownLlmProvider": "无法识别已保存的 AI 提供商",
+  "masteryChangesUnavailable": "本次会话无法获取掌握度变化",
   "secureEndpointRequired": "请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。"
 }

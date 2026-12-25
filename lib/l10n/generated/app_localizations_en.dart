@@ -2204,6 +2204,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get masteryChangesUnavailable =>
+      'Mastery changes unavailable for this session';
+
+  @override
   String get avgSession => 'Avg Session';
 
   @override
