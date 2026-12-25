@@ -31,6 +31,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -179,7 +180,9 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String studentId, {
     String? subjectId,
   }) async {
-    return Result.success(allMastery.where((m) => m.accuracy < 0.6).toList());
+    return Result.success(
+      allMastery.where(MasteryStateRepository.isWeakTopic).toList(),
+    );
   }
 }
 
@@ -310,6 +313,8 @@ class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     return SM2Result(
       nextReview: _kFixedDate,
@@ -527,7 +532,7 @@ class _SettingsGoldenPageState extends State<_SettingsGoldenPage> {
 /// hand-written fakes (no Hive I/O) so the full dashboard renders its populated
 /// state deterministically. Each matrix cell gets a fresh tree with the correct
 /// locale/theme.
-Widget _buildDashboardApp({
+Widget buildDashboardGolden({
   required Locale locale,
   required ThemeMode theme,
   double textScale = 1.0,
@@ -543,8 +548,8 @@ Widget _buildDashboardApp({
             ? AppTheme.highContrastDarkTheme()
             : AppTheme.highContrastLightTheme())
       : (dark
-            ? AppTheme.darkTheme(largeTouchTargets: large)
-            : AppTheme.lightTheme(largeTouchTargets: large));
+            ? goldenTheme(theme, largeTouchTargets: large)
+            : goldenTheme(theme, largeTouchTargets: large));
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
@@ -683,7 +688,7 @@ Widget buildDashboardLoadingGolden(
   Locale locale,
   ThemeMode theme,
   double scale,
-) => _buildDashboardApp(
+) => buildDashboardGolden(
   locale: locale,
   theme: theme,
   textScale: scale,
@@ -699,7 +704,7 @@ void main() {
   );
   visualMatrix(
     'app_shell',
-    (locale, mode, scale) => _buildDashboardApp(
+    (locale, mode, scale) => buildDashboardGolden(
       locale: locale,
       theme: mode,
       textScale: scale,
@@ -716,7 +721,7 @@ void main() {
   ]) {
     visualMatrix(
       'app_shell_$variant',
-      (locale, mode, scale) => _buildDashboardApp(
+      (locale, mode, scale) => buildDashboardGolden(
         locale: locale,
         theme: mode,
         textScale: scale,
@@ -724,14 +729,20 @@ void main() {
         variant: variant,
       ),
       sizes: const [phone, desktop],
-      sweep: const [],
+      // The four variants are the accessibility configurations themselves
+      // (highContrast, largeTargets, boldText, settings), so their combination
+      // with 2.0x text is where the shell chrome can hide or overflow text.
+      // Sweep only the phone at 2.0x: 4 variants x 2 locales x 2 modes = 16
+      // new cells; 1200px stays at 1x to bound golden growth (#274).
+      sweep: const [phone],
+      scales: const [2],
       checkPhoneAccessibility: variant != 'settings',
     );
   }
   visualMatrix(
     'dashboard_screen',
     (locale, mode, scale) =>
-        _buildDashboardApp(locale: locale, theme: mode, textScale: scale),
+        buildDashboardGolden(locale: locale, theme: mode, textScale: scale),
     sizes: const [
       phone,
       landscape,

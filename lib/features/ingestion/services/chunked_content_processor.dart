@@ -5,6 +5,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/classifier_choice.dart';
+import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -65,7 +66,19 @@ class ChunkedContentProcessor {
     if (!_defaultAllowedTypes.contains(typeStr)) return false;
     switch (typeStr) {
       case 'singleChoice':
+        final options =
+            (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
+        if (options.length < 2) return false;
+        final correctAnswer = qData['correctAnswer'] as String? ?? '';
+        if (correctAnswer.isEmpty) return false;
+        if (!options.any((o) => o.normalized == correctAnswer.normalized)) {
+          return false;
+        }
+        break;
       case 'multiChoice':
+        // Multi-answer keys are separator-joined; their normalization is
+        // owned by the multi-answer pipeline (#1967), so keep exact
+        // membership here until that lands.
         final options =
             (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
         if (options.length < 2) return false;
@@ -369,6 +382,10 @@ class ChunkedContentProcessor {
         final result = results[j];
         if (result == null) continue;
         chunkTopics[i + j] = result.answer ?? '';
+        // A chunk Jev marked as boilerplate is excluded from the study
+        // content below, so it must neither vote for a topic nor dilute the
+        // confidence denominator (#3799).
+        if (boilerplate.contains(result.chunk)) continue;
         final tally = result.fromJev ? jevTally : llmTally;
         tally.attempted++;
         final answer = result.answer;
@@ -387,6 +404,11 @@ class ChunkedContentProcessor {
         boilerplate.isEmpty || boilerplate.length == chunks.length
         ? chunks
         : chunks.where((c) => !boilerplate.contains(c)).toList();
+    // Boilerplate chunks are not study content, so they are not part of the
+    // confidence denominator either (#3799). When every chunk is boilerplate
+    // the fallback above keeps them for citations; no chunk then votes, so the
+    // early return below reports no topic instead of dividing by zero.
+    final votingChunkCount = chunks.length - boilerplate.length;
 
     final votes = <String, int>{};
     for (final tally in [jevTally, llmTally]) {
@@ -403,7 +425,7 @@ class ChunkedContentProcessor {
             for (var i = 0; i < chunks.length; i++)
               if (!boilerplate.contains(chunks[i])) chunkTopics[i],
           ];
-    if (votes.isEmpty) {
+    if (votes.isEmpty || votingChunkCount == 0) {
       return ClassificationResult(
         topicId: '',
         confidence: 0,
@@ -423,19 +445,21 @@ class ChunkedContentProcessor {
 
     final winningTopic = sortedVotes.first.key;
     final winningVotes = sortedVotes.first.value;
-    // Denominator is every chunk attempted, not only successful votes:
-    // failed/empty classifications count against confidence, so a run
+    // Denominator is every voting chunk attempted, not only successful
+    // votes: failed/empty classifications count against confidence, so a run
     // where most chunks failed cannot be persisted as high-confidence (#2337).
+    // Boilerplate chunks are not study content and never vote, so they are
+    // excluded here as well (#3799).
     // This is the ONE meaning persisted as topicConfidence: the share of
     // attempted chunks that agreed on the persisted topic - never a
     // classifier's self-reported probability (#3304).
-    final confidence = winningVotes / chunks.length;
+    final confidence = winningVotes / votingChunkCount;
     final provenance = [
       if (jevTally.votesFor(winningTopic) > 0) classifierJev,
       if (llmTally.votesFor(winningTopic) > 0) classifierLlm,
     ].join('+');
     _logger.d(
-      'Chunk classification: "$winningTopic" $winningVotes/${chunks.length} '
+      'Chunk classification: "$winningTopic" $winningVotes/$votingChunkCount '
       'chunks (jev ${jevTally.votesFor(winningTopic)}/${jevTally.attempted}, '
       'llm ${llmTally.votesFor(winningTopic)}/${llmTally.attempted})',
     );
@@ -463,7 +487,9 @@ class ChunkedContentProcessor {
 
   /// One chunk's classifier answer plus which classifier produced it, or
   /// null when cancellation stopped the chunk before any classifier ran.
-  Future<({String? answer, bool fromJev})?> _classifyChunk({
+  /// Carries the [chunk] back so the caller can tell whether it was flagged
+  /// as boilerplate and must be left out of the vote tally (#3799).
+  Future<({SourceChunk chunk, String? answer, bool fromJev})?> _classifyChunk({
     required SourceChunk chunk,
     required List<String> possibleTopics,
     required String modelId,
@@ -478,9 +504,11 @@ class ChunkedContentProcessor {
       );
       if (_cancelled) return null;
       if (decision?.data?.boilerplate == true) boilerplate.add(chunk);
-      if (possibleTopics.isEmpty) return (answer: null, fromJev: _jev != null);
+      if (possibleTopics.isEmpty)
+        return (chunk: chunk, answer: null, fromJev: _jev != null);
       final match = decision?.data?.topic;
-      if (match != null) return (answer: match.title, fromJev: true);
+      if (match != null)
+        return (chunk: chunk, answer: match.title, fromJev: true);
 
       // Same structured-choice contract as Jev: the model picks a candidate
       // key, never writes prose that would have to be scraped for a title.
@@ -504,7 +532,7 @@ class ChunkedContentProcessor {
           result.error,
         );
         failedChunkCount++;
-        return (answer: null, fromJev: false);
+        return (chunk: chunk, answer: null, fromJev: false);
       }
       final choice = parseClassifierChoice(
         _decodeChoiceAnswer(result.data!),
@@ -515,13 +543,13 @@ class ChunkedContentProcessor {
           'Chunk ${chunk.chunkIndex}: answer was not a valid topic choice; '
           'no vote cast',
         );
-        return (answer: null, fromJev: false);
+        return (chunk: chunk, answer: null, fromJev: false);
       }
-      return (answer: criteria[choice.key], fromJev: false);
+      return (chunk: chunk, answer: criteria[choice.key], fromJev: false);
     } catch (e) {
       _logger.w('Chunk classification failed for chunk ${chunk.chunkIndex}', e);
       failedChunkCount++;
-      return (answer: null, fromJev: false);
+      return (chunk: chunk, answer: null, fromJev: false);
     }
   }
 
@@ -763,6 +791,9 @@ class ChunkedContentProcessor {
 
   bool _cancelled = false;
 
+  /// Whether [cancel] has been requested since the last [reset] (#1770).
+  bool get isCancelled => _cancelled;
+
   void cancel() {
     _cancelled = true;
   }
@@ -826,11 +857,12 @@ class ClassificationResult {
   /// Canonical title of the winning topic, or '' when nothing was classified.
   final String topicId;
 
-  /// Share (0..1) of all attempted chunks whose canonical answer agreed on
-  /// [topicId]. This is the ONE meaning persisted as `Source.topicConfidence`:
+  /// Share (0..1) of all attempted study chunks whose canonical answer agreed
+  /// on [topicId]. This is the ONE meaning persisted as `Source.topicConfidence`:
   /// the winning vote count divided by every chunk attempted (failures
-  /// included, #2337) - never a classifier's self-reported probability and
-  /// never a raw-string vote share (#3304).
+  /// included, #2337; boilerplate chunks excluded, #3799) - never a
+  /// classifier's self-reported probability and never a raw-string vote share
+  /// (#3304).
   final double confidence;
 
   /// Per-chunk winning topic titles, indexed by position in [studyChunks]
@@ -887,7 +919,15 @@ class ChunkQuestionResult {
 class QuestionParser {
   static final Logger _logger = const Logger('QuestionParser');
 
-  List<Map<String, dynamic>> parse(String response) {
+  /// Parses an LLM question response into valid question maps, keeping every
+  /// well-formed item and dropping only the malformed ones (#1637).
+  List<Map<String, dynamic>> parse(String response) =>
+      parseWithOutcome(response).items;
+
+  /// Same as [parse] but returns the structured outcome: the valid question
+  /// maps plus one error per dropped element, so callers can surface how many
+  /// items were lost instead of seeing a silently shorter list.
+  ElementDecodeResult<Map<String, dynamic>> parseWithOutcome(String response) {
     try {
       final cleaned = response
           .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
@@ -895,14 +935,32 @@ class QuestionParser {
           .trim();
       final decoded = jsonDecode(cleaned);
       if (decoded is List) {
-        return decoded.cast<Map<String, dynamic>>();
+        return decodeListElementWise<Map<String, dynamic>>(
+          decoded,
+          _asQuestionMap,
+          logger: _logger,
+          context: 'question response',
+        );
       }
       if (decoded is Map && decoded['questions'] is List) {
-        return List<Map<String, dynamic>>.from(decoded['questions']);
+        return decodeListElementWise<Map<String, dynamic>>(
+          decoded['questions'] as List,
+          _asQuestionMap,
+          logger: _logger,
+          context: 'question response (questions wrapper)',
+        );
       }
     } catch (e) {
       _logger.w('Failed to parse question response', e);
     }
-    return [];
+    return const ElementDecodeResult.empty();
+  }
+
+  static Map<String, dynamic> _asQuestionMap(dynamic element) {
+    if (element is Map<String, dynamic>) return element;
+    if (element is Map) return Map<String, dynamic>.from(element);
+    throw FormatException(
+      'Expected a JSON object for a question, got ${element.runtimeType}',
+    );
   }
 }

@@ -47,6 +47,7 @@ enum TranscriptionErrorCode {
   llmNotConfigured,
   modelNotConfigured,
   llmFailed,
+  llmMediaFormatUnsupported,
   emptyResult,
   extractorException,
 
@@ -149,6 +150,11 @@ class TranscriptionExtractor {
   final Duration httpTimeout;
   static final Logger _logger = const Logger('TranscriptionExtractor');
 
+  /// Formats the chat-completions media API can consume: mp3/wav as
+  /// `input_audio`, mp4/webm as `video_url`. Everything else must stay on
+  /// the ASR path.
+  static const _llmMediaFormats = {'mp3', 'wav', 'mp4', 'webm'};
+
   TranscriptionExtractor({
     LlmService? llmService,
     required String modelId,
@@ -233,7 +239,10 @@ class TranscriptionExtractor {
     }
     try {
       if (_asrEngine != null && _asrEngine.isAvailable) {
-        final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+        final asrResult = await _asrEngine.transcribeFile(
+          filePath: filePath,
+          language: _localeName,
+        );
         // Preserve provider errors (#1634). Only empty successful
         // transcripts fall back to a native media model.
         if (asrResult.isError) {
@@ -301,6 +310,23 @@ class TranscriptionExtractor {
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'file_not_found',
+        );
+      }
+
+      // Only mp3/wav (audio) and mp4/webm (video) can reach the
+      // chat-completions media API: other containers (m4a/ogg/aac/flac/
+      // opus) are valid for the ASR path, but the LLM fallback would only
+      // fail after an expensive provider round-trip. Fail typed and
+      // localized first, without reading the bytes.
+      final format = filePath.split('.').last.toLowerCase();
+      if (!_llmMediaFormats.contains(format)) {
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'transcription_llm_unsupported_format',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.llmMediaFormatUnsupported,
+            params: {'format': format},
+          ),
         );
       }
 

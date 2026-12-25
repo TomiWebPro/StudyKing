@@ -13,7 +13,7 @@ The Ingestion feature handles importing external study content into the app. It 
 | Models | `SourceChunk` |
 | Adapters | `SourceAdapter` (Hive TypeAdapter) |
 | Screens | `UploadScreen`, `ContentLibraryScreen`, `SourceDetailScreen` |
-| Providers | `contentPipelineProvider`, `documentExtractorProvider`, `webScraperProvider`, `ingestionSourceRepositoryProvider`, `ingestionTopicRepositoryProvider`, `ingestionQuestionRepositoryProvider` |
+| Providers | `contentPipelineProvider`, `documentExtractorProvider`, `webScraperProvider`, `scrapeCacheProvider`, `ingestionSourceRepositoryProvider`, `ingestionTopicRepositoryProvider`, `ingestionQuestionRepositoryProvider` |
 
 ## Core Services
 
