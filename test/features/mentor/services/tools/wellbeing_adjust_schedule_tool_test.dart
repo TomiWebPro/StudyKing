@@ -7,18 +7,22 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 void main() {
   group('WellbeingAdjustScheduleTool', () {
+    late ConfirmationGate gate;
+
     setUpAll(() async {
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
+    setUp(() => gate = ConfirmationGate());
+
     WellbeingAdjustScheduleTool buildTool({
       required List<Map<String, dynamic>> receivedCalls,
       bool shouldPersistSucceed = true,
-      ConfirmationGate? gate,
+      ConfirmationGate? confirmationGate,
     }) {
       return WellbeingAdjustScheduleTool(
         localeName: 'en',
-        confirmationGate: gate,
+        confirmationGate: confirmationGate ?? gate,
         onAdjust: ({
           required String reminderType,
           required String time,
@@ -47,6 +51,7 @@ void main() {
       final proposal = await tool.execute(args);
       expect(proposal['requiresConfirmation'], isTrue);
       final token = proposal['confirmationToken'] as String;
+      gate.beginStudentTurn();
       return tool.execute({...args, 'confirmationToken': token});
     }
 
@@ -160,6 +165,7 @@ void main() {
         'time': '22:00',
       });
       final token = proposal['confirmationToken'] as String;
+      gate.beginStudentTurn();
       final args = {
         'reminderType': 'bedtime',
         'time': '22:00',
@@ -185,6 +191,7 @@ void main() {
         'time': '22:00',
       });
       final token = proposal['confirmationToken'] as String;
+      gate.beginStudentTurn();
 
       final edited = await tool.execute({
         'reminderType': 'bedtime',
@@ -217,6 +224,7 @@ void main() {
         'note': 'after math practice',
       });
       final token = proposal['confirmationToken'] as String;
+      gate.beginStudentTurn();
 
       final withoutNote = await tool.execute({
         'reminderType': 'break',
@@ -411,14 +419,15 @@ void main() {
       final gate = ConfirmationGate();
       final firstCalls = <Map<String, dynamic>>[];
       final secondCalls = <Map<String, dynamic>>[];
-      final proposing = buildTool(receivedCalls: firstCalls, gate: gate);
-      final confirming = buildTool(receivedCalls: secondCalls, gate: gate);
+      final proposing = buildTool(receivedCalls: firstCalls, confirmationGate: gate);
+      final confirming = buildTool(receivedCalls: secondCalls, confirmationGate: gate);
 
       final proposal = await proposing.execute({
         'reminderType': 'bedtime',
         'time': '22:00',
       });
       final token = proposal['confirmationToken'] as String;
+      gate.beginStudentTurn();
 
       final result = await confirming.execute({
         'reminderType': 'bedtime',
