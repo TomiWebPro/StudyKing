@@ -40,7 +40,7 @@ class FlashcardGenerator {
 
       if (result.isFailure) {
         _logger.w('Flashcard generation LLM call failed: ${result.error}');
-        return Result.failure(result.error!);
+        return Result.failure(result.error ?? 'Failed to generate the flashcard');
       }
 
       final parseResult = _parseFlashcards(
@@ -77,7 +77,7 @@ class FlashcardGenerator {
         if (saveResult.isFailure) {
           _logger.w('Failed to save flashcard ${card.id}: ${saveResult.error}');
           await _rollbackSavedCards(savedCards);
-          return Result.failure(saveResult.error!);
+          return Result.failure(saveResult.error ?? 'Failed to save the flashcard');
         }
         savedCards.add(card);
       }

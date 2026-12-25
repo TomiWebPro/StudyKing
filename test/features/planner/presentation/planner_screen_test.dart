@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/features/planner/presentation/widgets/scheduled_lessons_section.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +39,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/core/utils/clock.dart';
+import '../../../helpers/visual_goldens.dart';
 
 final _l10n = AppLocalizationsEn();
 
@@ -428,6 +431,25 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 }
 
+PersonalLearningPlan _testPlan(String planId, String name) {
+  return PersonalLearningPlan(
+    studentId: 'test-student',
+    planId: planId,
+    name: name,
+    generatedAt: DateTime(2026, 1, 1),
+    dailyPlans: [],
+    summary: PlanSummary(
+      totalQuestions: 0,
+      totalMinutes: 0,
+      newTopics: 0,
+      reviewTopics: 0,
+      estimatedCoverage: 0,
+      focusAreas: [],
+    ),
+    recommendations: [],
+  );
+}
+
 Widget _buildTestApp({
   Locale locale = const Locale('en'),
   PlanRepository? planRepository,
@@ -443,6 +465,7 @@ Widget _buildTestApp({
   NavigatorObserver? navigatorObserver,
   RouteFactory? onGenerateRoute,
   Clock? clock,
+  List<Override> overrides = const [],
 }) {
   final id = fixedStudentId ?? 'test-student';
   final repo = masteryGraphRepository ?? _FakeMasteryGraphRepository();
@@ -480,6 +503,7 @@ Widget _buildTestApp({
       ),
       topicRepositoryProvider.overrideWith((ref) => topicRepo),
       if (clock != null) clockProvider.overrideWithValue(clock),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -515,6 +539,99 @@ void main() {
         expect(find.text(_l10n.createStudyPlan), findsOneWidget);
         expect(find.text(_l10n.generatePlan), findsOneWidget);
       });
+
+      testWidgets('large text at phone width reserves one title line', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(375, 800);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.runAsync(loadScreenshotFonts);
+        await tester.pumpWidget(_buildTestApp(fixedStudentId: 'test-student'));
+        await tester.pumpAndSettle();
+
+        final bar = tester.widget<ScreenAppBar>(find.byType(ScreenAppBar));
+        final context = tester.element(find.byType(ScreenAppBar));
+        expect(bar.titleLines, 1);
+        expect(
+          bar.toolbarHeight,
+          lessThan(ScreenAppBar.heightFor(context, titleLines: 2)),
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.byType(ScreenAppBar),
+            matching: find.text(_l10n.studyPlannerShort),
+          ),
+        );
+        expect(paragraph.maxLines, 1);
+        expect(paragraph.didExceedMaxLines, isFalse);
+      });
+
+      for (final locale in const [Locale('en'), Locale('es')]) {
+        for (final scale in const [1.5, 2.0]) {
+          testWidgets(
+            'plan switcher visible: title not ellipsized at ${scale}x (${locale.languageCode})',
+            (tester) async {
+              tester.view.devicePixelRatio = 1;
+              tester.view.physicalSize = const Size(375, 800);
+              tester.platformDispatcher.textScaleFactorTestValue = scale;
+              addTearDown(tester.view.reset);
+              addTearDown(
+                tester.platformDispatcher.clearTextScaleFactorTestValue,
+              );
+
+              final planRepo = _FakePlanRepository();
+              await planRepo.savePlan(
+                PersonalLearningPlan(
+                  studentId: 'test-student',
+                  generatedAt: DateTime.now(),
+                  dailyPlans: [],
+                  summary: PlanSummary(
+                    totalQuestions: 50,
+                    totalMinutes: 1200,
+                    newTopics: 3,
+                    reviewTopics: 5,
+                    estimatedCoverage: 0.6,
+                    focusAreas: [],
+                  ),
+                  recommendations: [],
+                  planDurationDays: 30,
+                  targetMinutesPerDay: 120.0,
+                  targetQuestionsPerDay: 15,
+                ),
+              );
+
+              await tester.runAsync(loadScreenshotFonts);
+              await tester.pumpWidget(
+                _buildTestApp(
+                  planRepository: planRepo,
+                  locale: locale,
+                  fixedStudentId: 'test-student',
+                ),
+              );
+              await tester.pumpAndSettle();
+
+              final bar = tester.widget<ScreenAppBar>(
+                find.byType(ScreenAppBar),
+              );
+              // The switcher squeezes the title, so two lines are reserved.
+              expect(bar.titleLines, 2);
+              final l10n = AppLocalizations.of(
+                tester.element(find.byType(ScreenAppBar)),
+              )!;
+              final paragraph = tester.renderObject<RenderParagraph>(
+                find.descendant(
+                  of: find.byType(ScreenAppBar),
+                  matching: find.text(l10n.studyPlannerShort),
+                ),
+              );
+              expect(paragraph.maxLines, 2);
+              expect(paragraph.didExceedMaxLines, isFalse);
+            },
+          );
+        }
+      }
 
       testWidgets('shows three input fields', (tester) async {
         await tester.pumpWidget(_buildTestApp(
@@ -705,6 +822,10 @@ void main() {
         }
 
         expect(find.byType(SnackBar), findsOneWidget);
+        // #3847: the actionable service reason must reach the UI, not only
+        // the generic "Failed to generate plan" string.
+        expect(find.text('Simulated generation error'), findsWidgets);
+        expect(find.text(_l10n.failedToGeneratePlan), findsNothing);
       });
 
       testWidgets('generate button shows progress indicator during generation', (tester) async {
@@ -902,7 +1023,8 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.fillAllFieldsCorrectly), findsOneWidget);
+        expect(find.text(_l10n.positiveDays), findsOneWidget);
+        expect(find.text(_l10n.validHours), findsNothing);
       });
 
       testWidgets('generate plan validates negative hours', (tester) async {
@@ -922,10 +1044,11 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.fillAllFieldsCorrectly), findsOneWidget);
+        expect(find.text(_l10n.validHours), findsOneWidget);
+        expect(find.text(_l10n.positiveDays), findsNothing);
       });
 
-      testWidgets('generate plan validates empty course name', (tester) async {
+      testWidgets('generate plan validates empty days input', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           planRepository: _FakePlanRepository(),
           masteryGraphRepository: _FakeMasteryGraphRepository(),
@@ -942,7 +1065,7 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.fillAllFieldsCorrectly), findsOneWidget);
+        expect(find.text(_l10n.positiveDays), findsOneWidget);
       });
 
       testWidgets('generate plan validates non-numeric input', (tester) async {
@@ -962,7 +1085,7 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.fillAllFieldsCorrectly), findsOneWidget);
+        expect(find.text(_l10n.positiveDays), findsOneWidget);
       });
 
       testWidgets('openTutorMode triggers navigation when topic ID is non-empty', (tester) async {
@@ -1004,6 +1127,11 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
+        // Let the snackbar from the init-time load failure expire so the
+        // generation failure is the one under assertion.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
         await tester.enterText(find.byType(TextField).at(0), '30');
         await tester.enterText(find.byType(TextField).at(1), '2');
         await tester.enterText(find.byType(TextField).at(2), 'Test Plan');
@@ -1013,6 +1141,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pumpAndSettle();
 
         expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
       });
 
       testWidgets('plan summary shows focus areas when present', (tester) async {
@@ -1148,6 +1277,36 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pumpAndSettle();
 
         expect(find.byIcon(Icons.smart_toy_outlined), findsNothing);
+      });
+    });
+
+    group('Plan switcher', () {
+      testWidgets('stale active plan id falls back to the first plan', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            fixedStudentId: 'test-student',
+            overrides: [
+              plansProvider.overrideWith(
+                (ref) => [
+                  _testPlan('plan-1', 'Plan One'),
+                  _testPlan('plan-2', 'Plan Two'),
+                ],
+              ),
+              activePlanIdProvider.overrideWith((ref) => 'deleted-plan'),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final switcher = find.descendant(
+          of: find.byTooltip(_l10n.switchStudyPlan),
+          matching: find.byType(DropdownButton<String>),
+        );
+        expect(switcher, findsOneWidget);
+        expect(tester.widget<DropdownButton<String>>(switcher).value, 'plan-1');
       });
     });
 

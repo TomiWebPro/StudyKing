@@ -59,6 +59,7 @@ class LessonProgressBar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               if (!showTopic)
                 const Spacer()
@@ -75,19 +76,22 @@ class LessonProgressBar extends StatelessWidget {
                     ),
                   ),
                 ),
-              Text(
-                isOvertime
-                    ? l10n.overtimeLabel(
-                        elapsedMinutes - plannedDurationMinutes,
-                      )
-                    : l10n.remainingMinLabel(remaining),
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: isOvertime
-                      ? Theme.of(context).colorScheme.error
-                      : remaining <= 5
-                      ? Theme.of(context).colorScheme.error
-                      : Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontWeight: AppWeight.title,
+              Flexible(
+                child: Text(
+                  isOvertime
+                      ? l10n.overtimeLabel(
+                          elapsedMinutes - plannedDurationMinutes,
+                        )
+                      : l10n.remainingMinLabel(remaining),
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: isOvertime
+                        ? Theme.of(context).colorScheme.error
+                        : remaining <= 5
+                        ? Theme.of(context).colorScheme.error
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontWeight: AppWeight.title,
+                  ),
                 ),
               ),
             ],
@@ -103,7 +107,7 @@ class LessonProgressBar extends StatelessWidget {
               maxFractionDigits: 0,
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppRadius.xs),
+              borderRadius: AppRadius.circularXs,
               child: LinearProgressIndicator(
                 value: progress,
                 minHeight: AppTheme.regularProgressHeight,

@@ -18,6 +18,7 @@ class ActiveElapsed {
 
   final Clock _clock;
   Duration _accumulated = Duration.zero;
+  Duration _highWater = Duration.zero;
   DateTime? _segmentStart;
   bool _hasStarted = false;
 
@@ -27,15 +28,23 @@ class ActiveElapsed {
   /// Whether time is currently being accumulated.
   bool get isRunning => _segmentStart != null;
 
-  /// Active time so far: folded segments plus the running one.
-  Duration get elapsed => _segmentStart == null
-      ? _accumulated
-      : _accumulated + _clock.now().difference(_segmentStart!);
+  /// Active time so far: folded segments plus the running one. Monotonic
+  /// within a measurement: a clock that went backwards never reduces the
+  /// measured total (#1450).
+  Duration get elapsed {
+    final segmentStart = _segmentStart;
+    final value = segmentStart == null
+        ? _accumulated
+        : _accumulated + _clock.now().difference(segmentStart);
+    if (value > _highWater) _highWater = value;
+    return _highWater;
+  }
 
   /// Starts a fresh measurement at the current clock time, optionally
   /// seeded with [from] (e.g. restoring a failed completion).
   void start({Duration from = Duration.zero}) {
     _accumulated = from;
+    _highWater = from;
     _segmentStart = _clock.now();
     _hasStarted = true;
   }
@@ -83,6 +92,7 @@ class ActiveElapsed {
   /// Clears the measurement (a new session starts from zero).
   void reset() {
     _accumulated = Duration.zero;
+    _highWater = Duration.zero;
     _segmentStart = null;
     _hasStarted = false;
   }

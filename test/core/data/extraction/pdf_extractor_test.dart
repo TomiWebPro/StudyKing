@@ -88,6 +88,52 @@ String _streamBody(String dictEntries, List<int> streamBytes) {
       'stream\n$bytes\nendstream';
 }
 
+/// Minimal PDF with no classic trailer and no xref stream, so the catalog
+/// must be recovered by scanning objects for `/Type /Catalog` (#2583).
+/// When [decoyType] is given, an extra object declaring `/Type /<decoyType>`
+/// with a dangling `/Pages` reference is emitted first: only an exact type
+/// match skips it and finds the real catalog.
+Uint8List _buildPdfWithoutTrailer({String? decoyType}) {
+  final content = 'BT /F1 12 Tf (NoTrailerText) Tj ET';
+  final offset = decoyType != null ? 1 : 0;
+  final pagesNum = 2 + offset;
+  final pageNum = 3 + offset;
+  final contentNum = 4 + offset;
+  final fontNum = 5 + offset;
+  final bodies = <String>[
+    if (decoyType != null) '<< /Type /$decoyType /Pages 99 0 R >>',
+    '<< /Type /Catalog /Pages $pagesNum 0 R >>',
+    '<< /Type /Pages /Kids [$pageNum 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent $pagesNum 0 R /Contents $contentNum 0 R '
+        '/Resources << /Font << /F1 $fontNum 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  final buffer = StringBuffer('%PDF-1.4\n');
+  for (var i = 0; i < bodies.length; i++) {
+    buffer.writeln('${i + 1} 0 obj');
+    buffer.writeln(bodies[i]);
+    buffer.writeln('endobj');
+  }
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page PDF whose page tree nests a `/Type /Pages` node: the leaf page
+/// must be found by recursing instead of treating the intermediate node as a
+/// page (#2583).
+Uint8List _buildPdfWithNestedPageTree() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 3 0 R /Contents 5 0 R '
+        '/Resources << /Font << /F1 6 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (NestedPagesText) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
 String _ascii85Encode(List<int> bytes) {
   final buf = StringBuffer();
   for (var i = 0; i < bytes.length; i += 4) {
@@ -275,6 +321,19 @@ Uint8List _buildPdfWithFilteredContent({
   ]);
 }
 
+/// One-page PDF with a literal content stream and a `/F1` font resource.
+Uint8List _buildPdfWithContent(String content, {String? fontBody}) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    fontBody ??
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
 void main() {
   group('PdfExtractionResult', () {
     test('stores all properties', () {
@@ -412,6 +471,28 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.errorKind, ResultErrorKind.unreadableFile);
       });
+    });
+
+    group('malformed numeric arrays (#1769)', () {
+      // A bare sign token consumed no characters in _parsePdfValue, so
+      // the array loop re-parsed it forever. Extraction must terminate
+      // (and still recover the page text) for each variant.
+      for (final mediaBox in [
+        '[ - 612 792 ]',
+        '[ + 612 792 ]',
+        '[ -612 792 ]',
+      ]) {
+        test('terminates for /MediaBox $mediaBox', () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithMediaBox(mediaBox),
+          );
+
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data, isNotNull);
+          expect(data!.text, contains('MediaBoxText'));
+        });
+      }
     });
 
     group('quote text-showing operators (#1295)', () {
@@ -1161,6 +1242,149 @@ void main() {
       });
     });
 
+    group('page completeness invariant (#360)', () {
+      test('ObjStm page tree reports every page', () async {
+        final result = await extractor.extractFromBytes(_buildPdfWithObjStm());
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+        expect(data.pages, hasLength(1));
+        expect(data.pages!.single.pageNumber, 1);
+        expect(data.pages!.single.text, contains('ObjStmText'));
+      });
+
+      test(
+        'mixed scanned/text keeps both pages with per-page text/image status',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfMixedScannedText(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.pageCount, 2);
+          expect(data.pages, hasLength(2));
+          expect(data.pages![0].text, contains('TextPage'));
+          expect(data.pages![1].text, isEmpty);
+          expect(data.images!.map((image) => image.pageNumber), [2]);
+        },
+      );
+
+      test('broken xref fixture still pages the document', () async {
+        final fixture = _buildPdfWithBrokenXref();
+        expect(String.fromCharCodes(fixture), contains('startxref\n424242'));
+        final result = await extractor.extractFromBytes(fixture);
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 2);
+        expect(data.pages![0].text, contains('BrokenXrefOne'));
+        expect(data.pages![1].text, contains('BrokenXrefTwo'));
+      });
+
+      test(
+        'missing /Kids reference is logged and resolvable pages kept',
+        () async {
+          final logs = _captureDebugPrint();
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithMissingKidsEntry(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.pageCount, 1);
+          expect(data.pages!.single.text, contains('ResolvablePage'));
+          expect(
+            logs.any((l) => l.contains('Unresolved object reference 99')),
+            isTrue,
+            reason: 'a skipped kid reference must be logged, not silent',
+          );
+        },
+      );
+
+      test(
+        '/Count greater than collected pages returns failure naming pages',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithPageCountMismatch(),
+          );
+          expect(result.isSuccess, isFalse);
+          final message = result.fold((_) => '', (e) => e.toString());
+          expect(message, contains('/Count 3'));
+          expect(message, contains('1 page(s) were collected'));
+          expect(message, contains('2 page(s) unaccounted for'));
+        },
+      );
+
+      test('/Count smaller than collected pages warns and keeps pages', () async {
+        final logs = _captureDebugPrint();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithUndercount(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 2);
+        expect(
+          logs.any((l) => l.contains('smaller than the 2 collected page(s)')),
+          isTrue,
+        );
+      });
+
+      test('absent /Count warns and keeps the extracted pages', () async {
+        final logs = _captureDebugPrint();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithoutPageCount(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+        expect(logs.any((l) => l.contains('no /Count')), isTrue);
+      });
+
+      test('indirect /Count equal to collected pages succeeds', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectPageCount(1),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+        expect(data.pages!.single.text, contains('IndirectCountPage'));
+      });
+
+      test(
+        'indirect /Count greater than collected pages returns failure',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithIndirectPageCount(3),
+          );
+          expect(result.isSuccess, isFalse);
+          final message = result.fold((_) => '', (e) => e.toString());
+          expect(message, contains('/Count 3'));
+          expect(message, contains('1 page(s) were collected'));
+        },
+      );
+
+      test('chained indirect /Count is resolved', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithChainedPageCount(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+      });
+
+      test('unresolvable /Count warns and keeps the extracted pages', () async {
+        final logs = _captureDebugPrint();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithUnresolvedPageCount(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+        expect(
+          logs.any((l) => l.contains('no integer could be resolved')),
+          isTrue,
+        );
+      });
+    });
+
     group('huge bfrange cap (#2317, #1390)', () {
       test('completes quickly with an enormous bfrange', () async {
         final logs = _captureDebugPrint();
@@ -1197,6 +1421,41 @@ void main() {
           isTrue,
           reason: 'a skipped reversed bfrange must be logged',
         );
+      });
+    });
+
+    group('catalog recovery (#2583)', () {
+      test(
+        'extracts text from a no-trailer PDF with a plain catalog object',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithoutTrailer(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('NoTrailerText'));
+          expect(data.pageCount, 1);
+        },
+      );
+
+      test('does not mistake /Type /CatalogEntry for the catalog', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithoutTrailer(decoyType: 'CatalogEntry'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('NoTrailerText'));
+      });
+
+      test('recurses into nested /Type /Pages nodes instead of treating them '
+          'as pages', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithNestedPageTree(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('NestedPagesText'));
+        expect(data.pageCount, 1);
       });
     });
 
@@ -1404,6 +1663,84 @@ void main() {
       });
     });
 
+
+    group('content scanner scope (#2222)', () {
+      test('only the array preceding TJ is its operand, font applies to all',
+          () async {
+        final pdf = _buildPdfWithContent(
+          '[2 2] 0 d BT /F1 12 Tf (Hi) Tj [(A) (B)] TJ',
+          fontBody:
+              '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+              '/Encoding << /Differences [65 /X] >> >>',
+        );
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        final collapsed = data!.text.replaceAll(RegExp(r'\s+'), '');
+        expect(collapsed, contains('HiXB'));
+      });
+
+      test('inline image payload contributes no text', () async {
+        final pdf = _buildPdfWithContent(
+          'BI /W 4 /H 4 /CS /G /BPC 8 ID (fake) Tj [xx EI\n'
+          'BT /F1 12 Tf (Visible) Tj ET',
+        );
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Visible'));
+        expect(data.text, isNot(contains('fake')));
+      });
+    });
+
+    group('form values and annotation appearances (#2223)', () {
+      test('extracts a filled field value from /AcroForm', () async {
+        final pdf = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+          '<< /Fields [6 0 R] >>',
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+              '/V (TypedAnswer) /Rect [0 0 10 10] >>',
+        ]);
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Template'));
+        expect(data.text, contains('TypedAnswer'));
+      });
+
+      test('paints widget /AP /N without duplicating the field value',
+          () async {
+        final pdf = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+          '<< /Fields [6 0 R] >>',
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+              '/V (PaintedAnswer) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>',
+          _streamBody(
+            '/Type /XObject /Subtype /Form /BBox [0 0 100 20]',
+            'BT (PaintedAnswer) Tj ET'.codeUnits,
+          ),
+        ]);
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect('PaintedAnswer'.allMatches(data!.text).length, 1);
+      });
+    });
+
     group('extractFromFile', () {
       test('returns file_not_found for missing file', () async {
         final result = await extractor.extractFromFile('/nonexistent/file.pdf');
@@ -1427,6 +1764,55 @@ void main() {
         } finally {
           dir.deleteSync(recursive: true);
         }
+      });
+
+      test('rejects an oversized file before reading it (#1514)', () async {
+        final dir = Directory.systemTemp.createTempSync('pdf_too_large_');
+        try {
+          final file = File('${dir.path}/huge.pdf')..createSync();
+          // Sparse: logical size above the cap without writing 50 MB.
+          final raf = file.openSync(mode: FileMode.write);
+          raf.truncateSync(PdfExtractor.maxFileBytes + 1);
+          raf.closeSync();
+
+          final result = await extractor.extractFromFile(file.path);
+          expect(result.isFailure, isTrue);
+          expect(
+            result.fold((_) => '', (e) => e),
+            contains('file_too_large'),
+          );
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
+      test('rejects oversized in-memory bytes (#1514)', () async {
+        final result = await extractor.extractFromBytes(
+          Uint8List(PdfExtractor.maxFileBytes + 1),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('file_too_large'));
+      });
+
+      test('skips a decoded image above the size ceiling (#1514)', () async {
+        // A tiny compressed stream that inflates past the decoded-image
+        // ceiling: the image is dropped, page text still extracts.
+        final bomb = const ZLibEncoder().encode(
+          Uint8List(PdfExtractor.maxDecodedImageBytes + 1),
+        );
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: bomb,
+            imageDictExtra: '/Filter /FlateDecode',
+            width: 2,
+            height: 2,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloImageText'));
+        expect(data.images, isEmpty);
       });
     });
   });
@@ -1614,6 +2000,19 @@ Uint8List _buildPdfWithIndirectContentsArray({bool cyclic = false}) {
   ]);
 }
 
+/// One-page PDF whose page dict carries the given `/MediaBox` array
+/// (#1769), e.g. a bare sign token such as `[ - 612 792 ]`.
+Uint8List _buildPdfWithMediaBox(String mediaBox) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox $mediaBox /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (MediaBoxText) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
 /// One-page PDF whose page references a nonexistent `/Contents` object.
 Uint8List _buildPdfWithMissingContents() {
   return _wrapPdf([
@@ -1758,6 +2157,132 @@ Uint8List _buildPdfWithObjStmAndXRefRoot() {
   buffer.writeln('0');
   buffer.writeln('%%EOF');
   return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// Golden corpus fixture (#360): two pages where page 1 carries text and
+/// page 2 paints a 1x1 gray image only, so per-page text/image status is
+/// assertable.
+Uint8List _buildPdfMixedScannedText() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R '
+        '/Resources << /XObject << /Im1 7 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf 72 720 Td (TextPage) Tj ET'.codeUnits),
+    _streamBody('', 'q 10 0 0 10 0 0 cm /Im1 Do Q'.codeUnits),
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/BitsPerComponent 8 /ColorSpace /DeviceGray',
+      const [0x80],
+    ),
+  ]);
+}
+
+/// Golden corpus fixture (#360): literal objects behind a classic xref
+/// table whose offsets are all wrong and whose `startxref` points nowhere.
+/// The parser indexes objects by scanning, so every page must still resolve.
+Uint8List _buildPdfWithBrokenXref() {
+  final valid = _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (BrokenXrefOne) Tj ET'.codeUnits),
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (BrokenXrefTwo) Tj ET'.codeUnits),
+  ]);
+  final corrupted = String.fromCharCodes(valid).replaceFirst(
+    'trailer\n<< /Root 1 0 R >>\nstartxref\n0',
+    'xref\n0 7\n0000000000 65535 f \n0000000017 00000 n \n'
+    '0000009999 00000 n \n0000008888 00000 n \n0000007777 00000 n \n'
+    '0000006666 00000 n \n0000005555 00000 n \n'
+    'trailer\n<< /Root 1 0 R /Size 7 >>\nstartxref\n424242',
+  );
+  return Uint8List.fromList(corrupted.codeUnits);
+}
+
+/// One-page PDF whose `/Kids` lists an object that does not exist (#360);
+/// `/Count` matches the resolvable pages so extraction still succeeds.
+Uint8List _buildPdfWithMissingKidsEntry() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 99 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (ResolvablePage) Tj ET'.codeUnits),
+  ]);
+}
+
+/// One-page PDF whose page tree declares `/Count 3` (#360): a short page
+/// list must be a failure, not a silent success.
+Uint8List _buildPdfWithPageCountMismatch() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 3 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (OnlyPage) Tj ET'.codeUnits),
+  ]);
+}
+
+/// Two-page PDF whose page tree declares `/Count 1` (#360): over-collection
+/// is a warning, not page loss.
+Uint8List _buildPdfWithUndercount() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (UndercountOne) Tj ET'.codeUnits),
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (UndercountTwo) Tj ET'.codeUnits),
+  ]);
+}
+
+/// One-page PDF whose page tree has no `/Count` at all (#360): extraction
+/// succeeds with a warning because completeness cannot be verified.
+Uint8List _buildPdfWithoutPageCount() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (NoCountText) Tj ET'.codeUnits),
+  ]);
+}
+
+/// One-page PDF whose page tree declares `/Count 5 0 R` (#360, gate-2):
+/// object 5 holds [declared]. The reference must be resolved through the
+/// object graph instead of comparing the object number 5.
+Uint8List _buildPdfWithIndirectPageCount(int declared) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (IndirectCountPage) Tj ET'.codeUnits),
+    '$declared',
+  ]);
+}
+
+/// Like [_buildPdfWithIndirectPageCount] but `/Count` chains through two
+/// objects: 5 -> 6 0 R, 6 -> 1 (#360).
+Uint8List _buildPdfWithChainedPageCount() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (ChainedCountPage) Tj ET'.codeUnits),
+    '6 0 R',
+    '1',
+  ]);
+}
+
+/// One-page PDF whose page tree declares `/Count 9 0 R` but object 9 does
+/// not exist (#360): the count is unverifiable, so extraction keeps the
+/// pages and warns instead of rejecting a valid document.
+Uint8List _buildPdfWithUnresolvedPageCount() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 9 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (UnresolvedCountPage) Tj ET'.codeUnits),
+  ]);
 }
 
 /// One-page CID PDF whose `/ToUnicode` CMap declares a maliciously huge
@@ -2089,17 +2614,6 @@ Uint8List _buildPdfWithIndirectDifferences() {
   ]);
 }
 
-/// One-page PDF whose content stream is [content] verbatim (#1106, #1107).
-Uint8List _buildPdfWithContent(String content) {
-  return _wrapPdf([
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
-        '/Resources << /Font << /F1 5 0 R >> >> >>',
-    _streamBody('', content.codeUnits),
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ]);
-}
 
 /// One-page PDF declaring encryption via `/Encrypt 6 0 R` in its trailer,
 /// with ciphertext-like content bytes (#1087).

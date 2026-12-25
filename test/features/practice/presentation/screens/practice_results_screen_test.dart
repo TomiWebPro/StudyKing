@@ -499,6 +499,44 @@ void main() {
         expect(find.text('Correct Answer: 4'), findsOneWidget);
       });
 
+      testWidgets('review rows expose the verdict as text and semantics, not colour only (#3742)', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await tester.pumpWidget(_buildTestApp(
+          PracticeResultsScreen(
+            totalQuestions: 2,
+            correctAnswers: 1,
+            onPracticeAgain: () {},
+            reviewQuestions: [
+              QuestionReviewData(
+                question: makeQuestion('q1'),
+                userAnswer: '4',
+                correctAnswer: '4',
+                isCorrect: true,
+              ),
+              QuestionReviewData(
+                question: makeQuestion('q2', model: 'ai-model'),
+                userAnswer: '5',
+                correctAnswer: '4',
+                isCorrect: false,
+              ),
+            ],
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Review Mistakes'));
+        await tester.pumpAndSettle();
+
+        // The verdict is visible text, not only icon colour (WCAG 1.4.1)...
+        expect(find.text('Correct!'), findsOneWidget);
+        expect(find.text('Incorrect'), findsOneWidget);
+        // ...and it is part of each row's semantics for screen readers
+        // (WCAG 4.1.2).
+        expect(find.bySemanticsLabel(RegExp(r'Correct!')), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(r'Incorrect')), findsOneWidget);
+        semantics.dispose();
+      });
+
       testWidgets('review dialog renders structured multi choice answers readably', (tester) async {
         final multiQuestion = Question(
           id: 'qm',

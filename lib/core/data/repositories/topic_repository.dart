@@ -63,6 +63,98 @@ class TopicRepository extends Repository<Topic> {
     }
   }
 
+  /// The stored [Topic.childTopicIds] lists that disagree with the
+  /// `parentId` links of [topics], re-derived from those links.
+  ///
+  /// `parentId` is the single source of truth for the topic tree;
+  /// `childTopicIds` is only a denormalized mirror kept for Hive
+  /// compatibility and dependency mapping. Deriving the mirror in one place
+  /// stops every writer (edit dialog, delete cleanup, seeding, ...) from
+  /// hand-maintaining it and silently diverging.
+  static List<Topic> _repairedHierarchy(Iterable<Topic> topics) {
+    final byId = {for (final topic in topics) topic.id: topic};
+    final childrenByParent = <String, List<Topic>>{};
+    for (final topic in byId.values) {
+      final parentId = topic.parentId;
+      if (parentId == null || parentId.isEmpty) continue;
+      childrenByParent.putIfAbsent(parentId, () => <Topic>[]).add(topic);
+    }
+    final repaired = <Topic>[];
+    for (final topic in byId.values) {
+      final children = childrenByParent[topic.id] ?? const <Topic>[];
+      final desired = [for (final child in children) child.id]
+        ..sort((a, b) {
+          final bySortOrder =
+              byId[a]!.sortOrder.compareTo(byId[b]!.sortOrder);
+          return bySortOrder != 0 ? bySortOrder : a.compareTo(b);
+        });
+      if (listEquals(desired, topic.childTopicIds)) continue;
+      repaired.add(topic.copyWith(childTopicIds: desired));
+    }
+    return repaired;
+  }
+
+  /// Persists [topic] and repairs the hierarchy mirror in one atomic batch.
+  ///
+  /// Callers may omit [Topic.childTopicIds] entirely: the mirror of every
+  /// affected topic is re-derived from `parentId` instead of being trusted
+  /// from the caller.
+  Future<Result<void>> saveWithHierarchy(Topic topic) =>
+      saveAllWithHierarchy([topic]);
+
+  /// Persists [topics] as one atomic batch and repairs every stored
+  /// hierarchy mirror that disagrees with the `parentId` links.
+  Future<Result<void>> saveAllWithHierarchy(List<Topic> topics) async {
+    final allResult = await getAll();
+    if (allResult.isFailure) return Result.failure(allResult.error);
+    final merged = <String, Topic>{
+      for (final topic in allResult.data ?? const <Topic>[]) topic.id: topic,
+      for (final topic in topics) topic.id: topic,
+    };
+    final repaired = {for (final t in _repairedHierarchy(merged.values)) t.id: t};
+    // Always persist the requested topics (using the repaired mirror when
+    // one was computed) plus any stored topic whose mirror was repaired.
+    final writes = <String, Topic>{
+      for (final topic in topics) topic.id: repaired[topic.id] ?? topic,
+      for (final entry in repaired.entries) entry.key: entry.value,
+    };
+    if (writes.isEmpty) return Result.success(null);
+    return putAllAtomically(writes.values.toList());
+  }
+
+  /// Deletes [topic], re-parents its children onto its own parent and repairs
+  /// the hierarchy mirror of every affected topic.
+  ///
+  /// The children are written before the delete so a failed delete can be
+  /// retried without ever leaving a dangling `parentId`.
+  Future<Result<void>> deleteWithHierarchy(Topic topic) async {
+    final allResult = await getAll();
+    if (allResult.isFailure) return Result.failure(allResult.error);
+    final remaining = <String, Topic>{};
+    final writes = <String, Topic>{};
+    for (final other in allResult.data ?? const <Topic>[]) {
+      if (other.id == topic.id) continue;
+      if (other.parentId == topic.id) {
+        final reparented = other.copyWith(
+          parentId: topic.parentId,
+          clearParentId: topic.parentId == null,
+        );
+        remaining[other.id] = reparented;
+        writes[other.id] = reparented;
+      } else {
+        remaining[other.id] = other;
+      }
+    }
+    for (final repaired in _repairedHierarchy(remaining.values)) {
+      writes[repaired.id] = repaired;
+    }
+    if (writes.isNotEmpty) {
+      final writeResult = await putAllAtomically(writes.values.toList());
+      if (writeResult.isFailure) return writeResult;
+    }
+    return delete(topic.id);
+  }
+
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
     return Result.captureSync(
       () => filterBy((t) => t.subjectId, subjectId),
@@ -78,11 +170,16 @@ class TopicRepository extends Repository<Topic> {
   }
 
   Future<Result<List<Topic>>> getRootTopics() async {
-    return Result.capture(() async {
-      final getAllResult = await getAll();
-      final all = getAllResult.data ?? [];
-      return all.where((t) => t.parentId == null).toList();
-    }, context: 'getRootTopics');
+    final getAllResult = await getAll();
+    if (getAllResult.isFailure) {
+      _logger.w(
+        'Failed to load topics for root lookup (read failure, not an empty list)',
+        getAllResult.error,
+      );
+      return Result.failure(getAllResult.error);
+    }
+    final all = getAllResult.data ?? [];
+    return Result.success(all.where((t) => t.parentId == null).toList());
   }
 
   Future<Result<void>> addParent(Topic topic, String parentId) async {

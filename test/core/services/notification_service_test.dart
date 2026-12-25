@@ -15,6 +15,16 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 void main() {
+  test('lesson notification ids fit the plugin limit (#4031)', () {
+    for (var i = 0; i < 5000; i++) {
+      final id = 'lesson-$i-${i * 7919}';
+      expect(NotificationService.lessonNotificationId(id),
+          lessThanOrEqualTo(0x7FFFFFFF));
+      expect(NotificationService.lessonReadyNotificationId(id),
+          lessThanOrEqualTo(0x7FFFFFFF));
+    }
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('NotificationService', () {

@@ -97,6 +97,17 @@ class StudyProgressTracker {
         return date == today;
       }).length;
 
+      // Days with at least one attempt among today and the six before it.
+      final lastSevenDays = {
+        for (var i = 0; i < 7; i++)
+          DateTime(today.year, today.month, today.day - i),
+      };
+      final activeDaysLast7 = attempts
+          .map((a) => a.timestamp.dateOnly)
+          .where(lastSevenDays.contains)
+          .toSet()
+          .length;
+
       var sessionCount = 0;
       var tutorSessionCount = 0;
       var focusSessionCount = 0;
@@ -114,6 +125,12 @@ class StudyProgressTracker {
               focusSessionCount++;
             }
           }
+        } else {
+          _logger.w('getByStudent sessions failed', sessionsResult.error);
+          return Result.failure(
+            sessionsResult.error,
+            errorKind: sessionsResult.errorKind,
+          );
         }
       }
 
@@ -153,6 +170,7 @@ class StudyProgressTracker {
         'weeklyStudyTimeHours': weeklyStudyTimeMs / 3600000,
         'weeklyActivity': weeklyAttempts,
         'dailyActivity': dailyAttempts,
+        'activeDaysLast7': activeDaysLast7,
         'topicsStudied': await _countDistinctTopicsStudied(attempts),
         'sessionCount': sessionCount,
         'tutorSessionCount': tutorSessionCount,

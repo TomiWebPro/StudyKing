@@ -38,4 +38,25 @@ class MasteryThresholds {
     double threshold = defaultThreshold,
   }) =>
       scoreForLevel(level) >= threshold;
+
+  /// Minimum attempts before a state's accuracy counts as evidence.
+  ///
+  /// Mirrors the evidence bar of `MasteryCalculationService`'s level gate:
+  /// one correct answer (accuracy 1.0, one attempt) is not mastery, and a
+  /// restored state can carry accuracy with zero attempts.
+  static const int defaultMinAttempts = 5;
+
+  /// Whether [state] is mastered: accuracy at [threshold] backed by at
+  /// least [minAttempts] attempts.
+  ///
+  /// Prefer this over [isMastered] whenever a [MasteryState] is available.
+  /// Raw accuracy alone lets a single lucky answer complete a topic and
+  /// satisfy its dependents, while the level gate already requires
+  /// `totalAttempts >= 5`.
+  static bool isStateMastered(
+    MasteryState state, {
+    double threshold = defaultThreshold,
+    int minAttempts = defaultMinAttempts,
+  }) =>
+      state.accuracy >= threshold && state.totalAttempts >= minAttempts;
 }

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -25,8 +26,11 @@ class SyllabusProgressData {
   });
 }
 
+// Not a family: the planner service is bound to one student, so keying these
+// by studentId only duplicated identical data per key and made
+// `ref.invalidate(...)` with another key a no-op (#2557).
 final syllabusProgressProvider =
-    FutureProvider.family<SyllabusProgressData, String>((ref, studentId) async {
+    FutureProvider<SyllabusProgressData>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final attemptRepo = ref.watch(attemptRepositoryProvider);
@@ -47,24 +51,17 @@ final syllabusProgressProvider =
     final adherenceResult = await service.getAdherenceRecords();
     final adherenceRecords = adherenceResult.data ?? [];
     // Adherence records are written per finished session, so a day can hold
-    // several records: aggregate to one mean score per calendar day (as in
-    // plan_providers.dart and adherence_providers.dart) before deciding
+    // several records: aggregate to one mean score per calendar day (the
+    // shared rule PlanAdherenceRepository.meanAdherenceByDay) before deciding
     // completion, so a single good record cannot mask several bad ones.
-    final recordsByDay = <DateTime, List<double>>{};
-    for (final r in adherenceRecords) {
-      recordsByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
-    }
-    final scoresByDay = <DateTime, double>{
-      for (final entry in recordsByDay.entries)
-        entry.key: entry.value.fold<double>(0, (sum, s) => sum + s) /
-            entry.value.length,
-    };
+    final scoresByDay =
+        PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
     // A day-mean score cannot say which priority topic the questions belonged
     // to, so a topic only counts as completed when that day has an attempt on
     // one of its questions (#3480). Attempts keep a timestamp per attempt,
     // unlike MasteryState.lastAttempt which only preserves the latest day.
     final attemptedTopicsByDay = <DateTime, Set<String>>{};
-    final attemptsResult = await attemptRepo.getByStudent(studentId);
+    final attemptsResult = await attemptRepo.getByStudent(service.studentId);
     final attempts = attemptsResult.data;
     if (attemptsResult.isFailure) {
       // No per-topic evidence: count nothing rather than overcount.
@@ -94,7 +91,7 @@ final syllabusProgressProvider =
     final completedTopicIds = <String>{};
     for (final day in plan.dailyPlans) {
       final dayScore = scoresByDay[day.date.dateOnly];
-      if (dayScore != null && dayScore >= 0.5) {
+      if (PlanAdherenceRepository.isDayCompleted(dayScore)) {
         final attemptedThatDay =
             attemptedTopicsByDay[day.date.dateOnly] ?? const <String>{};
         completedTopicIds.addAll(day.priorityTopics
@@ -133,7 +130,7 @@ class RoadmapListData {
 }
 
 final roadmapListProvider =
-    FutureProvider.family<RoadmapListData, String>((ref, studentId) async {
+    FutureProvider<RoadmapListData>((ref) async {
   final service = ref.watch(plannerServiceProvider);
   try {
     final result = await service.loadRoadmaps();
@@ -175,19 +172,40 @@ final syllabusProgressForCardsProvider =
     final topicRepo = ref.watch(topicRepositoryProvider);
 
     final planResult = await plannerService.loadExistingPlan();
+    if (planResult.isFailure) {
+      _logger.w(
+        'Failed to load plan for syllabus progress for cards: '
+        '${planResult.error ?? 'unknown error'}',
+      );
+      throw StateError(planResult.error ?? 'Failed to load plan');
+    }
     final plan = planResult.data;
     if (plan == null || plan.syllabusGoals.isEmpty) return {};
 
     final goals = plan.syllabusGoals;
 
-    // One mastery fetch for all subjects.
+    // One mastery fetch for all subjects. A failed read must surface
+    // as AsyncError, not fabricated 0% progress for every subject.
     final masteryResult = await masteryService.getAllTopicMastery(studentId);
-    final allMastery =
-        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
+    if (masteryResult.isFailure) {
+      _logger.w(
+        'Failed to load mastery for syllabus progress for cards: '
+        '${masteryResult.error ?? 'unknown error'}',
+      );
+      throw StateError(masteryResult.error ?? 'Failed to load mastery');
+    }
+    final allMastery = masteryResult.data ?? <MasteryState>[];
 
     // One topics fetch for all subjects, then filter per subject.
     final topicsResult = await topicRepo.getAll();
-    final allTopics = topicsResult.isSuccess ? (topicsResult.data ?? []) : <Topic>[];
+    if (topicsResult.isFailure) {
+      _logger.w(
+        'Failed to load topics for syllabus progress for cards: '
+        '${topicsResult.error ?? 'unknown error'}',
+      );
+      throw StateError(topicsResult.error ?? 'Failed to load topics');
+    }
+    final allTopics = topicsResult.data ?? <Topic>[];
 
     final result = <String, SyllabusProgressScope>{};
     for (final goal in goals) {
@@ -203,7 +221,9 @@ final syllabusProgressForCardsProvider =
     }
     return result;
   } catch (e) {
+    // Log and propagate so the provider exposes AsyncError (retry)
+    // instead of an empty map indistinguishable from "no plan".
     _logger.w('Failed to load syllabus progress for cards', e);
-    return {};
+    rethrow;
   }
 });

@@ -8,6 +8,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -46,6 +47,7 @@ enum TranscriptionErrorCode {
   llmNotConfigured,
   modelNotConfigured,
   llmFailed,
+  llmMediaFormatUnsupported,
   emptyResult,
   extractorException,
 
@@ -148,6 +150,11 @@ class TranscriptionExtractor {
   final Duration httpTimeout;
   static final Logger _logger = const Logger('TranscriptionExtractor');
 
+  /// Formats the chat-completions media API can consume: mp3/wav as
+  /// `input_audio`, mp4/webm as `video_url`. Everything else must stay on
+  /// the ASR path.
+  static const _llmMediaFormats = {'mp3', 'wav', 'mp4', 'webm'};
+
   TranscriptionExtractor({
     LlmService? llmService,
     required String modelId,
@@ -232,7 +239,10 @@ class TranscriptionExtractor {
     }
     try {
       if (_asrEngine != null && _asrEngine.isAvailable) {
-        final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+        final asrResult = await _asrEngine.transcribeFile(
+          filePath: filePath,
+          language: _localeName,
+        );
         // Preserve provider errors (#1634). Only empty successful
         // transcripts fall back to a native media model.
         if (asrResult.isError) {
@@ -300,6 +310,23 @@ class TranscriptionExtractor {
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'file_not_found',
+        );
+      }
+
+      // Only mp3/wav (audio) and mp4/webm (video) can reach the
+      // chat-completions media API: other containers (m4a/ogg/aac/flac/
+      // opus) are valid for the ASR path, but the LLM fallback would only
+      // fail after an expensive provider round-trip. Fail typed and
+      // localized first, without reading the bytes.
+      final format = filePath.split('.').last.toLowerCase();
+      if (!_llmMediaFormats.contains(format)) {
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'transcription_llm_unsupported_format',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.llmMediaFormatUnsupported,
+            params: {'format': format},
+          ),
         );
       }
 
@@ -428,18 +455,27 @@ class TranscriptionExtractor {
 
     for (final url in urls) {
       try {
-        final response = await _httpClient
-            .get(
-              Uri.parse(url),
-              headers: {
-                'User-Agent': ApiConfig.userAgent,
-              },
-            )
-            .timeout(httpTimeout);
+        final request = http.Request('GET', Uri.parse(url))
+          ..headers['User-Agent'] = ApiConfig.userAgent;
+        final response = await _httpClient.send(request).timeout(httpTimeout);
+        // Bound the body (#3764): a third-party transcript host must not be
+        // able to buffer an unbounded response.
+        final bodyResult = await readBoundedBody(
+          response,
+          chunkTimeout: httpTimeout,
+          deadline: httpTimeout * 2,
+        );
+        if (bodyResult.isFailure) {
+          _logger.w(
+            'YouTube transcript response rejected: ${bodyResult.error}',
+          );
+          continue;
+        }
 
-        if (response.statusCode == 200 && response.body.isNotEmpty) {
-          final body = response.body;
+        if (response.statusCode == 200) {
+          final body = bodyResult.data!;
           final trimmed = body.trim();
+          if (body.isEmpty) continue;
 
           if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
             // The body is JSON: either a transcript payload or an error
@@ -483,19 +519,28 @@ class TranscriptionExtractor {
 
   Future<String?> _fetchYoutubePageContent(String videoId) async {
     try {
-      final response = await _httpClient
-          .get(
-            Uri.parse('https://www.youtube.com/watch?v=$videoId'),
-            headers: {
+      final request =
+          http.Request('GET', Uri.parse('https://www.youtube.com/watch?v=$videoId'))
+            ..headers.addAll({
               'User-Agent':
                   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
               'Accept-Language': 'en-US,en;q=0.9',
-            },
-          )
-          .timeout(httpTimeout);
+            });
+      final response = await _httpClient.send(request).timeout(httpTimeout);
+      // Bound the body (#3764), same ceiling and time bounds as the
+      // transcript reads.
+      final bodyResult = await readBoundedBody(
+        response,
+        chunkTimeout: httpTimeout,
+        deadline: httpTimeout * 2,
+      );
+      if (bodyResult.isFailure) {
+        _logger.w('YouTube page response rejected: ${bodyResult.error}');
+        return null;
+      }
 
       if (response.statusCode == 200) {
-        final body = response.body;
+        final body = bodyResult.data!;
         final titleMatch =
             RegExp(r'<title>(.+?)</title>').firstMatch(body);
         final descMatch = RegExp(

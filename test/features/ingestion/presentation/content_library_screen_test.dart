@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -737,6 +738,94 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       expect(find.text('Physics Textbook'), findsOneWidget);
       expect(find.text('Source deleted'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  // #3904: deleting a source must not require the swipe gesture - the row
+  // carries an explicit, focusable delete button that reuses the same
+  // confirmation/delete flow, while the swipe stays available as a shortcut.
+  group('ContentLibraryScreen delete affordance (#3904)', () {
+    Future<void> pumpLibrary(WidgetTester tester, {_FakeSourceRepo? sourceRepo}) async {
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo ?? _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    Finder deleteButtonFor(String sourceId) => find.descendant(
+          of: find.byKey(ValueKey(sourceId)),
+          matching: find.widgetWithIcon(IconButton, Icons.delete_outline),
+        );
+
+    testWidgets('row exposes a focusable delete button and keeps the swipe', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpLibrary(tester);
+
+      expect(find.byType(Dismissible), findsNWidgets(mockSources.length));
+      expect(
+        find.widgetWithIcon(IconButton, Icons.delete_outline),
+        findsNWidgets(mockSources.length),
+      );
+      expect(
+        tester.getSemantics(deleteButtonFor('src1')),
+        isSemantics(
+          tooltip: 'Delete Source',
+          isButton: true,
+          isFocusable: true,
+          hasTapAction: true,
+        ),
+      );
+
+      await tester.tap(deleteButtonFor('src1'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Source deleted'), findsNothing);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('delete button confirms and removes the row', (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await pumpLibrary(tester, sourceRepo: sourceRepo);
+
+      await tester.tap(deleteButtonFor('src1'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Physics Textbook'), findsNothing);
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+      expect(find.text('Source deleted'), findsOneWidget);
+      expect(sourceRepo._sources.any((s) => s.id == 'src1'), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('delete button is keyboard focusable and activatable', (tester) async {
+      await pumpLibrary(tester);
+
+      final focusNode = Focus.of(tester.element(
+        find.descendant(
+          of: deleteButtonFor('src1'),
+          matching: find.byIcon(Icons.delete_outline),
+        ),
+      ));
+      focusNode.requestFocus();
+      await tester.pump();
+      expect(focusNode.hasFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

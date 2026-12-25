@@ -51,6 +51,22 @@ void main() {
       expect(closed,isTrue);
     });
 
+    testWidgets('F10 brings hidden controls back (#3862)', (tester) async {
+      await tester.pumpWidget(buildApp(
+        SlidesPresentationWidget(blocks: [slideBlock(content: 'Hello')]),
+      ));
+      await tester.pumpAndSettle();
+
+      // An empty part of the slide: the text itself takes taps.
+      await tester.tapAt(const Offset(400, 400));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.close), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.close), findsOneWidget);
+    });
+
     testWidgets('renders slide content', (tester) async {
       await tester.pumpWidget(buildApp(
         SlidesPresentationWidget(

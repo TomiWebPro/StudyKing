@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
 /// Canonical study-streak semantics (#351,
@@ -35,6 +36,19 @@ import 'package:studyking/core/utils/time_utils.dart';
 /// - **Calendar-day stepping** is by `DateTime(year, month, day - n)`
 ///   construction, never elapsed `Duration` arithmetic, so 23h/25h
 ///   DST-transition days step correctly.
+/// - **Failure propagation (#979, architect-marker: failure-as-empty
+///   @ 92addd5e):** a failed read is never a successful 0-day streak.
+///   Walks that fetch sessions delegate to
+///   [currentStreakLengthFromSessionsResult], which inherits the
+///   fetch `Result` via `map` — a failure stays a failure with the
+///   original error, and only a successful (possibly empty) read
+///   computes a length. Adherence walks likewise propagate their
+///   fetch failure at the fetch site (repository returns
+///   `Result.failure`, summary provider throws) and pass only
+///   successful qualifying-day sets to the pure functions here;
+///   [currentStreakLengthFromResult] is the same `map` inheritance
+///   for an already-fetched qualifying-day set. Never substitute
+///   `data ?? 0` for a failed streak read.
 bool sessionQualifiesForStudyStreak(Session session) {
   if (session.status == SessionStatus.cancelled) return false;
   if (session.actualDurationMs > 0) return true;
@@ -112,6 +126,41 @@ int currentStreakLength(
       evaluatedDays: evaluatedDays,
       restDays: restDays,
     ).length;
+
+/// Current-streak length for a session fetch [sessionsResult]:
+/// a failure propagates unchanged (`Result.failure` with the fetch
+/// error — never a successful 0), a successful read computes the
+/// canonical length over its qualifying days. See file doc
+/// (failure propagation, #979).
+Result<int> currentStreakLengthFromSessionsResult(
+  Result<List<Session>> sessionsResult,
+  DateTime now, {
+  Set<DateTime> restDays = const {},
+}) =>
+    sessionsResult.map(
+      (sessions) => currentStreakLength(
+        qualifyingStudyDays(sessions),
+        now,
+        restDays: restDays,
+      ),
+    );
+
+/// Current-streak length for an already-fetched qualifying-day set
+/// carried in a [Result]: failure propagates unchanged via `map`,
+/// success computes [currentStreakLength]. See file doc (failure
+/// propagation, #979).
+Result<int> currentStreakLengthFromResult(
+  Result<Set<DateTime>> qualifyingDaysResult,
+  DateTime now, {
+  Set<DateTime> evaluatedDays = const {},
+}) =>
+    qualifyingDaysResult.map(
+      (days) => currentStreakLength(
+        days,
+        now,
+        evaluatedDays: evaluatedDays,
+      ),
+    );
 
 /// Length of the longest run of consecutive calendar days in
 /// [qualifyingDays]; a missing day breaks the run.
@@ -259,4 +308,67 @@ bool _onlyRestDaysBetween(
     day = addCalendarDays(day, 1);
   }
   return day == later;
+}
+
+/// Mean adherence score per calendar day from per-session entries.
+///
+/// Adherence records are written per finished session (several per
+/// day), so day-based stats must first collapse them to one mean value
+/// per calendar day.
+Map<DateTime, double> meanScoreByDay(
+    Iterable<({DateTime date, double score})> entries) {
+  final totals = <DateTime, double>{};
+  final counts = <DateTime, int>{};
+  for (final entry in entries) {
+    final day = entry.date.dateOnly;
+    totals[day] = (totals[day] ?? 0.0) + entry.score;
+    counts[day] = (counts[day] ?? 0) + 1;
+  }
+  return {
+    for (final day in totals.keys) day: totals[day]! / counts[day]!,
+  };
+}
+
+/// The consecutive low-adherence calendar days ending before today,
+/// newest first (#2303, complete-day semantics).
+///
+/// [dayScores] maps calendar midnights to their mean score, [now] is
+/// the current instant and [restDays] are neutral exactly as in
+/// [adherenceStreaks] (skipped by the anchor and the walk):
+/// - **partial today** (a record exists and is below [threshold]): not
+///   counted - the walk starts at yesterday, so today can never extend
+///   the streak while it is in progress;
+/// - **finished today** (a record exists and is at/above [threshold]):
+///   the low run ended today, so the result is empty;
+/// - **absent today** (no record yet): yesterday's run is still
+///   current.
+///
+/// Calendar days are stepped by [addCalendarDays] (wall-clock
+/// construction), never by elapsed `Duration` arithmetic, so 23h/25h
+/// DST-transition days step correctly. A missing or non-low day breaks
+/// the chain, so stale records from weeks ago never surface as a
+/// current streak.
+List<DateTime> lowAdherenceStreakDays(
+  Map<DateTime, double> dayScores,
+  DateTime now, {
+  double threshold = 0.5,
+  Set<DateTime> restDays = const {},
+}) {
+  final today = now.dateOnly;
+  final rest = restDays.map((d) => d.dateOnly).toSet();
+  final todayScore = rest.contains(today) ? null : dayScores[today];
+  if (todayScore != null && todayScore >= threshold) return const [];
+  final days = <DateTime>[];
+  var expected = addCalendarDays(today, -1);
+  while (true) {
+    if (rest.contains(expected)) {
+      expected = addCalendarDays(expected, -1);
+      continue;
+    }
+    final score = dayScores[expected];
+    if (score == null || score >= threshold) break;
+    days.add(expected);
+    expected = addCalendarDays(expected, -1);
+  }
+  return days;
 }

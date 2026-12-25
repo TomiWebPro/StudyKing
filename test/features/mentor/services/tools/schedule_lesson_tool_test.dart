@@ -58,6 +58,7 @@ class _ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     if (_script.isEmpty) return Result.success('done');
     return Result.success(_script.removeAt(0));
@@ -155,6 +156,26 @@ void main() {
       expect(second['pendingActionId'], first['pendingActionId']);
     });
 
+    test(
+        'a proposal made by one tool instance is reused by a rebuilt one '
+        '(#3351)', () async {
+      // A registry rebuild constructs a new tool around the same shared
+      // pending-action store; the proposal must survive that.
+      final toolBeforeRebuild = buildTool();
+      final scheduledTime = DateTime.now().add(const Duration(hours: 2));
+
+      final proposal =
+          await toolBeforeRebuild.execute(request(scheduledTime: scheduledTime));
+      final toolAfterRebuild = buildTool();
+      final reProposal =
+          await toolAfterRebuild.execute(request(scheduledTime: scheduledTime));
+
+      expect(reProposal['pendingActionId'], proposal['pendingActionId'],
+          reason: 'the rebuild must reuse the recorded proposal');
+      expect(pendingRepo.actions, hasLength(1),
+          reason: 'the rebuild must never silently record a duplicate');
+    });
+
     test('a different time is queued as a separate action', () async {
       final tool = buildTool();
       final scheduledTime = DateTime.now().add(const Duration(hours: 2));
@@ -165,6 +186,19 @@ void main() {
       );
 
       expect(pendingRepo.actions, hasLength(2));
+    });
+
+    test('proposals made in quick succession never share an id', () async {
+      final tool = buildTool();
+      final scheduledTime = DateTime.now().add(const Duration(hours: 2));
+
+      for (var hour = 0; hour < 20; hour++) {
+        await tool.execute(
+          request(scheduledTime: scheduledTime.add(Duration(hours: hour))),
+        );
+      }
+
+      expect(pendingRepo.actions, hasLength(20));
     });
 
     test('a different duration is queued as a separate action', () async {

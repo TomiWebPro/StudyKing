@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/next_up_card.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
@@ -113,6 +116,7 @@ Widget _buildTestApp({
   List<SubjectDueCount> dueBreakdown = const [],
   List<MasteryState> weakTopics = const [],
   List<Session> scheduledLessons = const [],
+  Future<DueReviewsData> Function()? dueReviews,
   Map<String, String> topicTitles = const {},
   NavigatorObserver? observer,
 }) {
@@ -130,8 +134,12 @@ Widget _buildTestApp({
         (ref) => _FakePlannerService(scheduledLessons: scheduledLessons),
       ),
       dashboardDueReviewsProvider.overrideWith(
-        (ref, id) async =>
-            DueReviewsData(totalDue: dueCount, subjectBreakdown: dueBreakdown),
+        (ref, id) => dueReviews != null
+            ? dueReviews()
+            : Future.value(DueReviewsData(
+                totalDue: dueCount,
+                subjectBreakdown: dueBreakdown,
+              )),
       ),
     ],
     child: MaterialApp(
@@ -291,6 +299,46 @@ void main() {
 
       expect(observer.pushedRoutes.last.settings.name, AppRoutes.planner);
     });
+    testWidgets('never flashes All caught up while due reviews load',
+        (tester) async {
+      final gate = Completer<DueReviewsData>();
+      await tester.pumpWidget(_buildTestApp(dueReviews: () => gate.future));
+      await tester.pump();
+
+      expect(find.text('All caught up!'), findsNothing);
+      expect(find.byType(LoadingIndicator), findsOneWidget);
+      // #4126: the dashboard skeleton already announces once (#260) - the
+      // card placeholder must not queue a second "Loading" live region.
+      final placeholderLiveRegions = tester
+          .widgetList<Semantics>(
+            find.descendant(
+              of: find.byType(LoadingIndicator),
+              matching: find.byType(Semantics),
+            ),
+          )
+          .where((s) => s.properties.liveRegion == true);
+      expect(placeholderLiveRegions, isEmpty);
+
+      gate.complete(DueReviewsData(totalDue: 0, subjectBreakdown: const []));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('All caught up!'), findsOneWidget);
+    });
+
+    testWidgets('renders nothing instead of All caught up on due reviews error',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        dueReviews: () async {
+          throw StateError('due reviews failed');
+        },
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.byType(NextUpCard), findsOneWidget);
+      expect(find.text('All caught up!'), findsNothing);
+    });
 
     testWidgets('due tile navigates to the only subject owning due reviews', (
       tester,
@@ -427,6 +475,49 @@ void main() {
         final args = pushes.single.settings.arguments as PracticeSessionArgs;
         expect(args.subjectId, 's2');
         expect(args.topicId, 't2');
+      },
+    );
+
+    testWidgets(
+      'weak topic picker re-reads topic titles after the cache is invalidated',
+      (tester) async {
+        final titles = <String, String>{'t1': 'Algebra', 't2': 'Cells'};
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjects: [
+              Subject(id: 's1', name: 'Math', topicIds: []),
+              Subject(id: 's2', name: 'Science', topicIds: []),
+            ],
+            weakTopics: [
+              _weakTopic(topicId: 't1', subjectId: 's1'),
+              _weakTopic(topicId: 't2', subjectId: 's2', accuracy: 0.3),
+            ],
+            topicTitles: titles,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        await tester.tap(find.text('2 weak topics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Algebra'), findsOneWidget);
+
+        // Close the picker, rename the topic elsewhere and invalidate the
+        // session cache: the card must hand the fresh map to the next
+        // picker instead of keeping the stale title.
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+        titles['t1'] = 'Algebra II';
+        ProviderScope.containerOf(
+          tester.element(find.byType(NextUpCard)),
+          listen: false,
+        ).invalidate(topicTitlesProvider);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('2 weak topics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Algebra II'), findsOneWidget);
+        expect(find.text('Algebra'), findsNothing);
       },
     );
 

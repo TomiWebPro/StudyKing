@@ -129,6 +129,7 @@ class ScriptedLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async => Result.success(_script[_index++]);
 }
 

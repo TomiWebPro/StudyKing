@@ -50,7 +50,7 @@ void main() {
       expect(button.onPressed, isNotNull);
     });
 
-    testWidgets('shows snackbar when fields are empty on generate', (tester) async {
+    testWidgets('shows inline validation errors when fields are empty on generate', (tester) async {
       await tester.pumpWidget(buildPlannerTestApp(
         fixedStudentId: 'test-student',
       ));
@@ -59,7 +59,10 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
+      // Since the field-level validation rework, invalid inputs are marked
+      // on the fields themselves instead of a blanket snackbar.
+      expect(find.text('Enter at least one day'), findsOneWidget);
+      expect(find.text('Enter 1 to 24 hours'), findsOneWidget);
     });
 
     testWidgets('days field uses number keyboard type', (tester) async {
@@ -209,7 +212,9 @@ void main() {
 
      await tester.pumpAndSettle();
       expect(find.byType(SnackBar), findsOneWidget);
-      expect(find.text('Failed to generate plan'), findsOneWidget);
+      // #3847: the actionable service reason reaches the UI.
+      expect(find.text('Simulated generation error'), findsOneWidget);
+      expect(find.text('Failed to generate plan'), findsNothing);
     });
 
     testWidgets('generate button shows progress indicator during generation', (tester) async {
@@ -429,7 +434,8 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
+      expect(find.text('Enter at least one day'), findsOneWidget);
+      expect(find.text('Enter 1 to 24 hours'), findsNothing);
     });
 
     testWidgets('generate plan validates negative hours', (tester) async {
@@ -449,10 +455,11 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
+      expect(find.text('Enter 1 to 24 hours'), findsOneWidget);
+      expect(find.text('Enter at least one day'), findsNothing);
     });
 
-    testWidgets('generate plan validates empty course name', (tester) async {
+    testWidgets('generate plan validates empty days input', (tester) async {
       await tester.pumpWidget(buildPlannerTestApp(
         planRepository: FakePlanRepository(),
         masteryGraphRepository: FakeMasteryGraphRepository(),
@@ -469,7 +476,7 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
+      expect(find.text('Enter at least one day'), findsOneWidget);
     });
 
     testWidgets('generate plan validates non-numeric input', (tester) async {
@@ -489,7 +496,7 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
+      expect(find.text('Enter at least one day'), findsOneWidget);
     });
 
     testWidgets('openTutorMode triggers navigation when topic ID is non-empty', (tester) async {
@@ -620,7 +627,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(SnackBar), findsOneWidget);
-      expect(find.text('Failed to generate plan'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Failed to generate plan'), findsNothing);
     });
 
     testWidgets('plan summary shows focus areas when present', (tester) async {

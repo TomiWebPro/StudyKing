@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 class RoadmapModelAdapter extends TypeAdapter<RoadmapModel> {
   @override
@@ -17,7 +18,7 @@ class RoadmapModelAdapter extends TypeAdapter<RoadmapModel> {
       goal: fields[2] as String,
       createdAt: fields[3] as DateTime,
       targetCompletionDate: fields[4] as DateTime?,
-      milestones: (fields[5] as List?)?.cast<MilestoneModel>() ?? [],
+      milestones: AdapterDecodeUtils.filterTypedList<MilestoneModel>(fields[5], context: 'RoadmapModel.milestones'),
       completionPercentage: (fields[6] as num?)?.toDouble() ?? 0.0,
       status: fields[7] as String? ?? 'active',
       subjectId: fields[8] as String?,
