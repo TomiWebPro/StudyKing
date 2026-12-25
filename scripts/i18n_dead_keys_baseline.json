@@ -227,11 +227,6 @@
     "visionUnavailable": "referenced only from test/",
     "voiceListeningHint": "referenced only from test/",
     "weakLabel": "referenced only from test/",
-    "welcomeToStudyKing": "referenced only from test/",
-    "fullPracticeSubtitle": "referenced only from test/",
-    "recordAudio": "referenced only from test/",
-    "apiKeyRequiredForUploadTitle": "referenced only from test/",
-    "maybeLater": "referenced only from test/",
-    "apiKeyRequiredForUpload": "referenced only from test/"
+    "welcomeToStudyKing": "referenced only from test/"
   }
 }

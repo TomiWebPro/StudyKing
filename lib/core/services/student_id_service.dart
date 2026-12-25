@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -43,9 +42,47 @@ class StudentIdService {
   }
 
   Future<void> init() async {
-    if (_activeBox != null) return;
+    if (_activeBox != null) {
+      await _ensurePersistedId();
+      return;
+    }
     _box = await HiveInitializer.box<dynamic>(_boxName);
+    await _ensurePersistedId();
   }
+
+  /// Ensures a student id is persisted with an awaited write (no
+  /// fire-and-forget). Called from [init] so later [getStudentId] reads never
+  /// need an unawaited put.
+  Future<void> _ensurePersistedId() async {
+    final box = _activeBox;
+    if (box == null) return;
+    final existing = box.get(_idKey);
+    if (existing is String && existing.isNotEmpty) {
+      _cachedId = existing;
+      return;
+    }
+    final id = _cachedId?.isNotEmpty == true ? _cachedId! : const Uuid().v4();
+    _cachedId = id;
+    await box.put(_idKey, id);
+  }
+
+  /// Awaited persistence for explicitly assigned ids. No fire-and-forget.
+  ///
+  /// Returns a [Result] so callers can surface a failed write instead of
+  /// treating it as success (architect-marker: failure-as-empty).
+  Future<Result<void>> persistStudentId(String id) => Result.capture(
+    () async {
+      _cachedId = id;
+      final box = _activeBox;
+      if (box != null) {
+        await box.put(_idKey, id);
+      }
+    },
+    context: 'persistStudentId',
+  );
+
+  /// Awaited replacement for the legacy sync setter.
+  Future<Result<void>> setStudentId(String id) => persistStudentId(id);
 
   Result<String> getStudentId() {
     return Result.captureSync(() {
@@ -54,17 +91,13 @@ class StudentIdService {
       if (existing is String && existing.isNotEmpty) {
         return _cachedId = existing;
       }
+      // Read-only fallback: never fire-and-forget a put from a sync getter.
+      // After [init] the id is already persisted via [_ensurePersistedId];
+      // here we only cache in memory so callers never observe a missing id.
       final id = _cachedId?.isNotEmpty == true ? _cachedId! : const Uuid().v4();
       _cachedId = id;
-      box?.put(_idKey, id);
       return id;
     }, context: 'getStudentId');
-  }
-
-  void setStudentId(String id) {
-    final box = _activeBox;
-    _cachedId = id;
-    box?.put(_idKey, id);
   }
 
   /// Forgets this device's student identity: deletes the persisted id and the
@@ -75,11 +108,13 @@ class StudentIdService {
   /// carries the old id, so the student-id mismatch dialog is shown instead
   /// of the deleted account's data being silently merged into the next one.
   Future<Result<void>> reset() => Result.capture(() async {
+    // Do not call [init] before deleting: it would read the existing id back
+    // into the cache and re-persist it. Clear the cache after the deletes so
+    // the next getStudentId mints a fresh UUID instead of reusing the old one.
+    final box = _activeBox ?? await HiveInitializer.box<dynamic>(_boxName);
+    await box.delete(_idKey);
+    await box.delete(_lastActivityKey);
     _cachedId = null;
-    await init();
-    final box = _activeBox;
-    await box?.delete(_idKey);
-    await box?.delete(_lastActivityKey);
   }, context: 'resetStudentId');
 
   DateTime? getLastActivityAt() {

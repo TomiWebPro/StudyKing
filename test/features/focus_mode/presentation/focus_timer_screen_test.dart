@@ -35,6 +35,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/fakes.dart' show FakeStudentIdService;
 import '../../../helpers/navigator_observer_helper.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider, studentIdValueProvider;
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _today = DateTime.now();
 
@@ -710,7 +711,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async =>
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async =>
       Result.success(null);
 }
 
@@ -1618,6 +1621,42 @@ void main() {
 
       expect(service.startCallCount, 1);
       expect(find.text('Daily Cap Warning'), findsNothing);
+    });
+
+    testWidgets('double tap on End cancels exactly once while in flight (#1151)',
+        (tester) async {
+      final cancelCompleter = Completer<Result<Session>>();
+      final service =
+          _DelayedCancelService(cancelCompleter: cancelCompleter);
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final endButton = find.widgetWithText(OutlinedButton, 'End');
+      expect(endButton, findsOneWidget);
+      await tester.ensureVisible(endButton);
+      await tester.pump();
+
+      await tester.tap(endButton);
+      await tester.pump();
+      expect(service.cancelCallCount, 1);
+
+      // Second tap while the cancel is in flight must not re-enter.
+      await tester.tap(endButton);
+      await tester.pump();
+      expect(service.cancelCallCount, 1);
+
+      cancelCompleter.complete(Result.success(service.currentSession!));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.cancelCallCount, 1);
+      expect(tester.takeException(), isNull);
     });
 
     // #1548: per-student stats and exports key off Session.studentId; a

@@ -9,10 +9,17 @@ class PracticeSessionNavButtons extends StatelessWidget {
   /// but disabled so a double tap cannot re-enter completion (#1355).
   final VoidCallback? onNext;
 
+  /// Optional focus targets so a screen can move focus onto an action after
+  /// submitting, when the focused Submit button leaves the tree (#3805).
+  final FocusNode? previousFocusNode;
+  final FocusNode? nextFocusNode;
+
   const PracticeSessionNavButtons({
     super.key,
     this.onPrevious,
     required this.onNext,
+    this.previousFocusNode,
+    this.nextFocusNode,
   });
 
   @override
@@ -24,6 +31,7 @@ class PracticeSessionNavButtons extends StatelessWidget {
       order: const NumericFocusOrder(5),
       child: ElevatedButton.icon(
         onPressed: onPrevious,
+        focusNode: previousFocusNode,
         style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
         icon: const Icon(Icons.arrow_back),
         label: Text(l10n.previous),
@@ -33,6 +41,7 @@ class PracticeSessionNavButtons extends StatelessWidget {
       order: const NumericFocusOrder(6),
       child: ElevatedButton.icon(
         onPressed: onNext,
+        focusNode: nextFocusNode,
         style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
         icon: const Icon(Icons.arrow_forward),
         label: Text(l10n.next),

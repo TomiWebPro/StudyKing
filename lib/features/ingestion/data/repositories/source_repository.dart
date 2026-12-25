@@ -6,14 +6,26 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/text_retrieval.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
+import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 
 class SourceRepository extends Repository<Source> {
-  SourceRepository() : super(boxName: HiveBoxNames.sources);
+  SourceRepository({SemanticChunkIndex? semanticIndex})
+      : _semanticIndex = semanticIndex,
+        super(boxName: HiveBoxNames.sources);
 
   static final Logger _logger = const Logger('SourceRepository');
+
+  /// Optional embeddings-backed index. When null (or without vectors) search
+  /// degrades to the legacy normalised-substring path so existing callers
+  /// keep working without an [EmbeddingService] configured.
+  final SemanticChunkIndex? _semanticIndex;
+
+  /// Wired semantic index (null when substring-only mode is active).
+  SemanticChunkIndex? get semanticIndex => _semanticIndex;
 
   Future<Result<void>> init() async {
     return Result.capture(() async {
@@ -32,6 +44,32 @@ class SourceRepository extends Repository<Source> {
     final result = await save(source.id, source);
     if (result.isFailure) {
       _logger.w('Failed to create source ${source.id}', result.error);
+    }
+    return result;
+  }
+
+  /// Deletes [key] and the chunk vectors stored for it.
+  ///
+  /// The vectors are removed first: if that fails nothing is deleted, so a
+  /// source never disappears while its embeddings stay on disk (and in every
+  /// backup of the embeddings box). A failure to delete the source afterwards
+  /// costs only vectors, which re-ingest rebuilds.
+  @override
+  Future<Result<void>> delete(String key) async {
+    final index = _semanticIndex;
+    if (index != null) {
+      final removed = await index.removeForSource(key);
+      if (removed.isFailure) {
+        _logger.w(
+          'Failed to remove chunk embeddings for source $key; source kept',
+          removed.error,
+        );
+        return removed;
+      }
+    }
+    final result = await super.delete(key);
+    if (result.isFailure) {
+      _logger.w('Failed to delete source $key', result.error);
     }
     return result;
   }
@@ -126,6 +164,19 @@ class SourceRepository extends Repository<Source> {
     return getByStatus(ProcessingStatus.completed);
   }
 
+  /// Embeds and persists chunk vectors for [source] (chunked at ingest).
+  ///
+  /// Delegates to the wired [SemanticChunkIndex]; returns a failure when no
+  /// semantic index is configured so callers can distinguish "not indexed"
+  /// from "indexed 0 chunks" (see [SemanticChunkIndex.indexSourceChunks]).
+  Future<Result<int>> indexChunkEmbeddings(Source source) async {
+    final index = _semanticIndex;
+    if (index == null) {
+      return Result.failure('Semantic index unavailable');
+    }
+    return index.indexSourceChunks(source);
+  }
+
   /// Reconciles sources left in a non-terminal processing status by a
   /// previous process (#3739).
   ///
@@ -193,10 +244,11 @@ class SourceRepository extends Repository<Source> {
   /// Vision Next-Term §3.1 / §4.1 (scenario_ingestion_pdf_to_knowledge_base
   /// Step 3: "the mentor should find and quote the relevant chunk").
   ///
-  /// Uses normalised-substring matching over chunk text — the same strategy as
-  /// `SearchSourcesTool` — so the repository and the agent tool share one search
-  /// path. Semantic / embedding search is a planned future enhancement.
-  Future<Result<List<SourceChunkSearchMatch>>> searchChunks(
+  /// Delegates to [SourceChunkIndex], the single retrieval owner: the result
+  /// reports the [RetrievalMode] that ranked it and a `degraded` flag when the
+  /// configured semantic path could not run, instead of silently swapping
+  /// rankers (see [SourceChunkIndex.search] for the policy).
+  Future<Result<SourceChunkSearchResults>> searchChunks(
     String query,
     String studentId, {
     String? subjectId,
@@ -209,7 +261,7 @@ class SourceRepository extends Repository<Source> {
       }
       final sources = result.data ?? [];
       return Result.success(
-        SourceChunkIndex(sources).search(
+        await SourceChunkIndex(sources, semanticIndex: _semanticIndex).search(
           query,
           subjectId: subjectId,
           limit: limit,
@@ -222,7 +274,43 @@ class SourceRepository extends Repository<Source> {
   }
 }
 
+/// How a chunk search ranked its matches.
+enum RetrievalMode {
+  /// Normalised-substring matching only.
+  lexical,
+
+  /// Embedding cosine ranking only.
+  semantic,
+
+  /// Both paths contributed, fused by reciprocal rank fusion.
+  hybrid,
+}
+
+/// Outcome of a chunk search: the matches plus how they were produced.
+class SourceChunkSearchResults {
+  const SourceChunkSearchResults({
+    required this.matches,
+    required this.mode,
+    this.degraded = false,
+  });
+
+  final List<SourceChunkSearchMatch> matches;
+
+  /// The ranking that produced [matches].
+  final RetrievalMode mode;
+
+  /// True when a semantic index was configured but the semantic path could
+  /// not run (e.g. query embed failure), so matches are lexical-only. Callers
+  /// that show search results to the student can surface this loss.
+  final bool degraded;
+}
+
 /// A reusable, in-memory search index over a student's source chunks.
+///
+/// Single retrieval owner for source-chunk search: [SourceRepository],
+/// mentor grounding and the source tools all go through [search], which
+/// decides once how semantic and lexical ranking combine and reports the
+/// [RetrievalMode] and `degraded` state instead of silently swapping rankers.
 ///
 /// Parsing each source's persisted chunk JSON is the expensive part of a
 /// chunk search, and one mentor turn runs many queries (the full message, its
@@ -230,12 +318,27 @@ class SourceRepository extends Repository<Source> {
 /// per context build keeps that work to a single source read and a single
 /// parse per source instead of repeating both for every query (#2309).
 class SourceChunkIndex {
-  SourceChunkIndex(List<Source> sources)
-      : _sources = List<Source>.unmodifiable(sources);
+  SourceChunkIndex(
+    List<Source> sources, {
+    SemanticChunkIndex? semanticIndex,
+    double relevanceFloor = defaultRelevanceFloor,
+  })  : _sources = List<Source>.unmodifiable(sources),
+        _semanticIndex = semanticIndex,
+        _relevanceFloor = relevanceFloor;
+
+  /// Minimum cosine similarity for a semantic match to count as relevant.
+  /// A positive cosine is not relevance - unrelated text scores above zero -
+  /// so "nothing relevant" is representable on the semantic path too.
+  static const double defaultRelevanceFloor = 0.35;
+
+  /// Reciprocal-rank-fusion constant (the standard RRF k = 60).
+  static const int _rrfK = 60;
 
   static final Logger _logger = const Logger('SourceChunkIndex');
 
   final List<Source> _sources;
+  final SemanticChunkIndex? _semanticIndex;
+  final double _relevanceFloor;
 
   /// Parsed chunks per source id, filled lazily on first search so a source
   /// after the match limit is never parsed at all.
@@ -268,16 +371,84 @@ class SourceChunkIndex {
     return _chunksBySourceId[source.id] = parsed.chunks;
   }
 
-  /// Searches the parsed chunks for [query] (normalised-substring matching,
-  /// the same strategy as [SourceRepository.searchChunks]). Repeated searches
-  /// reuse the chunks parsed by earlier ones.
-  List<SourceChunkSearchMatch> search(
+  /// Searches the parsed chunks for [query] and returns matches with the
+  /// ranking that produced them.
+  ///
+  /// Fallback policy (decided here, tested once):
+  /// - no semantic index or no stored vectors -> lexical only, not degraded;
+  /// - semantic index configured but the query embed fails -> lexical only,
+  ///   `degraded: true` so the loss is never silent;
+  /// - semantic path ran -> matches above [relevanceFloor] are fused with the
+  ///   lexical matches by reciprocal rank fusion; [RetrievalMode] reports
+  ///   which paths contributed.
+  ///
+  /// Repeated searches reuse the chunks parsed by earlier ones.
+  Future<SourceChunkSearchResults> search(
     String query, {
     String? subjectId,
     int limit = 10,
+  }) async {
+    final normalizedQuery = TextRetrieval.normalizeQuery(query);
+    if (normalizedQuery.isEmpty) {
+      return const SourceChunkSearchResults(
+        matches: [],
+        mode: RetrievalMode.lexical,
+      );
+    }
+    final lexical = _searchLexical(
+      normalizedQuery,
+      subjectId: subjectId,
+      limit: limit,
+    );
+    final index = _semanticIndex;
+    if (index == null || !index.hasEmbeddings) {
+      return SourceChunkSearchResults(
+        matches: lexical,
+        mode: RetrievalMode.lexical,
+      );
+    }
+    final queryEmbed = await index.embedQuery(query);
+    if (queryEmbed.isFailure) {
+      _logger.w(
+        'Semantic query embed failed; returning lexical matches',
+        queryEmbed.error,
+      );
+      return SourceChunkSearchResults(
+        matches: lexical,
+        mode: RetrievalMode.lexical,
+        degraded: true,
+      );
+    }
+    final queryVector = queryEmbed.data ?? const <double>[];
+    final semantic = _searchSemantic(
+      queryVector,
+      normalizedQuery: normalizedQuery,
+      subjectId: subjectId,
+      limit: limit,
+    );
+    if (semantic.isEmpty) {
+      return SourceChunkSearchResults(
+        matches: lexical,
+        mode: RetrievalMode.lexical,
+      );
+    }
+    if (lexical.isEmpty) {
+      return SourceChunkSearchResults(
+        matches: semantic,
+        mode: RetrievalMode.semantic,
+      );
+    }
+    return SourceChunkSearchResults(
+      matches: _fuse(lexical, semantic, limit),
+      mode: RetrievalMode.hybrid,
+    );
+  }
+
+  List<SourceChunkSearchMatch> _searchLexical(
+    String normalizedQuery, {
+    String? subjectId,
+    required int limit,
   }) {
-    final normalizedQuery = query.searchFold;
-    if (normalizedQuery.isEmpty) return const [];
     final matches = <SourceChunkSearchMatch>[];
     for (final source in _sources) {
       if (subjectId != null &&
@@ -291,30 +462,101 @@ class SourceChunkIndex {
       // so such sources stay findable instead of silently invisible (#2026).
       for (final chunk in _chunksFor(source)) {
         final text = chunk.text;
-        if (text.searchFold.contains(normalizedQuery)) {
-          matches.add(SourceChunkSearchMatch(
-            sourceId: source.id,
-            sourceTitle: source.title,
-            sourceType: source.type.name,
-            subjectId: source.subjectId.isNotEmpty ? source.subjectId : null,
-            topicId: source.topicId.isNotEmpty ? source.topicId : null,
-            topicConfidence: source.topicConfidence.isNotEmpty ? source.topicConfidence : null,
-            chunkIndex: chunk.chunkIndex,
-            pageStart: chunk.pageStart,
-            pageEnd: chunk.pageEnd,
-            heading: chunk.heading,
-            excerpt: _boundedExcerpt(
-              text,
-              normalizedQuery,
-              _maxExcerptLength,
-            ),
-          ));
+        if (TextRetrieval.matches(text, normalizedQuery)) {
+          matches.add(_matchFor(source, chunk, normalizedQuery));
           if (matches.length >= limit) return matches;
         }
       }
     }
     return matches;
   }
+
+  List<SourceChunkSearchMatch> _searchSemantic(
+    List<double> queryVector, {
+    String normalizedQuery = '',
+    String? subjectId,
+    required int limit,
+  }) {
+    final index = _semanticIndex;
+    if (index == null || queryVector.isEmpty) return const [];
+    final scored = <({double score, SourceChunkSearchMatch match})>[];
+    for (final source in _sources) {
+      if (subjectId != null &&
+          subjectId.isNotEmpty &&
+          source.subjectId != subjectId) {
+        continue;
+      }
+      for (final chunk in _chunksFor(source)) {
+        final vector = index.embeddingFor(
+          source.id,
+          chunk.chunkIndex,
+          modelId: index.embeddingModelId,
+        );
+        if (vector == null) continue;
+        final score = SemanticChunkIndex.cosineSimilarity(
+          queryVector,
+          vector,
+        );
+        if (score < _relevanceFloor) continue;
+        scored.add((
+          score: score,
+          match: _matchFor(source, chunk, normalizedQuery),
+        ));
+      }
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    return scored.take(limit).map((s) => s.match).toList();
+  }
+
+  /// Reciprocal rank fusion: each list contributes 1/(k + rank), so a match
+  /// found by both paths outranks one found by a single path while each
+  /// path's ordering is preserved. Deduplicated by source id + chunk index.
+  List<SourceChunkSearchMatch> _fuse(
+    List<SourceChunkSearchMatch> lexical,
+    List<SourceChunkSearchMatch> semantic,
+    int limit,
+  ) {
+    final scores = <String, double>{};
+    final byKey = <String, SourceChunkSearchMatch>{};
+    void addRanks(List<SourceChunkSearchMatch> ranked) {
+      for (var rank = 0; rank < ranked.length; rank++) {
+        final match = ranked[rank];
+        final key = '${match.sourceId}:${match.chunkIndex}';
+        byKey[key] = match;
+        scores[key] = (scores[key] ?? 0) + 1 / (_rrfK + rank + 1);
+      }
+    }
+
+    addRanks(lexical);
+    addRanks(semantic);
+    final keys = scores.keys.toList()
+      ..sort((a, b) => scores[b]!.compareTo(scores[a]!));
+    return keys.take(limit).map((key) => byKey[key]!).toList();
+  }
+
+  SourceChunkSearchMatch _matchFor(
+    Source source,
+    SourceChunk chunk,
+    String normalizedQuery,
+  ) =>
+      SourceChunkSearchMatch(
+        sourceId: source.id,
+        sourceTitle: source.title,
+        sourceType: source.type.name,
+        subjectId: source.subjectId.isNotEmpty ? source.subjectId : null,
+        topicId: source.topicId.isNotEmpty ? source.topicId : null,
+        topicConfidence:
+            source.topicConfidence.isNotEmpty ? source.topicConfidence : null,
+        chunkIndex: chunk.chunkIndex,
+        pageStart: chunk.pageStart,
+        pageEnd: chunk.pageEnd,
+        heading: chunk.heading,
+        excerpt: _boundedExcerpt(
+          chunk.text,
+          normalizedQuery,
+          _maxExcerptLength,
+        ),
+      );
 
   /// Builds a bounded excerpt of [text] windowed around the first match of
   /// [normalizedQuery] (already folded for search).

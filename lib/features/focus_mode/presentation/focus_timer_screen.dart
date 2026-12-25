@@ -84,6 +84,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   FocusSessionType _sessionType = FocusSessionType.spacedRepetition;
   Map<String, double> _masteryBeforeValues = {};
+  bool _masteryBeforeUnavailable = false;
 
   Map<String, dynamic>? _todayStats;
   int _weeklyMs = 0;
@@ -100,6 +101,15 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   DateTime? _inlinePracticeStartedAt;
   FocusSession? _lastFocusSession;
   int _inlinePracticeQuestionCount = 10;
+  /// Session type for the current inline practice run; null means the chip
+  /// selection applies. "Review due questions" forces spaced repetition
+  /// without changing the chips (#2196).
+  FocusSessionType? _inlinePracticeTypeOverride;
+  /// Set when the practice reaches its summary, holding what Close would
+  /// persist, so the header X can route through the same completion path
+  /// instead of dropping the FocusSession (#2198).
+  ({int correct, int total, Map<String, TopicAccuracy> perTopic})?
+      _inlinePracticePendingSummary;
 
   /// Subjects that have a question, or null as long as that is not known.
   Set<String>? _withQuestions;
@@ -112,7 +122,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   int _lastMidSessionCapCheckMs = 0;
   bool _starting = false;
-  bool _cancelling = false;
+  bool _timerActionInFlight = false;
   bool _capDialogOpen = false;
   bool _hubLaunching = false;
 
@@ -165,6 +175,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _startBreakTimer();
     }
   }
+
 
   Future<void> _initService() async {
     try {
@@ -770,26 +781,37 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<void> _captureMasteryBefore() async {
-    // A failed capture must leave no baseline behind: a stale map from an
-    // earlier session would be consumed as if it were this session's
-    // pre-practice values (#2645).
+    // Clear any previous session's baselines up front: if this capture
+    // fails, deltas must be skipped (no topic is present in both maps)
+    // rather than computed against stale values from an earlier
+    // session (#1619, #2645).
     _masteryBeforeValues = {};
+    _masteryBeforeUnavailable = false;
     try {
       final studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
-      final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isFailure) {
-        _logger.w('Failed to capture mastery before values', weakResult.error);
+      // Snapshot ALL topics, not only weak ones: a topic that starts
+      // above the weak threshold can regress during practice, and its
+      // delta would be lost if the baseline only held weak topics
+      // (#1619).
+      final allResult = await masteryService.getAllTopicMastery(studentId);
+      if (allResult.isFailure) {
+        _logger.w('Failed to capture mastery before values', allResult.error);
+        _masteryBeforeUnavailable = true;
         return;
       }
-      if (weakResult.data != null) {
+      if (allResult.data != null) {
         final beforeValues = <String, double>{};
-        for (final topic in weakResult.data!) {
+        for (final topic in allResult.data!) {
           beforeValues[topic.topicId] = topic.accuracy;
         }
         _masteryBeforeValues = beforeValues;
+      } else {
+        // Unknown, not empty: deltas must be omitted and surfaced (#1152).
+        _masteryBeforeUnavailable = true;
       }
     } catch (e) {
+      _masteryBeforeUnavailable = true;
       _logger.w('Failed to capture mastery before values', e);
     }
   }
@@ -1743,6 +1765,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _inlinePracticeActive = true;
       _inlinePracticeSubject = subject;
       _inlinePracticeStartedAt = DateTime.now();
+      // The subject sheet starts from the chip selection, never the
+      // spaced-repetition override used by Review due questions (#2196).
+      _inlinePracticeTypeOverride = null;
+      _inlinePracticePendingSummary = null;
     });
   }
 
@@ -1754,9 +1780,42 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _inlinePracticeActive = true;
       _inlinePracticeSubject = null;
       _inlinePracticeStartedAt = DateTime.now();
+      // The button promises due questions: force spaced repetition for
+      // this run regardless of the selected chip (#2196).
+      _inlinePracticeTypeOverride = FocusSessionType.spacedRepetition;
+      _inlinePracticePendingSummary = null;
       if (_inlinePracticeQuestionCount < 50) {
         _inlinePracticeQuestionCount = 50;
       }
+    });
+  }
+
+  /// The practice reached its summary; remember the result Close would
+  /// persist so a header X closes it through the same path (#2198).
+  void _onInlinePracticeSummaryShown(
+      int correct, int total, Map<String, TopicAccuracy> perTopic) {
+    _inlinePracticePendingSummary =
+        (correct: correct, total: total, perTopic: perTopic);
+  }
+
+  Future<void> _closeInlinePracticeFromHeader() async {
+    final pending = _inlinePracticePendingSummary;
+    if (pending != null && !_savingSummary) {
+      // Completed practice: the X must not drop the FocusSession that
+      // Close would persist, and must not persist a second one (#2198).
+      await _onInlinePracticeComplete(
+          pending.correct, pending.total, pending.perTopic);
+      return;
+    }
+    setState(() {
+      _inlinePracticeActive = false;
+      _inlinePracticeSubject = null;
+      _inlinePracticeStartedAt = null;
+      _inlinePracticeTypeOverride = null;
+      _inlinePracticePendingSummary = null;
+      // The baseline belongs to this practice only: closing early must
+      // not leave it for a later session (#619).
+      _masteryBeforeValues = {};
     });
   }
 
@@ -1773,7 +1832,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     // session (#1620).
     final startedAt = _inlinePracticeStartedAt ?? DateTime.now();
     final practicedSubject = _inlinePracticeSubject;
+    final practicedSessionType = _inlinePracticeTypeOverride ?? _sessionType;
     final masteryBefore = Map<String, double>.of(_masteryBeforeValues);
+    final masteryBeforeKnown = !_masteryBeforeUnavailable;
     var studentId = '';
     // Capture every provider-backed dependency synchronously, while the
     // widget is alive: awaiting them later must not touch a disposed
@@ -1788,6 +1849,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
     Map<String, double> masteryChanges = {};
     Map<String, TopicPerformance> topicBreakdown = {};
+    // Whether the before/after mastery snapshots are complete enough to
+    // publish deltas. A failed capture is "unknown", never an empty
+    // success (#1152).
+    var masteryMeasured = masteryBeforeKnown;
 
     try {
       studentId = await studentIdFuture;
@@ -1804,18 +1869,20 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         topicBreakdown[topicId] = topicPerformance;
       }
 
-      if (masteryBefore.isEmpty) {
-        // Baseline capture failed (or there was nothing weak before):
-        // there is no honest delta to report, so report none.
+      if (!masteryBeforeKnown) {
+        // Baseline capture failed: there is no honest delta to report,
+        // so report none (#2645) and surface the unknown state (#1152).
         _logger.w('Mastery baseline unavailable; skipping mastery delta');
+        masteryMeasured = false;
       } else {
         // Read every topic state, not just the still-weak list: a topic
         // that improved out of the weak list would otherwise be dropped,
         // and a topic without a baseline must not be reported as a
-        // full-accuracy delta from an invented 0.0 (#2645).
+        // full-accuracy delta from an invented 0.0 (#1619, #2645).
         final allMastery = await masteryService.getAllTopicMastery(studentId);
         if (allMastery.isFailure || allMastery.data == null) {
           _logger.w('Failed to read mastery states for delta', allMastery.error);
+          masteryMeasured = false;
         } else {
           final afterValues = <String, double>{
             for (final topic in allMastery.data!) topic.topicId: topic.accuracy,
@@ -1829,7 +1896,20 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       }
     } catch (e) {
+      masteryMeasured = false;
       _logger.w('Failed to compute mastery changes', e);
+    }
+    // Non-silent unknown state (#1152): when either snapshot failed the
+    // deltas are omitted (never fabricated) and the student is told the
+    // measurement was unavailable instead of seeing an empty success.
+    if (!masteryMeasured) {
+      _logger.w('Mastery changes unavailable this session: a before/after snapshot failed; deltas omitted');
+      if (mounted) {
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.masteryChangesUnavailable)),
+        );
+      }
     }
     // The before-snapshot is consumed: reset it so a later session cannot
     // reuse stale pre-practice values as its baseline.
@@ -1851,7 +1931,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           ? <String>[practicedSubject.id]
           : const <String>[],
       masteryChanges: masteryChanges,
-      sessionType: _sessionType,
+      sessionType: practicedSessionType,
       topicBreakdown: topicBreakdown,
     );
 
@@ -1899,6 +1979,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _inlinePracticeActive = false;
         _inlinePracticeSubject = null;
         _inlinePracticeStartedAt = null;
+        _inlinePracticeTypeOverride = null;
+        _inlinePracticePendingSummary = null;
         // Only publish a session that actually persisted: a failed save
         // must never render as the latest practice in the summary (#2018).
         if (saved) {
@@ -2011,6 +2093,63 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     );
   }
 
+  Future<void> _handleCompleteAction() async {
+    if (_timerActionInFlight) return;
+    _timerActionInFlight = true;
+    if (mounted) setState(() {});
+    try {
+      final result = await _service.completeSession();
+      if (result.isFailure && mounted) {
+        final completeL10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(completeL10n
+                  .failedToSaveSession(result.error ?? ''))),
+        );
+      }
+    } finally {
+      _timerActionInFlight = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _handleCancelAction() async {
+    if (_timerActionInFlight) return;
+    _timerActionInFlight = true;
+    if (mounted) setState(() {});
+    final spent = Duration(milliseconds: _service.elapsedMs);
+    try {
+      final result = await _service.cancelSession();
+      if (!mounted) return;
+      if (result.isFailure) {
+        final cancelL10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(cancelL10n
+                  .failedToSaveSession(result.error ?? ''))),
+        );
+        return;
+      }
+      _resetMidSessionCapCheck();
+      setState(() {});
+      _loadStats();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.studyTimeSaved(
+                formatDurationFromContext(context, spent),
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      _timerActionInFlight = false;
+      if (mounted) setState(() {});
+    }
+  }
+
   Widget _buildActiveSessionView(ThemeData theme, AppLocalizations l10n) {
     return Card(
       margin: EdgeInsets.zero,
@@ -2024,61 +2163,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               isPaused: _service.isPaused,
               isActive: true,
               reduceMotion: ref.watch(settingsProvider).reduceMotion,
-              onPause: () => setState(() { _service.pauseSession(); }),
-              onResume: () => setState(() { _service.resumeSession(); }),
-              onComplete: () async {
-                final result = await _service.completeSession();
-                if (result.isFailure && mounted) {
-                  final completeL10n = AppLocalizations.of(context)!;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text(completeL10n
-                            .failedToSaveSession(result.error ?? ''))),
-                  );
-                }
-              },
-              onCancel: _cancelling
+              // While a complete/cancel action is in flight its
+              // callback is null (button disabled) and the handlers
+              // below early-return, so a second tap cannot re-enter
+              // and cancel/complete the session twice (#1151).
+              onPause: _timerActionInFlight
                   ? null
-                  : () async {
-                      // Synchronous latch: a second tap before the rebuild
-                      // must not re-enter while the cancel save is in
-                      // flight (#2012).
-                      if (_cancelling) return;
-                      setState(() => _cancelling = true);
-                      final spent = Duration(
-                        milliseconds: _service.elapsedMs,
-                      );
-                      try {
-                        final result = await _service.cancelSession();
-                        if (!mounted) return;
-                        if (result.isFailure) {
-                          final cancelL10n = AppLocalizations.of(context)!;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text(cancelL10n.failedToSaveSession(
-                                    result.error ?? ''))),
-                          );
-                          return;
-                        }
-                        _resetMidSessionCapCheck();
-                        setState(() {});
-                        _loadStats();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                l10n.studyTimeSaved(
-                                  formatDurationFromContext(context, spent),
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                      } finally {
-                        _cancelling = false;
-                        if (mounted) setState(() {});
-                      }
-                    },
+                  : () => setState(() { _service.pauseSession(); }),
+              onResume: _timerActionInFlight
+                  ? null
+                  : () => setState(() { _service.resumeSession(); }),
+              onComplete: _timerActionInFlight ? null : _handleCompleteAction,
+              onCancel: _timerActionInFlight ? null : _handleCancelAction,
             ),
           ],
         ),
@@ -2120,14 +2216,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 IconButton(
                   icon: const Icon(Icons.close, size: 18),
                   tooltip: l10n.close,
-                  onPressed: () => setState(() {
-                    _inlinePracticeActive = false;
-                    _inlinePracticeSubject = null;
-                    _inlinePracticeStartedAt = null;
-                    // The baseline belongs to this practice only: closing
-                    // early must not leave it for a later session (#619).
-                    _masteryBeforeValues = {};
-                  }),
+                  onPressed: _closeInlinePracticeFromHeader,
                 ),
               ],
             ),
@@ -2140,7 +2229,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   subjectId: subject?.id,
                   topicId: topicId,
                   questionCount: _inlinePracticeQuestionCount,
-                  sessionType: _sessionType,
+                  sessionType: _inlinePracticeTypeOverride ?? _sessionType,
+                  onSummaryShown: _onInlinePracticeSummaryShown,
                   onComplete: _onInlinePracticeComplete,
                 ),
               ),
