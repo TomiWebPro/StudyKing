@@ -3,6 +3,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -19,6 +21,7 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -231,6 +234,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   }
 
   void _startSession() {
+    // Never overwrite a live timer reference: a timer restarted on resume
+    // (didChangeAppLifecycleState) would otherwise keep firing next to the
+    // new one and survive dispose (#1663).
+    _timer?.cancel();
     setState(() {
       _isTrackingSession = true;
       _sessionStartTime = DateTime.now();
@@ -422,8 +429,17 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     // Track plan adherence via InstrumentationService
     try {
       final planRepo = ref.read(planRepositoryProvider);
-      await planRepo.init();
+      final planInit = await planRepo.init();
+      if (planInit.isFailure) {
+        _logger.w('Failed to initialize plan repository', planInit.error);
+      }
       final planResult = await planRepo.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w(
+          'Failed to load plan for ${redactIdentifier(studentId)}',
+          planResult.error,
+        );
+      }
       final plan = planResult.data;
       if (plan != null) {
         final now = DateTime.now();
@@ -466,12 +482,28 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       final instrumentation = ref.read(instrumentationServiceProvider);
       await instrumentation.init();
       final masteryService = ref.read(masteryGraphServiceProvider);
-      await masteryService.init();
+      final masteryInit = await masteryService.init();
+      if (masteryInit.isFailure) {
+        _logger.w('Failed to initialize mastery service', masteryInit.error);
+      }
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isSuccess) {
         for (final state in weakResult.data!) {
-          await instrumentation.trackMasteryImprovement(studentId, state.topicId);
+          final trackResult =
+              await instrumentation.trackMasteryImprovement(studentId, state.topicId);
+          if (trackResult.isFailure) {
+            _logger.w(
+              'Failed to track mastery improvement for '
+              '${redactIdentifier(studentId)}/${state.topicId}',
+              trackResult.error,
+            );
+          }
         }
+      } else {
+        _logger.w(
+          'Failed to load weak topics for ${redactIdentifier(studentId)}',
+          weakResult.error,
+        );
       }
     } catch (e) {
       _logger.w('Failed to track mastery improvement after session', e);
@@ -535,6 +567,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   Widget build(BuildContext context) {
     super.build(context);
     final theme = Theme.of(context);
+    final archive = R99Style.maybeOf(context);
     final l10n = AppLocalizations.of(context)!;
     final subjectDropdown = safeDropdown<String>(
       items: _subjects.map(
@@ -637,7 +670,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       child: ExcludeSemantics(
                         child: Text(
                           _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
-                          style: theme.textTheme.displayLarge?.copyWith(
+                          // In 1999 only the running time is set large.
+                          style: archive != null && !_isTrackingSession
+                              ? theme.textTheme.headlineSmall
+                              : theme.textTheme.displayLarge?.copyWith(
                             fontWeight: AppWeight.title,
                             fontSize: (MediaQuery.sizeOf(context).shortestSide * 0.09).clamp(36.0, 64.0),
                             color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
@@ -676,8 +712,8 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                           icon: const Icon(Icons.play_arrow),
                           label: Text(l10n.start),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: _isTrackingSession ? theme.disabledColor : theme.colorScheme.primary,
-                            foregroundColor: theme.colorScheme.onPrimary,
+                            backgroundColor: archive?.accent ?? (_isTrackingSession ? theme.disabledColor : theme.colorScheme.primary),
+                            foregroundColor: archive?.onAccent ?? theme.colorScheme.onPrimary,
                             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                             minimumSize: const Size(48, 48),
                           ),
@@ -773,6 +809,13 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   Widget _buildRecentSessionsList(ThemeData theme) {
     final l10n = AppLocalizations.of(context)!;
     if (_allSessions.isEmpty) {
+      if (R99Style.maybeOf(context) != null) {
+        return EmptyStateWidget(
+          icon: Icons.history,
+          title: l10n.noSessionsYet,
+          subtitle: l10n.startYourFirstSession,
+        );
+      }
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -801,6 +844,19 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         final icon = sessionIcon(session.type);
         final color = sessionColor(session.type, theme);
 
+        if (R99Style.maybeOf(context) case final archive?) {
+          return R99LedgerRow(
+            style: archive,
+            icon: icon,
+            title: l10n.sessionNumber(_sortedSessions.length - position),
+            subtitle: Text(formatDateFromContext(context, session.startTime)),
+            trailing: Text(
+              formatDurationFromContext(context, session.actualDuration),
+              style: R99Figure.valueStyle(context, archive).apply(fontSizeFactor: 0.62),
+            ),
+            dense: true,
+          );
+        }
         return Semantics(
           label: l10n.sessionNumber(_sortedSessions.length - position),
           child: Card(
@@ -810,7 +866,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Icon(icon, color: color, size: 20),
               ),

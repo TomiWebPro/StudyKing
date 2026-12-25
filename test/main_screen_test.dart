@@ -1,3 +1,4 @@
+import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -10,6 +11,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -39,17 +41,19 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'dart:async';
-import 'dart:io';
 
 import 'package:hive/hive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/main.dart' show MainScreen, StudyKingShell, StudyKingApp;
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
@@ -220,6 +224,16 @@ class _FakeSettingsRepository extends SettingsRepository {
   }
 }
 
+class _FocusVisitSettings extends _FakeSettingsRepository {
+  int visits = 0;
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (update.firstFocusVisit == false) visits++;
+    return Result.success(null);
+  }
+}
+
 class _FakeStudyProgressTracker extends StudyProgressTracker {
   _FakeStudyProgressTracker()
     : super(
@@ -355,6 +369,22 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
+/// Planner stub recording the booked-lesson restores requested by the
+/// orphaned-session discard path (#3662).
+class _RecordingRestorePlannerService extends PlannerService {
+  _RecordingRestorePlannerService() : super(fixedStudentId: 'test-student');
+
+  final List<String> restoredTutorSessionIds = [];
+
+  @override
+  Future<Result<int>> restoreBookedLessonForTutorSession(
+    String tutorSessionId,
+  ) async {
+    restoredTutorSessionIds.add(tutorSessionId);
+    return Result.success(1);
+  }
+}
+
 PersonalLearningPlan _testPlan() {
   return PersonalLearningPlan(
     studentId: 'test-student',
@@ -378,7 +408,9 @@ Widget _buildTestApp({
   SettingsRepository? settingsRepository,
   StudentIdService? studentIdService,
   PlannerService? plannerService,
+  Locale? locale = const Locale('en'),
   String? fixedStudentId = 'test-student',
+  void Function()? onStudentIdProviderRead,
 }) {
   return ProviderScope(
     overrides: [
@@ -388,9 +420,10 @@ Widget _buildTestApp({
         studentIdServiceProvider.overrideWithValue(studentIdService),
         // Resolve the id without the Hive-backed init: real box IO does not
         // complete under the widget-test fake async zone.
-        studentIdProvider.overrideWith(
-          (ref) async => studentIdService.getStudentId().data ?? '',
-        ),
+        studentIdProvider.overrideWith((ref) async {
+          onStudentIdProviderRead?.call();
+          return studentIdService.getStudentId().data ?? '';
+        }),
       ],
       if (plannerService != null)
         plannerServiceProvider.overrideWithValue(plannerService),
@@ -423,14 +456,87 @@ Widget _buildTestApp({
             SettingsController(settingsRepository ?? _FakeSettingsRepository()),
       ),
     ],
-    child: MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
-      routes: {AppRoutes.settings: (_) => const SettingsScreen()},
-      home: MainScreen(fixedStudentId: fixedStudentId),
+    child: Consumer(
+      builder: (context, ref, _) => MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: locale ?? ref.watch(localeProvider),
+        routes: {AppRoutes.settings: (_) => const SettingsScreen()},
+        home: MainScreen(fixedStudentId: fixedStudentId),
+      ),
     ),
   );
+}
+
+Future<void> pumpAndSettleSafe(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
+/// Pumps the root app past a successful startup, with [settings] loaded.
+Future<void> _pumpRootApp(WidgetTester tester, {SettingsBox? settings}) async {
+  final mentor = MentorService(
+    database: DatabaseService(
+      topicRepository: TopicRepository(),
+      questionRepository: QuestionRepository(),
+      attemptRepository: AttemptRepository(),
+      lessonRepository: LessonRepository(),
+      sessionRepository: SessionRepository(),
+      subjectRepository: SubjectRepository(),
+      conversationRepository: ConversationRepository(),
+      tutorSessionRepository: TutorSessionRepository(),
+    ),
+    llmService: _FakeLlmService(apiKey: 'test-key'),
+    masteryService: _FakeMasteryGraphService(),
+    progressTracker: _FakeStudyProgressTracker(),
+    modelId: 'test-model',
+    studentId: 'test-student',
+    plannerService: PlannerService(),
+    localeName: 'en',
+  );
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        // The live mentor source the root app watches.
+        studentIdValueProvider.overrideWithValue('test-student'),
+        mentorServiceProvider('test-student')
+            .overrideWithValue(mentor),
+        // Shell dependencies (same stubs as _buildTestApp).
+        subjectsRepositoryProvider.overrideWith(
+          () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+        ),
+        spacedRepetitionServiceProvider.overrideWithValue(
+          _FakeSpacedRepetitionService(),
+        ),
+        questionRepositoryProvider
+            .overrideWithValue(_FakeQuestionRepository()),
+        masteryGraphServiceProvider
+            .overrideWithValue(_FakeMasteryGraphService()),
+        llmServiceProvider.overrideWithValue(_FakeLlmService()),
+        // #1156: the startup gate awaits this; the shell tests do
+        // not exercise real LLM box init.
+        llmCoreServicesReadyProvider.overrideWith((ref) => Future<void>.value()),
+        mentorProgressTrackerProvider
+            .overrideWithValue(_FakeStudyProgressTracker()),
+        mentorModelIdProvider.overrideWithValue('test-model'),
+        settingsProvider.overrideWith(
+          (ref) => SettingsController(
+            _FakeSettingsRepository(),
+            initialSettings: settings,
+          ),
+        ),
+      ],
+      child: StudyKingApp(
+        startupInitializer: () async => Result<void>.success(null),
+      ),
+    ),
+  );
+  // Splash frame, then the successful startup callback, then the
+  // initialized shell (which schedules the live-mentor sync).
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
+  await pumpAndSettleSafe(tester);
 }
 
 void main() {
@@ -650,11 +756,6 @@ void main() {
 
   group('MainScreen', () {
     setUpAll(() async {
-      try {
-        Hive.init(Directory.systemTemp.createTempSync('main_screen_').path);
-      } catch (e) {
-        debugPrint('Ignored test fixture error: $e');
-      }
       HiveInitializer.registerAdapters();
       await SubjectRepository().init();
       await TopicRepository().init();
@@ -665,6 +766,8 @@ void main() {
       await LessonFeedbackRepository().init();
       await PlanRepository().init();
       await SessionRepository().init();
+      await FocusSessionRepository().init();
+      await StudentIdService.shared.init();
       await PlanAdherenceRepository().init();
       await RoadmapRepository().init();
       await PendingActionRepository().init();
@@ -680,12 +783,10 @@ void main() {
       await ConceptMapRepository().init();
       await FlashcardRepository().init();
       await StudyGuideRepository().init();
+      await StudentIdService.shared.init();
+      expect(StudentIdService.shared.getStudentId().isSuccess, isTrue);
     });
 
-    Future<void> pumpAndSettleSafe(WidgetTester tester) async {
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-    }
 
     testWidgets('renders NavigationBar with 5 destinations', (tester) async {
       await tester.pumpWidget(_buildTestApp());
@@ -693,6 +794,23 @@ void main() {
 
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.byType(NavigationDestination), findsNWidgets(5));
+    });
+
+    testWidgets('seeds l10nProvider when the locale changes (#2201)', (tester) async {
+      // No explicit MaterialApp locale, so the app's localeProvider is
+      // observed the way it is at runtime.
+      await tester.pumpWidget(_buildTestApp(locale: null));
+      await pumpAndSettleSafe(tester);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(MainScreen)),
+      );
+      expect(container.read(l10nProvider)?.localeName, 'en');
+
+      container.read(localeProvider.notifier).state = const Locale('es');
+      await pumpAndSettleSafe(tester);
+
+      expect(container.read(l10nProvider)?.localeName, 'es');
     });
 
     testWidgets('starts with home (dashboard) tab selected', (tester) async {
@@ -757,6 +875,19 @@ void main() {
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(navBar.selectedIndex, 3);
+    });
+
+    testWidgets('only opening Focus consumes its first visit (#3516)',
+        (tester) async {
+      final settings = _FocusVisitSettings();
+      await tester.pumpWidget(_buildTestApp(settingsRepository: settings));
+      await pumpAndSettleSafe(tester);
+      expect(settings.visits, 0);
+
+      await tester.tap(find.text('Focus'));
+      await pumpAndSettleSafe(tester);
+      expect(settings.visits, 1);
+      expect(find.text('Got it'), findsOneWidget);
     });
 
     testWidgets('switching to focus mode tab updates selected index', (
@@ -1099,6 +1230,70 @@ void main() {
     testWidgets(
       'initialized root app builds the shell and resolves the live mentor (#1127)',
       (tester) async {
+        await _pumpRootApp(tester);
+        expect(find.byType(MainScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final (name, highContrast, experimental, expected) in [
+      ('a stored 1999 style dresses the whole app', false, true, true),
+      ('1999 waits for experimental mode', false, false, false),
+      ('high contrast wins over 1999', true, true, false),
+    ]) {
+      testWidgets(name, (tester) async {
+        addTearDown(() => AppRadius.squareCorners = false);
+        await _pumpRootApp(
+          tester,
+          settings: SettingsBox(
+            experimentalModeEnabled: experimental,
+            uiStyle: '1999',
+            highContrastEnabled: highContrast,
+            reduceMotion: true,
+          ),
+        );
+
+        final context = tester.element(find.byType(MainScreen));
+        expect(R99Style.maybeOf(context) != null, expected);
+        expect(AppRadius.squareCorners, expected);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('only foreground heartbeats refresh student activity (#3455)',
+        (tester) async {
+      final service = StudentIdService.shared;
+      final box = Hive.box(HiveBoxNames.studentId);
+      final old = DateTime.now().subtract(const Duration(days: 3));
+      await tester.runAsync(() => box.put('lastActivityAt', old.toIso8601String()));
+      await _pumpRootApp(tester);
+      final binding = tester.binding;
+      try {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(hours: 25));
+        expect(service.getLastActivityAt(), old);
+        expect(service.getDaysSinceLastActivity(), greaterThanOrEqualTo(1));
+      } finally {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      await tester.pump();
+      expect(service.getDaysSinceLastActivity(), 0);
+
+      final resumedAt = service.getLastActivityAt()!;
+      await tester.pump(const Duration(hours: 1));
+      expect(service.getLastActivityAt()!.isAfter(resumedAt), isTrue);
+    });
+
+    testWidgets(
+      'keyless mentor still reaches the scheduler for local wellbeing checks (#3343)',
+      (tester) async {
+        // A keyless student: the mentor cannot call the LLM, but the
+        // scheduler's only mentor use is the local wellbeing check, so it
+        // must still receive it.
         final mentor = MentorService(
           database: DatabaseService(
             topicRepository: TopicRepository(),
@@ -1110,7 +1305,7 @@ void main() {
             conversationRepository: ConversationRepository(),
             tutorSessionRepository: TutorSessionRepository(),
           ),
-          llmService: _FakeLlmService(apiKey: 'test-key'),
+          llmService: _FakeLlmService(),
           masteryService: _FakeMasteryGraphService(),
           progressTracker: _FakeStudyProgressTracker(),
           modelId: 'test-model',
@@ -1118,15 +1313,17 @@ void main() {
           plannerService: PlannerService(),
           localeName: 'en',
         );
+        expect(mentor.hasApiKey, isFalse);
+        final recordingScheduler = _RecordingEngagementScheduler();
 
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
-              // The live mentor source the root app watches.
+              engagementSchedulerProvider.overrideWithValue(
+                recordingScheduler,
+              ),
               studentIdValueProvider.overrideWithValue('test-student'),
-              mentorServiceProvider('test-student')
-                  .overrideWithValue(mentor),
-              // Shell dependencies (same stubs as _buildTestApp).
+              mentorServiceProvider('test-student').overrideWithValue(mentor),
               subjectsRepositoryProvider.overrideWith(
                 () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
               ),
@@ -1150,13 +1347,13 @@ void main() {
             ),
           ),
         );
-        // Splash frame, then the successful startup callback, then the
-        // initialized shell (which schedules the live-mentor sync).
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         await pumpAndSettleSafe(tester);
 
-        expect(find.byType(MainScreen), findsOneWidget);
+        // Pre-#3343 main.dart gated this on `hasApiKey`, so the scheduler
+        // never got a mentor and `_sendMentorNudges` returned immediately.
+        expect(recordingScheduler.lastMentor, same(mentor));
         expect(tester.takeException(), isNull);
       },
     );
@@ -1240,6 +1437,10 @@ void main() {
               masteryGraphServiceProvider
                   .overrideWithValue(_FakeMasteryGraphService()),
               llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              // #1156: the startup gate awaits this; the shell tests do
+              // not exercise real LLM box init.
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
               mentorProgressTrackerProvider
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
@@ -1343,6 +1544,10 @@ void main() {
               masteryGraphServiceProvider
                   .overrideWithValue(_FakeMasteryGraphService()),
               llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              // #1156: the startup gate awaits this; the shell tests do
+              // not exercise real LLM box init.
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
               mentorProgressTrackerProvider
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
@@ -1513,9 +1718,21 @@ void main() {
       'fixedStudentId is used instead of the student id service (#2647)',
       (tester) async {
         final studentIdService = _StubStudentIdService();
+        final recordingTutorRepo = _RecordingTutorSessionRepository();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: recordingTutorRepo,
+        );
         await tester.pumpWidget(
           _buildTestApp(
             studentIdService: studentIdService,
+            databaseService: databaseService,
             onboardingService: OnboardingService(
               storage: InMemoryOnboardingStorage({
                 OnboardingService.onboardingKey: true,
@@ -1524,6 +1741,7 @@ void main() {
           ),
         );
         await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
 
         final dashboard = tester.widget<DashboardScreen>(
           find.byType(DashboardScreen),
@@ -1532,6 +1750,57 @@ void main() {
         // receive the widget's fixed seam value instead.
         expect(dashboard.studentId, 'test-student');
         expect(dashboard.studentId, isNot('service-student'));
+
+        // The first-launch orphaned-session check is a shell consumer too:
+        // it must resolve the same seam instead of the singleton (#599).
+        expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        expect(recordingTutorRepo.lastActiveSessionsStudentId, 'test-student');
+      },
+    );
+
+    testWidgets(
+      'the orphaned-session check never reads the Hive-backed student id '
+      'provider (#599)',
+      (tester) async {
+        var studentIdProviderReads = 0;
+        final recordingTutorRepo = _RecordingTutorSessionRepository();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: recordingTutorRepo,
+        );
+        await tester.pumpWidget(
+          _buildTestApp(
+            // No fixed seam: the check must resolve through the sync service
+            // instead of the Hive-backed async provider (#2272, #599).
+            fixedStudentId: null,
+            studentIdService: _StubStudentIdService(),
+            databaseService: databaseService,
+            onStudentIdProviderRead: () => studentIdProviderReads++,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // The orphaned-session check ran and used the service's id...
+        expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        expect(
+          recordingTutorRepo.lastActiveSessionsStudentId,
+          'service-student',
+        );
+        // ...without ever touching the Hive-backed provider: reading it
+        // aborted the check on a closed settings box (#2272).
+        expect(studentIdProviderReads, 0);
       },
     );
 
@@ -1676,5 +1945,88 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'discarding an orphaned session restores its booked lesson (#3662)',
+      (tester) async {
+        final tutorRepo = _OrphanedSessionTutorSessionRepository(
+          saveResult: Result<void>.success(null),
+        );
+        final planner = _RecordingRestorePlannerService();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            databaseService: databaseService,
+            plannerService: planner,
+            studentIdService: _StubStudentIdService(),
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
+
+        await tester.tap(
+          find.widgetWithText(FilledButton, l10n.discardAndExit),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tutorRepo.saveSessionCalls, 1);
+        // The booked planner row is a separate record: the discard must ask
+        // the planner to release it for rescheduling.
+        expect(planner.restoredTutorSessionIds, ['orphan-session']);
+      },
+    );
   });
+}
+
+/// Minimal [EngagementScheduler] double: records the mentor the root app
+/// pushes into the scheduler, so the wiring can be asserted without the real
+/// scheduler's Hive/plugin side effects.
+class _RecordingEngagementScheduler implements EngagementScheduler {
+  MentorService? lastMentor;
+
+  @override
+  Future<Result<void>> updateSettings(SettingsBox settingsBox) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> updateMentorService(MentorService? mentorService) async {
+    lastMentor = mentorService;
+    return Result.success(null);
+  }
+
+  // main.dart arms the periodic proactive-trigger evaluation on every build;
+  // the real scheduler no-ops without a usable student id, so the double
+  // reports success without starting a timer (#3512).
+  @override
+  Future<Result<void>> startProactiveTriggerChecks({
+    Duration interval = const Duration(minutes: 15),
+  }) async => Result.success(null);
+
+  @override
+  void dispose() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }
