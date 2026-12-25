@@ -3154,6 +3154,8 @@ class LlmService {
           if (!hasLine) break;
           final line = lineIterator.current;
           if (line.trim().isEmpty) continue;
+          final bool done;
+          final String? content;
           try {
             final data = jsonDecode(line) as Map<String, dynamic>;
             // Ollama reports generation failures in-band after the 200
@@ -3164,7 +3166,7 @@ class LlmService {
             if (usage != null) {
               lastUsage = usage;
             }
-            final done = data['done'] as bool? ?? false;
+            done = data['done'] as bool? ?? false;
             final doneReason = data['done_reason'] as String?;
             if (doneReason != null) finishReason = doneReason;
             if (done) {
@@ -3172,16 +3174,20 @@ class LlmService {
               promptEvalCount = _tokenCount(data['prompt_eval_count']);
               evalCount = _tokenCount(data['eval_count']);
             }
-            final content = data['message']?['content'] as String?;
-            if (content != null && content.isNotEmpty) {
-              fullContent += content;
-              yield LlmStreamContent(content);
-            }
-            if (done) break;
+            final message = data['message'] as Map<String, dynamic>?;
+            content = message?['content'] as String?;
+          } on _ProviderHttpError {
+            rethrow;
           } catch (e) {
-            if (e is _ProviderHttpError) rethrow;
-            _logger.w('Failed to parse Ollama response: $e');
+            // Do not include raw provider output in the error message.
+            _malformedChunk('Ollama', 'sent a malformed stream chunk '
+                '(${e.runtimeType})');
           }
+          if (content != null && content.isNotEmpty) {
+            fullContent += content;
+            yield LlmStreamContent(content);
+          }
+          if (done) break;
         }
       } finally {
         try {
