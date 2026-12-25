@@ -7479,6 +7479,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Paused — this category\'s preparation budget is used up';
 
   @override
+  String get prepDeferredToolRequested =>
+      'Paused — the preparation tool asked to wait';
+
+  @override
   String get prepTryNow => 'Try now';
 
   @override

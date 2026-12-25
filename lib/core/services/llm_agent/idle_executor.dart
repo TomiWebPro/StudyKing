@@ -99,6 +99,12 @@ enum PrepDeferralReason {
 
   /// The category's preparation token budget is exhausted (§4.2/§4.4).
   budgetExhausted,
+
+  /// A prep tool asked to be deferred without naming one of the concrete
+  /// gates above (e.g. it hit an internal condition and returned the
+  /// deferrable marker). Keeps the portal honest: the task is paused, not
+  /// queued-and-about-to-run.
+  toolRequested,
 }
 
 PrepDeferralReason? _parseDeferralReason(Object? name) {
@@ -126,13 +132,39 @@ class IdleTask {
       if (result['success'] == true) return Result.success(null);
       final error = result['error'] ?? result['message'] ?? 'Prep tool returned failure';
       if (result['deferrable'] == true) {
-        return Result.failure('$deferrableMarker $error');
+        // Preserve the tool's own gate reason (when it names one) so the
+        // portal shows *why* the task is paused instead of a generic queued
+        // state (issue #1684).
+        final reason = _parseDeferralReason(result['deferralReason']);
+        final reasonPrefix = reason != null ? '${reason.name}:' : '';
+        return Result.failure('$deferrableMarker$reasonPrefix$error');
       }
       return Result.failure(error.toString());
     } catch (e, stackTrace) {
       _logger.w('Prep tool execution failed', e, stackTrace);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Decodes a [runPrep] deferrable failure into the tool-supplied reason
+  /// (when present) and its human-readable message.
+  ///
+  /// The encoded shape is `deferrable:<reasonName>:<message>` when the tool
+  /// named a [PrepDeferralReason], or `deferrable:<message>` otherwise.
+  static ({PrepDeferralReason? reason, String message}) parseDeferrable(
+    String error,
+  ) {
+    final rest = error.startsWith(deferrableMarker)
+        ? error.substring(deferrableMarker.length)
+        : error;
+    final separator = rest.indexOf(':');
+    if (separator > 0) {
+      final reason = _parseDeferralReason(rest.substring(0, separator).trim());
+      if (reason != null) {
+        return (reason: reason, message: rest.substring(separator + 1).trim());
+      }
+    }
+    return (reason: null, message: rest.trim());
   }
 
   final String id;
@@ -1195,10 +1227,18 @@ class IdleExecutor with InitGate {
           // The tool asked to be deferred (e.g. a budget/subject gate hit
           // inside the tool): keep the task queued for a later poll and do
           // NOT record a failed LlmTask — a deferral is not a failure.
+          final deferral = IdleTask.parseDeferrable(reason);
           _logger.d(
-            'Deferring idle task "${next.description}" (deferrable result)',
+            'Deferring idle task "${next.description}" (deferrable result: '
+            '${deferral.message})',
           );
           next.error = null;
+          // Portal-visible pause reason (issue #1684): the tool's own gate
+          // reason when it named one, otherwise a generic tool request.
+          _markDeferred(
+            next,
+            deferral.reason ?? PrepDeferralReason.toolRequested,
+          );
           if (taskId.isNotEmpty) {
             manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
           }

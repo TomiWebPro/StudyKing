@@ -220,6 +220,63 @@ void main() {
     });
   });
 
+  group('AgentTool.optionalStringArg', () {
+    test('returns the normalized string for a padded value', () {
+      final (:value, :error) = AgentTool.optionalStringArg(
+        {'subjectId': '  Math  '},
+        'subjectId',
+        tool: 'test_tool',
+      );
+      expect(value, equals('math'));
+      expect(error, isNull);
+    });
+
+    test('returns null without an error when the argument is absent', () {
+      final (:value, :error) = AgentTool.optionalStringArg(
+        {},
+        'subjectId',
+        tool: 'test_tool',
+      );
+      expect(value, isNull);
+      expect(error, isNull);
+    });
+
+    test('treats an empty or whitespace-only string as absent', () {
+      for (final raw in ['', '   ']) {
+        final (:value, :error) = AgentTool.optionalStringArg(
+          {'subjectId': raw},
+          'subjectId',
+          tool: 'test_tool',
+        );
+        expect(value, isNull, reason: 'raw="$raw"');
+        expect(error, isNull, reason: 'raw="$raw"');
+      }
+    });
+
+    test('rejects a numeric value with a structured tool error', () {
+      final (:value, :error) = AgentTool.optionalStringArg(
+        {'subjectId': 7},
+        'subjectId',
+        tool: 'test_tool',
+      );
+      expect(value, isNull);
+      expect(error, isNotNull);
+      expect(error!['success'], isFalse);
+      expect(error['error'], contains('expected a string'));
+    });
+
+    test('rejects a bool value with a structured tool error', () {
+      final (:value, :error) = AgentTool.optionalStringArg(
+        {'subjectId': true},
+        'subjectId',
+        tool: 'test_tool',
+      );
+      expect(value, isNull);
+      expect(error, isNotNull);
+      expect(error!['success'], isFalse);
+    });
+  });
+
   group('AgentTool.readResult', () {
     test('returns the value of a successful Result', () {
       final (:value, :error) = AgentTool.readResult(

@@ -825,6 +825,8 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
         return l10n.prepDeferredSubjectDisabled;
       case PrepDeferralReason.budgetExhausted:
         return l10n.prepDeferredBudget;
+      case PrepDeferralReason.toolRequested:
+        return l10n.prepDeferredToolRequested;
       case null:
         return l10n.llmStatusQueued;
     }

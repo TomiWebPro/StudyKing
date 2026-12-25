@@ -6,6 +6,8 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_agent/idle_executor.dart'
+    show PrepDeferralReason;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -167,6 +169,7 @@ class IngestPdfToKbTool extends PrepTool {
         'success': false,
         'error': 'Device constrained: heavy prep deferred until conditions recover',
         'deferrable': true,
+        'deferralReason': PrepDeferralReason.systemLoad.name,
       };
     }
 
@@ -184,6 +187,7 @@ class IngestPdfToKbTool extends PrepTool {
         'success': false,
         'error': 'Subject $subjectId prep disabled by student',
         'deferrable': true,
+        'deferralReason': PrepDeferralReason.subjectDisabled.name,
       };
     }
 
@@ -202,6 +206,7 @@ class IngestPdfToKbTool extends PrepTool {
         'success': false,
         'error': 'Preparation budget exhausted for pdf_ingestion',
         'deferrable': true,
+        'deferralReason': PrepDeferralReason.budgetExhausted.name,
       };
     }
 

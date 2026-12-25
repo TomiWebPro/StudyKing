@@ -2061,6 +2061,132 @@ void main() {
       // The conversation continues after the tool result.
       expect(response.content, 'Done preparing.');
     });
+
+    test('run survives a numeric subjectId and reports a tool-level error', () async {
+      final prepTool = _FakePrepTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: fake_prep_tool\nARGUMENTS: {"subjectId": 7}',
+        'I could not prepare that, let me continue.',
+      ]);
+      final registry = ToolRegistry()..register(prepTool);
+      final idleExecutor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        idleExecutor: idleExecutor,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Prepare knowledge chunks',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      // The turn is not aborted: the next LLM reply is the final content.
+      expect(response.content, 'I could not prepare that, let me continue.');
+      expect(response.error, isNull);
+      // Nothing was enqueued for an invalid id.
+      expect(idleExecutor.queue, isEmpty);
+      // The model saw a structured tool error it can correct from.
+      expect(response.toolCalls.single.result, contains('expected a string'));
+      expect(fakeLlm.messageCalls.last, contains('expected a string'));
+
+      idleExecutor.dispose();
+    });
+
+    test('runStream survives a bool subjectId instead of aborting the stream',
+        () async {
+      final prepTool = _FakePrepTool();
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: fake_prep_tool\nARGUMENTS: {"subjectId": true}',
+        'All done.',
+      ]);
+      final registry = ToolRegistry()..register(prepTool);
+      final idleExecutor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        idleExecutor: idleExecutor,
+      );
+
+      final output = (await loop.runStream(
+        userMessage: 'Prepare knowledge chunks',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      ).toList()).join();
+
+      expect(output, contains('All done.'));
+      expect(output, isNot(contains("I'll prepare this while you're away")));
+      expect(idleExecutor.queue, isEmpty);
+
+      idleExecutor.dispose();
+    });
+
+    test('run normalizes a padded subjectId before enqueueing', () async {
+      final prepTool = _FakePrepTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: fake_prep_tool\nARGUMENTS: {"subjectId": "  math  "}',
+      ]);
+      final registry = ToolRegistry()..register(prepTool);
+      final idleExecutor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        idleExecutor: idleExecutor,
+      );
+
+      await loop.run(
+        userMessage: 'Prepare knowledge chunks',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      expect(idleExecutor.queue.single.subjectId, 'math');
+
+      idleExecutor.dispose();
+    });
+
+    test('run defers with a null subjectId when the argument is missing',
+        () async {
+      final prepTool = _FakePrepTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: fake_prep_tool\nARGUMENTS: {}',
+      ]);
+      final registry = ToolRegistry()..register(prepTool);
+      final idleExecutor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+        idleExecutor: idleExecutor,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Prepare knowledge chunks',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      expect(response.content, contains("I'll prepare this while you're away"));
+      expect(idleExecutor.queue.single.subjectId, isNull);
+
+      idleExecutor.dispose();
+    });
   });
 
   group('AgentLoop argument parsing and iteration cap (#395-398)', () {
@@ -2239,37 +2365,6 @@ void main() {
       expect(chunks.join(), contains('stopped after 10'));
       expect(chunks.join(), contains('without finishing'));
       expect(chunks.join(), isNot(contains('completed')));
-    });
-
-    test('run coerces a numeric subjectId instead of aborting the turn', () async {
-      final prepTool = _FakePrepTool();
-      final fakeLlm = _FakeLlmService([
-        'TOOL_CALL: fake_prep_tool\nARGUMENTS: {"subjectId": 42}',
-      ]);
-      final registry = ToolRegistry()..register(prepTool);
-      final idleExecutor = IdleExecutor(
-        shouldDeferForQuietHours: (_) => true,
-      );
-      final loop = AgentLoop(
-        llmService: fakeLlm,
-        modelId: 'test-model',
-        toolRegistry: registry,
-        idleExecutor: idleExecutor,
-      );
-
-      final response = await loop.run(
-        userMessage: 'Prepare knowledge chunks',
-        studentId: 's1',
-        systemPrompt: 'You are a tutor.',
-        feature: 'mentor',
-      );
-
-      // The turn completes with a deferral confirmation — no abort.
-      expect(response.content, contains("I'll prepare this while you're away"));
-      expect(response.toolCalls, hasLength(1));
-      expect(prepTool.executeCalled, isFalse);
-      expect(idleExecutor.queue, isNotEmpty);
-      expect(idleExecutor.queue.first.subjectId, '42');
     });
 
     test('run fails closed on a TOOL_CALL with a missing ARGUMENTS label', () async {

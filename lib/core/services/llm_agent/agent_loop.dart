@@ -211,11 +211,25 @@ class AgentLoop {
           // conversations never stall on prep LLM calls — the work executes during
           // idle/away time, not during the live turn.
           if (tool is PrepTool && _idleExecutor != null) {
-            await _deferPrepTool(
+            final argError = await _deferPrepTool(
               tool,
               toolArgs,
               parsed.toolName,
             );
+            if (argError != null) {
+              // Invalid model-supplied arguments are a tool-level rejection:
+              // report the structured error back to the model so it can
+              // correct itself, instead of aborting the whole turn.
+              final errorStr = _encodeToolResult(argError, parsed.toolName);
+              messages.add({'role': 'assistant', 'content': jsonEncode({
+                'tool_call': parsed.toolName,
+                'tool_call_id': toolCallId,
+                'arguments': parsed.toolArguments,
+              })});
+              messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $errorStr'});
+              toolCalls.last.result = errorStr;
+              continue;
+            }
             finalContent = _prepDeferredMessage;
             toolCalls.last.result = _prepDeferredMessage;
             // The reply's other calls still run (#3985).
@@ -556,18 +570,31 @@ class AgentLoop {
 
           // Vision Next-Term §4.1–§4.2: defer PrepTools to off-period execution.
           if (tool is PrepTool && _idleExecutor != null) {
-            final confirmation = _prepDeferredMessage;
+            final argError = await _deferPrepTool(
+              tool,
+              toolArgs,
+              parsed.toolName,
+            );
+            final confirmation = argError == null
+                ? _prepDeferredMessage
+                : _encodeToolResult(argError, parsed.toolName);
             toolCall.result = confirmation;
             toolCalls.add(toolCall);
 
             // Notify caller that the tool was invoked (even though deferred).
             await onToolCall?.call(toolCall);
 
-            await _deferPrepTool(
-              tool,
-              toolArgs,
-              parsed.toolName,
-            );
+            if (argError != null) {
+              // Same tool-level rejection as [run]: the model gets the
+              // structured error and the turn survives.
+              messages.add({'role': 'assistant', 'content': jsonEncode({
+                'tool_call': parsed.toolName,
+                'tool_call_id': toolCallId,
+                'arguments': parsed.toolArguments,
+              })});
+              messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $confirmation'});
+              continue;
+            }
             if (!deferred) {
               finalContent += confirmation;
               yield confirmation;
@@ -777,20 +804,19 @@ class AgentLoop {
   /// Enqueues a [PrepTool] into the [_idleExecutor] for off-period execution,
   /// passing the tool's token estimates, CPU class, feature, and subject scope
   /// so the budget scheduler can gate and attribute the work correctly.
-  Future<void> _deferPrepTool(
+  ///
+  /// Returns a structured tool error when the model-supplied arguments are
+  /// invalid (the caller reports it back to the model and keeps the turn
+  /// alive), or `null` once the task is enqueued.
+  Future<Map<String, dynamic>?> _deferPrepTool(
     PrepTool tool,
     Map<String, dynamic> args,
     String toolName,
   ) async {
     assert(_idleExecutor != null, 'IdleExecutor must be wired to defer prep tools');
-    // LLM output is untrusted: subjectId may arrive as a number, bool, or any
-    // other JSON value, so coerce with toString() instead of downcasting with
-    // `as String?`, which throws a TypeError and aborts the turn (#398).
-    final rawSubjectId = args['subjectId'];
-    final trimmedSubjectId = rawSubjectId?.toString().trim();
-    final subjectId = (trimmedSubjectId == null || trimmedSubjectId.isEmpty)
-        ? null
-        : trimmedSubjectId;
+    final (value: subjectId, error: subjectError) =
+        AgentTool.optionalStringArg(args, 'subjectId', tool: toolName);
+    if (subjectError != null) return subjectError;
     // Price the exact invocation being deferred through the tool's single
     // estimator (shared TokenEstimator), never a default-count baseline.
     final estimate = tool.estimateTokens(args);
@@ -821,6 +847,7 @@ class AgentLoop {
     } else {
       _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
     }
+    return null;
   }
 
   /// Reconstructor for deferred prep-tool tasks restored from persistence

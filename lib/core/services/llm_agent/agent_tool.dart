@@ -97,6 +97,39 @@ abstract class AgentTool {
   static int? intArg(Map<String, dynamic> args, String key) =>
       LlmNum.intOrNull(args[key], field: key);
 
+  /// Read an optional string tool argument without ever downcasting the
+  /// model-supplied value.
+  ///
+  /// Tool arguments are untrusted LLM output: a model can emit a number or a
+  /// bool where the schema says string, and `args[key] as String?` throws a
+  /// `TypeError` that aborts the whole agent turn. This reader type-checks,
+  /// normalizes (trimmed, empty treated as absent) and reports a structured
+  /// tool error instead of throwing, so the caller can reject the call and
+  /// keep the turn alive.
+  ///
+  /// Returns exactly one non-null field: the normalized [value] or the
+  /// [error] payload to hand back to the model.
+  static ({String? value, Map<String, dynamic>? error}) optionalStringArg(
+    Map<String, dynamic> args,
+    String key, {
+    required String tool,
+  }) {
+    final raw = args[key];
+    if (raw == null) return (value: null, error: null);
+    if (raw is String) {
+      final normalized = raw.normalized;
+      return (value: normalized.isEmpty ? null : normalized, error: null);
+    }
+    return (
+      value: null,
+      error: errorPayload(
+        tool: tool,
+        context: 'reading "$key"',
+        error: 'expected a string, got ${raw.runtimeType}',
+      ),
+    );
+  }
+
   /// Parse an integer tool argument and clamp it to [[min], [max]].
   ///
   /// Thin front door for [LlmNum.boundedInt]; the codec logs any raw value
