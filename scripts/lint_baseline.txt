@@ -66,7 +66,6 @@ lib/main.dart 6
 packages/flutter_to_image/lib/src/golden_matrix.dart 1
 test/core/services/engagement_scheduler_test.dart 3
 test/core/services/llm/llm_chat_service_test.dart 5
-test/core/services/llm_agent/agent_loop_test.dart 4
 test/core/services/llm_agent/llm_agent_test.dart 4
 test/core/services/llm_service_test.dart 5
 test/core/theme/app_theme_ui_test.dart 1

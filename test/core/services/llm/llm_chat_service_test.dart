@@ -3501,12 +3501,22 @@ void main() {
           apiKey: 'primary-key',
           backupProvider: LlmProvider.openAI,
           backupApiKey: 'backup-key',
+          backupBaseUrl: 'https://backup.example.com/v1',
           backupModel: 'gpt-4',
         );
-        final service = LlmService(config: config, httpClient: client);
+        // maxAttempts: 0 disables primary retries, so a second HTTP call can
+        // only come from the backup failover branch.
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
         final result = await service.chat(message: 'Hi', modelId: 'primary-model');
         expect(result.data, 'Backup response');
         expect(callCount, 2);
+        expect(client.lastUrl, 'https://backup.example.com/v1/chat/completions');
+        expect(client.lastHeaders?['Authorization'], 'Bearer backup-key');
+        expect(client.lastBody, contains('"model":"gpt-4"'));
       });
 
       test(

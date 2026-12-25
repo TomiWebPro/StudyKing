@@ -56,6 +56,37 @@ class _FakeLlmService extends LlmService {
         );
 }
 
+/// Fake LLM service that records a per-call task on [taskManager], mirroring
+/// the real service's task bookkeeping so wiring can be asserted behaviorally.
+class _TaskRegisteringLlmService extends _FakeLlmService {
+  _TaskRegisteringLlmService(this.taskManager);
+
+  final LlmTaskManager taskManager;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    bool cacheable = true,
+  }) async {
+    final callTaskId = taskManager.createTask(
+      feature: feature,
+      modelId: modelId,
+      taskType: taskType ?? 'tutor',
+    );
+    taskManager.startTask(callTaskId);
+    taskManager.completeTask(callTaskId, tokensUsed: 10, estimatedCost: 0.001);
+    return Result.success('Direct answer.');
+  }
+}
+
 class FakeToolRegistry extends ToolRegistry {}
 
 class FakeAgentMemoryStore extends AgentMemoryStore {
@@ -363,15 +394,54 @@ void main() {
       expect(agent.toolRegistry.toolNames, contains('test_tool'));
     });
 
-    test('create with taskManager wires it to loop and idleExecutor', () {
-      final llmService = _FakeLlmService();
+    test('create with taskManager wires it to loop and idleExecutor', () async {
+      final taskManager = LlmTaskManager();
       final agent = AgentFactory.create(
-        llmService: llmService,
+        llmService: _TaskRegisteringLlmService(taskManager),
         modelId: 'gpt-4',
         studentId: 'student1',
+        taskManager: taskManager,
       );
+      addTearDown(agent.dispose);
 
-      expect(agent.idleExecutor.hasPendingTasks, isFalse);
+      final response = await agent.chat(
+        message: 'Hi',
+        systemPrompt: 'You are a tutor.',
+        feature: 'tutor',
+      );
+      expect(response.content, 'Direct answer.');
+
+      // The parent agent-turn task lives on the manager the loop received,
+      // and aggregates the per-call task's usage.
+      final parent =
+          taskManager.tasks.singleWhere((t) => t.isAggregatedParent);
+      expect(parent.feature, 'tutor');
+      expect(parent.taskType, 'tutor');
+      expect(parent.endTime, isNotNull);
+      expect(parent.tokensUsed, 10);
+
+      // The LLM service's per-call task was recorded on the same manager.
+      final calls = taskManager.tasks.where((t) => !t.isAggregatedParent);
+      expect(calls, hasLength(1));
+      expect(calls.single.tokensUsed, 10);
+
+      // IdleExecutor got the same manager: prep work enqueued through the
+      // agent registers its LlmTask there too.
+      final prepRan = Completer<void>();
+      await agent.enqueuePrepTask(
+        'Next topic lesson prep',
+        () async {
+          prepRan.complete();
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await prepRan.future;
+      await Future.delayed(Duration.zero);
+      await Future.delayed(Duration.zero);
+      expect(taskManager.tasks.any((t) => t.feature == 'lesson_prep'), isTrue);
     });
 
     test(
