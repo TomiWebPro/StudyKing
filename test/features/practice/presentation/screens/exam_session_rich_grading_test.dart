@@ -170,6 +170,7 @@ class _CapturingMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     callCount++;
     lastIsCorrect = isCorrect;

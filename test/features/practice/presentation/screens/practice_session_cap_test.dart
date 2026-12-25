@@ -74,6 +74,7 @@ class _CountingMasteryRecorder extends FakeMasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     attempts++;
     return Result.success(null);

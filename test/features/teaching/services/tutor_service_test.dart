@@ -356,6 +356,7 @@ class FakeMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     recordedAttempts.add(RecordedLessonAttempt(
       studentId: studentId,
@@ -725,6 +726,7 @@ class Sm2LikeMasteryRecorder extends FakeMasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     await super.recordAttempt(
       studentId: studentId,

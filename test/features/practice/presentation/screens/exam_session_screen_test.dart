@@ -230,6 +230,7 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     return Result.success(null);
   }
@@ -259,6 +260,7 @@ class _CapturingMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     recordedConfidences.add(confidence);
     return Result.success(null);
@@ -287,6 +289,7 @@ class _FailingMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     attempts++;
     if (shouldFail) return Result.failure('mastery write failed');
@@ -320,9 +323,40 @@ class _PendingMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     attempts++;
     return completer.future;
+  }
+}
+
+/// Captures the idempotency key handed to [recordAttempt], so a test can
+/// prove a resumed answer reuses the id of its pre-crash attempt (#3927).
+class _AttemptIdMasteryRecorder extends MasteryRecorder {
+  _AttemptIdMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  final List<String?> attemptIds = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+    String? attemptId,
+  }) async {
+    attemptIds.add(attemptId);
+    return Result.success(null);
   }
 }
 
@@ -901,6 +935,81 @@ void main() {
       final feedback = tester.widget<PracticeFeedbackWidget>(
           find.byType(PracticeFeedbackWidget));
       expect(feedback.isCorrect, isTrue);
+    });
+
+    testWidgets(
+        'a resumed pending answer reuses the same attempt id after a crash (#3927)',
+        (tester) async {
+      // The draft was saved before the crash; the mastery write for q2 landed
+      // but the draft save that would mark q2 answered never did.
+      final draftRepo = FakeSessionDraftRepository();
+      final startedAt = DateTime(2024, 6, 15, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: DateTime(2024, 6, 15, 11, 55),
+        currentIndex: 1,
+        questionIds: const ['q1', 'q2', 'q3'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: true,
+            userAnswer: 'Answer q1',
+            timeSpentMs: 1000,
+          ),
+        ],
+        pendingAnswers: const {'q2': 'half-typed answer'},
+        examConfig: const {'durationMinutes': 30, 'questionCount': 3},
+      ));
+      final recorder = _AttemptIdMasteryRecorder();
+
+      Future<void> resumeAndSubmit() async {
+        // Dispose the previous launch so the next pumpWidget builds fresh
+        // state (same widget types would otherwise reuse the State).
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(_buildTestApp(
+          questions: [
+            _typedQuestion(id: 'q1'),
+            _typedQuestion(id: 'q2'),
+            _typedQuestion(id: 'q3'),
+          ],
+          draftRepo: draftRepo,
+          masteryRecorder: recorder,
+        ));
+        await tester.pumpAndSettle();
+        expect(find.text('Resume session?'), findsOneWidget);
+        await tester.tap(find.text('Resume'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        final submit = find.text('Submit Answer');
+        await tester.ensureVisible(submit);
+        await tester.pump();
+        await tester.tap(submit);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // First launch dies in the crash window: the draft save after the
+      // mastery write fails, so q2 stays pending in the draft.
+      draftRepo.failSaves = true;
+      await resumeAndSubmit();
+      expect(recorder.attemptIds, [
+        'exam_${startedAt.millisecondsSinceEpoch}_q2',
+      ]);
+
+      // Relaunch resumes the same draft: submitting q2 again must carry the
+      // same attempt id, which MasteryRecorder dedupes into one attempt.
+      draftRepo.failSaves = false;
+      await resumeAndSubmit();
+      expect(recorder.attemptIds, hasLength(2));
+      expect(recorder.attemptIds.toSet(), hasLength(1));
+      expect(
+        recorder.attemptIds.first,
+        'exam_${startedAt.millisecondsSinceEpoch}_q2',
+      );
     });
 
     testWidgets(

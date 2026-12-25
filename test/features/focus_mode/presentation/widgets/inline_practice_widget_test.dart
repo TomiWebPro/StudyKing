@@ -116,6 +116,7 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     if (recordAttemptGate != null) {
       await recordAttemptGate!.future;
