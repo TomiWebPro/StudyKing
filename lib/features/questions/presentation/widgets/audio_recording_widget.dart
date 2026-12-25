@@ -143,6 +143,15 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
               setState(() {});
             },
           );
+        } else {
+          // A denied microphone grant must never be a silent no-op: the
+          // student would face an unanswerable question with no explanation
+          // (#4116). Mirror the teaching voice bar's denial dialog.
+          _logger.w(
+            'Microphone permission denied; recording not started',
+          );
+          if (!mounted) return;
+          _showPermissionDeniedDialog();
         }
       } catch (e) {
         _logger.w('Failed to start audio recording', e);
@@ -162,6 +171,32 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
         }
       }
     }
+  }
+
+  /// Explains a denied microphone grant and offers a retry, mirroring
+  /// `voice_bar.dart` so both voice entry points behave the same (#4116).
+  void _showPermissionDeniedDialog() {
+    final l10n = AppLocalizations.of(context)!;
+    unawaited(showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.microphonePermissionRequired),
+        content: Text(l10n.micPermissionDenied),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              unawaited(_toggleRecording());
+            },
+            child: Text(l10n.retry),
+          ),
+        ],
+      ),
+    ));
   }
 
   @override
