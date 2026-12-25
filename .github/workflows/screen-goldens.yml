@@ -7,6 +7,11 @@ name: Screen goldens
 # byte-identical (scripts/check_screen_goldens.sh). It also exports the
 # rendered PNGs as an artifact for visual review.
 #
+# Missing baselines are never silent: expectVisualGolden marks every skipped
+# comparison as a visible skip in CI (and counts it in
+# missingGoldenBaselineSkips). This job does not provision baselines - it
+# only proves the render is deterministic (#656).
+#
 # Runs on demand and on PRs that touch the matrix, the registry or the
 # rendering helpers - not on every push (the render is minutes long).
 on:

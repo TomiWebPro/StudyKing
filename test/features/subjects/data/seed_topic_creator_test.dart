@@ -138,9 +138,8 @@ void main() {
       expect(child.parentId, root.id);
       expect(grandchild.parentId, child.id);
 
-      // The hierarchy has one persisted source of truth (`parentId`); the
-      // repository re-derives the childTopicIds mirror on save (#2477) so
-      // stored records stay consistent with those links.
+      // Parent links are the source of truth; TopicRepository derives the
+      // denormalized childTopicIds mirror from them when persisting.
       expect(root.childTopicIds, [child.id]);
       expect(child.childTopicIds, [grandchild.id]);
       expect(grandchild.childTopicIds, isEmpty);
