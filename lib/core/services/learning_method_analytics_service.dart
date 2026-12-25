@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'dart:math';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -51,131 +52,109 @@ class LearningMethodAnalyticsService {
     }, context: 'getPreference');
   }
 
+  static final SerializedWriteQueue _writes = SerializedWriteQueue();
+
+  /// Reads, changes and saves one student's preferences, one write at a time:
+  /// two records in flight would otherwise drop each other (#3988).
+  Future<Result<void>> _update(
+    String studentId,
+    String context,
+    LearningPreference Function(LearningPreference current) change,
+  ) =>
+      Result.capture(
+        () => _writes.run(studentId, () async {
+          final box = _requireBox;
+          final current =
+              box.get(studentId) ?? LearningPreference.empty(studentId);
+          await box.put(studentId, change(current));
+        }),
+        context: context,
+      );
+
+  /// [current] with [score] added to the running average under [key].
+  static LearningPreference _observe(
+    LearningPreference current,
+    String key,
+    double score,
+  ) {
+    final scores = Map<String, double>.from(current.methodEffectivenessScores);
+    final counts = Map<String, int>.from(current.methodObservationCounts);
+    final count = counts[key] ?? 0;
+    scores[key] = (((scores[key] ?? 0.0) * count) + score) / (count + 1);
+    counts[key] = count + 1;
+    return current.copyWith(
+      methodEffectivenessScores: scores,
+      methodObservationCounts: counts,
+    );
+  }
+
   Future<Result<void>> recordBlockTypeEngagement({
     required String studentId,
     required String blockType,
     required double quizScore,
-  }) async {
-    return Result.capture(() async {
-      final box = _requireBox;
-      final existing = box.get(studentId) ?? LearningPreference.empty(studentId);
-
-      final scores = Map<String, double>.from(existing.methodEffectivenessScores);
-      final counts = Map<String, int>.from(existing.methodObservationCounts);
-      final currentScore = scores[blockType] ?? 0.0;
-      final count = counts[blockType] ?? 0;
-      final newScore = ((currentScore * count) + quizScore) / (count + 1);
-      scores[blockType] = newScore;
-      counts[blockType] = count + 1;
-
-      final preferred = scores.entries
-          .where((e) => _blockTypeKeys.contains(e.key))
-          .fold<MapEntry<String, double>?>(
-            null,
-            (best, e) => best == null || e.value > best.value ? e : best,
-          );
-
-      await box.put(
-        studentId,
-        existing.copyWith(
-          preferredBlockType: preferred?.key ?? existing.preferredBlockType,
-          methodEffectivenessScores: scores,
-          methodObservationCounts: counts,
-        ),
-      );
-    }, context: 'recordBlockTypeEngagement');
-  }
+  }) =>
+      _update(studentId, 'recordBlockTypeEngagement', (current) {
+        final updated = _observe(current, blockType, quizScore);
+        final preferred = updated.methodEffectivenessScores.entries
+            .where((e) => _blockTypeKeys.contains(e.key))
+            .fold<MapEntry<String, double>?>(
+              null,
+              (best, e) => best == null || e.value > best.value ? e : best,
+            );
+        return updated.copyWith(
+          preferredBlockType: preferred?.key ?? current.preferredBlockType,
+        );
+      });
 
   Future<Result<void>> recordSessionDuration({
     required String studentId,
     required int durationMinutes,
     required double accuracyImprovement,
-  }) async {
-    return Result.capture(() async {
-      final box = _requireBox;
-      final existing = box.get(studentId) ?? LearningPreference.empty(studentId);
-
-      final currentOptimal = existing.optimalSessionDurationMinutes;
-      final improvementDelta = accuracyImprovement;
-
-      int newOptimal;
-      if (improvementDelta > 0.1) {
-        newOptimal = currentOptimal;
-      } else if (durationMinutes > currentOptimal + 5) {
-        newOptimal = max(10, currentOptimal - 5);
-      } else {
-        newOptimal = min(60, currentOptimal + 5);
-      }
-
-      await box.put(
-        studentId,
-        existing.copyWith(optimalSessionDurationMinutes: newOptimal),
-      );
-    }, context: 'recordSessionDuration');
-  }
+  }) =>
+      _update(studentId, 'recordSessionDuration', (current) {
+        final optimal = current.optimalSessionDurationMinutes;
+        final int newOptimal;
+        if (accuracyImprovement > 0.1) {
+          newOptimal = optimal;
+        } else if (durationMinutes > optimal + 5) {
+          newOptimal = max(10, optimal - 5);
+        } else {
+          newOptimal = min(60, optimal + 5);
+        }
+        return current.copyWith(optimalSessionDurationMinutes: newOptimal);
+      });
 
   Future<Result<void>> recordVisualPreference({
     required String studentId,
     required bool usedSlides,
     required double quizScore,
-  }) async {
-    return Result.capture(() async {
-      final box = _requireBox;
-      final existing = box.get(studentId) ?? LearningPreference.empty(studentId);
-
-      final visualKey = 'visual_${usedSlides ? "slides" : "text"}';
-      final scores = Map<String, double>.from(existing.methodEffectivenessScores);
-      final counts = Map<String, int>.from(existing.methodObservationCounts);
-      final currentScore = scores[visualKey] ?? 0.0;
-      final count = counts[visualKey] ?? 0;
-      final newScore = ((currentScore * count) + quizScore) / (count + 1);
-      scores[visualKey] = newScore;
-      counts[visualKey] = count + 1;
-
-      final visualScore = scores['visual_slides'] ?? 0.0;
-      final textScore = scores['visual_text'] ?? 0.0;
-      final prefersVisual = visualScore > textScore && visualScore > 0.5;
-
-      await box.put(
-        studentId,
-        existing.copyWith(
-          prefersVisualExplanations: prefersVisual,
-          methodEffectivenessScores: scores,
-          methodObservationCounts: counts,
-        ),
-      );
-    }, context: 'recordVisualPreference');
-  }
+  }) =>
+      _update(studentId, 'recordVisualPreference', (current) {
+        final updated = _observe(
+          current,
+          'visual_${usedSlides ? "slides" : "text"}',
+          quizScore,
+        );
+        final slides =
+            updated.methodEffectivenessScores['visual_slides'] ?? 0.0;
+        final plain = updated.methodEffectivenessScores['visual_text'] ?? 0.0;
+        return updated.copyWith(
+          prefersVisualExplanations: slides > plain && slides > 0.5,
+        );
+      });
 
   Future<Result<void>> recordSpacedRepetitionEffectiveness({
     required String studentId,
     required bool usedSpacedRepetition,
     required double retentionScore,
-  }) async {
-    return Result.capture(() async {
-      final box = _requireBox;
-      final existing = box.get(studentId) ?? LearningPreference.empty(studentId);
-
-      final srKey = 'sr_adherence';
-      final scores = Map<String, double>.from(existing.methodEffectivenessScores);
-      final counts = Map<String, int>.from(existing.methodObservationCounts);
-      final currentScore = scores[srKey] ?? 0.0;
-      final count = counts[srKey] ?? 0;
-      final newScore = ((currentScore * count) + retentionScore) / (count + 1);
-      scores[srKey] = newScore;
-      counts[srKey] = count + 1;
-
-      await box.put(
-        studentId,
-        existing.copyWith(
-          spacedRepetitionEffectiveness: newScore,
-          methodEffectivenessScores: scores,
-          methodObservationCounts: counts,
-        ),
-      );
-    }, context: 'recordSpacedRepetitionEffectiveness');
-  }
-
+  }) =>
+      _update(studentId, 'recordSpacedRepetitionEffectiveness', (current) {
+        final updated = _observe(current, 'sr_adherence', retentionScore);
+        return updated.copyWith(
+          spacedRepetitionEffectiveness:
+              updated.methodEffectivenessScores['sr_adherence'],
+        );
+      });
   Future<Result<Map<String, dynamic>>> getLearningInsights(String studentId) async {
     return Result.capture(() async {
       final pref = (await getPreference(studentId)).data ?? LearningPreference.empty(studentId);

@@ -928,7 +928,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Version unavailable'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'The student is doing well. Accelerate pace.'));
     test('accuracy', () => expect(l10n.accuracy, 'Accuracy'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Accuracy Trend'));
@@ -947,7 +947,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Create your first subject to organize your study material'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Add a subject first to start practicing'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Add subjects and questions to start practicing'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Add subjects in Settings to track focus by subject.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Add a subject to track focus by subject.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Add subjects from the Subjects tab'));
     test('addTopic', () => expect(l10n.addTopic, 'Add Topic'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Add Topic'));
@@ -2692,7 +2692,7 @@ void main() {
 
     test('aboutApplicationName', () => expect(l10n.aboutApplicationName, 'StudyKing'));
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
-    test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
+    test('aboutVersion', () => expect(l10n.aboutVersion, 'Versión no disponible'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'El estudiante lo está haciendo bien. Acelere el ritmo.'));
     test('accuracy', () => expect(l10n.accuracy, 'Precisión'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Tendencia de precisión'));
@@ -2711,7 +2711,7 @@ void main() {
     test('addSubjectDesc', () => expect(l10n.addSubjectDesc, 'Cree su primera materia para organizar su material de estudio'));
     test('addSubjectFirst', () => expect(l10n.addSubjectFirst, 'Agregue una materia primero para empezar a practicar'));
     test('addSubjectsAndQuestionsToStartPracticing', () => expect(l10n.addSubjectsAndQuestionsToStartPracticing, 'Agregue materias y preguntas para comenzar a practicar'));
-    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.'));
+    test('addSubjectsForFocusHint', () => expect(l10n.addSubjectsForFocusHint, 'Agregue una materia para realizar un seguimiento del enfoque por materia.'));
     test('addSubjectsFromSubjectsTab', () => expect(l10n.addSubjectsFromSubjectsTab, 'Agregue materias desde la pestaña Materias'));
     test('addTopic', () => expect(l10n.addTopic, 'Agregar tema'));
     test('addTopicTitle', () => expect(l10n.addTopicTitle, 'Agregar tema'));

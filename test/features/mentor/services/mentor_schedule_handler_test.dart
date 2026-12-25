@@ -50,6 +50,7 @@ class _FakePlannerService extends PlannerService {
   bool _hasConflict = false;
   bool _conflictShouldFail = false;
   bool _scheduleResult = true;
+  bool failConflictCheck = false;
   Result<bool>? _scheduleFailure;
   ({int capMinutes, int plannedMinutes}) _capStatus =
       (capMinutes: 0, plannedMinutes: 0);
@@ -88,6 +89,7 @@ class _FakePlannerService extends PlannerService {
     required int durationMinutes,
     String? excludeSessionId,
   }) async {
+    if (failConflictCheck) return Result.failure('conflict store unavailable');
     if (_conflictShouldFail) return Result.failure('get all failure');
     return Result.success(_hasConflict);
   }
@@ -242,11 +244,49 @@ void main() {
     });
 
     group('confirmSchedule', () {
-      test('schedules lesson and returns success message when no conflict', () async {
+      MentorScheduleHandler handlerWithTopic({
+        required String topicTitle,
+        required String topicId,
+        required String subjectId,
+        _FakePlannerService? planner,
+      }) {
+        final topicRepo = _FakeTopicRepo();
+        topicRepo.setTopics([
+          Topic(
+            id: topicId,
+            title: topicTitle,
+            subjectId: subjectId,
+            description: 'desc',
+            syllabusText: topicTitle,
+          ),
+        ]);
+        final db = DatabaseService(
+          topicRepository: topicRepo,
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: _FakeSessionRepo(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: _FakeTutorSessionRepo(),
+        );
+        return _createHandler(
+          database: db,
+          plannerService: planner ?? _FakePlannerService(),
+        );
+      }
+
+      test('schedules lesson and returns success message when no conflict',
+          () async {
         final planner = _FakePlannerService();
         planner.setHasConflict(false);
         planner.setScheduleResult(true);
-        final handler = _createHandler(plannerService: planner);
+        final handler = handlerWithTopic(
+          topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          planner: planner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
@@ -263,31 +303,42 @@ void main() {
       });
 
       test('books exactly the confirmed proposal duration', () async {
-        // The confirmation dialog clamps out-of-range proposals onto
-        // its 5-180 slider grid before popping; whatever duration it
-        // confirms must be the duration booked here, unchanged.
+        // The confirmation dialog snaps proposals onto its 5-minute
+        // slider grid (5-480, the resolver's range) before popping;
+        // whatever duration it confirms must be the duration booked
+        // here, unchanged - 240 is not capped to 180 (#3565).
         final planner = _FakePlannerService();
         planner.setHasConflict(false);
         planner.setScheduleResult(true);
-        final handler = _createHandler(plannerService: planner);
+        final handler = handlerWithTopic(
+          topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          planner: planner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
           topicId: 'topic-1',
           subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
-          durationMinutes: 180,
+          durationMinutes: 240,
         );
         final result = await handler.confirmSchedule(proposal);
 
         expect(result.isSuccess, isTrue);
-        expect(planner.lastScheduledDurationMinutes, equals(180));
+        expect(planner.lastScheduledDurationMinutes, equals(240));
       });
 
       test('returns conflict message when scheduling conflict detected', () async {
         final planner = _FakePlannerService();
         planner.setHasConflict(true);
-        final handler = _createHandler(plannerService: planner);
+        final handler = handlerWithTopic(
+          topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          planner: planner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
@@ -306,7 +357,12 @@ void main() {
         final planner = _FakePlannerService();
         planner.setConflictShouldFail(true);
         planner.setScheduleResult(true);
-        final handler = _createHandler(plannerService: planner);
+        final handler = handlerWithTopic(
+          topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          planner: planner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
@@ -325,7 +381,12 @@ void main() {
         final planner = _FakePlannerService();
         planner.setHasConflict(false);
         planner.setScheduleResult(false);
-        final handler = _createHandler(plannerService: planner);
+        final handler = handlerWithTopic(
+          topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          planner: planner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
@@ -337,6 +398,84 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('unable to schedule'));
         expect(planner.scheduleCallCount, equals(1));
+      });
+
+      test('blocks booking when the conflict check fails', () async {
+        final planner = _FakePlannerService();
+        planner.failConflictCheck = true;
+        final handler = handlerWithTopic(
+          topicTitle: 'Algebra Basics',
+          topicId: 'math-topic',
+          subjectId: 'math',
+          planner: planner,
+        );
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'Algebra Basics',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        final result = await handler.confirmSchedule(proposal);
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
+      });
+
+      test('rejects an unmatched topic without booking', () async {
+        final planner = _FakePlannerService();
+        planner.setHasConflict(false);
+        final handler = handlerWithTopic(
+          topicTitle: 'Algebra Basics',
+          topicId: 'math-topic',
+          subjectId: 'math',
+          planner: planner,
+        );
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'Quantum Topology',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        final result = await handler.confirmSchedule(proposal);
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
+      });
+
+      test('rejects an ambiguous topic without booking', () async {
+        final topicRepo = _FakeTopicRepo();
+        topicRepo.setTopics([
+          Topic(
+              id: 't1',
+              title: 'Algebra',
+              subjectId: 'math',
+              description: 'd',
+              syllabusText: 'Algebra'),
+          Topic(
+              id: 't2',
+              title: 'algebra ',
+              subjectId: 'math',
+              description: 'd',
+              syllabusText: 'algebra'),
+        ]);
+        final db = DatabaseService(
+          topicRepository: topicRepo,
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: _FakeSessionRepo(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: _FakeTutorSessionRepo(),
+        );
+        final planner = _FakePlannerService();
+        planner.setHasConflict(false);
+        final handler =
+            _createHandler(database: db, plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'Algebra',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+        final result = await handler.confirmSchedule(proposal);
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
       });
 
       test('handles planner error gracefully', () async {
@@ -359,7 +498,12 @@ void main() {
               'Booking 120 minutes would exceed the daily study cap of 180 '
               'minutes (90 minutes already planned that day)')
           ..setDailyCapStatus(capMinutes: 180, plannedMinutes: 90);
-        final handler = _createHandler(plannerService: planner);
+        final handler = handlerWithTopic(
+          topicTitle: 'Algebra',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          planner: planner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'Algebra',
@@ -379,7 +523,12 @@ void main() {
       test('non-cap planner failure surfaces its reason (#2840)', () async {
         final planner = _FakePlannerService()
           ..setScheduleFailure('Failed to save the lesson to storage');
-        final handler = _createHandler(plannerService: planner);
+        final handler = handlerWithTopic(
+          topicTitle: 'Algebra',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          planner: planner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'Algebra',
@@ -397,7 +546,12 @@ void main() {
           () async {
         final planner = _FakePlannerService()
           ..setScheduleFailure('');
-        final handler = _createHandler(plannerService: planner);
+        final handler = handlerWithTopic(
+          topicTitle: 'Algebra',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          planner: planner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'Algebra',
@@ -448,6 +602,7 @@ void main() {
         expect(action.actionType, equals(PendingActionType.reschedule.name));
         expect(action.topicTitle, equals('Algebra'));
         expect(action.sessionId, equals('session-1'));
+        expect(action.payload['sessionId'], equals('session-1'));
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('Algebra'));
       });
@@ -756,6 +911,40 @@ void main() {
         expect(fakePending.createdActions, isEmpty);
       });
 
+      test('blocks reschedule when the conflict check fails', () async {
+        final tutorRepo = _FakeTutorSessionRepo();
+        tutorRepo.addSession(TutorSession(
+          id: 'session-1',
+          studentId: 'test-student',
+          subjectId: 'math',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+          startTime: DateTime.now(),
+        ));
+        final fakePending = _FakePendingActionRepo();
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: _FakeSessionRepo(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+        final planner = _FakePlannerService();
+        planner.failConflictCheck = true;
+        final handler = _createHandler(
+          database: db,
+          pendingActionRepo: fakePending,
+          plannerService: planner,
+        );
+
+        final result = await handler.suggestReschedule('session-1');
+        expect(result.isFailure, isTrue);
+        expect(fakePending.createdActions, isEmpty);
+      });
+
       test('findNextFreeSlot skips completed lessons', () async {
         final tutorRepo = _FakeTutorSessionRepo();
         tutorRepo.addSession(TutorSession(
@@ -958,9 +1147,28 @@ void main() {
         expect(planner.lastScheduledSubjectId, equals('math'));
       });
 
-      test('explicit topicId + subjectId book without any topic lookup match', () async {
+      test('deleted topic with a carried subjectId never books', () async {
         final planner = readyPlanner();
         final handler = _handlerWithTopics(planner, const []);
+
+        // The dialog carried a subjectId from the proposal, but the topic was
+        // deleted in the meantime: booking would persist an orphan session.
+        final result = await handler.confirmSchedule(proposalFor(
+          'Deleted topic',
+          topicId: 'deleted-topic',
+          subjectId: 'math',
+        ));
+
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
+      });
+
+      test('explicit topicId + subjectId book when the topic still exists',
+          () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('custom-topic', 'Anything', 'custom-subject'),
+        ]);
 
         final result = await handler.confirmSchedule(proposalFor(
           'Anything',
@@ -971,6 +1179,22 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(planner.lastScheduledTopicId, equals('custom-topic'));
         expect(planner.lastScheduledSubjectId, equals('custom-subject'));
+      });
+
+      test('subjectId that does not match the topic never books', () async {
+        final planner = readyPlanner();
+        final handler = _handlerWithTopics(planner, [
+          topic('math-topic', 'Algebra Basics', 'math'),
+        ]);
+
+        final result = await handler.confirmSchedule(proposalFor(
+          'Algebra Basics',
+          topicId: 'math-topic',
+          subjectId: 'chemistry',
+        ));
+
+        expect(result.isFailure, isTrue);
+        expect(planner.scheduleCallCount, equals(0));
       });
 
       test('unknown explicit topicId without subjectId never books', () async {

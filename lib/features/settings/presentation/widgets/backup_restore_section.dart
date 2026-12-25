@@ -15,12 +15,17 @@ class BackupRestoreSection extends StatelessWidget {
     required this.onExportBackup,
     required this.onImportBackup,
     required this.onAutoBackup,
+    this.isImporting = false,
   });
 
   final bool isWeb;
   final VoidCallback onExportBackup;
   final VoidCallback onImportBackup;
   final VoidCallback onAutoBackup;
+
+  /// True while an import/restore runs: the import entry is disabled so two
+  /// restores cannot interleave (#2391).
+  final bool isImporting;
 
   @override
   Widget build(BuildContext context) {
@@ -46,7 +51,7 @@ class BackupRestoreSection extends StatelessWidget {
                   l10n.importBackup,
                   l10n.importFromFileDescription,
                   Icons.restore_page,
-                  onImportBackup,
+                  isImporting ? null : onImportBackup,
                 ),
                 _tile(
                   l10n.autoBackup,
@@ -59,7 +64,7 @@ class BackupRestoreSection extends StatelessWidget {
     );
   }
 
-  Widget _tile(String title, String subtitle, IconData icon, VoidCallback onTap) {
+  Widget _tile(String title, String subtitle, IconData icon, VoidCallback? onTap) {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),

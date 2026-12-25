@@ -251,6 +251,23 @@ void main() {
       expect(find.bySemanticsLabel('95%'), findsNothing);
     });
 
+    testWidgets('forwards valueScale to the stat tile', (tester) async {
+      await tester.pumpWidget(
+        wrapApp(
+          const MetricCard(
+            icon: Icons.star,
+            value: '12',
+            label: 'Topics',
+            accent: Colors.amber,
+            valueScale: 0.5,
+          ),
+        ),
+      );
+
+      final tile = tester.widget<StatTile>(find.byType(StatTile));
+      expect(tile.valueScale, 0.5);
+    });
+
     // #227: wide cards may opt into centering instead of stranding the KPI
     // ink against the left edge.
     testWidgets('startAligned defaults to true and keeps ink at the start', (

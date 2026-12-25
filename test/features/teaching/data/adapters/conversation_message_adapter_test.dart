@@ -7,6 +7,7 @@ import 'package:studyking/features/teaching/data/adapters/tutor_session_adapter.
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 void main() {
   group('ConversationMessageAdapter', () {
@@ -151,6 +152,31 @@ void main() {
           expect(restored.type, type);
         }
       }
+    });
+
+    test('out-of-range enum index decodes to a fallback (#2578)', () {
+      final cache = <int, dynamic>{};
+      final writer = TestBinaryWriter(cache);
+      writer.writeByte(6); // number of fields
+      writer.writeByte(0);
+      writer.write('msg-1');
+      writer.writeByte(1);
+      writer.write('session-1');
+      writer.writeByte(2);
+      writer.write(999); // out-of-range MessageRole index
+      writer.writeByte(3);
+      writer.write(999); // out-of-range MessageType index
+      writer.writeByte(4);
+      writer.write('hello');
+      writer.writeByte(6);
+      writer.write(DateTime(2026, 1, 1).millisecondsSinceEpoch);
+
+      final restored =
+          ConversationMessageAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.id, 'msg-1');
+      expect(restored.role, MessageRole.system);
+      expect(restored.type, MessageType.text);
     });
   });
 

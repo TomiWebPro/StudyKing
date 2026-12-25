@@ -138,6 +138,17 @@ void main() {
       expect(lines[2], contains('q_ai_2'));
     });
 
+    test('buildCsv serializes timestamps as explicit UTC (Z)', () {
+      final csv = QuestionExportUtils.buildCsv([sampleQuestion]);
+      final row = parseCsvRow(csv.trim().split('\n')[1]);
+      // nextReview, createdAt and updatedAt are the last three columns.
+      final timestamps = row.sublist(row.length - 3);
+      expect(timestamps, hasLength(3));
+      for (final ts in timestamps) {
+        expect(ts, endsWith('Z'), reason: 'offsetless export timestamp: $ts');
+      }
+    });
+
     test('buildJson produces a decodable JSON array', () {
       final decoded =
           jsonDecode(QuestionExportUtils.buildJson([sampleQuestion])) as List;

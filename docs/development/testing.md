@@ -18,6 +18,13 @@ Every source file must have a corresponding test file following these convention
 | `lib/core/utils/*.dart` | `test/core/utils/*_test.dart` |
 | `lib/core/data/**/*.dart` | `test/core/data/**/*_test.dart` |
 
+A split suite also satisfies this rule: when a source file is covered by
+several focused files (`<base>_<topic>_test.dart`) instead of one mirror
+file, any of them counts. Aggregator test files that re-register the same
+tests were dropped (#1018), so splitting is the supported shape; the exact
+mirror file is still preferred. `scripts/check_test_conventions.sh` enforces
+this and reports split coverage as `SPLIT:`.
+
 ## Unit vs Widget Tests
 
 | Test Type | Scope | File Rule |
@@ -111,6 +118,21 @@ When writing tests for `MentorService` or `MentorScreen`, provide these fakes:
 | `progressTracker` | `mentorProgressTrackerProvider` | `FakeProgressTracker` (override `getOverallStats`, `getRecommendations`, `getBadges`) |
 
 `MentorService.checkWellbeingAndGenerateNudges()` can be called independently for proactive engagement testing.
+
+## Hive in Tests
+
+`flutter_test_config.dart` initialises Hive once per test process with an
+isolated temp directory, so a suite that only opens boxes does not need to
+call `Hive.init()` itself. A suite that needs its own lifecycle may still
+call `Hive.init(<temp dir>)` (typically in `setUpAll`, closed and deleted in
+`tearDownAll`) in any test file: there is no `*_hive_test.dart` naming
+requirement, because the mirror-test naming rule above applies to
+repository/adapter suites too. Hive initialisation must stay
+bootstrap-consistent: never point it at a shared or application path
+(`Hive.initFlutter()` and literal paths are forbidden in `test/`), so every
+suite keeps its own isolated directory.
+`scripts/check_test_conventions.sh` enforces this (and the other rules on
+this page) in CI.
 
 ## Running Tests
 

@@ -18,6 +18,26 @@ void main() {
       expect(icon.textDirection, TextDirection.ltr);
     }
   });
+  testWidgets('nav chevron is painted only for interactive rows', (
+    tester,
+  ) async {
+    for (final enabled in [true, false]) {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: RowLeading.navChevron(enabled: enabled),
+        ),
+      );
+      expect(
+        find.byType(DirectionalChevron),
+        enabled ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.byIcon(Icons.chevron_right),
+        enabled ? findsOneWidget : findsNothing,
+      );
+    }
+  });
   testWidgets('only the tile grows on wide screens', (tester) async {
     for (final width in [375.0, 1200.0]) {
       await tester.pumpWidget(

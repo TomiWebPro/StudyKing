@@ -37,12 +37,31 @@ class LlmEvaluation {
   });
 }
 
+/// One typed unit of media for multimodal grading.
+///
+/// The persisted answer format is `name||base64`, but that string is parsed
+/// exactly once, at the [LlmAnswerEvaluator] boundary, into this payload:
+/// [base64] is the submission's real content, [mimeType] is resolved from
+/// those bytes (never from the display name), and [displayName] is the
+/// student-facing file name. Downstream clients receive the typed value and
+/// never re-split the string or re-infer a type.
+class GradingMedia {
+  final String base64;
+  final String mimeType;
+  final String displayName;
+
+  const GradingMedia({
+    required this.base64,
+    required this.mimeType,
+    this.displayName = '',
+  });
+}
+
 /// Abstraction over a multimodal LLM capable of grading media (images/files).
 abstract class MultimodalLlmClient {
   Future<Result<LlmEvaluation>> evaluate({
     required String prompt,
-    required String mediaBase64,
-    required String mediaType,
+    required GradingMedia media,
   });
 }
 
@@ -64,8 +83,7 @@ class UnavailableMultimodalLlmClient extends MultimodalLlmClient {
   @override
   Future<Result<LlmEvaluation>> evaluate({
     required String prompt,
-    required String mediaBase64,
-    required String mediaType,
+    required GradingMedia media,
   }) async {
     return Result.failure('Multimodal LLM client is not configured');
   }
@@ -125,10 +143,9 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
   @override
   Future<Result<LlmEvaluation>> evaluate({
     required String prompt,
-    required String mediaBase64,
-    required String mediaType,
+    required GradingMedia media,
   }) async {
-    if (mediaBase64.trim().isEmpty) {
+    if (media.base64.trim().isEmpty) {
       return Result.failure('No media provided for evaluation');
     }
     // The chat channel used here attaches an `image_url` content part (and
@@ -136,15 +153,15 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
     // PDF/DOCX sent as an image data URL is rejected or silently ignored by
     // the provider (#1943): refuse it explicitly so the caller falls back to
     // manual review instead of pretending the document was graded.
-    if (!_isImageMediaType(mediaType)) {
+    if (!_isImageMediaType(media.mimeType)) {
       _logger.w(
-        'Refusing non-image media type "$mediaType" for the image grading channel',
+        'Refusing non-image media type "${media.mimeType}" for the image grading channel',
       );
       return Result.failure(
-        'Unsupported media type for image grading: $mediaType',
+        'Unsupported media type for image grading: ${media.mimeType}',
       );
     }
-    final imageDataUrl = 'data:$mediaType;base64,$mediaBase64';
+    final imageDataUrl = 'data:${media.mimeType};base64,${media.base64}';
     final message = '$prompt\n\n'
         'The student submission is attached as an image.';
     try {
@@ -160,7 +177,15 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
         _logger.w('Grading LLM call failed', chatResult.error);
         return Result.failure(chatResult.error ?? 'Grading LLM call failed');
       }
-      final evaluation = parseGradingResponse(chatResult.data!);
+      // Defensive: Result.success always carries a non-null payload today.
+      final chatData = chatResult.data;
+      if (chatData == null) {
+        _logger.w('Grading LLM returned null payload');
+        return Result.failure(
+          'Grading LLM response could not be parsed as grading JSON',
+        );
+      }
+      final evaluation = parseGradingResponse(chatData);
       if (evaluation == null) {
         _logger.w('Grading LLM response was not valid grading JSON');
         return Result.failure(
@@ -251,8 +276,10 @@ LlmEvaluation? parseGradingResponse(String content) {
   final end = content.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
   try {
-    final map = jsonDecode(content.substring(start, end + 1))
-        as Map<String, dynamic>;
+    final decoded = jsonDecode(content.substring(start, end + 1));
+    // Defensive: a JSON object always decodes to a Map.
+    if (decoded is! Map) return null;
+    final map = Map<String, dynamic>.from(decoded);
     final isCorrect = _parseBoolField(map['isCorrect']);
     final score = _parseRangeField(map['score']);
     final confidence = _parseRangeField(map['confidence']);
@@ -391,16 +418,25 @@ class LlmAnswerEvaluator {
     final prompt = _buildPrompt('hand-drawn graph', markscheme);
     final llmResult = await _llmClient.evaluate(
       prompt: prompt,
-      mediaBase64: drawingBase64,
-      mediaType: imageMimeType(drawingBase64) ?? 'image/png',
+      media: GradingMedia(
+        base64: drawingBase64,
+        mimeType: imageMimeType(drawingBase64) ?? 'image/png',
+        displayName: 'graph drawing',
+      ),
     );
 
     if (llmResult.isFailure) {
       _logger.w('Graph drawing LLM evaluation failed; flagging manual review', llmResult.error);
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
+    // Defensive: Result.success always carries a non-null payload today.
+    final graphData = llmResult.data;
+    if (graphData == null) {
+      _logger.w('Graph drawing LLM returned null payload; flagging manual review');
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
 
-    return Result.success(_fromLlm(llmResult.data!));
+    return Result.success(_fromLlm(graphData));
   }
 
   Future<Result<EvaluationResult>> evaluateFileUpload(
@@ -415,10 +451,12 @@ class LlmAnswerEvaluator {
       ));
     }
 
-    // The picker supplies name||base64. Never send a local file path as
-    // image data, or infer the media type from substrings in encoded bytes.
+    // The picker supplies name||base64. This is the only place that parses
+    // it: the submission then travels as a typed GradingMedia payload whose
+    // mime type is resolved from the bytes, never from the display name.
     final parts = fileData.split('||');
     final payload = parts.last;
+    final displayName = parts.length > 1 ? parts.first : '';
     final type = imageMimeType(payload);
     if (type == null) {
       final extension = parts.first.split('.').last.toLowerCase();
@@ -437,16 +475,25 @@ class LlmAnswerEvaluator {
     }
     final llmResult = await _llmClient.evaluate(
       prompt: _buildPrompt('uploaded image', markscheme),
-      mediaBase64: payload,
-      mediaType: type,
+      media: GradingMedia(
+        base64: payload,
+        mimeType: type,
+        displayName: displayName,
+      ),
     );
 
     if (llmResult.isFailure) {
       _logger.w('File upload LLM evaluation failed; flagging manual review', llmResult.error);
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
+    // Defensive: Result.success always carries a non-null payload today.
+    final fileDataResult = llmResult.data;
+    if (fileDataResult == null) {
+      _logger.w('File upload LLM returned null payload; flagging manual review');
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
 
-    return Result.success(_fromLlm(llmResult.data!));
+    return Result.success(_fromLlm(fileDataResult));
   }
 
   Future<Result<EvaluationResult>> evaluateAudioRecording(
@@ -469,13 +516,27 @@ class LlmAnswerEvaluator {
       return Result.success(_manualReview(_messages.markschemeUnavailable));
     }
 
+    // A keyless markscheme guarantees manual review, so check it before the
+    // paid ASR + LLM calls instead of grading against an empty rubric (#1939).
+    if (!_hasAnswerKey(markscheme)) {
+      _logger.w(
+        'Audio evaluation markscheme has no resolvable answer key; '
+        'flagging manual review instead of grading from a partial key',
+      );
+      return Result.success(_manualReview(_messages.markschemeUnavailable));
+    }
+
     final transcriptResult = await _transcriptionService.transcribe(audioData);
     if (transcriptResult.isFailure) {
       _logger.w('Audio transcription failed; flagging manual review', transcriptResult.error);
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
 
-    final transcript = transcriptResult.data!;
+    final transcript = transcriptResult.data;
+    if (transcript == null || transcript.trim().isEmpty) {
+      _logger.w('Audio transcription returned empty payload; flagging manual review');
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
 
     if (transcript.trim().isEmpty) {
       return Result.success(_manualReview(_messages.specialHandlingRequired));
@@ -514,6 +575,14 @@ class LlmAnswerEvaluator {
     );
   }
 
+  /// Whether the markscheme carries at least one non-empty answer key.
+  ///
+  /// `Markscheme.fromJson` can leave `correctAnswer` empty when the stored key
+  /// lives only in `acceptableAnswers`, so both sources count (#1939).
+  static bool _hasAnswerKey(Markscheme markscheme) =>
+      markscheme.correctAnswer.trim().isNotEmpty ||
+      markscheme.acceptableAnswers.any((a) => a.trim().isNotEmpty);
+
   Future<Result<EvaluationResult>> evaluateTextAnswer({
     required String question,
     required String answer,
@@ -521,7 +590,11 @@ class LlmAnswerEvaluator {
     List<String> options = const [],
     String kind = 'written answer',
   }) async {
-    if (answer.trim().isEmpty || markscheme.correctAnswer.trim().isEmpty) {
+    // An empty correctAnswer is not a verdict on its own: Markscheme.fromJson
+    // leaves it empty when the stored key lives only in acceptableAnswers, so
+    // only a markscheme with no non-empty key at all short-circuits (#1939).
+    final hasAnswerKey = _hasAnswerKey(markscheme);
+    if (answer.trim().isEmpty || !hasAnswerKey) {
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
     final submission = jsonEncode({

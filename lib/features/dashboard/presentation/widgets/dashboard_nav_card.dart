@@ -23,6 +23,7 @@ class DashboardNavCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final enabled = onTap != null;
     return Align(
       alignment: AlignmentDirectional.centerStart,
       heightFactor: 1,
@@ -30,13 +31,13 @@ class DashboardNavCard extends StatelessWidget {
         width: double.infinity,
         child: Card(
           child: Semantics(
-            button: true,
+            button: enabled,
             label: '$title, $subtitle',
             excludeSemantics: true,
             onTap: onTap,
             child: InkWell(
               onTap: onTap,
-              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderRadius: AppRadius.circularMd,
               child: Padding(
                 padding: ResponsiveUtils.cardPadding(context),
                 child: MergeSemantics(
@@ -52,17 +53,39 @@ class DashboardNavCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 16),
                       Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(title, style: theme.textTheme.titleMedium),
-                            const SizedBox(height: 4),
-                            Text(subtitle, style: theme.textTheme.bodySmall),
-                          ],
+                        // At very large text scales the two-line block can
+                        // exceed the card height (e.g. 2.0x on the 120dp
+                        // desktop card). Bound it with the same scale-down
+                        // pattern StatTile uses for KPI values: the column
+                        // keeps its wrapping width, but is scaled down just
+                        // enough to fit instead of overflowing the card.
+                        child: LayoutBuilder(
+                          builder: (context, constraints) => FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: SizedBox(
+                              width: constraints.maxWidth,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    title,
+                                    style: theme.textTheme.titleMedium,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    subtitle,
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      DirectionalChevron(
+                      RowLeading.navChevron(
+                        enabled: enabled,
                         size: ResponsiveUtils.iconSize(
                           context,
                           AppIconSize.action,

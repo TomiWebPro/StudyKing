@@ -101,6 +101,13 @@ class Source extends HiveObject {
   @HiveField(25, defaultValue: '')
   final String topicClassifier;
 
+  /// Lessons generated from this source by the ingestion pipeline (#3479).
+  /// Replaced (not appended) whenever the source is reprocessed with lesson
+  /// generation, so a backlink always describes the latest run and stale
+  /// lessons never accumulate here. Empty when no lesson was generated.
+  @HiveField(26, defaultValue: [])
+  final List<String> generatedLessonIds;
+
   Source({
     required this.id,
     required this.title,
@@ -128,6 +135,7 @@ class Source extends HiveObject {
     this.figuresJson = '',
     this.topicConfidence = '',
     this.topicClassifier = '',
+    this.generatedLessonIds = const [],
   });
 
   ProcessingStatus get statusEnum => ProcessingStatus.values.firstWhere(
@@ -179,6 +187,7 @@ class Source extends HiveObject {
     'figuresJson': figuresJson,
     'topicConfidence': topicConfidence,
     'topicClassifier': topicClassifier,
+    'generatedLessonIds': generatedLessonIds,
   };
 
   factory Source.fromJson(Map<String, dynamic> json) => Source(
@@ -217,6 +226,10 @@ class Source extends HiveObject {
     figuresJson: json['figuresJson'] as String? ?? '',
     topicConfidence: json['topicConfidence'] as String? ?? '',
     topicClassifier: json['topicClassifier'] as String? ?? '',
+    generatedLessonIds: (json['generatedLessonIds'] as List<dynamic>?)
+            ?.map((e) => e as String)
+            .toList() ??
+        [],
   );
 
   Source copyWith({
@@ -246,6 +259,7 @@ class Source extends HiveObject {
     String? figuresJson,
     String? topicConfidence,
     String? topicClassifier,
+    List<String>? generatedLessonIds,
   }) {
     return Source(
       id: id ?? this.id,
@@ -274,6 +288,7 @@ class Source extends HiveObject {
       figuresJson: figuresJson ?? this.figuresJson,
       topicConfidence: topicConfidence ?? this.topicConfidence,
       topicClassifier: topicClassifier ?? this.topicClassifier,
+      generatedLessonIds: generatedLessonIds ?? this.generatedLessonIds,
     );
   }
 }

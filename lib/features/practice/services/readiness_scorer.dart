@@ -4,6 +4,7 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/questions/services/variant_mastery_rules.dart';
@@ -112,7 +113,10 @@ class ReadinessScorer {
     }
   }
 
-  Future<Result<void>>? _loadingFuture;
+  /// Single-flight guard for the mastery snapshot read: concurrent callers
+  /// share one in-flight load instead of each starting a duplicate read
+  /// (architect CONVERGE `single-flight-serialization`).
+  final InFlightGuard _loadGuard = InFlightGuard();
 
   /// Loads the current mastery snapshot from the service. Called on every
   /// [scoreQuestions] invocation so that mastery updates recorded during the
@@ -130,10 +134,9 @@ class ReadinessScorer {
       return Future.value(Result<void>.success(null));
     }
     // Concurrent callers share one in-flight load instead of being told
-    // "success" while the snapshot is still empty.
-    return _loadingFuture ??= _loadMasteryData().whenComplete(() {
-      _loadingFuture = null;
-    });
+    // "success" while the snapshot is still empty. The guard releases the
+    // slot on completion or failure, so a later call retries.
+    return _loadGuard.run('readiness-load', _loadMasteryData);
   }
 
   Future<Result<void>> _loadMasteryData() async {

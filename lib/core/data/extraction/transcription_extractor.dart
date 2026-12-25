@@ -8,6 +8,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -247,6 +248,17 @@ class TranscriptionExtractor {
         _logger.w('ASR returned empty result for $filePath, falling back to LLM');
       }
 
+      // No LLM configured: the outcome is file_no_llm regardless of the
+      // file, so return before touching it — reading a large recording
+      // would be wasted work, and a read error would dishonestly mask
+      // this as file_read_error.
+      if (_llmService == null) {
+        return const TranscriptionResult(
+          text: '',
+          extractionMethod: 'file_no_llm',
+        );
+      }
+
       return await transcribeFileWithLlm(filePath);
     } catch (e) {
       _logger.w('Failed to read audio/video file', e);
@@ -417,18 +429,27 @@ class TranscriptionExtractor {
 
     for (final url in urls) {
       try {
-        final response = await _httpClient
-            .get(
-              Uri.parse(url),
-              headers: {
-                'User-Agent': ApiConfig.userAgent,
-              },
-            )
-            .timeout(httpTimeout);
+        final request = http.Request('GET', Uri.parse(url))
+          ..headers['User-Agent'] = ApiConfig.userAgent;
+        final response = await _httpClient.send(request).timeout(httpTimeout);
+        // Bound the body (#3764): a third-party transcript host must not be
+        // able to buffer an unbounded response.
+        final bodyResult = await readBoundedBody(
+          response,
+          chunkTimeout: httpTimeout,
+          deadline: httpTimeout * 2,
+        );
+        if (bodyResult.isFailure) {
+          _logger.w(
+            'YouTube transcript response rejected: ${bodyResult.error}',
+          );
+          continue;
+        }
 
-        if (response.statusCode == 200 && response.body.isNotEmpty) {
-          final body = response.body;
+        if (response.statusCode == 200) {
+          final body = bodyResult.data!;
           final trimmed = body.trim();
+          if (body.isEmpty) continue;
 
           if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
             // The body is JSON: either a transcript payload or an error
@@ -472,19 +493,28 @@ class TranscriptionExtractor {
 
   Future<String?> _fetchYoutubePageContent(String videoId) async {
     try {
-      final response = await _httpClient
-          .get(
-            Uri.parse('https://www.youtube.com/watch?v=$videoId'),
-            headers: {
+      final request =
+          http.Request('GET', Uri.parse('https://www.youtube.com/watch?v=$videoId'))
+            ..headers.addAll({
               'User-Agent':
                   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
               'Accept-Language': 'en-US,en;q=0.9',
-            },
-          )
-          .timeout(httpTimeout);
+            });
+      final response = await _httpClient.send(request).timeout(httpTimeout);
+      // Bound the body (#3764), same ceiling and time bounds as the
+      // transcript reads.
+      final bodyResult = await readBoundedBody(
+        response,
+        chunkTimeout: httpTimeout,
+        deadline: httpTimeout * 2,
+      );
+      if (bodyResult.isFailure) {
+        _logger.w('YouTube page response rejected: ${bodyResult.error}');
+        return null;
+      }
 
       if (response.statusCode == 200) {
-        final body = response.body;
+        final body = bodyResult.data!;
         final titleMatch =
             RegExp(r'<title>(.+?)</title>').firstMatch(body);
         final descMatch = RegExp(
@@ -528,9 +558,25 @@ class TranscriptionExtractor {
       );
     }
 
+    // #1102 defense in depth: never hand binary/base64 audio to a text
+    // chat, whatever the caller. The model receiving such a token cannot
+    // hear it, and accepting its reply would store fabrication.
+    if (_looksLikeBase64Audio(content)) {
+      _logger.w('Refusing to send base64/binary audio to a text LLM');
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'transcription_binary_rejected',
+        failure: TranscriptionFailure(TranscriptionErrorCode.llmFailed),
+      );
+    }
+
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.transcribeUserPrompt(content);
+      final prompt = '${l10n.transcribeUserPrompt(content)}'
+          '\n\nRespond with a single JSON object and nothing else: '
+          '{"transcript": "<the transcribed text>"} when you transcribed '
+          'the content, or {"reason": "<why you could not>"} when you '
+          'cannot transcribe it.';
 
       final result = await _llmService.chat(
         message: prompt,
@@ -558,10 +604,7 @@ class TranscriptionExtractor {
         );
       }
 
-      return TranscriptionResult(
-        text: response.trim(),
-        extractionMethod: 'transcribed_llm',
-      );
+      return _resultFromStructuredReply(response);
     } catch (e) {
       _logger.w('LLM transcription failed', e);
       return TranscriptionResult(
@@ -573,6 +616,82 @@ class TranscriptionExtractor {
         ),
       );
     }
+  }
+
+  /// Turns the model's structured transcription reply into a result.
+  ///
+  /// The contract asks for a JSON object: `{"transcript": "..."}` when the
+  /// content was transcribed, `{"reason": "..."}` when the model could not.
+  /// Only the *shape* is validated - there is no keyword or language matching
+  /// over the model's prose - so a refusal phrased in any language is rejected
+  /// the same way, and a transcript that merely contains an apology phrase is
+  /// still accepted as content (#1102, architect `llm-prose-refusal-keywords`).
+  TranscriptionResult _resultFromStructuredReply(String response) {
+    final decoded = _decodeJsonObject(response);
+    if (decoded != null && decoded.containsKey('transcript')) {
+      final transcript = decoded['transcript'];
+      if (transcript is String && transcript.trim().isNotEmpty) {
+        return TranscriptionResult(
+          text: transcript.trim(),
+          extractionMethod: 'transcribed_llm',
+        );
+      }
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'transcription_empty',
+        failure: TranscriptionFailure(TranscriptionErrorCode.emptyResult),
+      );
+    }
+    if (decoded != null) {
+      final reason = decoded['reason'];
+      if (reason is String && reason.trim().isNotEmpty) {
+        _logger.w('The model declined to transcribe: ${reason.trim()}');
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'transcription_llm_declined',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.llmFailed,
+            technicalDetail: 'declined: ${reason.trim()}',
+          ),
+        );
+      }
+    }
+    final trimmed = response.trim();
+    _logger.w('LLM transcription reply does not follow the JSON contract: '
+        '${trimmed.length > 120 ? '${trimmed.substring(0, 120)}…' : trimmed}');
+    return const TranscriptionResult(
+      text: '',
+      extractionMethod: 'transcription_invalid_reply',
+      failure: TranscriptionFailure(TranscriptionErrorCode.llmFailed),
+    );
+  }
+
+  /// Decodes [response] as a JSON object, tolerating a markdown code fence.
+  /// Returns null when the reply is not a JSON object.
+  Map<String, dynamic>? _decodeJsonObject(String response) {
+    var text = response.trim();
+    if (text.startsWith('```')) {
+      text = text.replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '');
+      text = text.replaceFirst(RegExp(r'\s*```$'), '');
+    }
+    try {
+      final decoded = jsonDecode(text);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Whether [content] looks like a base64 blob (the encoding of binary
+  /// audio). `base64Encode` output is a single whitespace-free token in
+  /// the base64 alphabet, padded to a multiple of 4 — ordinary sentences
+  /// and URLs never match (they contain spaces or characters outside the
+  /// alphabet).
+  bool _looksLikeBase64Audio(String content) {
+    final trimmed = content.trim();
+    if (trimmed.length < 40 || trimmed.length % 4 != 0) return false;
+    if (RegExp(r'\s').hasMatch(trimmed)) return false;
+    return RegExp(r'^[A-Za-z0-9+/]+={0,2}$').hasMatch(trimmed);
   }
 
   /// Closes the internally created HTTP client, if any. An injected client

@@ -94,6 +94,17 @@ void main() {
         final b = surface.computeLuminance() + 0.05;
         expect(a > b ? a / b : b / a, greaterThanOrEqualTo(minimum));
       }
+      final label = bar.labelTextStyle!;
+      for (final states in [<WidgetState>{}, {WidgetState.selected}]) {
+        final ink = label.resolve(states)!.color!;
+        final a = ink.computeLuminance() + 0.05;
+        final b = bar.backgroundColor!.computeLuminance() + 0.05;
+        expect(
+          a > b ? a / b : b / a,
+          greaterThanOrEqualTo(minimum < 4.5 ? 4.5 : minimum),
+          reason: 'navigation label $states must stay readable',
+        );
+      }
     }
   });
 
@@ -162,7 +173,7 @@ void main() {
 
   group('AppTheme.bottomSheetShape', () {
     test('has correct border radius', () {
-      const shape = AppTheme.bottomSheetShape;
+      final shape = AppTheme.bottomSheetShape;
       expect(shape.borderRadius, BorderRadius.vertical(top: Radius.circular(16)));
     });
 
@@ -258,6 +269,17 @@ void main() {
         theme.navigationBarTheme.indicatorColor,
         theme.colorScheme.primary,
       );
+      final label = theme.navigationBarTheme.labelTextStyle!;
+      expect(label.resolve({})!.color, theme.colorScheme.onSurfaceVariant);
+      expect(
+        label.resolve({WidgetState.selected})!.color,
+        theme.colorScheme.onSurface,
+      );
+      expect(
+        label.resolve({WidgetState.disabled})!.color,
+        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+      expect(label.resolve({})!.fontSize, theme.textTheme.labelSmall!.fontSize);
     });
 
     test('navigationRail theme contains configured values', () {
@@ -431,6 +453,17 @@ void main() {
         theme.navigationBarTheme.indicatorColor,
         theme.colorScheme.primary,
       );
+      final label = theme.navigationBarTheme.labelTextStyle!;
+      expect(label.resolve({})!.color, theme.colorScheme.onSurfaceVariant);
+      expect(
+        label.resolve({WidgetState.selected})!.color,
+        theme.colorScheme.onSurface,
+      );
+      expect(
+        label.resolve({WidgetState.disabled})!.color,
+        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+      );
+      expect(label.resolve({})!.fontSize, theme.textTheme.labelSmall!.fontSize);
     });
 
     test('navigationRail theme contains configured values', () {
@@ -697,6 +730,12 @@ void main() {
         (AppTheme.highContrastLightTheme(), AppTheme.lightTheme()),
         (AppTheme.highContrastDarkTheme(), AppTheme.darkTheme()),
       ]) {
+        expect(
+          textOnSurfacePairs(normal),
+          isNotEmpty,
+          reason: 'an empty pair list would make the regression check '
+              'below assert nothing',
+        );
         expectNoContrastRegression(
           highContrast: highContrast,
           normal: normal,

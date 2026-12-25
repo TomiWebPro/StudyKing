@@ -9,6 +9,8 @@ Widget _buildTestApp({
   required List<ConversationMessage> messages,
   ScrollController? scrollController,
   bool reduceMotion = false,
+  Widget? header,
+  Widget? footer,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -22,6 +24,8 @@ Widget _buildTestApp({
           messages: messages,
           scrollController: scrollController ?? ScrollController(),
           reduceMotion: reduceMotion,
+          header: header,
+          footer: footer,
         ),
       ),
     ),
@@ -60,6 +64,35 @@ ConversationMessage _tutorMessage({
 
 void main() {
   group('MessageListWidget', () {
+    testWidgets('renders header before and footer after the messages',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        messages: [_studentMessage(content: 'Middle message')],
+        header: const Text('Header content'),
+        footer: const Text('Footer content'),
+      ));
+      await tester.pump();
+
+      expect(find.text('Header content'), findsOneWidget);
+      expect(find.text('Middle message'), findsOneWidget);
+      expect(find.text('Footer content'), findsOneWidget);
+
+      final headerY = tester.getTopLeft(find.text('Header content')).dy;
+      final messageY = tester.getTopLeft(find.text('Middle message')).dy;
+      final footerY = tester.getTopLeft(find.text('Footer content')).dy;
+      expect(headerY, lessThan(messageY));
+      expect(messageY, lessThan(footerY));
+    });
+
+    testWidgets('renders without header or footer', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        messages: [_studentMessage(content: 'Only message')],
+      ));
+      await tester.pump();
+
+      expect(find.text('Only message'), findsOneWidget);
+    });
+
     testWidgets('renders a single student message', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         messages: [_studentMessage(content: 'What is calculus?')],

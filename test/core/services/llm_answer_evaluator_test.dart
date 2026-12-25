@@ -14,15 +14,18 @@ class _StubLlmClient extends MultimodalLlmClient {
   int callCount = 0;
 
   String? media;
+  String? mimeType;
+  String? displayName;
   _StubLlmClient({this.nextResult});
 
   @override
   Future<Result<LlmEvaluation>> evaluate({
     required String prompt,
-    required String mediaBase64,
-    required String mediaType,
+    required GradingMedia media,
   }) async {
-    media = mediaBase64;
+    this.media = media.base64;
+    mimeType = media.mimeType;
+    displayName = media.displayName;
     callCount++;
     return nextResult ??
         Result.success(const LlmEvaluation(isCorrect: true, score: 1.0, feedback: 'ok', confidence: 1.0));
@@ -168,6 +171,21 @@ void main() {
       expect(vision.media, 'iVBORw0KGgo=');
       await evaluator.evaluateFileUpload('notes.txt||${base64Encode(utf8.encode("actual submission"))}', key);
       expect(text.lastPrompt, contains('actual submission'));
+    });
+
+    test('carries the submission typed: mime from bytes, name beside it', () async {
+      final vision = _StubLlmClient();
+      final evaluator = _evaluator(llm: vision, transcription: _StubTranscription());
+      final pngBase64 = base64Encode(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+      // A PNG payload misnamed .jpg: the type must come from the magic
+      // bytes, never from the display name.
+      await evaluator.evaluateFileUpload('photo.jpg||$pngBase64', _markscheme('answer'));
+
+      expect(vision.callCount, 1);
+      expect(vision.mimeType, 'image/png');
+      expect(vision.displayName, 'photo.jpg');
+      expect(vision.media, pngBase64);
     });
 
     test('returns correct when LLM reports correct', () async {
@@ -337,12 +355,71 @@ void main() {
       // never run (#1946).
       expect(transcription.callCount, 0);
     });
+
+    test('matches an acceptable answer when correctAnswer is empty (#1939)',
+        () async {
+      final textLlm = _StubTextLlmClient();
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: _StubTranscription(),
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateTextAnswer(
+        question: 'q',
+        answer: 'hello',
+        markscheme: _markscheme('', acceptable: ['hello']),
+      );
+
+      // The acceptable answer is part of the rubric, so the answer must be
+      // graded instead of short-circuited by the empty correctAnswer.
+      expect(textLlm.callCount, 1);
+      expect(textLlm.lastPrompt, contains('hello'));
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.needsManualReview, isFalse);
+    });
+
+    test('empty answer never matches an empty answer key (#1939)', () async {
+      final textLlm = _StubTextLlmClient();
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: _StubTranscription(),
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateTextAnswer(
+        question: 'q',
+        answer: '',
+        markscheme: _markscheme('', acceptable: ['']),
+      );
+
+      expect(result.data!.isCorrect, isFalse);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(textLlm.callCount, 0);
+    });
+
+    test('flags manual review when the markscheme has no answer key (#1939)',
+        () async {
+      final transcription = _StubTranscription(nextResult: Result.success('hello'));
+      final evaluator = _evaluator(llm: _StubLlmClient(), transcription: transcription);
+
+      final result = await evaluator.evaluateAudioRecording(
+        'audiobytes',
+        _markscheme(''),
+      );
+
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      // A keyless markscheme guarantees manual review: the paid ASR call must
+      // never run.
+      expect(transcription.callCount, 0);
+    });
   });
 
   group('Unavailable clients', () {
     test('UnavailableMultimodalLlmClient reports failure', () async {
       final client = UnavailableMultimodalLlmClient();
-      final result = await client.evaluate(prompt: 'p', mediaBase64: 'x', mediaType: 'image/png');
+      final result = await client.evaluate(prompt: 'p', media: GradingMedia(base64: 'x', mimeType: 'image/png'));
       expect(result.isFailure, isTrue);
     });
 
@@ -390,8 +467,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: 'base64png',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'base64png', mimeType: 'image/png'),
       );
 
       expect(result.isSuccess, isTrue);
@@ -411,8 +487,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: 'base64png',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'base64png', mimeType: 'image/png'),
       );
 
       expect(result.isSuccess, isTrue);
@@ -433,8 +508,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: 'b64',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'b64', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -447,8 +521,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: 'b64',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'b64', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -461,8 +534,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: 'b64',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'b64', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -476,8 +548,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: 'b64',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'b64', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -489,8 +560,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: '   ',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: '   ', mimeType: 'image/png'),
       );
 
       expect(result.isFailure, isTrue);
@@ -518,8 +588,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: 'base64png',
-        mediaType: 'image/png',
+        media: GradingMedia(base64: 'base64png', mimeType: 'image/png'),
       );
 
       expect(result.isSuccess, isTrue);
@@ -555,8 +624,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this file',
-        mediaBase64: pdfBase64,
-        mediaType: 'application/pdf',
+        media: GradingMedia(base64: pdfBase64, mimeType: 'application/pdf'),
       );
 
       expect(result.isFailure, isTrue);
@@ -581,9 +649,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this file',
-        mediaBase64: 'UEsDBBQABgAIAAAAIQ==',
-        mediaType:
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        media: GradingMedia(base64: 'UEsDBBQABgAIAAAAIQ==', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
       );
 
       expect(result.isFailure, isTrue);
@@ -723,6 +789,39 @@ void main() {
       expect(evaluation, isNotNull);
       expect(evaluation!.isCorrect, isFalse);
       expect(evaluation.score, closeTo(0.25, 0.0001));
+    });
+
+    test('rejects numeric isCorrect=2 instead of coercing to false (#1941)', () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": 2, "score": 0.9, "feedback": "x", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('rejects probability-shaped isCorrect=0.85 with score 0.85 (#1941)',
+        () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": 0.85, "score": 0.85, "feedback": "mostly right", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('parses numeric 0 as false and 1 as true (#1941)', () {
+      final zero = parseGradingResponse(
+        '{"isCorrect": 0, "score": 0.0, "feedback": "x", "confidence": 0.9}',
+      );
+      expect(zero, isNotNull);
+      expect(zero!.isCorrect, isFalse);
+
+      final one = parseGradingResponse(
+        '{"isCorrect": 1, "score": 1.0, "feedback": "x", "confidence": 0.9}',
+      );
+      expect(one, isNotNull);
+      expect(one!.isCorrect, isTrue);
     });
   });
 

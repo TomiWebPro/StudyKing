@@ -22,9 +22,13 @@ class SourceFigure {
   /// (e.g. office documents without reliable page mapping).
   final int pageNumber;
 
-  /// Decoded pixel bytes of the figure. For JPEG images these are the raw
-  /// JPEG file bytes; for FlateDecode images they are the decompressed pixels
-  /// wrapped for the renderer. Empty when the bytes could not be recovered.
+  /// Renderer-ready bytes of the figure, matching [mimeType]. For JPEG
+  /// images these are the raw JPEG file bytes; for FlateDecode (and other
+  /// sample-based) PDF images they are the decompressed pixels re-wrapped
+  /// in a real PNG container by `DocumentExtractor` (#1635); samples that
+  /// cannot be wrapped keep their raw bytes with an
+  /// `application/octet-stream` MIME type (explicitly non-renderable).
+  /// Empty when the bytes could not be recovered.
   final Uint8List bytes;
 
   /// Optional human-readable caption, e.g. "Figure 3: Carbon cycle".

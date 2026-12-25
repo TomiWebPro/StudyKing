@@ -11,12 +11,16 @@ import 'package:studyking/core/utils/responsive.dart';
 class SubjectPracticeCard extends StatelessWidget {
   final Subject subject;
   final int dueCount;
+
+  /// There is something to practise at all.
+  final bool hasQuestions;
   final VoidCallback onTap;
 
   const SubjectPracticeCard({
     super.key,
     required this.subject,
     this.dueCount = 0,
+    this.hasQuestions = true,
     required this.onTap,
   });
 
@@ -76,7 +80,9 @@ class SubjectPracticeCard extends StatelessWidget {
                             child: Text(
                               dueCount > 0
                                   ? l10n.dueQuestionsCount(dueCount)
-                                  : l10n.practiceAvailable,
+                                  : hasQuestions
+                                  ? l10n.practiceAvailable
+                                  : l10n.noQuestions,
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(
                                     color: Theme.of(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -638,6 +640,48 @@ void main() {
       expect(mastery.initCalls, greaterThan(1));
     });
 
+    test('concurrent scoring calls share one in-flight mastery load',
+        () async {
+      final now = DateTime.now();
+      final mastery = _FakeMasteryGraphService(
+        allMastery: [
+          MasteryState(
+            studentId: 's1',
+            topicId: 't1',
+            lastAttempt: now,
+            lastUpdated: now,
+            readinessScore: 0.9,
+            reviewUrgency: 0.1,
+            accuracy: 0.8,
+          ),
+        ],
+      );
+      mastery.topicReadGate = Completer<void>();
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      // Two scoring calls arrive while the first mastery load is pending.
+      final first = scorer.scoreQuestions([_createQ(id: 'q1', topicId: 't1')]);
+      final second = scorer.scoreQuestions([_createQ(id: 'q2', topicId: 't1')]);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(mastery.topicReadCalls, 1,
+          reason: 'the second caller must join the in-flight load, '
+              'not start a duplicate read');
+
+      mastery.topicReadGate!.complete();
+      final results = await Future.wait([first, second]);
+
+      expect(mastery.topicReadCalls, 1);
+      for (final result in results) {
+        expect(result.isSuccess, isTrue);
+        // Both callers see the refreshed snapshot, not an empty map.
+        expect(result.data!.first.topicMastery?.readinessScore, 0.9);
+      }
+    });
+
     test('drops topic mastery entries the service no longer returns',
         () async {
       final now = DateTime.now();
@@ -813,6 +857,10 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   int initCalls = 0;
   int topicReadCalls = 0;
 
+  /// When set, [getAllTopicMastery] parks until it completes - a slow fake
+  /// that keeps the first load pending while concurrent callers arrive.
+  Completer<void>? topicReadGate;
+
   _FakeMasteryGraphService({
     this.allMastery = const [],
     this.allQuestionMastery = const [],
@@ -831,6 +879,8 @@ class _FakeMasteryGraphService extends MasteryGraphService {
     String studentId,
   ) async {
     topicReadCalls++;
+    final gate = topicReadGate;
+    if (gate != null) await gate.future;
     if (failAllMastery) return Result.failure('box not open');
     return Result.success(allMastery);
   }

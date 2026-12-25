@@ -33,6 +33,7 @@ void main() {
         expect(source.createdAt, isNull);
         expect(source.figuresJson, '');
         expect(source.topicConfidence, '');
+        expect(source.generatedLessonIds, isEmpty);
       });
 
       test('creates with all fields', () {
@@ -58,6 +59,7 @@ void main() {
           createdAt: createdAt,
           figuresJson: '[{"pageNumber":1,"bytes":"abc","caption":"Chart","mimeType":"image/png","source":"pdf"}]',
           topicConfidence: '0.85',
+          generatedLessonIds: ['lesson-1', 'lesson-2'],
         );
 
         expect(source.id, 'source-2');
@@ -80,6 +82,7 @@ void main() {
         expect(source.createdAt, createdAt);
         expect(source.figuresJson, contains('Chart'));
         expect(source.topicConfidence, '0.85');
+        expect(source.generatedLessonIds, ['lesson-1', 'lesson-2']);
       });
 
       test('applies default values for optional fields', () {
@@ -182,6 +185,7 @@ void main() {
         expect(json['createdAt'], isNull);
         expect(json['figuresJson'], '');
         expect(json['topicConfidence'], '');
+        expect(json['generatedLessonIds'], <String>[]);
       });
 
       test('serializes all fields correctly', () {
@@ -206,6 +210,7 @@ void main() {
           extractionMeta: '{}',
           createdAt: createdAt,
           topicConfidence: '0.72',
+          generatedLessonIds: ['lesson-1'],
         );
 
         final json = source.toJson();
@@ -214,6 +219,7 @@ void main() {
         expect(json['title'], 'Chemistry Notes');
         expect(json['type'], 'document');
         expect(json['topicConfidence'], '0.72');
+        expect(json['generatedLessonIds'], ['lesson-1']);
       });
     });
 
@@ -259,6 +265,7 @@ void main() {
           'figuresJson': '[{"pageNumber":1,"bytes":"abc","caption":"Chart"}]',
           'topicConfidence': '0.91',
           'topicClassifier': 'jev',
+          'generatedLessonIds': ['lesson-1', 'lesson-2'],
         };
 
         final source = Source.fromJson(json);
@@ -284,6 +291,20 @@ void main() {
         expect(source.figuresJson, contains('Chart'));
         expect(source.topicConfidence, '0.91');
         expect(source.topicClassifier, 'jev');
+        expect(source.generatedLessonIds, ['lesson-1', 'lesson-2']);
+      });
+
+      test('handles null generatedLessonIds', () {
+        final json = {
+          'id': 'source-1',
+          'title': 'Test',
+          'type': 'pdf',
+          'generatedLessonIds': null,
+        };
+
+        final source = Source.fromJson(json);
+
+        expect(source.generatedLessonIds, isEmpty);
       });
 
       test('handles null createdAt', () {
@@ -394,6 +415,7 @@ void main() {
           type: SourceType.pdf,
           processingStatus: 'completed',
           generatedQuestionIds: ['q1'],
+          generatedLessonIds: ['lesson-1'],
         );
         final copy = original.copyWith();
 
@@ -402,6 +424,20 @@ void main() {
         expect(copy.type, original.type);
         expect(copy.processingStatus, original.processingStatus);
         expect(copy.generatedQuestionIds, original.generatedQuestionIds);
+        expect(copy.generatedLessonIds, original.generatedLessonIds);
+      });
+
+      test('creates copy with replaced generatedLessonIds', () {
+        final original = Source(
+          id: 'source-1',
+          title: 'Physics',
+          type: SourceType.pdf,
+          generatedLessonIds: ['lesson-old'],
+        );
+        final copy = original.copyWith(generatedLessonIds: ['lesson-new']);
+
+        expect(copy.generatedLessonIds, ['lesson-new']);
+        expect(original.generatedLessonIds, ['lesson-old']);
       });
 
       test('returns new instance', () {
