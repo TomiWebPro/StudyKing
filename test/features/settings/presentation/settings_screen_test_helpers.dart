@@ -19,6 +19,9 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -30,6 +33,9 @@ import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -84,40 +90,7 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (failUpdateSettings) return Result.failure('Simulated update failure');
-    settings = SettingsBox(
-      apiKey: update.apiKey ?? settings.apiKey,
-      apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,
-      selectedModel: update.selectedModel ?? settings.selectedModel,
-      themeMode: update.themeMode?.index ?? settings.themeMode,
-      fontSize: update.fontSize ?? settings.fontSize,
-      totalSessionCount: settings.totalSessionCount,
-      totalStudyTimeMs: settings.totalStudyTimeMs,
-      totalQuestions: settings.totalQuestions,
-      studyRemindersEnabled: update.studyRemindersEnabled ?? settings.studyRemindersEnabled,
-      requestTimeoutSeconds: update.requestTimeoutSeconds ?? settings.requestTimeoutSeconds,
-      sessionDurationMinutes: update.sessionDurationMinutes ?? settings.sessionDurationMinutes,
-      highContrastEnabled: update.highContrastEnabled ?? settings.highContrastEnabled,
-      largeTouchTargets: update.largeTouchTargets ?? settings.largeTouchTargets,
-      reduceMotion: update.reduceMotion ?? settings.reduceMotion,
-      boldText: update.boldText ?? settings.boldText,
-      revisionRemindersEnabled: update.revisionRemindersEnabled ?? settings.revisionRemindersEnabled,
-      lessonNotificationsEnabled: update.lessonNotificationsEnabled ?? settings.lessonNotificationsEnabled,
-      overworkAlertsEnabled: update.overworkAlertsEnabled ?? settings.overworkAlertsEnabled,
-      planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled ?? settings.planAdjustmentNotificationsEnabled,
-      weeklyDigestEnabled: update.weeklyDigestEnabled ?? settings.weeklyDigestEnabled,
-      breakDurationSeconds: update.breakDurationSeconds ?? settings.breakDurationSeconds,
-      dailyReminderHour: update.dailyReminderHour ?? settings.dailyReminderHour,
-      dailyReminderMinute: update.dailyReminderMinute ?? settings.dailyReminderMinute,
-      firstFocusVisit: update.firstFocusVisit ?? settings.firstFocusVisit,
-      dailyReminderEnabled: update.dailyReminderEnabled ?? settings.dailyReminderEnabled,
-      llmProviderName: update.llmProviderName ?? settings.llmProviderName,
-      lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
-      lastLlmError: update.lastLlmError ?? settings.lastLlmError,
-      ocrMode: update.ocrMode ?? settings.ocrMode,
-      experimentalModeEnabled:
-          update.experimentalModeEnabled ?? settings.experimentalModeEnabled,
-      uiStyle: update.uiStyle?.storageKey ?? settings.uiStyle,
-    );
+    settings = update.applyTo(settings);
     return Result.success(null);
   }
 
@@ -249,6 +222,26 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
   @override
   Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
       _perTaskTypeCost;
+}
+
+class FakeSourceRepository extends SourceRepository {
+  final StreamController<void> _changes = StreamController<void>.broadcast();
+
+  /// Sources the next [getFailed] call reports as failed.
+  List<Source> failed = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Source>>> getFailed() async =>
+      Result.success(List<Source>.of(failed));
+
+  @override
+  Stream<void> watchChanges() => _changes.stream;
+
+  /// Simulates a source box mutation (an upload failing, a retry, a delete).
+  void emitChange() => _changes.add(null);
 }
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
@@ -388,6 +381,7 @@ Widget buildSettingsScreen({
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -396,6 +390,7 @@ Widget buildSettingsScreen({
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
 }) {
   if (initialSettings != null) {
@@ -434,8 +429,12 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (studentIdService != null)
+        studentIdServiceProvider.overrideWithValue(studentIdService),
       if (engagementScheduler != null)
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
+      if (sourceRepository != null)
+        sourceRepositoryProvider.overrideWith((ref) => sourceRepository),
       if (onboardingService != null)
         onboardingServiceProvider.overrideWithValue(onboardingService),
     ],
@@ -462,6 +461,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -470,6 +470,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
@@ -484,6 +485,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     usageMeter: usageMeter,
     secureApiKeyService: secureApiKeyService,
     backupService: backupService,
+    studentIdService: studentIdService,
     useThrowingNotifier: useThrowingNotifier,
     navigatorObserver: navigatorObserver,
     locale: locale,
@@ -492,6 +494,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     subjects: subjects,
     engagementScheduler: engagementScheduler,
     openBackupImport: openBackupImport,
+    sourceRepository: sourceRepository,
     onboardingService: onboardingService,
   ));
   await tester.pumpAndSettle();
@@ -781,6 +784,19 @@ class _FakeHttpClient implements HttpClient {
   @override
   void Function(String host, int port, String path, String method)?
       onBadCertificate;
+}
+
+/// Installs [overrides] as the global HTTP override for the current test and
+/// restores the previous one on teardown.
+///
+/// Restoring (instead of setting `HttpOverrides.global = null`) keeps
+/// flutter_test's mock HTTP client active for later tests in the same file:
+/// clearing it lets a following test reach the real network, and a hanging
+/// request now leaves the model-catalog timeout timer pending at teardown.
+void useHttpOverrides(HttpOverrides overrides) {
+  final previous = HttpOverrides.current;
+  HttpOverrides.global = overrides;
+  addTearDown(() => HttpOverrides.global = previous);
 }
 
 class FakeSettingsHttpOverride extends HttpOverrides {

@@ -3,6 +3,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/errors/spaced_repetition_error_codes.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -15,13 +16,29 @@ class SpacedRepetitionService {
   final AttemptRepository _attemptRepo;
   final SpacedRepetitionEngine _srEngine;
 
+  /// SR configuration injected from the typed settings state. Callbacks (not
+  /// values) so a change is honored by the next call without rebuilding the
+  /// service; defaults match [SrConfig] for tests and bare construction.
+  final int Function() _dailyReviewLimit;
+  final int Function() _minIntervalDays;
+  final int Function() _maxIntervalDays;
+
   SpacedRepetitionService({
     required QuestionRepository questionRepo,
     required AttemptRepository attemptRepo,
     SpacedRepetitionEngine? srEngine,
+    int Function()? dailyReviewLimit,
+    int Function()? minIntervalDays,
+    int Function()? maxIntervalDays,
   })  : _questionRepo = questionRepo,
         _attemptRepo = attemptRepo,
-        _srEngine = srEngine ?? SpacedRepetitionEngine();
+        _srEngine = srEngine ?? SpacedRepetitionEngine(),
+        _dailyReviewLimit =
+            dailyReviewLimit ?? (() => SrConfig.defaultDailyReviewLimit),
+        _minIntervalDays =
+            minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
+        _maxIntervalDays =
+            maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays);
 
   /// Get questions due for review based on next_review date.
   /// Uses [isDue] as the single due predicate.
@@ -33,6 +50,11 @@ class SpacedRepetitionService {
           .compareTo(b.nextReview ?? reviewDate));
       final due =
           all.where((q) => isDue(q.nextReview, reviewDate)).toList();
+      // Daily review cap (0 = unlimited): keeps the most-overdue items.
+      final limit = _dailyReviewLimit();
+      if (limit > 0 && due.length > limit) {
+        return Result.success(due.sublist(0, limit));
+      }
       return Result.success(due);
     } catch (e) {
       _logger.w('getQuestionsDueForReview failed', e);
@@ -111,6 +133,8 @@ class SpacedRepetitionService {
         questionId: questionId,
         grade: grade,
         currentData: srData,
+        minInterval: Duration(days: _minIntervalDays()),
+        maxInterval: Duration(days: _maxIntervalDays()),
       );
 
       final updated = question.copyWith(

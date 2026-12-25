@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/focus_ring.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -96,9 +97,12 @@ class PracticeModeCard extends StatelessWidget {
       isAvailable ? color : Theme.of(context).colorScheme.onSurfaceVariant,
     );
     return Card(
-      child: InkWell(
-        onTap: isAvailable ? onTap : onTapDisabled,
+      child: FocusRing(
         borderRadius: AppRadius.circularMd,
+        child: InkWell(
+          focusColor: Colors.transparent,
+          onTap: isAvailable ? onTap : onTapDisabled,
+          borderRadius: AppRadius.circularMd,
         child: Semantics(
           excludeSemantics: true,
           button: true,
@@ -160,6 +164,7 @@ class PracticeModeCard extends StatelessWidget {
                 ),
             ],
           ),
+        ),
         ),
       ),
     );
