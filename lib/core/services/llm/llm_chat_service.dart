@@ -402,6 +402,13 @@ final class LlmStreamSetupError extends LlmStreamEvent {
   final LlmProviderSetupIssue issue;
 }
 
+/// No localized default prompt exists for the requested language.
+final class LlmStreamLocaleError extends LlmStreamEvent {
+  const LlmStreamLocaleError(this.localeName);
+
+  final String localeName;
+}
+
 /// Terminal event of a successful stream.
 ///
 /// Carries the provider-reported finish reason (`stop`, `length`, …) so the
@@ -432,6 +439,16 @@ class LlmService {
       config.provider == LlmProvider.custom && config.baseUrl.trim().isEmpty;
   static String defaultSystemPromptForLocale(String localeName) {
     return lookupAppLocalizations(Locale(localeName)).aiDefaultSystemPrompt;
+  }
+
+  static Result<String> _resolveSystemPrompt(String? prompt, String localeName) {
+    if (prompt != null) return Result.success(prompt);
+    try {
+      return Result.success(defaultSystemPromptForLocale(localeName));
+    } catch (e) {
+      _logger.w('Unsupported locale "$localeName" for system prompt', e);
+      return Result.failure('Unsupported locale: $localeName');
+    }
   }
 
   final LlmConfiguration config;
@@ -1481,22 +1498,9 @@ class LlmService {
       return Result.failure(_customBaseUrlRequired);
     }
 
-    // Belt-and-braces: the locale boundary (localeProvider /
-    // resolveInitialLanguageCode) only hands out supported language codes,
-    // but a direct caller can still pass an unknown tag and
-    // lookupAppLocalizations would throw. Surface that as a Result failure
-    // instead of letting it escape chat().
-    final String effectiveSystemPrompt;
-    if (systemPrompt != null) {
-      effectiveSystemPrompt = systemPrompt;
-    } else {
-      try {
-        effectiveSystemPrompt = defaultSystemPromptForLocale(localeName);
-      } catch (e) {
-        _logger.w('Unsupported locale "$localeName" for system prompt', e);
-        return Result.failure('Unsupported locale: $localeName');
-      }
-    }
+    final prompt = _resolveSystemPrompt(systemPrompt, localeName);
+    if (prompt.isFailure) return Result.failure(prompt.error);
+    final effectiveSystemPrompt = prompt.data!;
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
 
     // Retry must re-evaluate uncertain or malformed grades. The transport
@@ -1623,7 +1627,7 @@ class LlmService {
   ///
   /// When the provider is not configured the stream ends with one
   /// [LlmStreamSetupError]; the reason is never streamed as English text
-  /// (#1904).
+  /// (#1904). Unsupported default prompts end with [LlmStreamLocaleError].
   ///
   /// The truncation outcome lives in that terminal event, never in a field
   /// on this shared service: concurrent streams each keep their own outcome,
@@ -1729,8 +1733,12 @@ class LlmService {
     // no HTTP work happens and no English string enters the stream. The
     // _baseUrl choke point also refuses a missing custom host.
 
-    final effectiveSystemPrompt =
-        systemPrompt ?? defaultSystemPromptForLocale(localeName);
+    final prompt = _resolveSystemPrompt(systemPrompt, localeName);
+    if (prompt.isFailure) {
+      yield LlmStreamLocaleError(localeName);
+      return;
+    }
+    final effectiveSystemPrompt = prompt.data!;
 
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
     // Same #2749 boundary as chat(): an agent turn may execute tools, so it
@@ -1828,6 +1836,7 @@ class LlmService {
         case LlmStreamContent(:final text):
           fullContent.write(text);
           yield event;
+        case LlmStreamLocaleError():
         case LlmStreamSetupError():
           // Only produced before the provider call starts, but forward it
           // rather than silently dropping a typed failure.
@@ -1897,7 +1906,9 @@ class LlmService {
           // Typed consumers handle LlmStreamSetupError themselves.
           LlmStreamSetupError(:final issue) =>
             issue.localizedMessage(lookupAppLocalizations(Locale(localeName))),
-          LlmStreamDone() => null,
+          // An unsupported locale cannot supply localized text. Typed callers
+          // receive the error, and no diagnostic becomes answer content.
+          LlmStreamLocaleError() || LlmStreamDone() => null,
         }).where((text) => text != null).cast<String>();
   }
 
