@@ -280,9 +280,6 @@ class _StubStudentIdService extends StudentIdService {
   Future<void> init() async {}
 
   @override
-  Future<void> init() async {}
-
-  @override
   Result<String> getStudentId() => Result.success(studentId);
 
   @override
