@@ -2170,7 +2170,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                // Wrap, not Row: at large text scales or in long locales the
+                // two bulk-selection actions do not fit one 375dp dialog line
+                // (#3511) - they stack instead of overflowing.
+                Wrap(
                   children: [
                     TextButton(
                       onPressed: () => setInnerState(() => selected.addAll(allKeys)),
@@ -2556,8 +2559,16 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = models
-          .where((m) => m.isChatCapable)
+      // Only chat models can be chosen as the AI model (#2580); the sheet is
+      // still the picker most students use, so the listing fetched here must
+      // teach the pricing table like the api-config path does. Discarding it
+      // left every model on the meter's default price: equal token counts
+      // cost the same for a cheap and a flagship model (#393). Persisting
+      // keeps the learned prices across restarts.
+      final chatModels = models.where((m) => m.isChatCapable).toList();
+      await learnCatalogPricing(chatModels);
+      if (!mounted) return;
+      final items = chatModels
           .map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id))
           .toList();
       setState(() {

@@ -19,6 +19,7 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -1060,6 +1061,87 @@ void main() {
         );
       });
 
+      test(
+        'restores the usage meter aggregates beside its records',
+        () async {
+          final usageBox = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+          final meter = LlmUsageMeter();
+          await meter.init();
+          meter.recordUsage(
+            id: 'usage-1',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 120,
+            outputTokens: 30,
+          );
+          await meter.persistenceComplete;
+          final lifetimeTokens = meter.getTotalTokens();
+          final lifetimeCost = meter.getTotalCost();
+
+          final data = service.collectAllBoxData().data!.boxData;
+          expect(
+            data[HiveBoxNames.llmUsageRecords]!.map((r) => r['_backupKey']),
+            containsAll([
+              'usage-1',
+              LlmUsageMeter.lifetimeAggregatesKey,
+              LlmUsageMeter.windowAggregatesKey,
+            ]),
+          );
+
+          await usageBox.clear();
+          final applied = await service.applyRestore(
+            data,
+            merge: false,
+            deserialize: DataBackupService.decodeBackupRecord,
+          );
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(applied.data!.skippedRecords, 0);
+          expect(
+            usageBox.get(LlmUsageMeter.lifetimeAggregatesKey),
+            isA<Map>(),
+          );
+
+          final reloaded = LlmUsageMeter();
+          await reloaded.init();
+          expect(reloaded.getTotalTokens(), lifetimeTokens);
+          expect(reloaded.getTotalCost(), closeTo(lifetimeCost, 1e-12));
+        },
+      );
+
+      test(
+        'merge restore keeps the usage meter aggregates from the backup',
+        () async {
+          final usageBox = await Hive.openBox(HiveBoxNames.llmUsageRecords);
+          final meter = LlmUsageMeter();
+          await meter.init();
+          meter.recordUsage(
+            id: 'usage-1',
+            feature: 'chat',
+            modelId: 'gpt-4',
+            inputTokens: 120,
+            outputTokens: 30,
+          );
+          await meter.persistenceComplete;
+          final lifetimeTokens = meter.getTotalTokens();
+
+          final data = service.collectAllBoxData().data!.boxData;
+          // New device: the box is empty, so every backup entry is a
+          // candidate write and none may be skipped as invalid.
+          await usageBox.clear();
+          final applied = await service.applyRestore(
+            data,
+            merge: true,
+            deserialize: DataBackupService.decodeBackupRecord,
+          );
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(applied.data!.skippedRecords, 0);
+
+          final reloaded = LlmUsageMeter();
+          await reloaded.init();
+          expect(reloaded.getTotalTokens(), lifetimeTokens);
+        },
+      );
+
       test('rejects a multi-byte String key over 255 bytes (#2389)', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
         await sessions.put('existing', 'keep-me');
@@ -1351,6 +1433,54 @@ void main() {
           expect(availability.get('old-student'), isNull);
           expect(mastery.get('current-student_topic-1'), isNotNull);
           expect(mastery.get('old-student_topic-1'), isNull);
+        },
+      );
+
+      test(
+        'a two-student backup restores both students under distinct keys (#4024)',
+        () async {
+          if (!Hive.isAdapterRegistered(16)) {
+            Hive.registerAdapter(MasteryStateAdapter());
+          }
+          final mastery = await Hive.openBox<MasteryState>(
+            HiveBoxNames.masteryStates,
+          );
+
+          // The screen reconciled only the backup owner's studentId before
+          // restoring; the other student's record kept its own id and key.
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.masteryStates: [
+                {
+                  '_backupKey': 'student-a_topic-1',
+                  'studentId': 'current-student',
+                  'topicId': 'topic-1',
+                },
+                {
+                  '_backupKey': 'student-b_topic-1',
+                  'studentId': 'student-b',
+                  'topicId': 'topic-1',
+                },
+              ],
+            },
+            merge: false,
+            studentIdRemap: (
+              previousId: 'student-a',
+              currentId: 'current-student',
+            ),
+            deserialize: (boxName, record) => MasteryState(
+              studentId: record['studentId'] as String,
+              topicId: record['topicId'] as String,
+              lastAttempt: DateTime.utc(2026),
+              lastUpdated: DateTime.utc(2026),
+            ),
+          );
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 2);
+          expect(mastery.get('current-student_topic-1'), isNotNull);
+          expect(mastery.get('student-b_topic-1'), isNotNull);
+          expect(mastery.get('student-a_topic-1'), isNull);
         },
       );
 

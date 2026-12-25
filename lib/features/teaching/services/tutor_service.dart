@@ -32,6 +32,7 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart'
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/mentor/services/tools/pre_generate_lesson_tool.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/active_elapsed.dart';
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -95,6 +96,10 @@ class TutorService {
   String? _currentLessonId;
   List<LessonBlock>? _currentLessonBlocks;
   String _localeName;
+  /// Canonical active-elapsed measurement for the running lesson, shared with
+  /// focus and practice (#2451). Session id of the lesson it measures.
+  late final ActiveElapsed _lessonElapsed;
+  String? _elapsedSessionId;
 
   /// Reads the current app locale at use time when wired (from
   /// `localeProvider` via `tutorServiceProvider`). Restored prep tasks run
@@ -160,6 +165,7 @@ class TutorService {
         _learningAnalytics = learningAnalytics,
         _topicRepository = topicRepository ?? TopicRepository(),
         _clock = clock ?? SystemClock() {
+    _lessonElapsed = ActiveElapsed(clock: _clock);
     _attachLlmAgent(llmAgent);
     _feedbackAnalyzer = FeedbackAnalyzer(_feedbackRepository);
   }
@@ -533,7 +539,32 @@ class TutorService {
       await _rollbackFailedLessonStart(session, scheduledSessionId, error);
       return Result.failure(lessonPlanError);
     }
+    // The lesson is live from here: measure active time through the shared
+    // seam until endLesson (or a lifecycle pause) stops it.
+    _elapsedSessionId = session.id;
+    _lessonElapsed.start();
     return Result.success(manager);
+  }
+
+  /// Active study time of the running lesson (canonical active-elapsed,
+  /// pause-folded). The tutor screen drives pause/resume from the app
+  /// lifecycle exactly like the focus and practice screens (#2451).
+  int get lessonElapsedMinutes => _lessonElapsed.elapsed.inMinutes;
+
+  /// True while a started lesson clock is paused (app in background).
+  bool get isLessonTimerPaused =>
+      _elapsedSessionId != null &&
+      _lessonElapsed.hasStarted &&
+      !_lessonElapsed.isRunning;
+
+  void pauseLessonTimer() {
+    if (_elapsedSessionId == null) return;
+    _lessonElapsed.pause();
+  }
+
+  void resumeLessonTimer() {
+    if (_elapsedSessionId == null) return;
+    _lessonElapsed.resume();
   }
 
   Future<void> _injectMasteryContext(
@@ -634,6 +665,9 @@ class TutorService {
   Future<Result<void>> endLesson() async {
     final manager = _currentManager;
     if (manager == null) return Result.success(null);
+    // Freeze active time first so a retry after a failed save measures the
+    // same lesson, not the time spent retrying.
+    _lessonElapsed.pause();
 
     final session = manager.toSession().copyWith(
       lessonId: _currentLessonId,
@@ -1390,6 +1424,8 @@ class TutorService {
     _scheduledSessionId = null;
     _currentLessonId = null;
     _currentLessonBlocks = null;
+    _elapsedSessionId = null;
+    _lessonElapsed.reset();
   }
 
   Future<void> _generateAndStoreSessionSummary(TutorSession session) async {
@@ -1548,8 +1584,14 @@ class TutorService {
   }
 
   int _elapsedMinutes(TutorSession session) {
-    // Canonical study-time rule (#448): endTime wins, a running session uses
-    // the injected clock, and a negative span never leaks out.
+    // The running lesson measures canonical active elapsed time (suspended
+    // time folded out). Historical/restored sessions have no live measurement
+    // and fall back to the canonical study-time rule (#448, #2451): endTime
+    // wins, a running row uses the injected clock, and a negative span never
+    // leaks out.
+    if (session.id == _elapsedSessionId && _lessonElapsed.hasStarted) {
+      return _lessonElapsed.elapsed.inMinutes;
+    }
     return session.durationAt(_clock.now()).inMinutes;
   }
 

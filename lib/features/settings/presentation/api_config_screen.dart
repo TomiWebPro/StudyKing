@@ -453,34 +453,29 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Fail closed (#1543): never send the key to an unvalidated endpoint.
+    // A custom provider with no base URL has no safe default host, so it
+    // must not fall back to another provider's endpoint.
+    final endpoint = (baseUrl.isEmpty ? _defaultUrlFor(provider) : baseUrl)
+        .replaceFirst(RegExp(r'/+$'), '');
+    if (endpoint.isEmpty ||
+        !isAllowedEndpoint(endpoint,
+            ollama: isOllama, localService: provider == LlmProvider.custom)) {
+      _logger.w('Connection test blocked: disallowed endpoint', endpoint);
+      await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(l10n.secureEndpointRequired),
+            backgroundColor: errorColor),
+      );
+      return;
+    }
+
     setState(() => _isTesting = true);
 
     try {
       final stopwatch = Stopwatch()..start();
-      final defaultUrl = switch (provider) {
-        LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
-        LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
-        LlmProvider.openAI => ApiConfig.openAIDefaultUrl,
-        // Custom has no default host; the empty-baseUrl guard above runs
-        // before this point, so a custom endpoint is always explicit.
-        LlmProvider.custom => '',
-      };
-      final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
-          .replaceFirst(RegExp(r'/+$'), '');
-      // Never send the API key to an endpoint that fails the shared guard.
-      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
-      if (!isAllowedEndpoint(endpoint, ollama: isOllama, localService: provider == LlmProvider.custom)) {
-        _logger.w('Connection test blocked: disallowed endpoint', endpoint);
-        await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
-            backgroundColor: errorColor,
-          ),
-        );
-        return;
-      }
       final model = _selectedModel;
       // Single-hop client: a validated provider URL must never redirect the
       // request to an unvalidated host (#3692). A 3xx is surfaced below as a
@@ -590,6 +585,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
       )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      // Teach the single pricing table the catalog prices of the listing we
+      // just fetched (and remember them for the next launch), so usage of a
+      // configured model is recorded at its real rate instead of the meter's
+      // default fallback (#393).
+      await learnCatalogPricing(models);
+      if (!mounted || !isCurrentRequest()) return;
       setState(() => _availableModels = models);
     } catch (e) {
       _logger.w('Failed to load models', e);
@@ -654,9 +655,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
           FilledButton(
             onPressed: () {
+              ref.read(apiKeyProvider.notifier).state =
+                  ApiCredential(_initialApiKey);
               ref.read(llmProviderProvider.notifier).state = _initialProvider;
               ref.read(selectedModelProvider.notifier).state = _initialSelectedModel;
               ref.read(apiBaseUrlProvider.notifier).state = _initialBaseUrl;
+              ref.read(backupLlmProviderProvider.notifier).state =
+                  _initialBackupProvider;
+              ref.read(backupApiKeyProvider.notifier).state =
+                  ApiCredential(_initialBackupApiKey);
+              ref.read(backupBaseUrlProvider.notifier).state =
+                  _initialBackupBaseUrl;
+              ref.read(backupModelProvider.notifier).state =
+                  _initialBackupModel;
               Navigator.pop(ctx, true);
             },
             child: Text(l10n.discard),

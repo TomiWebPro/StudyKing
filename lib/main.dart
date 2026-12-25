@@ -29,6 +29,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
+import 'core/services/llm/model_pricing_store.dart';
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/jev_document_service.dart';
@@ -425,6 +426,15 @@ Future<Result<void>> _runAppInitialization({
       );
     }
     initSettingsRepository(initSettingsRepo);
+
+    // Restore the model prices learned from catalogs in earlier runs: the
+    // pricing table is process-local, so without this every launch forgot
+    // them and non-built-in models fell back to the meter's default price
+    // (#393). Best-effort: a missing or unreadable entry keeps the defaults.
+    final restoredModelPrices = ModelPricingStore.restore();
+    if (restoredModelPrices > 0) {
+      _mainLogger.d('Restored $restoredModelPrices learned model prices');
+    }
 
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
@@ -2214,23 +2224,25 @@ class StudyKingShell extends StatelessWidget {
                 // Labels are capped, so they can all stay (#266).
                 child: MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.35,
-                  child: NavigationBar(
-                    selectedIndex: selectedIndex,
-                    onDestinationSelected: onSelected,
-                    labelBehavior:
-                        NavigationDestinationLabelBehavior.alwaysShow,
-                    destinations: [
-                      for (final (index, d) in destinations.indexed)
-                        NavigationDestination(
-                          icon: _withRemaining(index, Icon(d.icon)),
-                          selectedIcon: _withRemaining(
-                            index,
-                            Icon(d.selectedIcon),
+                  child: R99Touch(
+                    child: NavigationBar(
+                      selectedIndex: selectedIndex,
+                      onDestinationSelected: onSelected,
+                      labelBehavior:
+                          NavigationDestinationLabelBehavior.alwaysShow,
+                      destinations: [
+                        for (final (index, d) in destinations.indexed)
+                          NavigationDestination(
+                            icon: _withRemaining(index, Icon(d.icon)),
+                            selectedIcon: _withRemaining(
+                              index,
+                              Icon(d.selectedIcon),
+                            ),
+                            tooltip: d.tooltip,
+                            label: d.label,
                           ),
-                          tooltip: d.tooltip,
-                          label: d.label,
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

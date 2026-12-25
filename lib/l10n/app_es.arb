@@ -1075,6 +1075,10 @@
   "@retry": {
     "description": "Button label to retry an operation"
   },
+  "retryNotAllowed": "No se puede reintentar esta tarea: solo se pueden reintentar las tareas fallidas",
+  "@retryNotAllowed": {
+    "description": "Message shown when a task retry is refused because the task did not fail"
+  },
   "signOutConfirmation": "¿Está seguro de que desea cerrar sesión?",
   "@signOutConfirmation": {
     "description": "Confirmation text for sign out"
@@ -2425,6 +2429,10 @@
         "type": "String"
       }
     }
+  },
+  "studentIdUnavailable": "No se pudo cargar su perfil de estudiante. Intente de nuevo.",
+  "@studentIdUnavailable": {
+    "description": "Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id"
   },
   "selectedFilesCount": "{count, plural, =1{1 archivo seleccionado} other{{count} archivos seleccionados}}",
   "planSummary": "Resumen del plan",
@@ -4006,6 +4014,10 @@
       }
     }
   },
+  "markschemeSteps": "Pasos de calificación",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
+  },
   "allStepsFormat": "¡Los {count} pasos se han identificado correctamente!",
   "@allStepsFormat": {
     "description": "Feedback when all required steps are identified",
@@ -4480,6 +4492,10 @@
   "planChangedSinceProposal": "El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.",
   "@planChangedSinceProposal": {
     "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
+  "rescheduleChangedSinceProposal": "La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.",
+  "@rescheduleChangedSinceProposal": {
+    "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
   },
   "actionNeeded": "Acción necesaria",
   "@actionNeeded": {
@@ -5177,6 +5193,10 @@
   "failedToRedistributeWorkload": "Error al redistribuir el trabajo pendiente",
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
+  },
+  "nothingToRedistribute": "Nada que redistribuir",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
   },
   "studyPace": "Ritmo de estudio",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
@@ -9270,6 +9290,10 @@
       }
     }
   },
+  "pipelineErrorUnexpected": "Algo salió mal al procesar esta carga. Intente de nuevo.",
+  "@pipelineErrorUnexpected": {
+    "description": "Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text"
+  },
   "pipelineErrorCancelled": "El procesamiento fue cancelado.",
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
@@ -9391,6 +9415,22 @@
   "prepBudgetDisabled": "El presupuesto de preparación está desactivado; las tareas de preparación están pausadas",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetBarDetail": "{cost} · quedan {remaining} tokens",
+  "@prepBudgetBarDetail": {
+    "description": "Per-category estimated cost and remaining tokens shown under a preparation budget bar",
+    "placeholders": {
+      "cost": {
+        "type": "String"
+      },
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
+  "prepBudgetOverBudget": "Presupuesto excedido",
+  "@prepBudgetOverBudget": {
+    "description": "Warning shown when a preparation budget category has reached or exceeded its token cap"
   },
   "prepBudgetTotalShare": "Total asignado: {percent}% del presupuesto de preparación",
   "@prepBudgetTotalShare": {
