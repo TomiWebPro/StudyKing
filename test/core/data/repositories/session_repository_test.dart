@@ -7,6 +7,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
@@ -1606,6 +1607,90 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data!['totalDurationMs'], 5000);
       expect(result.data!['avgScore'], 70.0);
+    });
+  });
+
+  group('Canonical study time (#2241)', () {
+    final now = DateTime(2024, 6, 15, 21, 0);
+
+    test('completed session counts its recorded duration', () {
+      final s = createSession(
+        id: 'completed',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        actualDurationMs: const Duration(minutes: 45).inMilliseconds,
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      expect(
+        creditedStudyDurationMs(s, now),
+        const Duration(minutes: 45).inMilliseconds,
+      );
+    });
+
+    test('completed session without a recorded duration counts its span', () {
+      final s = createSession(
+        id: 'completed-span',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      expect(
+        creditedStudyDurationMs(s, now),
+        const Duration(hours: 1).inMilliseconds,
+      );
+    });
+
+    test('running session counts only elapsed time, never a planned length', () {
+      final s = createSession(
+        id: 'running',
+        startTime: DateTime(2024, 6, 15, 20, 0),
+        plannedDurationMinutes: 90,
+        status: SessionStatus.inProgress,
+      );
+      expect(
+        creditedStudyDurationMs(s, now),
+        const Duration(hours: 1).inMilliseconds,
+      );
+    });
+
+    test('future planned lesson counts nothing', () {
+      final s = createSession(
+        id: 'future',
+        startTime: DateTime(2024, 6, 16, 10, 0),
+        plannedDurationMinutes: 90,
+      );
+      expect(creditedStudyDurationMs(s, now), 0);
+    });
+
+    test('cancelled session counts nothing even with an end time', () {
+      final s = createSession(
+        id: 'cancelled',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        status: SessionStatus.cancelled,
+      );
+      expect(creditedStudyDurationMs(s, now), 0);
+    });
+
+    test('midnight-spanning session is split across days and sums to its total',
+        () {
+      final s = createSession(
+        id: 'cross',
+        startTime: DateTime(2024, 6, 15, 23, 0),
+        endTime: DateTime(2024, 6, 16, 2, 0),
+        actualDurationMs: const Duration(hours: 3).inMilliseconds,
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      final day1 = creditedStudyMsInWindow(
+          s, DateTime(2024, 6, 15), DateTime(2024, 6, 16), now);
+      final day2 = creditedStudyMsInWindow(
+          s, DateTime(2024, 6, 16), DateTime(2024, 6, 17), now);
+      expect(day1, const Duration(hours: 1).inMilliseconds);
+      expect(day2, const Duration(hours: 2).inMilliseconds);
+      expect(day1 + day2, creditedStudyDurationMs(s, now));
     });
   });
 }

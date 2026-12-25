@@ -1491,6 +1491,40 @@ void main() {
         }
       });
 
+      test('forwards the locale language hint to the ASR engine', () async {
+        final dir = Directory.systemTemp.createTempSync('asr_lang_test_');
+        try {
+          final file = File('${dir.path}/test.mp3');
+          await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+          final asrEngine = _FakeAsrEngine(
+            isAvailable: true,
+            onTranscribeFile: (_) async => const TranscriptionResult(
+              text: 'transcrito',
+              extractionMethod: 'whisper_api',
+            ),
+          );
+
+          final extractor = TranscriptionExtractor(
+            modelId: 'test-model',
+            localeName: 'es',
+            asrEngine: asrEngine,
+          );
+
+          await extractor.transcribeAudio(
+            rawContent: 'file://${file.path}',
+            sourceUrl: null,
+          );
+
+          // The student's locale must reach Whisper so 30 s chunks are not
+          // auto-detected independently (mixing languages mid-lecture).
+          expect(asrEngine.lastLanguage, 'es');
+          extractor.dispose();
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
       test('falls back to the multimodal media API, never the text LLM, when '
           'ASR returns empty (#1102)', () async {
         final dir = Directory.systemTemp.createTempSync('asr_fallback_test_');
@@ -1622,6 +1656,49 @@ void main() {
         expect(asrCalls, 0);
       });
 
+      test('unsupported LLM media formats fail typed before the service call',
+          () async {
+        final dir = Directory.systemTemp.createTempSync('llm_format_gate_');
+        addTearDown(() => dir.delete(recursive: true));
+        final llm = _FakeLlmService();
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+        );
+        addTearDown(extractor.dispose);
+
+        // Valid for ASR, unsupported by the chat-completions media API.
+        for (final ext in ['m4a', 'ogg', 'aac', 'flac', 'opus']) {
+          final file = File('${dir.path}/recording.$ext');
+          await file.writeAsBytes([1, 2, 3]);
+          final result = await extractor.transcribeFileWithLlm(file.path);
+          expect(result.text, '', reason: ext);
+          expect(result.extractionMethod, 'transcription_llm_unsupported_format',
+              reason: ext);
+          expect(result.failure?.code,
+              TranscriptionErrorCode.llmMediaFormatUnsupported,
+              reason: ext);
+          expect(result.failure?.params['format'], ext, reason: ext);
+          expect(llm.mediaFormat, isNull,
+              reason: '$ext must not reach the LLM service');
+        }
+
+        // The extension check is case-insensitive and supported formats still
+        // go through.
+        final upper = File('${dir.path}/recording.M4A');
+        await upper.writeAsBytes([1, 2, 3]);
+        final upperResult = await extractor.transcribeFileWithLlm(upper.path);
+        expect(upperResult.failure?.params['format'], 'm4a');
+        expect(llm.mediaFormat, isNull);
+
+        final wav = File('${dir.path}/recording.wav');
+        await wav.writeAsBytes([1, 2, 3]);
+        final ok = await extractor.transcribeFileWithLlm(wav.path);
+        expect(ok.text, 'transcribed text');
+        expect(llm.mediaFormat, 'wav');
+      });
+
       test('skips ASR engine when not available', () async {
         final asrEngine = _FakeAsrEngine(
           isAvailable: false,
@@ -1655,6 +1732,10 @@ class _FakeAsrEngine extends AsrEngine {
   final bool isAvailable;
   final Future<TranscriptionResult> Function(String filePath) onTranscribeFile;
 
+  /// Language hint of the most recent [transcribeFile] call, so tests can
+  /// assert the locale is forwarded.
+  String? lastLanguage;
+
   _FakeAsrEngine({
     required this.isAvailable,
     required this.onTranscribeFile,
@@ -1665,6 +1746,7 @@ class _FakeAsrEngine extends AsrEngine {
     required String filePath,
     String? language,
   }) {
+    lastLanguage = language;
     return onTranscribeFile(filePath);
   }
 }

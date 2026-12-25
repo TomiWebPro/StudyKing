@@ -368,6 +368,14 @@ class _RecordingSessionRepo extends SessionRepository {
   @override
   Future<Result<void>> save(String key, Session item) async {
     _saved.add(item);
+    // Keep the backing store in sync so reads after a sweep (e.g.
+    // PlannerService.getMissedLessons) observe finalized records.
+    final index = _sessions.indexWhere((s) => s.id == item.id);
+    if (index >= 0) {
+      _sessions[index] = item;
+    } else {
+      _sessions.add(item);
+    }
     return Result.success(null);
   }
 
@@ -2913,10 +2921,65 @@ void main() {
         expect(finalized.endTime, staleSession.startTime.add(const Duration(minutes: 45)));
       });
 
+      test('reopens a stale started tutoring lesson instead of cancelling it (#3662)',
+          () async {
+        final staleTutoring = Session(
+          id: 'stale-tutoring',
+          studentId: 'test-student',
+          type: SessionType.tutoring,
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.inProgress,
+          tutorSessionId: 'tutor-stale',
+        );
+        final sessionRepo = _RecordingSessionRepo([staleTutoring]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await finalizeScheduler.init();
+        expect(result.isSuccess, true);
+
+        // The booked lesson is reopened instead of being cancelled with an
+        // end time, which would hide it from both the scheduled and the
+        // missed list.
+        expect(sessionRepo.savedSessions, hasLength(1));
+        final reopened = sessionRepo.savedSessions.single;
+        expect(reopened.id, 'stale-tutoring');
+        expect(reopened.status, SessionStatus.planned);
+        expect(reopened.endTime, isNull);
+        expect(reopened.completed, false);
+
+        // The reopened row surfaces through the missed-lessons workflow.
+        final planner = PlannerService(
+          sessionRepo: _RecordingSessionRepo([reopened]),
+          fixedStudentId: 'test-student',
+        );
+        final missed = await planner.getMissedLessons();
+        expect(missed.isSuccess, true);
+        expect(missed.data!.map((s) => s.id), contains('stale-tutoring'));
+      });
+
       test('leaves a planned lesson older than the cutoff untouched so it stays missed', () async {
+        // A scheduled (never-started) lesson is a tutoring session:
+        // PlannerService.scheduleLesson persists type tutoring. Focus/
+        // practice sessions are only persisted once started.
         final plannedMissed = Session(
           id: 'planned-missed',
           studentId: 'test-student',
+          type: SessionType.tutoring,
           startTime: DateTime.now().subtract(const Duration(hours: 25)),
           plannedDurationMinutes: 45,
           status: SessionStatus.planned,
@@ -2962,6 +3025,52 @@ void main() {
         final surfaced = missed.data!.singleWhere((s) => s.id == 'planned-missed');
         expect(surfaced.status, SessionStatus.planned);
         expect(surfaced.endTime, isNull);
+      });
+
+      test('finalizes a legacy planned-status started focus session and keeps it out of missed lessons (#1029)', () async {
+        // Exactly as the pre-fix StudyTimerService.startSession persisted
+        // an abandoned session: type focus, status planned (the model
+        // default), endTime null, startTime = when it was started.
+        final legacyOrphan = Session(
+          id: 'focus_1718000000000_25m',
+          studentId: 'test-student',
+          type: SessionType.focus,
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 25,
+          status: SessionStatus.planned,
+        );
+        final sessionRepo = _RecordingSessionRepo([legacyOrphan]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await finalizeScheduler.init();
+        expect(result.isSuccess, true);
+
+        expect(sessionRepo.savedSessions.map((s) => s.id), ['focus_1718000000000_25m']);
+        final finalized = sessionRepo.savedSessions.single;
+        expect(finalized.status, SessionStatus.cancelled);
+        expect(finalized.completed, false);
+        expect(finalized.endTime, legacyOrphan.startTime.add(const Duration(minutes: 25)));
+
+        // Finalized (endTime set, not completed) so it no longer surfaces
+        // as a missed lesson that dismissAllMissed could mark completed.
+        final planner = PlannerService(sessionRepo: sessionRepo, fixedStudentId: 'test-student');
+        final missed = await planner.getMissedLessons();
+        expect(missed.isSuccess, true);
+        expect(missed.data!.map((s) => s.id), isNot(contains('focus_1718000000000_25m')));
       });
 
       test('leaves recent open sessions and already-finished sessions untouched', () async {

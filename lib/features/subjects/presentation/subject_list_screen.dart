@@ -262,9 +262,12 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
       button: true,
       child: Card(
         margin: const EdgeInsets.only(bottom: 12),
-        child: InkWell(
-          onTap: () => _openSubject(context, subject),
+        child: FocusRing(
           borderRadius: AppRadius.circularMd,
+          child: InkWell(
+            focusColor: Colors.transparent,
+            onTap: () => _openSubject(context, subject),
+            borderRadius: AppRadius.circularMd,
           child: Container(
             padding: ResponsiveUtils.cardPadding(context),
             decoration: BoxDecoration(
@@ -326,6 +329,7 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
                 DirectionalChevron(size: 16),
               ],
             ),
+          ),
           ),
         ),
       ),
