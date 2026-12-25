@@ -5738,6 +5738,13 @@
       "days": { "type": "int" }
     }
   },
+  "welcomeBackExtendedDays": "¡Bienvenido de nuevo! Han pasado {days} días. Empecemos con una sesión corta y enfocada.",
+  "@welcomeBackExtendedDays": {
+    "description": "Mensaje de bienvenida tras una ausencia más larga (14+ días)",
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
   "absenceDetectedTitle": "Ausencia detectada",
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"
@@ -6628,6 +6635,16 @@
   "@backupBoxDbVersion": {
     "description": "Backup box display name for database version"
   },
+  "backupBoxBulkIngestionJobs": "Ingesta masiva",
+  "backupBoxConceptMaps": "Mapas conceptuales",
+  "backupBoxFlashcards": "Tarjetas de repaso",
+  "backupBoxIdleTasks": "Tareas en segundo plano",
+  "backupBoxLearningPreferences": "Preferencias de aprendizaje",
+  "backupBoxLessonFeedback": "Comentarios de lecciones",
+  "backupBoxLessonRecaps": "Resúmenes de clases",
+  "backupBoxPlanAdvisorSuggestions": "Sugerencias del asesor de planes",
+  "backupBoxPlanContext": "Contexto del plan",
+  "backupBoxStudyGuides": "Guías de estudio",
   "apiKeyPlaintextWarning": "Tus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar tus claves API.",
   "@apiKeyPlaintextWarning": {
     "description": "Warning when exporting backup with sensitive data included"
@@ -7119,6 +7136,10 @@
   "reprocess": "Reprocesar",
   "@reprocess": {
     "description": "Button label to reprocess a source"
+  },
+  "sourceProcessingInterrupted": "El procesamiento se interrumpió por un reinicio de la aplicación. Reprocesa esta fuente para continuar.",
+  "@sourceProcessingInterrupted": {
+    "description": "Reason stored on a source whose processing was interrupted by a previous app process"
   },
   "sourcesCount": "{count, plural, =1{1 fuente} other{{count} fuentes}}",
   "@sourcesCount": {
