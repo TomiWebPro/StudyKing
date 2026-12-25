@@ -374,6 +374,29 @@ void main() {
       expect(find.byType(Tab), findsNWidgets(6));
     });
 
+    testWidgets('overflow button is announced as More options, not Settings', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpAndSettle();
+
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(SubjectDetailScreen)),
+      )!;
+      // The tooltip is the accessible name of this icon button; the removed
+      // Semantics wrapper used to announce it as "Settings". Exact-string
+      // matching would miss that wrapper's merged label, so match it as a
+      // pattern: pre-fix one node's label contains "Settings", at head none.
+      final node = tester.getSemantics(find.byIcon(Icons.more_vert));
+      expect(node.tooltip, l10n.moreOptions);
+      expect(
+        find.bySemanticsLabel(RegExp(RegExp.escape(l10n.settings))),
+        findsNothing,
+      );
+      handle.dispose();
+    });
+
     testWidgets('tab bar does not override the theme indicator or label colours', (
       tester,
     ) async {
