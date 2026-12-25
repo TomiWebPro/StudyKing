@@ -16,6 +16,7 @@ import 'package:studyking/features/planner/data/repositories/plan_repository.dar
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show engagementAdherenceRepoProvider, settingsProvider, SettingsController;
@@ -216,14 +217,22 @@ class _ChangingAccuracyMasteryRepository extends MasteryGraphRepository {
 }
 
 /// Mastery service exposing one weak topic, so the end-of-session path has
-/// something to instrument.
+/// something to instrument. Optional errors let a test force the failure
+/// Results the completion path must log instead of dropping (#1662).
 class _FakeMasteryGraphService extends MasteryGraphService {
+  _FakeMasteryGraphService({this.initError, this.weakTopicsError});
+
+  final String? initError;
+  final String? weakTopicsError;
+
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async =>
+      initError == null ? Result.success(null) : Result.failure(initError!);
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
       {String? subjectId}) async {
+    if (weakTopicsError != null) return Result.failure(weakTopicsError!);
     return Result.success([
       MasteryState.initial(studentId: studentId, topicId: 'topic1'),
     ]);
@@ -231,14 +240,21 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 }
 
 /// In-memory plan storage: the tracker's end-of-session adherence block
-/// reads it, so a widget test never opens the real Hive box.
+/// reads it, so a widget test never opens the real Hive box. Optional
+/// errors force the failure Results the completion path must log (#1662).
 class _FakePlanRepository extends PlanRepository {
+  _FakePlanRepository({this.initError, this.loadError});
+
+  final String? initError;
+  final String? loadError;
+
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async =>
+      initError == null ? Result.success(null) : Result.failure(initError!);
 
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
-      Result.success(null);
+      loadError == null ? Result.success(null) : Result.failure(loadError!);
 }
 
 /// Plan storage that reports a plan with one daily plan for today, so the
@@ -310,6 +326,37 @@ class _RecordingMasteryGraphService extends MasteryGraphService {
   }
 }
 
+/// Instrumentation fake for the post-session tracking (#1662): records the
+/// adherence/mastery writes without touching Hive.
+class _FakeInstrumentationService extends InstrumentationService {
+  final List<String> adherenceRecords = [];
+  final List<String> trackedMastery = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> recordPlanAdherence({
+    required String studentId,
+    required int plannedQuestions,
+    required int actualQuestions,
+    required int plannedMinutes,
+    required int actualMinutes,
+    DateTime? date,
+  }) async {
+    adherenceRecords.add(
+        '$studentId:$plannedQuestions:$actualQuestions:$plannedMinutes:$actualMinutes');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> trackMasteryImprovement(
+      String studentId, String topicId) async {
+    trackedMastery.add('$studentId/$topicId');
+    return Result.success(null);
+  }
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
@@ -348,6 +395,25 @@ Widget _buildTestApp(
       },
     ),
   );
+}
+
+/// Drives a background/return cycle through the binding so the tracker's
+/// [WidgetsBindingObserver] receives [didChangeAppLifecycleState]. The full
+/// valid transition sequence is dispatched directly (rather than via a
+/// platform message) so the timers it creates stay inside the fake-async
+/// zone and a leaked one fails the test at teardown.
+void _backgroundAndReturn(WidgetTester tester) {
+  for (final state in const [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ]) {
+    // ignore: invalid_use_of_protected_member
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
 }
 
 void main() {
@@ -1511,6 +1577,7 @@ void main() {
       PlanAdherenceRepository? adherenceRepository,
       MasteryGraphService? masteryGraphService,
       MasteryImprovementTracker? improvementTracker,
+      InstrumentationService? instrumentationService,
       String? fixedStudentId = 'test-student',
     }) {
       return ProviderScope(
@@ -1530,6 +1597,8 @@ void main() {
                   improvementTracker: ref.watch(masteryImprovementTrackerProvider),
                 )),
           ],
+          if (instrumentationService != null)
+            instrumentationServiceProvider.overrideWithValue(instrumentationService),
         ],
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1674,6 +1743,97 @@ void main() {
       expect(find.text('Current Session'), findsOneWidget);
       expect(repo.sessions, isEmpty);
       expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+    });
+
+    testWidgets('resumed timer is cancelled after saving (#1663)',
+        (tester) async {
+      final repo = _FakeSessionRepository();
+      await openAndStart(
+        tester,
+        pushedApp(
+          repo,
+          planRepository: _FakePlanRepository(),
+          masteryGraphService: _FakeMasteryGraphService(),
+          instrumentationService: _FakeInstrumentationService(),
+        ),
+      );
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session Complete'), findsOneWidget);
+
+      // Backgrounding and returning while the End dialog is open restarts
+      // the periodic timer in didChangeAppLifecycleState.
+      _backgroundAndReturn(tester);
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(repo.sessions, hasLength(1));
+      expect(find.text('Current Session'), findsNothing);
+
+      // If the resumed timer survived the save, this Start overwrites the
+      // only reference to it and the test fails at teardown with
+      // "A Timer is still pending even after the widget tree was disposed."
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      expect(find.text('Current Session'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    testWidgets('logs tracking init and read failures instead of dropping them (#1662)',
+        (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        final repo = _FakeSessionRepository();
+        await openAndStart(
+          tester,
+          pushedApp(
+            repo,
+            planRepository: _FakePlanRepository(
+              initError: 'plan box unavailable',
+              loadError: 'plan read failed',
+            ),
+            masteryGraphService: _FakeMasteryGraphService(
+              initError: 'mastery box unavailable',
+              weakTopicsError: 'mastery read failed',
+            ),
+            instrumentationService: _FakeInstrumentationService(),
+          ),
+        );
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pumpAndSettle();
+
+        expect(repo.sessions, hasLength(1));
+        bool logged(String text) =>
+            logs.any((l) => l.contains('[W]') && l.contains(text));
+        expect(logged('Failed to initialize plan repository'), isTrue);
+        expect(
+          logged(
+            'Failed to load plan for ${redactIdentifier('test-student')}',
+          ),
+          isTrue,
+        );
+        expect(logged('Failed to initialize mastery service'), isTrue);
+        expect(
+          logged(
+            'Failed to load weak topics for '
+            '${redactIdentifier('test-student')}',
+          ),
+          isTrue,
+        );
+      } finally {
+        debugPrint = original;
+      }
     });
   });
 }

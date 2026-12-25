@@ -168,10 +168,11 @@ void main() {
           dailyCapMinutesProvider: () => cap,
         );
 
-    Future<void> seedPlannedLesson(DateTime day, int minutes) async {
+    Future<void> seedPlannedLesson(DateTime day, int minutes,
+        {String student = 'test-student'}) async {
       final seeded = Session(
         id: 'already-booked-$minutes',
-        studentId: 'test-student',
+        studentId: student,
         subjectId: 'sub_physics',
         topicId: 'topic-seeded',
         type: SessionType.tutoring,
@@ -182,6 +183,26 @@ void main() {
       );
       await sessionRepo.save(seeded.id, seeded);
     }
+
+    test('another profile cannot block a slot or exhaust the cap', () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final start = DateTime(day.year, day.month, day.day, 10);
+      await seedPlannedLesson(start, 60, student: 'other');
+      final planner = cappedService(60);
+      final result = await planner.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: start,
+        durationMinutes: 30,
+      );
+      expect(result.isSuccess, isTrue, reason: result.error);
+      final conflict = await planner.hasSchedulingConflict(
+        startTime: start,
+        durationMinutes: 30,
+      );
+      expect(conflict.data, isTrue);
+    });
 
     test('booking past the daily cap is blocked and books nothing', () async {
       final day = DateTime.now().add(const Duration(days: 2));
@@ -346,6 +367,29 @@ void main() {
     test('returns false when session does not exist', () async {
       final result = await service.cancelLesson('nonexistent-session');
       expect(result.data, isFalse);
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('returns failure (not false) when reading the session fails', () async {
+      sessionRepo.returnFailureOnGet = true;
+      final result = await service.cancelLesson('some-session');
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotNull);
+    });
+
+    test('returns failure (not false) when saving the cancellation fails',
+        () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final lessons = (await service.getScheduledLessons()).data!;
+      sessionRepo.returnFailureOnSave = true;
+      final result = await service.cancelLesson(lessons.first.id);
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotNull);
     });
 
     test('returns failure when get throws', () async {
@@ -406,6 +450,37 @@ void main() {
         durationMinutes: 30,
       );
       expect(result.data, isFalse);
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('returns failure (not false) when reading the session fails', () async {
+      sessionRepo.returnFailureOnGet = true;
+      final result = await service.rescheduleLesson(
+        sessionId: 'some-session',
+        newStartTime: DateTime.now().add(const Duration(days: 2)),
+        durationMinutes: 30,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotNull);
+    });
+
+    test('returns failure (not false) when saving the reschedule fails',
+        () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final lessons = (await service.getScheduledLessons()).data!;
+      sessionRepo.returnFailureOnSave = true;
+      final result = await service.rescheduleLesson(
+        sessionId: lessons.first.id,
+        newStartTime: DateTime.now().add(const Duration(days: 3)),
+        durationMinutes: 30,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotNull);
     });
 
     test('refuses when the session start changed since the proposal',
@@ -1101,6 +1176,39 @@ void main() {
       expect(task.estimatedInputTokens, greaterThan(0));
     });
 
+    test('still reports booked when the not-ready prep-state save fails '
+        'on the IdleExecutor path (#515)', () async {
+      repo.failSaveFromCall = 2;
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        lessonAgentService: StubLessonAgentService(
+          (s, t, tt, l, f) async => Result.success(buildLesson()),
+        ),
+        idleExecutor: executor,
+      );
+
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      // The session was persisted before the prep-state write failed, so
+      // the booking must report success(true) and stay listed (#515).
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+      expect((await svc.getScheduledLessons()).data, hasLength(1));
+      // Enqueue stays gated on the prep-state save that just failed.
+      expect(executor.prepTasks, isEmpty);
+    });
+
     test('enqueued task links the lesson and marks the session ready', () async {
       String? recordedFeature;
       final svc = createPlannerService(
@@ -1576,6 +1684,123 @@ void main() {
       final missed = (await svc2.getMissedLessons()).data!;
       expect(missed, hasLength(2));
       expect(missed.first.id, 'newer-missed');
+    });
+  });
+
+  group('restoreBookedLessonForTutorSession', () {
+    test('restores the booked in-progress row to planned so it is missed again',
+        () async {
+      final now = DateTime.now();
+      final booked = Session(
+        id: 'booked-crashed',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-crash',
+        type: SessionType.tutoring,
+        startTime: now.subtract(const Duration(hours: 2)),
+        plannedDurationMinutes: 30,
+        status: SessionStatus.inProgress,
+        tutorSessionId: 'tutor-crashed',
+      );
+      await sessionRepo.save(booked.id, booked);
+
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-crashed');
+
+      expect(restored.isSuccess, isTrue);
+      expect(restored.data, 1);
+      final stored = (await sessionRepo.get('booked-crashed')).data!;
+      expect(stored.status, SessionStatus.planned);
+      expect(stored.completed, isFalse);
+      expect(stored.tutorSessionId, 'tutor-crashed');
+      final missed = (await service.getMissedLessons()).data!;
+      expect(missed.map((m) => m.id), contains('booked-crashed'));
+    });
+
+    test('clears an end time set by an earlier sweep', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+        'booked-cancelled',
+        Session(
+          id: 'booked-cancelled',
+          studentId: 'test-student',
+          type: SessionType.tutoring,
+          startTime: now.subtract(const Duration(hours: 30)),
+          plannedDurationMinutes: 30,
+          status: SessionStatus.inProgress,
+          endTime: now.subtract(const Duration(hours: 6)),
+          tutorSessionId: 'tutor-old',
+        ),
+      );
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-old');
+      expect(restored.data, 1);
+      final stored = (await sessionRepo.get('booked-cancelled')).data!;
+      expect(stored.endTime, isNull);
+      expect(stored.status, SessionStatus.planned);
+    });
+
+    test('ignores rows of other tutor sessions and rows not in progress',
+        () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+        'other-tutor',
+        Session(
+          id: 'other-tutor',
+          studentId: 'test-student',
+          startTime: now,
+          status: SessionStatus.inProgress,
+          tutorSessionId: 'tutor-other',
+        ),
+      );
+      await sessionRepo.save(
+        'already-planned',
+        Session(
+          id: 'already-planned',
+          studentId: 'test-student',
+          startTime: now,
+          status: SessionStatus.planned,
+          tutorSessionId: 'tutor-mine',
+        ),
+      );
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-mine');
+      expect(restored.data, 0);
+      expect(
+        (await sessionRepo.get('other-tutor')).data!.status,
+        SessionStatus.inProgress,
+      );
+    });
+
+    test('returns zero for an empty tutor session id', () async {
+      final restored = await service.restoreBookedLessonForTutorSession('');
+      expect(restored.isSuccess, isTrue);
+      expect(restored.data, 0);
+    });
+
+    test('propagates a failed save instead of claiming the restore', () async {
+      await sessionRepo.save(
+        'booked-save-fail',
+        Session(
+          id: 'booked-save-fail',
+          studentId: 'test-student',
+          startTime: DateTime.now(),
+          status: SessionStatus.inProgress,
+          tutorSessionId: 'tutor-fail',
+        ),
+      );
+      sessionRepo.returnFailureOnSave = true;
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-fail');
+      expect(restored.isFailure, isTrue);
+    });
+
+    test('propagates a failed read instead of reporting nothing to restore',
+        () async {
+      sessionRepo.returnFailureOnGetAll = true;
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-any');
+      expect(restored.isFailure, isTrue);
     });
   });
 

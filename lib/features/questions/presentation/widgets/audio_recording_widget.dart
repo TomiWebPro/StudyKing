@@ -87,6 +87,38 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
     if (oldWidget.currentAnswer != widget.currentAnswer) {
       _localAnswer = widget.currentAnswer;
     }
+    // Submitting disables the only stop control, so an in-flight recording
+    // must be stopped here: otherwise the mic and its amplitude polling keep
+    // running until the card is disposed and the student has no way to end
+    // the recording.
+    if (!oldWidget.isSubmitted && widget.isSubmitted && _isRecording) {
+      unawaited(_stopRecordingOnSubmit());
+    }
+  }
+
+  /// Stops a recording that was still running when the question was
+  /// submitted and deletes its temp file.
+  ///
+  /// The answer is already submitted at this point, so the new recording can
+  /// no longer be attached to it; deleting the temp file avoids leaving an
+  /// orphaned recording on disk.
+  Future<void> _stopRecordingOnSubmit() async {
+    unawaited(_amplitudeSubscription?.cancel());
+    _amplitudeSubscription = null;
+    try {
+      final path = await _audioRecorder.stop();
+      if (path != null && path.isNotEmpty) {
+        final file = File(path);
+        if (file.existsSync()) {
+          file.deleteSync();
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to stop recording after submit', e);
+    }
+    if (mounted && _isRecording) {
+      setState(() => _isRecording = false);
+    }
   }
 
   @override
@@ -143,6 +175,15 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
               setState(() {});
             },
           );
+        } else {
+          // A denied microphone grant must never be a silent no-op: the
+          // student would face an unanswerable question with no explanation
+          // (#4116). Mirror the teaching voice bar's denial dialog.
+          _logger.w(
+            'Microphone permission denied; recording not started',
+          );
+          if (!mounted) return;
+          _showPermissionDeniedDialog();
         }
       } catch (e) {
         _logger.w('Failed to start audio recording', e);
@@ -162,6 +203,32 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
         }
       }
     }
+  }
+
+  /// Explains a denied microphone grant and offers a retry, mirroring
+  /// `voice_bar.dart` so both voice entry points behave the same (#4116).
+  void _showPermissionDeniedDialog() {
+    final l10n = AppLocalizations.of(context)!;
+    unawaited(showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.microphonePermissionRequired),
+        content: Text(l10n.micPermissionDenied),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              unawaited(_toggleRecording());
+            },
+            child: Text(l10n.retry),
+          ),
+        ],
+      ),
+    ));
   }
 
   @override
