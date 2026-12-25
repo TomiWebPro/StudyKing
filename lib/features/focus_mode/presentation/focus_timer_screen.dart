@@ -2389,18 +2389,23 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.addSubjectsForFocusHint,
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                TextButton(
+            child: Builder(
+              builder: (context) {
+                final hint = Row(
+                  children: [
+                    Icon(Icons.info_outline,
+                        color: Theme.of(context).colorScheme.primary,
+                        size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        l10n.addSubjectsForFocusHint,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
+                );
+                final addButton = TextButton(
                   onPressed: () async {
                     await Navigator.pushNamed(
                         context, AppRoutes.subjectSelection);
@@ -2409,8 +2414,24 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     await _loadDueCounts();
                   },
                   child: Text(l10n.addSubject),
-                ),
-              ],
+                );
+                // At large text scales the button label cannot share the row
+                // with the hint; stack it so the card grows instead of
+                // overflowing (#3459).
+                if (MediaQuery.textScalerOf(context).scale(13) > 18) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [hint, addButton],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: hint),
+                    const SizedBox(width: 4),
+                    addButton,
+                  ],
+                );
+              },
             ),
           ),
         ),
