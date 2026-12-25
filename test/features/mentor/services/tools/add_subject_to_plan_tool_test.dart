@@ -387,6 +387,7 @@ void main() {
       expect(proposal['requiresConfirmation'], isTrue);
       expect(proposal['proposal']['targetDays'], 365);
       expect(proposal['proposal']['targetHoursPerDay'], 24);
+      gate.beginStudentTurn();
 
       final result = await tool.execute({
         'subjectId': 'bio',
