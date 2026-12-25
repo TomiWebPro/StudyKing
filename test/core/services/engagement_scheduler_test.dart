@@ -957,6 +957,52 @@ class _FlakyDailyReminderNotificationService extends NotificationService {
   }
 }
 
+/// Notification service stub whose daily-reminder platform calls complete
+/// after configurable delays, used to verify overlapping settings syncs are
+/// serialized so a slow stale sync cannot finish last and win (#1577).
+class _DelayedDailyReminderNotificationService extends NotificationService {
+  final List<({String action, int hour, int minute})> actions = [];
+  final List<Duration> callDelays = [
+    const Duration(milliseconds: 100),
+    const Duration(milliseconds: 10),
+  ];
+  int _platformCalls = 0;
+
+  Duration _nextDelay() {
+    final index = _platformCalls < callDelays.length
+        ? _platformCalls
+        : callDelays.length - 1;
+    _platformCalls++;
+    return callDelays[index];
+  }
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+    tz.Location? location,
+  }) async {
+    await Future<void>.delayed(_nextDelay());
+    actions.add((action: 'arm', hour: remindAt.hour, minute: remindAt.minute));
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> cancelNotification(int id) async {
+    await Future<void>.delayed(_nextDelay());
+    actions.add((action: 'cancel', hour: -1, minute: -1));
+    return Result.success(null);
+  }
+}
+
 /// Clock stub returning a fixed instant, used to pin the
 /// scheduler's day-count arithmetic to dates around a DST
 /// transition without depending on the test process timezone.
@@ -3691,6 +3737,65 @@ void main() {
         await scheduler.runDailyChecksNow();
         expect(notif.lessonReminders, hasLength(1));
       });
+
+      test('a restart inside the window does not post a second reminder for the same lesson',
+          () async {
+        // Regression (#1579): the dedupe set was process-local, so a
+        // restart inside the 30-minute window re-notified the lesson with
+        // a fresh notification id and stacked a duplicate in the shade.
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('notified_lesson_reminder_keys');
+        addTearDown(() => box.delete('notified_lesson_reminder_keys'));
+
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-restart'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final first = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+        await first.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+        first.dispose();
+
+        // Simulate a process restart: the new scheduler starts with an
+        // empty in-memory set and must restore the persisted keys.
+        final second = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+        await second.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+      });
+
+      test('persisted dedupe keys are pruned once the lesson leaves the window',
+          () async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('notified_lesson_reminder_keys');
+        addTearDown(() => box.delete('notified_lesson_reminder_keys'));
+
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-prune'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(box.get('notified_lesson_reminder_keys'), isNotEmpty);
+
+        // The lesson is completed/removed: its key must be pruned instead
+        // of keeping the persisted dedupe set growing forever.
+        planner.lessons.clear();
+        await scheduler.runDailyChecksNow();
+        expect(box.get('notified_lesson_reminder_keys'), isNull);
+      });
+
     });
 
     group('startup applies saved settings before notifying (#1602)', () {
@@ -4133,6 +4238,104 @@ void main() {
 
         expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
         expect(notif.dailyReminders, hasLength(1));
+      });
+
+      test('rapid on/off/on toggling ends with the OS alarm matching the final setting',
+          () async {
+        // Regression (#1577): overlapping fire-and-forget syncs raced. With
+        // a slow first arm, the stale sync finished last and left the alarm
+        // on the old spec while the toggle read the new one.
+        final notif = _DelayedDailyReminderNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        final first = scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 0,
+        ));
+        final second = scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: false,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 0,
+        ));
+        final third = scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 30,
+        ));
+        await Future.wait([first, second, third]);
+
+        expect(notif.actions, isNotEmpty);
+        expect(notif.actions.last.action, 'arm');
+        expect(notif.actions.last.hour, 8);
+        expect(notif.actions.last.minute, 30);
+      });
+
+      test('the applied-spec cache never records a spec that is not the current one',
+          () async {
+        final notif = _DelayedDailyReminderNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        await Future.wait([
+          scheduler.updateSettings(SettingsBox(
+            dailyReminderEnabled: true,
+            dailyReminderHour: 7,
+            dailyReminderMinute: 0,
+          )),
+          scheduler.updateSettings(SettingsBox(
+            dailyReminderEnabled: false,
+            dailyReminderHour: 7,
+            dailyReminderMinute: 0,
+          )),
+          scheduler.updateSettings(SettingsBox(
+            dailyReminderEnabled: true,
+            dailyReminderHour: 8,
+            dailyReminderMinute: 30,
+          )),
+        ]);
+
+        // Re-applying the final setting must be a cache hit: if a stale spec
+        // had been recorded, the alarm would be re-registered here.
+        notif.actions.clear();
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 30,
+        ));
+        expect(notif.actions, isEmpty);
+      });
+
+      test('a failed arm is reported to the caller instead of success',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        final result = await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        ));
+
+        expect(result.isFailure, isTrue);
+      });
+
+      test('a failed cancel is reported to the caller instead of success',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService()..failArms = false;
+        final scheduler = reminderScheduler(notif);
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        ));
+
+        final result = await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: false,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        ));
+
+        expect(result.isFailure, isTrue);
       });
     });
 

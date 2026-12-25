@@ -1123,7 +1123,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // running re-arms the daily reminder in the new zone (#1576). The
       // applied-spec dedupe keeps this a no-op when nothing changed.
       final settings = ref.read(settingsProvider);
-      unawaited(_scheduler?.updateSettings(settings));
+      final scheduler = _scheduler;
+      if (scheduler != null) {
+        unawaited(scheduler.updateSettings(settings).then((result) {
+          if (result.isFailure) {
+            _mainLogger.w(
+              'Failed to sync engagement reminder settings: ${result.error}',
+            );
+          }
+        }));
+      }
     }
   }
 
@@ -1229,7 +1238,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // apply settings before init() (init delivers the weekly digest and
       // runs the first lesson check, #474), then init once per instance.
       final scheduler = ref.read(engagementSchedulerProvider);
-      await scheduler.updateSettings(settings);
+      final settingsResult = await scheduler.updateSettings(settings);
+      if (settingsResult.isFailure) {
+        _mainLogger.w(
+          'Failed to sync engagement reminder settings: ${settingsResult.error}',
+        );
+      }
       if (!identical(_scheduler, scheduler)) {
         final initResult = await scheduler.init();
         if (initResult.isFailure) {
