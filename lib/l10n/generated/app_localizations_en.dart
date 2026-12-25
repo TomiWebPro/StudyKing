@@ -4531,6 +4531,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String welcomeBackExtendedDays(int days) {
+    return 'Welcome back! It\'s been $days days - let\'s start with one short, focused session.';
+  }
+
+  @override
   String get absenceDetectedTitle => 'Absence Detected';
 
   @override
@@ -5219,6 +5224,36 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupBoxDbVersion => 'DB Version';
+
+  @override
+  String get backupBoxBulkIngestionJobs => 'Bulk Ingestion';
+
+  @override
+  String get backupBoxConceptMaps => 'Concept Maps';
+
+  @override
+  String get backupBoxFlashcards => 'Flashcards';
+
+  @override
+  String get backupBoxIdleTasks => 'Idle Tasks';
+
+  @override
+  String get backupBoxLearningPreferences => 'Learning Preferences';
+
+  @override
+  String get backupBoxLessonFeedback => 'Lesson Feedback';
+
+  @override
+  String get backupBoxLessonRecaps => 'Lesson Recaps';
+
+  @override
+  String get backupBoxPlanAdvisorSuggestions => 'Plan Advisor Suggestions';
+
+  @override
+  String get backupBoxPlanContext => 'Plan Context';
+
+  @override
+  String get backupBoxStudyGuides => 'Study Guides';
 
   @override
   String get apiKeyPlaintextWarning =>
