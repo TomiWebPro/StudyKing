@@ -2235,7 +2235,7 @@ void main() {
 
         intentResolver.scriptStudent(
             decided(ConversationIntent.posesExercise));
-        await manager.processImage('fakeBase64Data').toList();
+        await manager.processImage(_jpegPayload).toList();
 
         // The folded judgement ran on the image turn and captured the
         // pending question before the image was routed as an answer.
@@ -2260,7 +2260,7 @@ void main() {
         // surfaces: a failed turn must never look like a successful
         // completion (failure-as-empty).
         await expectLater(
-          manager.processImage('fakeBase64Data').toList(),
+          manager.processImage(_jpegPayload).toList(),
           throwsA(isA<Exception>()),
         );
         expect(
