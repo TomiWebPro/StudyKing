@@ -101,6 +101,28 @@ class _ControlledSettingsRepository extends SettingsRepository {
   }
 }
 
+/// Repository whose write succeeds but whose follow-up reload can fail, to
+/// exercise the degraded outcome (#2679).
+class _WriteThenFailRepository extends SettingsRepository {
+  _WriteThenFailRepository(this._settings);
+
+  SettingsBox _settings;
+  bool failReload = false;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    if (failReload) return Result.failure('reload failed');
+    return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    _settings = _settings.copyWith(boldText: update.boldText);
+    return Result.success(null);
+  }
+
+}
+
 /// Repository whose [getSettings] stays pending until the test completes it,
 /// while every write succeeds immediately: lets a test dispose a controller
 /// mid-operation and then complete the in-flight reload (#624).
@@ -302,8 +324,7 @@ void main() {
       });
     });
 
-    group('SettingsController load retry (#2017)', () {
-      test('a failed initial load is retried by the next loadSettings()',
+    group('SettingsController load retry (#2017)', () {      test('a failed initial load is retried by the next loadSettings()',
           () async {
         final repo =
             _FlakySettingsRepository(SettingsBox(selectedModel: 'recovered'));
@@ -341,6 +362,39 @@ void main() {
         await controller.loadSettings();
         await controller.loadSettings();
         expect(repo.getSettingsCallCount, 1);
+      });
+    });
+
+    group('SettingsController update outcome (#2679)', () {
+      test('a failed reload keeps the persisted value and reports the reload failure',
+          () async {
+        final repo = _WriteThenFailRepository(SettingsBox(boldText: false));
+        final controller = SettingsController(repo);
+        await controller.loadSettings();
+        expect(controller.state.boldText, isFalse);
+
+        repo.failReload = true;
+        final result =
+            await controller.updateSettings(const SettingsUpdate(boldText: true));
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.reloadError, isNotNull);
+        expect(result.data!.isFullyApplied, isFalse);
+        // The saved value stays on screen instead of snapping back.
+        expect(controller.state.boldText, isTrue);
+      });
+
+      test('a successful reload reports a fully applied outcome', () async {
+        final repo = _WriteThenFailRepository(SettingsBox(boldText: false));
+        final controller = SettingsController(repo);
+        await controller.loadSettings();
+
+        final result =
+            await controller.updateSettings(const SettingsUpdate(boldText: true));
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.isFullyApplied, isTrue);
+        expect(controller.state.boldText, isTrue);
       });
     });
 

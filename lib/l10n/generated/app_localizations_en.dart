@@ -827,6 +827,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get requestTimeout => 'Request Timeout';
 
   @override
+  String requestTimeoutOutOfRange(int min, int max) {
+    return 'The saved timeout is outside the supported $min-$max second range. Move the slider to choose a new value.';
+  }
+
+  @override
   String secondsValue(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -105,7 +105,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+            content: Text(l10n.backupExportFailedWithError(
+              snapshot.error ?? l10n.somethingWentWrong,
+            )),
           ));
         }
         return false;
@@ -211,6 +213,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         messenger.showSnackBar(SnackBar(content: Text(failureText)));
       }
       return false;
+    }
+    final outcome = result.data;
+    if (outcome != null && !outcome.isFullyApplied) {
+      // The write succeeded and the UI keeps the new value, but a follow-up
+      // step failed; report it instead of presenting a clean success.
+      _logger.w(
+        'Settings saved with degraded outcome: '
+        'providerSaveError=${outcome.providerSaveError}, '
+        'reloadError=${outcome.reloadError}',
+      );
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(failureText)));
+      }
     }
     return true;
   }
@@ -869,7 +884,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showTimeoutDialog(int currentTimeout) {
     final l10n = AppLocalizations.of(context)!;
-    double selected = currentTimeout.clamp(30, 300).toDouble();
+    const min = SettingsBox.minRequestTimeoutSeconds;
+    const max = SettingsBox.maxRequestTimeoutSeconds;
+    // The stored timeout is data; the slider range is presentation. Never
+    // clamp it on display and then persist the clamp: an out-of-range value
+    // is shown as-is with a warning and Save stays disabled until the user
+    // actually moves the slider (#2705).
+    double selected = currentTimeout.toDouble();
+    var sliderTouched = false;
+    final isOutOfRange = currentTimeout < min || currentTimeout > max;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -877,29 +900,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.requestTimeout),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(l10n.secondsValue(selected.round())),
+            if (isOutOfRange && !sliderTouched)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  l10n.requestTimeoutOutOfRange(min, max),
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
+              ),
             Semantics(
               label: l10n.requestTimeout,
               slider: true,
               value: selected.round().toString(),
               child: Slider(
-                value: selected,
-                min: 30,
-                max: 300,
+                value: selected.clamp(min, max).toDouble(),
+                min: min.toDouble(),
+                max: max.toDouble(),
                 divisions: 27,
-                onChanged: (value) => setInnerState(() => selected = value),
+                onChanged: (value) => setInnerState(() {
+                  selected = value;
+                  sliderTouched = true;
+                }),
               ),
             ),
           ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             FilledButton(
-              onPressed: () async {
-                final saved = await _persistSettings(
-                  SettingsUpdate(requestTimeoutSeconds: selected.round()),
-                  l10n,
-                );
-                if (saved && ctx.mounted) Navigator.pop(ctx);
-              },
+              onPressed: isOutOfRange && !sliderTouched
+                  ? null
+                  : () async {
+                      final saved = await _persistSettings(
+                        SettingsUpdate(requestTimeoutSeconds: selected.round()),
+                        l10n,
+                      );
+                      if (saved && ctx.mounted) Navigator.pop(ctx);
+                    },
               child: Text(l10n.save),
             ),
           ],
@@ -1464,7 +1500,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                l10n.backupExportFailedWithError(snapshot.error!),
+                l10n.backupExportFailedWithError(
+                  snapshot.error ?? l10n.somethingWentWrong,
+                ),
               ),
             ),
           );
@@ -1792,7 +1830,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
                 content: Text(l10n.backupExportFailedWithError(
-                    result.error ?? l10n.somethingWentWrong))),
+                  result.error ?? l10n.somethingWentWrong,
+                ))),
           );
         }
       }
@@ -2066,7 +2105,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(l10n.importFailedWithError(
-                restore.error ?? l10n.somethingWentWrong)),
+              restore.error ?? l10n.somethingWentWrong,
+            )),
           ));
         }
         return;
@@ -2514,9 +2554,9 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
-    // A retry must clear the previous error first, otherwise a successful
-    // reload would still render the stale error view.
     if (_error != null) {
+      // Retry: clear the previous failure and show the spinner again,
+      // otherwise a successful retry keeps rendering the error view.
       setState(() {
         _error = null;
         _isLoading = true;
@@ -2596,14 +2636,14 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
     }
 
-    if (_error != null) {
-      final loadError = _error ?? '';
+    final error = _error;
+    if (error != null) {
       return Container(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(loadError, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             const SizedBox(height: 16),
             TextButton(onPressed: _loadModels, child: Text(l10n.retry)),
           ],

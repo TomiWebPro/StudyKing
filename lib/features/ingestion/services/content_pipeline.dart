@@ -399,6 +399,7 @@ class ContentPipeline {
       case ResultErrorKind.responseTooLarge:
         return l10n.pipelineErrorMalformedResponse;
       case ResultErrorKind.network:
+      case ResultErrorKind.invalidValue:
       case ResultErrorKind.unknown:
         return msg;
     }

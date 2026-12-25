@@ -35,6 +35,32 @@ void main() {
     });
 
     testWidgets(
+        'null-error failure shows the generic message instead of crashing (#2381)',
+        (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      fakeRepo.updateFailureError = null;
+      addTearDown(() {
+        fakeRepo.failUpdateSettings = false;
+        fakeRepo.updateFailureError = 'Simulated update failure';
+      });
+
+      await pumpWithSettings(
+        tester,
+        initialSettings: SettingsBox(boldText: false),
+      );
+
+      final tile = find.widgetWithText(SwitchListTile, 'Bold Text');
+      expect(tile, findsOneWidget);
+      await tester.tap(tile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(fakeRepo.settings.boldText, isFalse);
+    });
+
+    testWidgets(
         'failing theme write is surfaced and dialog does not close as saved (#2261)',
         (tester) async {
       fakeRepo.failUpdateSettings = true;

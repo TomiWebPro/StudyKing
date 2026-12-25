@@ -112,6 +112,25 @@ void _notifySetters<T>(
   }
 }
 
+/// Outcome of a settings write that was persisted.
+///
+/// A plain success cannot express "written, but the follow-up read (or the
+/// provider save) failed". Callers that only branch on [Result.isFailure]
+/// would lose that signal while the UI must keep showing the persisted
+/// value, so the degraded facts travel with the success (#2679).
+class SettingsUpdateOutcome {
+  const SettingsUpdateOutcome({this.providerSaveError, this.reloadError});
+
+  /// Why the LLM provider could not be saved, or null when it was.
+  final String? providerSaveError;
+
+  /// Why settings could not be reloaded after the write, or null.
+  final String? reloadError;
+
+  /// Whether the write and every follow-up step succeeded.
+  bool get isFullyApplied => providerSaveError == null && reloadError == null;
+}
+
 class SettingsController extends StateNotifier<SettingsBox> {
   static final Logger _logger = const Logger('SettingsController');
   final SettingsRepository _repository;
@@ -182,7 +201,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<Result<void>> updateSettings(
+  Future<Result<SettingsUpdateOutcome>> updateSettings(
     SettingsUpdate update, {
     LlmProvider? llmProvider,
   }) async {
@@ -191,21 +210,60 @@ class SettingsController extends StateNotifier<SettingsBox> {
       _logger.w('Error updating settings: ${updateResult.error}');
       return Result.failure(updateResult.error);
     }
+
+    // The write is persisted: keep the new values visible even if the
+    // reload below fails, so the UI never snaps back to the old value.
+    if (mounted) {
+      state = state.copyWith(
+        apiBaseUrl: update.apiBaseUrl,
+        selectedModel: update.selectedModel,
+        llmProviderName: update.llmProviderName,
+        lastConnectionTestMs: update.lastConnectionTestMs,
+        lastLlmError: update.lastLlmError,
+        backupLlmProviderName: update.backupLlmProviderName,
+        backupBaseUrl: update.backupBaseUrl,
+        backupModel: update.backupModel,
+        themeModeEnum: update.themeMode,
+        fontSize: update.fontSize,
+        studyRemindersEnabled: update.studyRemindersEnabled,
+        requestTimeoutSeconds: update.requestTimeoutSeconds,
+        sessionDurationMinutes: update.sessionDurationMinutes,
+        highContrastEnabled: update.highContrastEnabled,
+        largeTouchTargets: update.largeTouchTargets,
+        reduceMotion: update.reduceMotion,
+        boldText: update.boldText,
+        revisionRemindersEnabled: update.revisionRemindersEnabled,
+        lessonNotificationsEnabled: update.lessonNotificationsEnabled,
+        overworkAlertsEnabled: update.overworkAlertsEnabled,
+        planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
+        weeklyDigestEnabled: update.weeklyDigestEnabled,
+        breakDurationSeconds: update.breakDurationSeconds,
+        dailyReminderHour: update.dailyReminderHour,
+        dailyReminderMinute: update.dailyReminderMinute,
+        firstFocusVisit: update.firstFocusVisit,
+        dailyReminderEnabled: update.dailyReminderEnabled,
+        ocrMode: update.ocrMode,
+      );
+    }
+
     if (llmProvider != null) {
       final providerResult = await _repository.saveProvider(llmProvider);
       if (providerResult.isFailure) {
+        // #161 (merged): a failed provider write is a failure, not a soft
+        // outcome - the caller must not present it as saved.
         _logger.w('Error saving provider: ${providerResult.error}');
         return Result.failure(providerResult.error ?? 'Failed to save provider');
       }
     }
+
     final settingsResult = await _repository.getSettings();
-    if (settingsResult.isSuccess) {
+    if (settingsResult.isSuccess && settingsResult.data != null) {
       if (mounted) state = settingsResult.data!;
-      return Result.success(null);
-    } else {
-      _logger.w('Error loading settings after update: ${settingsResult.error}');
-      return Result.failure(settingsResult.error);
+      return Result.success(const SettingsUpdateOutcome());
     }
+    final reloadError = settingsResult.error ?? 'Failed to reload settings';
+    _logger.w('Error loading settings after update: $reloadError');
+    return Result.success(SettingsUpdateOutcome(reloadError: reloadError));
   }
 
   Future<Result<void>> saveApiKey(String key) async {
@@ -224,6 +282,19 @@ class SettingsController extends StateNotifier<SettingsBox> {
       settingsResult.error ?? 'Failed to load settings after saving API key',
     );
   }
+
+  /// Persists the daily study cap (minutes, 0 = no limit) through the
+  /// settings repository and reports the write outcome to the caller.
+  Future<Result<void>> setDailyCapMinutes(int minutes) =>
+      _repository.setDailyCapMinutes(minutes);
+
+  /// Persists the auto-backup interval (days, 0 = never).
+  Future<Result<void>> setAutoBackupIntervalDays(int days) =>
+      _repository.setAutoBackupIntervalDays(days);
+
+  /// Persists one spaced-repetition tuning value.
+  Future<Result<void>> setSpacedRepetitionValue(String key, int value) =>
+      _repository.setSpacedRepetitionValue(key, value);
 
   Future<void> updateStats({
     int? sessionCount,

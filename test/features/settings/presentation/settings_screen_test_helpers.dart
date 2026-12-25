@@ -41,6 +41,7 @@ class FakeSettingsRepository implements SettingsRepository {
   bool failAuxiliaryRead = false;
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
+  String? updateFailureError = 'Simulated update failure';
 
   /// Counts [getSettings] calls so tests can observe a provider invalidation
   /// (a new controller instance loads the settings again).
@@ -83,7 +84,7 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
-    if (failUpdateSettings) return Result.failure('Simulated update failure');
+    if (failUpdateSettings) return Result.failure(updateFailureError);
     settings = SettingsBox(
       apiKey: update.apiKey ?? settings.apiKey,
       apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,
@@ -152,6 +153,14 @@ class FakeSettingsRepository implements SettingsRepository {
     auxiliaryValues[key] = value;
     return Result.success(null);
   }
+
+  @override
+  Future<Result<void>> setDailyCapMinutes(int minutes) async => Result.success(null);
+  @override
+  Future<Result<void>> setAutoBackupIntervalDays(int days) async => Result.success(null);
+  @override
+  Future<Result<void>> setSpacedRepetitionValue(String key, int value) async =>
+      Result.success(null);
 }
 
 final fakeRepo = FakeSettingsRepository();
@@ -803,6 +812,45 @@ class TimeoutSettingsHttpOverride extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) =>
       _FakeHttpClient(200, '', hang: true);
+}
+
+/// Fails the first model-list request and succeeds afterwards, so a Retry
+/// can be driven from failure to success in one test (#2693).
+class RetrySettingsHttpOverride extends HttpOverrides {
+  final _RetryOnceHttpClient _client = _RetryOnceHttpClient();
+
+  /// Lets the successful retry response complete, so the in-flight spinner
+  /// can be observed deterministically.
+  void releaseSuccess() => _client.releaseSuccess();
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => _client;
+}
+
+class _RetryOnceHttpClient extends _FakeHttpClient {
+  _RetryOnceHttpClient()
+      : super(
+          200,
+          '{"data": [{"id": "openai/gpt-4o", "name": "GPT-4o", '
+          '"providers": {"openrouter": {"id": "openrouter"}}}]}',
+        );
+
+  int requests = 0;
+  final Completer<void> _successGate = Completer<void>();
+
+  void releaseSuccess() {
+    if (!_successGate.isCompleted) _successGate.complete();
+  }
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    requests++;
+    if (requests == 1) {
+      throw const SocketException('Connection refused (first attempt)');
+    }
+    await _successGate.future;
+    return super.openUrl(method, url);
+  }
 }
 
 /// Serves [responses] in order, one per created [HttpClient], repeating the

@@ -143,6 +143,13 @@ class FakeSettingsRepository implements SettingsRepository {
   Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
       Result.success(defaultValue);
   @override
+  Future<Result<void>> setDailyCapMinutes(int minutes) async => Result.success(null);
+  @override
+  Future<Result<void>> setAutoBackupIntervalDays(int days) async => Result.success(null);
+  @override
+  Future<Result<void>> setSpacedRepetitionValue(String key, int value) async =>
+      Result.success(null);
+  @override
   Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async =>
       Result.success(null);
 }
@@ -196,18 +203,20 @@ class _TestSettingsNotifier extends SettingsController {
   _TestSettingsNotifier() : super(fakeApiRepo);
 
   @override
-  Future<Result<void>> updateSettings(
+  Future<Result<SettingsUpdateOutcome>> updateSettings(
     SettingsUpdate update, {
     LlmProvider? llmProvider,
   }) async {
     final result = await fakeApiRepo.updateSettings(update);
-    if (result.isFailure) return result;
+    if (result.isFailure) return Result.failure(result.error);
     if (llmProvider != null) {
       final providerResult = await fakeApiRepo.saveProvider(llmProvider);
-      if (providerResult.isFailure) return providerResult;
+      if (providerResult.isFailure) {
+        return Result.failure(providerResult.error);
+      }
     }
     state = fakeApiRepo._settings;
-    return Result.success(null);
+    return Result.success(const SettingsUpdateOutcome());
   }
 }
 

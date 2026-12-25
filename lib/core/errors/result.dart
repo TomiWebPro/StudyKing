@@ -16,6 +16,8 @@ enum ResultErrorKind {
   modelNotFound,
   malformedResponse,
   unreadableFile,
+  /// A value was well-formed but outside the range the writer accepts.
+  invalidValue,
 
   /// The file is a valid document but its content is encrypted (e.g. a
   /// password-protected PDF), so it cannot be read without a password.

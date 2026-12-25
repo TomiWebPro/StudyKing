@@ -943,6 +943,18 @@
   "@requestTimeout": {
     "description": "Tile title for request timeout setting"
   },
+  "requestTimeoutOutOfRange": "The saved timeout is outside the supported {min}-{max} second range. Move the slider to choose a new value.",
+  "@requestTimeoutOutOfRange": {
+    "description": "Warning shown when the stored request timeout cannot be represented by the slider",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
   "secondsValue": "{count,plural,=1{1 second} other{{count} seconds}}",
   "@secondsValue": {
     "description": "Duration in seconds",

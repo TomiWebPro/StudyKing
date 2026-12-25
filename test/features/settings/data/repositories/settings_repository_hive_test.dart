@@ -854,6 +854,47 @@ void main() {
         expect(settings.fontSize, equals(22.0));
         expect(settings.totalSessionCount, equals(7));
       });
+
+      test('rejects an out-of-range request timeout without persisting it (#2705)', () async {
+        await repository.updateSettings(const SettingsUpdate(requestTimeoutSeconds: 300));
+
+        final rejected = await repository.updateSettings(
+          const SettingsUpdate(requestTimeoutSeconds: 600),
+        );
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.errorKind, ResultErrorKind.invalidValue);
+
+        // The stored value is untouched: 600 was never written.
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.requestTimeoutSeconds, equals(300));
+      });
+    });
+
+    group('scalar settings writes (#2694)', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('daily cap, auto-backup interval and SR values persist through the repository',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+
+        expect((await repository.setDailyCapMinutes(45)).isSuccess, isTrue);
+        expect((await repository.setAutoBackupIntervalDays(7)).isSuccess, isTrue);
+        expect((await repository.setSpacedRepetitionValue('srDailyReviewLimit', 20)).isSuccess,
+            isTrue);
+
+        expect(box.get('dailyCapMinutes'), equals(45));
+        expect(box.get('autoBackupIntervalDays'), equals(7));
+        expect(box.get('srDailyReviewLimit'), equals(20));
+      });
+
+      test('returns failure instead of throwing when the box is unavailable', () async {
+        final uninitialized = SettingsRepository();
+        final result = await uninitialized.setDailyCapMinutes(30);
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
+      });
     });
 
     group('write failure leaves settings and keys consistent', () {
