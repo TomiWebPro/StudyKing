@@ -36,12 +36,11 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       correctCount: fields[13] as int? ?? 0,
       confidenceRating: fields[14] as int? ?? 0,
       participationMessages: fields[15] as int? ?? 0,
-      generatedAt: fields[16] != null
-          ? DateTimeCodec.decode(
-              fields[16] as int,
-              isUtc: fields[18] as bool? ?? false,
-            )
-          : DateTime.now(),
+      generatedAt: DateTimeCodec.decodeOrUnknown(
+        fields[16] as int?,
+        isUtc: fields[18] as bool? ?? false,
+        context: 'LessonRecapModel ${fields[0]} generatedAt',
+      ),
       providerName: fields[17] as String?,
     );
   }

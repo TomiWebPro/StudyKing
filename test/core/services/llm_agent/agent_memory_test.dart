@@ -135,10 +135,11 @@ void main() {
     late AgentMemoryStore store;
 
     setUpAll(() {
-      // Keep Hive's scratch files inside the package instead of /tmp.
-      final scratch = Directory('${Directory.current.path}/.dart_tool/agent_memory_test_$pid')
-        ..createSync(recursive: true);
-      hivePath = scratch.path;
+      // Bootstrap-consistent: an isolated temp directory, never a shared or
+      // application path (AGENTS.md / docs/development/testing.md).
+      hivePath = Directory.systemTemp
+          .createTempSync('agent_memory_test_$pid')
+          .path;
       Hive.init(hivePath);
     });
 

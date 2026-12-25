@@ -53,7 +53,7 @@ import '../../../helpers/visual_goldens.dart';
 /// All Riverpod overrides use hand-written fakes (not `mockito`/`mocktail`) per
 /// `AGENTS.md`. No Hive I/O: `StudentIdService.getStudentId()` returns a UUID
 /// without requiring Hive box initialization.
-Widget _buildMentorScreen(
+Widget buildMentorGolden(
   Locale locale,
   ThemeMode theme,
   double textScale, {
@@ -61,24 +61,9 @@ Widget _buildMentorScreen(
   List<Session> lessons = const [],
   ThemeData? themeOverride,
 }) {
-  final themeData = themeOverride ??
-      (theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme());
-  return MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: locale,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    theme: themeData,
-    darkTheme: themeData,
-    themeMode: theme,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
+  return screenGoldenApp(
     // MentorScreen already contains its own Scaffold.
-    home: ProviderScope(
+    ProviderScope(
       overrides: [
         databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
         sourceRepositoryProvider.overrideWithValue(
@@ -115,6 +100,10 @@ Widget _buildMentorScreen(
       ],
       child: const MentorScreen(),
     ),
+    locale: locale,
+    theme: theme,
+    textScale: textScale,
+    themeData: themeOverride,
   );
 }
 
@@ -152,7 +141,7 @@ void _expectRetryColors(WidgetTester tester, AppLocalizations l10n) {
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  visualMatrix('mentor_screen', _buildMentorScreen);
+  visualMatrix('mentor_screen', buildMentorGolden);
 
   for (final (label, theme) in [
     ('dark', AppTheme.darkTheme()),
@@ -167,7 +156,7 @@ void main() {
           tester.view.physicalSize = size;
           addTearDown(tester.view.reset);
           const locale = Locale('en');
-          await tester.pumpWidget(_buildMentorScreen(
+          await tester.pumpWidget(buildMentorGolden(
             locale,
             ThemeMode.light,
             1,
@@ -185,7 +174,7 @@ void main() {
   for (final retry in [false, true]) {
     interactiveGoldens(
       retry ? 'mentor_retry' : 'mentor_conversation',
-      (locale, mode, scale) => _buildMentorScreen(
+      (locale, mode, scale) => buildMentorGolden(
         locale,
         mode,
         scale,
@@ -280,7 +269,7 @@ void main() {
             final lesson = upcomingLesson(locale);
             final theme = AppTheme.lightTheme(largeTouchTargets: largeTargets);
             await tester.pumpWidget(
-              _buildMentorScreen(
+              buildMentorGolden(
                 locale,
                 ThemeMode.light,
                 1,
@@ -321,7 +310,7 @@ void main() {
 
   interactiveGoldens(
     'mentor_upcoming',
-    (locale, mode, scale) => _buildMentorScreen(
+    (locale, mode, scale) => buildMentorGolden(
       locale,
       mode,
       scale,

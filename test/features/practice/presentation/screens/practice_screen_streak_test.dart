@@ -45,6 +45,29 @@ Session _sessionOnWithoutDuration(int day) => Session(
 
 void main() {
   group('computePracticeStreak', () {
+    test('bridges a planned rest day between practice days (#3958)', () {
+      // Qualifying 2026-03-19, planned rest 2026-03-20, now 2026-03-21:
+      // without rest days the walk anchors on the 21st (grace), sees the
+      // 20th missing and returns 0, losing the run before the rest day.
+      final sessions = [_sessionOn(19)];
+      expect(
+        computePracticeStreak(
+          now: DateTime(2026, 3, 21, 9),
+          sessions: sessions,
+          allMastery: const [],
+        ),
+        0,
+      );
+      expect(
+        computePracticeStreak(
+          now: DateTime(2026, 3, 21, 9),
+          sessions: sessions,
+          allMastery: const [],
+          restDays: {DateTime(2026, 3, 20)},
+        ),
+        1,
+      );
+    });
     test('counts activity on the spring-forward transition day', () {
       // Europe/Berlin springs forward on 2026-03-29, so that
       // calendar day is 23h long. Walking back from the 2026-03-31

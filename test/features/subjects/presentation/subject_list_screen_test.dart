@@ -7,6 +7,9 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -130,6 +133,8 @@ Widget _buildTestApp(
   SubjectRepository repo, {
   TestNavigatorObserver? navigatorObserver,
   SessionRepository? sessionRepo,
+  ThemeData? theme,
+  ThemeData? darkTheme,
 }) {
   return ProviderScope(
     overrides: [
@@ -139,6 +144,8 @@ Widget _buildTestApp(
       ),
     ],
     child: MaterialApp(
+      theme: theme,
+      darkTheme: darkTheme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
@@ -174,6 +181,34 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.add), findsOneWidget);
+    });
+
+    testWidgets('1999: the entries follow a change of light', (tester) async {
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Mathematics', code: 'MATH101'));
+      final repo = _FakeSubjectRepository(box);
+
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      ThemeData theme(Brightness brightness) =>
+          AppTheme.archive1999Theme(brightness: brightness);
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        theme: theme(Brightness.light),
+        darkTheme: theme(Brightness.dark),
+      ));
+      for (final brightness in [
+        Brightness.dark,
+        Brightness.light,
+        Brightness.dark,
+      ]) {
+        tester.platformDispatcher.platformBrightnessTestValue = brightness;
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<Text>(find.text('Mathematics')).style?.color,
+          theme(brightness).extension<R99Style>()!.text,
+          reason: '$brightness',
+        );
+      }
     });
 
     testWidgets('displays list of subjects', (tester) async {
@@ -228,6 +263,21 @@ void main() {
 
       expect(repo.getAllCalls, callsAfterFirstBuild);
       expect(find.text('Mathematics'), findsOneWidget);
+    });
+
+    testWidgets('shows a subject that was added on another tab', (tester) async {
+      final box = _FakeSubjectBox();
+      await tester.pumpWidget(_buildTestApp(_FakeSubjectRepository(box)));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics'), findsNothing);
+
+      box.addSubject(_subject(id: '1', name: 'Physics'));
+      ProviderScope.containerOf(tester.element(find.byType(SubjectListScreen)))
+          .read(subjectsRevisionProvider.notifier)
+          .state++;
+      await tester.pumpAndSettle();
+
+      expect(find.text('Physics'), findsOneWidget);
     });
 
     testWidgets('displays subject cards with icons', (tester) async {

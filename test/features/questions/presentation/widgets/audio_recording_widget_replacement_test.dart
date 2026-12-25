@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -124,7 +125,8 @@ void main() {
     final files = recordingsDir.listSync().whereType<File>().toList();
     expect(files, hasLength(1),
         reason: 'only the latest recording may remain on disk');
-    expect(files.single.path, answers.last);
+    // Normalized because the separators may differ on Windows.
+    expect(p.normalize(files.single.path), p.normalize(answers.last!));
 
     // Dispose so the recorder's amplitude timer is cancelled.
     await tester.pumpWidget(const SizedBox());
