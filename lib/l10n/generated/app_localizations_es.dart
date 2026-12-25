@@ -5112,6 +5112,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String backupCreatedShareFailed(String path) {
+    return 'Copia de seguridad guardada, pero no se pudo compartir. Archivo: $path';
+  }
+
+  @override
   String invalidBackupFileWithError(String error) {
     return 'Archivo de copia no válido: $error';
   }

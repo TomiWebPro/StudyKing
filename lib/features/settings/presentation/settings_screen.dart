@@ -184,6 +184,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return true;
       }
       _logger.w('Auto-backup failed', result.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.backupExportFailedWithError(
+              result.error ?? l10n.somethingWentWrong)),
+        ));
+      }
+      return false;
     } catch (e) {
       _logger.w('Auto-backup failed', e);
     }
@@ -1695,17 +1702,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           }
           return;
         }
-        late String sizeStr;
+        var sizeStr = '';
         if (kIsWeb) {
           sizeStr = '0 B';
         } else {
-          final fileSize = await XFile(filePath).length();
-          final localeName = l10n.localeName;
-          sizeStr = fileSize > 1048576
-              ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-              : fileSize > 1024
-                  ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                  : '$fileSize B';
+          try {
+            final fileSize = await XFile(filePath).length();
+            final localeName = l10n.localeName;
+            sizeStr = fileSize > 1048576
+                ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
+                : fileSize > 1024
+                    ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
+                    : '$fileSize B';
+          } catch (e) {
+            // The backup file was written; an unreadable size must neither
+            // turn the export into a failure nor block sharing (#2199).
+            _logger.w('Could not read backup file size', e);
+          }
         }
         final shareText = l10n.exportBackup;
         // The export lives in the temp directory; delete it once the
@@ -1717,7 +1730,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ShareParams(
               files: [XFile(filePath)],
               text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
-                  ' — ${l10n.recordCount(totalRecords)}, $sizeStr',
+                  ' — ${l10n.recordCount(totalRecords)}${sizeStr.isEmpty ? '' : ', $sizeStr'}',
             ),
           ),
         );
@@ -1726,9 +1739,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  l10n.backupExportFailedWithError(l10n.somethingWentWrong),
-                ),
+                // The backup file exists: report the share failure, not an
+                // export failure, and keep the path so the user can retry
+                // (#2199).
+                content: Text(l10n.backupCreatedShareFailed(filePath)),
               ),
             );
           }

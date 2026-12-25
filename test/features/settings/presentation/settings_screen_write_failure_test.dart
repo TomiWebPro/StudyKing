@@ -1,6 +1,13 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/providers/app_providers.dart'
+    show selectedModelProvider;
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'settings_screen_test_helpers.dart';
 
 void main() {
@@ -143,6 +150,85 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       // Sheet did not close as if saved.
       expect(find.text('2 days'), findsOneWidget);
+    });
+
+    testWidgets(
+        'failing bottom-sheet option write is surfaced and keeps the sheet open (#1630)',
+        (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+
+      await pumpWithSettings(
+        tester,
+        initialSettings: SettingsBox(sessionDurationMinutes: 45),
+      );
+
+      await scrollToWidget(tester, find.text('Session Duration'));
+      await tester.tap(find.text('Session Duration'));
+      await tester.pumpAndSettle();
+      expect(find.text('90 minutes'), findsOneWidget);
+
+      await tester.tap(find.text('90 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      // The sheet stayed open instead of closing as if saved...
+      expect(find.text('90 minutes'), findsOneWidget);
+      // ...and nothing was persisted.
+      expect(fakeRepo.settings.sessionDurationMinutes, 45);
+    });
+
+    testWidgets(
+        'a failed model write keeps the router provider and the tile on the persisted model (#1606)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {
+              'id': 'anthropic/claude-3',
+              'name': 'Claude 3',
+              'providers': {
+                'anthropic': {'id': 'anthropic'},
+              },
+            },
+          ],
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+
+      await pumpWithSettings(
+        tester,
+        apiKey: 'sk-test-key',
+        selectedModel: 'openai/gpt-4',
+        initialSettings: SettingsBox(selectedModel: 'openai/gpt-4'),
+      );
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      expect(find.text('Gpt 4'), findsOneWidget);
+
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Claude 3'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      // The sheet stays open: the candidate is still listed...
+      expect(find.text('Claude 3'), findsOneWidget);
+      // ...the persisted model did not move...
+      expect(fakeRepo.settings.selectedModel, 'openai/gpt-4');
+      // ...and the router model did not diverge from it.
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SettingsScreen)),
+      );
+      expect(container.read(selectedModelProvider), 'openai/gpt-4');
     });
   });
 }

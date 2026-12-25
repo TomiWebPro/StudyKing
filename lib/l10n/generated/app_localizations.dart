@@ -8252,6 +8252,12 @@ abstract class AppLocalizations {
   /// **'These records could not be read and will be missing from this backup: {records}. Export anyway?'**
   String backupUnreadableRecordsWarning(String records);
 
+  /// Snackbar shown when the backup file was created successfully but sharing it failed
+  ///
+  /// In en, this message translates to:
+  /// **'Backup saved, but it could not be shared. File: {path}'**
+  String backupCreatedShareFailed(String path);
+
   /// Error message when backup file format is invalid with details
   ///
   /// In en, this message translates to:
