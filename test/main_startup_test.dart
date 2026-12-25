@@ -8,8 +8,20 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show settingsProvider, SettingsController;
 import 'package:studyking/core/widgets/splash_screen.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/main.dart' as app;
+
+/// Settings repository stub: the startup tests only need the controller to
+/// exist without Hive; the preloaded-settings callback replaces its state.
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async =>
+      Result.success(SettingsBox());
+}
 
 Widget _buildApp({
   required Locale locale,
@@ -36,7 +48,7 @@ void main() {
       await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
-          initializer: () async =>
+          initializer: ({onSettingsLoaded}) async =>
               Result<void>.failure('database init failed'),
         ),
       );
@@ -56,7 +68,7 @@ void main() {
       await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
-          initializer: () async => Result<void>.failure(
+          initializer: ({onSettingsLoaded}) async => Result<void>.failure(
             'Your encrypted study data cannot be opened.',
           ),
         ),
@@ -80,7 +92,7 @@ void main() {
         _buildApp(
           locale: const Locale('en'),
           startupTimeout: const Duration(milliseconds: 50),
-          initializer: () {
+          initializer: ({onSettingsLoaded}) {
             calls++;
             if (calls == 1) {
               return Future.value(Result<void>.failure('first failure'));
@@ -116,7 +128,7 @@ void main() {
     testWidgets('throwing startup reaches the error state', (tester) async {      await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
-          initializer: () async => throw StateError('hive exploded'),
+          initializer: ({onSettingsLoaded}) async => throw StateError('hive exploded'),
         ),
       );
       await tester.pump();
@@ -134,7 +146,7 @@ void main() {
       await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
-          initializer: () => never.future,
+          initializer: ({onSettingsLoaded}) => never.future,
           startupTimeout: const Duration(milliseconds: 50),
         ),
       );
@@ -160,7 +172,7 @@ void main() {
       await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
-          initializer: () async => Result<void>.failure(downgrade.message),
+          initializer: ({onSettingsLoaded}) async => Result<void>.failure(downgrade.message),
         ),
       );
       await tester.pump();
@@ -186,7 +198,7 @@ void main() {
       await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
-          initializer: () => never.future,
+          initializer: ({onSettingsLoaded}) => never.future,
         ),
       );
       await tester.pump();
@@ -210,7 +222,7 @@ void main() {
       await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
-          initializer: () => never.future,
+          initializer: ({onSettingsLoaded}) => never.future,
         ),
       );
       await tester.pump();
@@ -233,7 +245,7 @@ void main() {
       await tester.pumpWidget(
         _buildApp(
           locale: const Locale('es'),
-          initializer: () => never.future,
+          initializer: ({onSettingsLoaded}) => never.future,
         ),
       );
       await tester.pump();
@@ -259,7 +271,7 @@ void main() {
 
   group('pre-runApp failure retry (#1435)', () {
     Widget buildApp({
-      required app.StartupInitializer preRunAppInitializer,
+      required Future<Result<void>> Function() preRunAppInitializer,
       required app.StartupInitializer startupInitializer,
     }) {
       return ProviderScope(
@@ -281,7 +293,7 @@ void main() {
       await tester.pumpWidget(
         buildApp(
           preRunAppInitializer: () async => Result<void>.success(null),
-          startupInitializer: () async {
+          startupInitializer: ({onSettingsLoaded}) async {
             startupCalls++;
             return Result<void>.success(null);
           },
@@ -306,7 +318,7 @@ void main() {
             preRunAppCalls++;
             return Result<void>.success(null);
           },
-          startupInitializer: () => pendingStartup.future,
+          startupInitializer: ({onSettingsLoaded}) => pendingStartup.future,
         ),
       );
       await tester.pump();
@@ -335,7 +347,7 @@ void main() {
             preRunAppCalls++;
             return Result<void>.failure('hive still broken');
           },
-          startupInitializer: () async => Result<void>.success(null),
+          startupInitializer: ({onSettingsLoaded}) async => Result<void>.success(null),
         ),
       );
       await tester.pump();
@@ -365,7 +377,7 @@ void main() {
         await tester.pumpWidget(
           _buildApp(
             locale: const Locale('en'),
-            initializer: () => pendingStartup.future,
+            initializer: ({onSettingsLoaded}) => pendingStartup.future,
           ),
         );
         await tester.pump(); // Splash frame; the startup was launched.
@@ -410,7 +422,7 @@ void main() {
         (tester) async {
       await pumpStartup(
         tester,
-        initializer: () async =>
+        initializer: ({onSettingsLoaded}) async =>
             throw const HiveKeyUnavailableException.missingKey(),
       );
 
@@ -427,7 +439,7 @@ void main() {
       // instead of a retry that can never succeed.
       await pumpStartup(
         tester,
-        initializer: () async => throw HiveKeyUnavailableException.keyMismatch(
+        initializer: ({onSettingsLoaded}) async => throw HiveKeyUnavailableException.keyMismatch(
           ArgumentError('invalid data key length'),
         ),
       );
@@ -448,7 +460,7 @@ void main() {
       ]) {
         await pumpStartup(
           tester,
-          initializer: () async => throw failure,
+          initializer: ({onSettingsLoaded}) async => throw failure,
         );
 
         expect(find.byType(app.StartupErrorScreen), findsOneWidget);
@@ -463,7 +475,7 @@ void main() {
       var startupCalls = 0;
       await pumpStartup(
         tester,
-        initializer: () async {
+        initializer: ({onSettingsLoaded}) async {
           startupCalls++;
           if (startupCalls == 1) {
             throw const HiveKeyUnavailableException.missingKey();
@@ -489,7 +501,7 @@ void main() {
     testWidgets('a non-key startup failure stays retry-only', (tester) async {
       await pumpStartup(
         tester,
-        initializer: () async =>
+        initializer: ({onSettingsLoaded}) async =>
             Result<void>.failure('database init failed'),
       );
 
@@ -501,7 +513,7 @@ void main() {
       var resetCalls = 0;
       await pumpStartup(
         tester,
-        initializer: () async =>
+        initializer: ({onSettingsLoaded}) async =>
             throw const HiveKeyUnavailableException.missingKey(),
         storageResetter: () async => resetCalls++,
       );
@@ -521,7 +533,7 @@ void main() {
       var resetCalls = 0;
       await pumpStartup(
         tester,
-        initializer: () async {
+        initializer: ({onSettingsLoaded}) async {
           startupCalls++;
           if (startupCalls == 1) {
             throw const HiveKeyUnavailableException.missingKey();
@@ -568,7 +580,7 @@ void main() {
       var startupCalls = 0;
       await pumpStartup(
         tester,
-        initializer: () async {
+        initializer: ({onSettingsLoaded}) async {
           startupCalls++;
           throw const HiveKeyUnavailableException.manifestMissing();
         },
@@ -599,7 +611,7 @@ void main() {
       var resetCalls = 0;
       await pumpStartup(
         tester,
-        initializer: () async =>
+        initializer: ({onSettingsLoaded}) async =>
             throw const HiveKeyUnavailableException.missingKey(),
         storageResetter: () {
           resetCalls++;
@@ -652,7 +664,7 @@ void main() {
       final pending = Completer<void>();
       await pumpStartup(
         tester,
-        initializer: () async {
+        initializer: ({onSettingsLoaded}) async {
           startupCalls++;
           throw const HiveKeyUnavailableException.missingKey();
         },
@@ -703,7 +715,7 @@ void main() {
       final pending = Completer<void>();
       await pumpStartup(
         tester,
-        initializer: () async {
+        initializer: ({onSettingsLoaded}) async {
           startupCalls++;
           throw const HiveKeyUnavailableException.missingKey();
         },
@@ -762,7 +774,7 @@ void main() {
       var startupCalls = 0;
       await pumpStartup(
         tester,
-        initializer: () async {
+        initializer: ({onSettingsLoaded}) async {
           startupCalls++;
           throw const HiveKeyUnavailableException.missingKey();
         },
@@ -793,6 +805,76 @@ void main() {
         isNotNull,
       );
       expect(startupCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('startup retry supersedes the previous run (#3384)', () {
+    testWidgets(
+        'a late settings callback from the timed-out run is ignored after '
+        'Retry', (tester) async {
+      final firstRun = Completer<void>();
+      final secondRun = Completer<void>();
+      var startupCalls = 0;
+
+      SettingsBox settingsWithTheme(int themeMode) =>
+          SettingsBox()..themeMode = themeMode;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localeProvider.overrideWith((ref) => const Locale('en')),
+            settingsProvider.overrideWith(
+              (ref) => SettingsController(_FakeSettingsRepository()),
+            ),
+          ],
+          child: app.StudyKingApp(
+            startupTimeout: const Duration(milliseconds: 50),
+            startupInitializer: ({onSettingsLoaded}) async {
+              startupCalls++;
+              if (startupCalls == 1) {
+                // Stuck past the timeout; finishes only after the retry.
+                await firstRun.future;
+                onSettingsLoaded?.call(settingsWithTheme(1));
+                return Result<void>.success(null);
+              }
+              // The retried run applies fresh settings, then stays pending so
+              // the shell (and its whole provider graph) never builds here.
+              onSettingsLoaded?.call(settingsWithTheme(2));
+              await secondRun.future;
+              return Result<void>.failure('test finished');
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(app.StudyKingApp)),
+      );
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(container.read(settingsProvider).themeMode, 2);
+      expect(app.startupState, app.AppStartupState.initializing);
+
+      // The superseded run finishes late and reports stale settings: they
+      // must neither overwrite the fresh run's state nor complete the app.
+      // Zero-duration pumps flush its microtasks without advancing the
+      // retried run's own startup timeout.
+      firstRun.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(settingsProvider).themeMode, 2);
+      expect(app.startupState, app.AppStartupState.initializing);
+
+      // Let the retried run finish so no timer or future leaks past the test.
+      secondRun.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

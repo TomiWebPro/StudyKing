@@ -517,7 +517,8 @@ Future<void> _pumpRootApp(WidgetTester tester, {SettingsBox? settings}) async {
         ),
       ],
       child: StudyKingApp(
-        startupInitializer: () async => Result<void>.success(null),
+        startupInitializer: ({onSettingsLoaded}) async =>
+            Result<void>.success(null),
       ),
     ),
   );
@@ -1365,7 +1366,7 @@ void main() {
               ),
             ],
             child: StudyKingApp(
-              startupInitializer: () async => Result<void>.success(null),
+              startupInitializer: ({onSettingsLoaded}) async => Result<void>.success(null),
             ),
           ),
         );
@@ -1505,7 +1506,7 @@ void main() {
               ),
             ],
             child: StudyKingApp(
-              startupInitializer: () async {
+              startupInitializer: ({onSettingsLoaded}) async {
                 startupCalls++;
                 if (startupCalls == 1) {
                   throw const HiveKeyUnavailableException.missingKey();
@@ -1599,7 +1600,7 @@ void main() {
               ),
             ],
             child: StudyKingApp(
-              startupInitializer: () async => Result<void>.success(null),
+              startupInitializer: ({onSettingsLoaded}) async => Result<void>.success(null),
             ),
           ),
         );

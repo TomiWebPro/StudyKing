@@ -120,10 +120,13 @@ Future<Result<void>> initializePreRunApp({
   }
 }
 
-/// Startup work the app shell runs after the first frame. Returns a
-/// [Result] so required-resource failures are reported as values, never
-/// as a discarded success.
-typedef StartupInitializer = Future<Result<void>> Function();
+/// Startup work the app shell runs after the first frame. Receives the
+/// shell's guarded settings callback so a run can report freshly loaded
+/// settings; returns a [Result] so required-resource failures are
+/// reported as values, never as a discarded success.
+typedef StartupInitializer = Future<Result<void>> Function({
+  void Function(SettingsBox)? onSettingsLoaded,
+});
 
 /// Cancellation handle for a startup run started by
 /// [runStartupWithTimeout]. Cancelling disarms the timeout timer so it
@@ -143,7 +146,7 @@ class StartupRunHandle {
 /// letting startup hang or die silently (#2268). Pass a [handle] to
 /// disarm the timeout timer when the launching widget is disposed.
 Future<Result<void>> runStartupWithTimeout(
-  StartupInitializer initializer, {
+  Future<Result<void>> Function() initializer, {
   required Duration timeout,
   StartupRunHandle? handle,
 }) async {
@@ -385,13 +388,23 @@ void main() async {
 /// [onSettingsLoaded] receives the persisted settings as soon as they are
 /// loaded, so the caller can apply them explicitly to the settings
 /// controller (#1790) instead of relying on provider creation order.
+///
+/// [isCurrent] reports whether this run is still the newest startup run:
+/// a retry supersedes the previous run, and the superseded one must stop
+/// before installing singletons or applying settings (#3384).
 Future<Result<void>> _runAppInitialization({
   void Function(SettingsBox)? onSettingsLoaded,
+  bool Function()? isCurrent,
 }) async {
+  // A retried startup supersedes this run (#3384): once a newer run has
+  // started, stop before installing singletons or applying settings so
+  // the late run cannot overwrite the fresh run's state.
+  bool superseded() => isCurrent != null && !isCurrent();
   SettingsBox? settings;
   try {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
+    if (superseded()) return _supersededStartupResult();
 
     // Initialize all repositories through DatabaseService
     final mainDb = DatabaseService(
@@ -414,6 +427,7 @@ Future<Result<void>> _runAppInitialization({
     // Publish the service only after a successful init: installing it first
     // left the provider handing out a half-initialized DatabaseService on a
     // failed startup (#1550).
+    if (superseded()) return _supersededStartupResult();
     initDatabaseService(mainDb);
 
     // Initialize settings repository
@@ -425,6 +439,7 @@ Future<Result<void>> _runAppInitialization({
         initResult.error ?? 'Settings initialization failed',
       );
     }
+    if (superseded()) return _supersededStartupResult();
     initSettingsRepository(initSettingsRepo);
 
     // Restore the model prices learned from catalogs in earlier runs: the
@@ -451,6 +466,7 @@ Future<Result<void>> _runAppInitialization({
           profile?.language,
           deviceLocale,
         );
+        if (superseded()) return _supersededStartupResult();
         setInitialLanguageCode(initialLanguage);
         if (profile == null || profile.language.normalized.isEmpty) {
           // First launch ("no language chosen yet"): persist the detected
@@ -500,6 +516,7 @@ Future<Result<void>> _runAppInitialization({
     // Hand the loaded settings to the caller, which applies them
     // explicitly to the SettingsController (#1790) so startup settings
     // do not depend on provider creation order.
+    if (superseded()) return _supersededStartupResult();
     onSettingsLoaded?.call(settings);
     final secureKeyResult = await secureApiKeyService.getApiKey();
     if (secureKeyResult.isFailure) {
@@ -521,6 +538,7 @@ Future<Result<void>> _runAppInitialization({
     if (jevKey.isFailure) {
       _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
     }
+    if (superseded()) return _supersededStartupResult();
     _effectiveJevApiKey = ApiCredential.resolve(
       jevKey,
       _effectiveJevApiKey,
@@ -535,6 +553,7 @@ Future<Result<void>> _runAppInitialization({
     );
 
     // Run auto-backup check
+    if (superseded()) return _supersededStartupResult();
     unawaited(_runAutoBackupCheck());
 
     return Result<void>.success(null);
@@ -549,6 +568,12 @@ Future<Result<void>> _runAppInitialization({
     return startupFailureFor(e);
   }
 }
+
+/// Outcome of a startup run that a retry superseded (#3384): the newer run
+/// owns the app state, so the old one stops without surfacing a
+/// user-visible failure.
+Result<void> _supersededStartupResult() =>
+    Result<void>.failure('Superseded by a newer startup run');
 
 /// Maps a startup [error] to the failure [Result] shown on the startup error
 /// screen.
@@ -875,7 +900,7 @@ class StudyKingApp extends ConsumerStatefulWidget {
 
   /// Re-runs the pre-`runApp` setup when the error screen's retry is pressed
   /// after that stage failed (#1435); defaults to [initializePreRunApp].
-  final StartupInitializer? preRunAppInitializer;
+  final Future<Result<void>> Function()? preRunAppInitializer;
 
   /// Whether the pre-`runApp` setup (security guards, constants, Hive) has
   /// already failed for this launch, so the first frame shows the
@@ -917,6 +942,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// Known soon after the start: the splash then looks like the app will.
   SettingsBox? _splashSettings;
   String? _startupErrorDetail;
+
+  /// Generation of the active startup run (#3384). A retry starts a new run,
+  /// incrementing this so the previous run's late settings callback and
+  /// completion are ignored instead of overwriting the fresh run's state.
+  int _startupGeneration = 0;
 
   /// Kind of the last storage-key failure, when there was one: gates the
   /// destructive reset action on [StartupErrorScreen] (#3403).
@@ -964,21 +994,20 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// (#2268): a failure [Result], a thrown error, or a timeout all land
   /// on [StartupErrorScreen]; only a successful result flips the app to
   /// ready. [_startupLaunched] prevents a second launch from racing the
-  /// first (e.g. a rebuild scheduling another post-frame callback).
+  /// first (e.g. a rebuild scheduling another post-frame callback), and
+  /// [_startupGeneration] marks the run as superseded once a retry starts
+  /// a newer one (#3384).
   void _launchStartup() {
     if (_startupLaunched) return;
     _startupLaunched = true;
+    final generation = ++_startupGeneration;
+    bool isCurrent() => mounted && generation == _startupGeneration;
     _startupStateNotifier.value = AppStartupState.initializing;
 
-    final innerInitializer = widget.startupInitializer ??
-        () => _runAppInitialization(
-              onSettingsLoaded: (settings) {
-                if (!mounted) return;
-                setState(() => _splashSettings = settings);
-                ref
-                    .read(settingsProvider.notifier)
-                    .applyPreloadedSettings(settings);
-              },
+    final StartupInitializer innerInitializer = widget.startupInitializer ??
+        ({onSettingsLoaded}) => _runAppInitialization(
+              onSettingsLoaded: onSettingsLoaded,
+              isCurrent: isCurrent,
             );
     // The real initializer rethrows a storage-key failure (#3403). Turn it
     // back into the message-only failure the screen already showed, while
@@ -986,7 +1015,15 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     HiveKeyFailureKind? keyFailureKind;
     Future<Result<void>> initializer() async {
       try {
-        return await innerInitializer();
+        return await innerInitializer(
+          onSettingsLoaded: (settings) {
+            if (!isCurrent()) return;
+            setState(() => _splashSettings = settings);
+            ref
+                .read(settingsProvider.notifier)
+                .applyPreloadedSettings(settings);
+          },
+        );
       } on HiveKeyUnavailableException catch (e) {
         keyFailureKind = e.kind;
         return Result<void>.failure(e.message);
@@ -1003,7 +1040,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     unawaited(
       startupFuture
           .then<void>((result) {
-            if (!mounted) return;
+            if (!isCurrent()) return;
             if (result.isFailure) {
               _mainLogger.w(
                 'Startup initialization failed: ${result.error}',
@@ -1026,7 +1063,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
           })
           .onError((Object error, StackTrace stackTrace) {
             _mainLogger.w('Startup initialization failed', error, stackTrace);
-            if (!mounted) return;
+            if (!isCurrent()) return;
             _startupStateNotifier.value = AppStartupState.failed;
             setState(() {
               _startupFailed = true;
