@@ -874,16 +874,43 @@ class LlmService {
     }
   }
 
-  /// Enforce minimum interval between calls (B3) using token-bucket per-user
-  /// Returns whether this call had to wait (#1949).
-  Future<bool> _throttle() async {
+  /// Waits [delay], but aborts with [_LlmTaskCancelled] as soon as the
+  /// portal-cancel completer completes. Lets a cancelled call leave a
+  /// throttle wait promptly instead of waiting out the full interval or
+  /// bucket timeout (#1672).
+  Future<void> _waitThrottleDelay(
+    Duration delay,
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) async {
+    if (cancelCompleter == null) {
+      await Future<void>.delayed(delay);
+      return;
+    }
+    _throwIfCancelled(cancelCompleter, taskId);
+    await Future.any<void>([
+      Future<void>.delayed(delay),
+      cancelCompleter.future,
+    ]);
+    _throwIfCancelled(cancelCompleter, taskId);
+  }
+
+  /// Enforce minimum interval between calls (B3) using token-bucket per-user.
+  ///
+  /// Returns whether this call had to wait (#1949). Both waits observe
+  /// [cancelCompleter]: a portal cancel aborts before a bucket token is
+  /// consumed (#1672).
+  Future<bool> _throttle(
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) async {
     final now = _callClock.elapsed;
     final startAt = now >= _nextCallAt ? now : _nextCallAt;
     _nextCallAt = startAt + _minCallInterval;
     var throttled = startAt > now;
     if (throttled) {
       _throttleObserved = true;
-      await Future<void>.delayed(startAt - now);
+      await _waitThrottleDelay(startAt - now, cancelCompleter, taskId);
     }
     // Per-user token bucket: wait until a token is available instead of
     // proceeding unthrottled after a fixed delay. Fails loudly after
@@ -901,7 +928,11 @@ class LlmService {
       }
       throttled = true;
       _throttleObserved = true;
-      await Future.delayed(_bucketPollInterval);
+      await _waitThrottleDelay(
+        _bucketPollInterval,
+        cancelCompleter,
+        taskId,
+      );
     }
     return throttled;
   }
@@ -2544,7 +2575,7 @@ class LlmService {
       // The task prelude runs inside the try (#1492): if _beginTask throws
       // the persisted task must be failed/cancelled, never left `running`.
       final cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
       final imageResult = await _resolveOptionalImage(
@@ -2692,7 +2723,7 @@ class LlmService {
       // The task prelude is part of that setup (#1492): a _beginTask throw
       // must not escape before the finally that cancels the task.
       cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
       final imageResult = await _resolveOptionalImage(
@@ -2909,7 +2940,7 @@ class LlmService {
       // The task prelude runs inside the try (#1492): if _beginTask throws
       // the persisted task must be failed/cancelled, never left `running`.
       final cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
       final ollamaMessages = <Map<String, dynamic>>[
@@ -3062,7 +3093,7 @@ class LlmService {
       // The task prelude is part of that setup (#1492): a _beginTask throw
       // must not escape before the finally that cancels the task.
       cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
       ollamaMessages = <Map<String, dynamic>>[
@@ -3288,7 +3319,7 @@ class LlmService {
       // The task prelude runs inside the try (#1492): if _beginTask throws
       // the persisted task must be failed/cancelled, never left `running`.
       final cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
       final imageResult = await _resolveOptionalImage(
@@ -3428,7 +3459,7 @@ class LlmService {
       // The task prelude is part of that setup (#1492): a _beginTask throw
       // must not escape before the finally that cancels the task.
       cancelCompleter = _beginTask(taskId);
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
       final imageResult = await _resolveOptionalImage(

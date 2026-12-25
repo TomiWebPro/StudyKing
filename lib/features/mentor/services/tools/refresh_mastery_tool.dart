@@ -51,13 +51,10 @@ class RefreshMasteryTool extends PrepTool {
   @override
   Map<String, dynamic> get parameters => {
         'type': 'object',
-        'properties': {
-          'studentId': {
-            'type': 'string',
-            'description': 'Student ID (uses StudentIdService if omitted)',
-          },
-        },
-        'required': [],
+        // Student scope comes from the session (StudentIdService), never
+        // from LLM-supplied arguments (#2021).
+        'properties': <String, dynamic>{},
+        'required': <String>[],
       };
 
   @override
@@ -84,11 +81,25 @@ class RefreshMasteryTool extends PrepTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final explicitStudentId = args['studentId'] as String? ?? '';
-    final studentId = explicitStudentId.isNotEmpty
-        ? explicitStudentId
-        : (_studentIdService.getStudentId().data ?? '');
-
+    // `args` is untrusted LLM JSON: an LLM-supplied studentId must never
+    // select whose mastery data is read. Every other student-scoped tool
+    // ignores it and so does this one (#2021).
+    final requestedStudentId = args['studentId'];
+    if (requestedStudentId is String && requestedStudentId.isNotEmpty) {
+      _logger.w(
+        'Ignoring LLM-supplied studentId in refresh_mastery; '
+        'using the session student',
+      );
+    }
+    final idResult = _studentIdService.getStudentId();
+    if (idResult.isFailure) {
+      _logger.w(
+        'refresh_mastery could not resolve the session student ID',
+        idResult.error,
+      );
+      return {'success': false, 'error': 'No student ID available'};
+    }
+    final studentId = idResult.data ?? '';
     if (studentId.isEmpty) {
       return {'success': false, 'error': 'No student ID available'};
     }

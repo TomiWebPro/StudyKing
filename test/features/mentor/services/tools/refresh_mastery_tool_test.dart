@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 import 'package:studyking/features/mentor/services/tools/refresh_mastery_tool.dart';
 import 'test_helpers.dart';
@@ -43,7 +45,8 @@ void main() {
         final params = tool.parameters;
         expect(params['type'], 'object');
         final props = params['properties'] as Map;
-        expect(props.keys, contains('studentId'));
+        // Student scope is never an LLM-supplied argument (#2021).
+        expect(props, isEmpty);
         expect(params['required'], isEmpty);
       });
 
@@ -110,16 +113,21 @@ void main() {
         expect(result['needsReviewTopics'], equals(2));
       });
 
-      test('uses explicit studentId when provided', () async {
+      test('ignores an LLM-supplied studentId and reads the session student',
+          () async {
         final tool = RefreshMasteryTool(
           masteryService: mastery,
           studentIdService: studentIdService,
         );
 
-        final result = await tool.execute({'studentId': 'explicit-student'});
+        final result = await tool.execute({'studentId': 'other-student'});
 
         expect(result['success'], isTrue);
-        expect(result['studentId'], 'explicit-student');
+        expect(result['studentId'], 'student-1');
+        expect(mastery.weakTopicStudentIds, ['student-1']);
+        expect(mastery.atRiskStudentIds, ['student-1']);
+        expect(mastery.weakTopicStudentIds, isNot(contains('other-student')));
+        expect(mastery.atRiskStudentIds, isNot(contains('other-student')));
       });
 
       test('falls back to StudentIdService when studentId is omitted',
@@ -158,6 +166,19 @@ void main() {
         final result = await tool.execute({});
         expect(result['success'], isFalse);
         expect(result['error'], contains('No student ID'));
+      });
+
+      test('returns failure when StudentIdService fails', () async {
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: _FailingStudentIdService(),
+        );
+
+        final result = await tool.execute({});
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('No student ID'));
+        expect(mastery.weakTopicStudentIds, isEmpty);
+        expect(mastery.atRiskStudentIds, isEmpty);
       });
     });
 
@@ -295,4 +316,10 @@ void main() {
       });
     });
   });
+}
+
+class _FailingStudentIdService extends StudentIdService {
+  @override
+  Result<String> getStudentId() =>
+      Result<String>.failure('student id box unavailable');
 }

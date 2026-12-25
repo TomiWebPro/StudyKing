@@ -127,8 +127,9 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? questionText,
+  }) async {
     graphCalls++;
     if (failGraph) return Result.failure('evaluator unavailable');
     return Result.success(nextResult);

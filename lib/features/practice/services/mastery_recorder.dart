@@ -90,6 +90,7 @@ class MasteryRecorder {
     required String userAnswer,
     required int timeSpentMs,
     required int confidence,
+    String? mediaType,
     DateTime? timestamp,
   }) async {
     final type = question.type;
@@ -99,7 +100,13 @@ class MasteryRecorder {
 
     EvaluationResult evaluation;
     if (_evaluator != null) {
-      final evalResult = await _evaluateRich(type, userAnswer, question.markscheme);
+      final evalResult = await _evaluateRich(
+        type,
+        userAnswer,
+        question.markscheme,
+        mediaType: mediaType,
+        questionText: question.text,
+      );
       if (evalResult.isSuccess) {
         evaluation = evalResult.data!;
       } else {
@@ -168,13 +175,24 @@ class MasteryRecorder {
   Future<Result<EvaluationResult>> _evaluateRich(
     QuestionType type,
     String userAnswer,
-    Markscheme? markscheme,
-  ) {
+    Markscheme? markscheme, {
+    String? mediaType,
+    String? questionText,
+  }) {
     switch (type) {
       case QuestionType.graphDrawing:
-        return _evaluator!.evaluateGraphDrawing(userAnswer, markscheme);
+        return _evaluator!.evaluateGraphDrawing(
+          userAnswer,
+          markscheme,
+          questionText: questionText,
+        );
       case QuestionType.fileUpload:
-        return _evaluator!.evaluateFileUpload(userAnswer, markscheme);
+        return _evaluator!.evaluateFileUpload(
+          userAnswer,
+          markscheme,
+          mediaType: mediaType,
+          questionText: questionText,
+        );
       case QuestionType.audioRecording:
         return _evaluator!.evaluateAudioRecording(userAnswer, markscheme);
       default:

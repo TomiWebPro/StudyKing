@@ -32,8 +32,9 @@ class WidgetTestGrader extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
-    Markscheme? markscheme,
-  ) async => Result.success(
+    Markscheme? markscheme, {
+    String? questionText,
+  }) async => Result.success(
     const EvaluationResult(isCorrect: true, score: 1, feedback: 'test drawing'),
   );
 }
