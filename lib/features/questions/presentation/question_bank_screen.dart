@@ -400,6 +400,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     final result = await _questionRepo.setValidationStatus(
       question.id,
       ValidationStatus.approved,
+      // A human approving the question is what verifies its key (#3309).
+      answerVerification: AnswerVerification.verified,
+      verificationSource: VerificationSource.humanReview,
     );
     if (result.isFailure) {
       _logger.w('Failed to approve question ${question.id}', result.error);
@@ -416,6 +419,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       if (idx != -1) {
         _allQuestions[idx] = _allQuestions[idx].copyWith(
           validationStatus: ValidationStatus.approved,
+          answerVerification: AnswerVerification.verified,
+          verificationSource: VerificationSource.humanReview,
           updatedAt: DateTime.now(),
         );
       }
@@ -1750,6 +1755,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         updatedAt: DateTime.now(),
         // Manually created by the student — trusted immediately.
         validationStatus: ValidationStatus.approved,
+        answerVerification: AnswerVerification.verified,
+        verificationSource: VerificationSource.humanReview,
       );
 
       final saveResult = await _questionRepo.create(question);

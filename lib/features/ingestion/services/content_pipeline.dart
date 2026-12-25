@@ -1579,11 +1579,13 @@ class ContentPipeline {
     );
   }
 
-  /// Validating stage (#2746): re-reads every persisted question and
-  /// transitions it `pending -> approved` when it passes the shared
-  /// [QuestionValidator], or `-> needsReview` (with reasons) when it does
-  /// not. Questions that cannot be re-read stay pending and are reported
-  /// as warnings rather than silently approved.
+  /// Validating stage (#2746): re-reads every persisted question and keeps
+  /// it `pending` when it passes the shared [QuestionValidator], or moves it
+  /// to `needsReview` (with reasons) when it does not. Passing structure
+  /// never approves a question (#3309) - the answer key is still unverified.
+  /// Already-approved (human-reviewed) questions are left alone. Questions
+  /// that cannot be re-read stay pending and are reported as warnings rather
+  /// than silently approved.
   Future<_QuestionValidationOutcome> _validateGeneratedQuestions(
     Source source,
     List<String> questionIds,
@@ -1626,8 +1628,12 @@ class ContentPipeline {
       }
       final targetStatus = _questionValidator.statusForReasons(reasons);
 
+      // Never downgrade a human-approved question: the structural pass has
+      // no authority over an already-reviewed key (#3309).
+      final isHumanApproved =
+          question.validationStatus == ValidationStatus.approved;
       var saved = true;
-      if (question.validationStatus != targetStatus) {
+      if (!isHumanApproved && question.validationStatus != targetStatus) {
         final updateResult = await _questionRepository.setValidationStatus(
           questionId,
           targetStatus,
