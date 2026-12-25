@@ -8,6 +8,7 @@ import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/services/text_retrieval.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -204,7 +205,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         return false;
       if (_modelFilter != null && _modelFilter! == _isAiGenerated(q))
         return false;
-      if (query.isNotEmpty && !q.text.searchFold.contains(query)) return false;
+      if (query.isNotEmpty && !TextRetrieval.matches(q.text, query)) {
+        return false;
+      }
       return true;
     }).toList();
   }

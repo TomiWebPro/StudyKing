@@ -686,6 +686,20 @@ class LlmService {
     _httpClient.close();
   }
 
+  /// Validates [url] with the shared endpoint guard and drops the trailing
+  /// slash. Throws [FormatException] for a disallowed scheme, host or shape,
+  /// and for a custom provider with no base URL (#985).
+  String _validatedBaseUrl(String url) {
+    if (!isAllowedEndpoint(url,
+        ollama: config.provider == LlmProvider.ollama,
+        localService: config.provider == LlmProvider.custom)) {
+      throw FormatException(config.isCustomWithoutBaseUrl
+          ? 'Base URL required for custom provider'
+          : 'Insecure or invalid provider endpoint');
+    }
+    return url.replaceFirst(RegExp(r'/+$'), '');
+  }
+
   String _baseUrl(String defaultUrl) {
     // Fail closed: a custom provider without a base URL must never fall
     // back to another provider's host (e.g. OpenAI), which would send the
@@ -694,12 +708,7 @@ class LlmService {
     final url = config.isCustomWithoutBaseUrl
         ? ''
         : (config.baseUrl.isEmpty ? defaultUrl : config.baseUrl);
-    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama,localService:config.provider==LlmProvider.custom)){
-      throw FormatException(config.isCustomWithoutBaseUrl
-          ? 'Base URL required for custom provider'
-          : 'Insecure or invalid provider endpoint');
-    }
-    return url.replaceFirst(RegExp(r'/+$'),'');
+    return _validatedBaseUrl(url);
   }
 
   String get _openRouterUrl => _baseUrl(
@@ -709,6 +718,169 @@ class LlmService {
   Duration get _requestTimeout =>
       config.requestTimeout ??
       ApiConfig.forEnvironment(BuildConfig.environment).openRouterRequestTimeout;
+
+  /// Probes the configured endpoint with a minimal chat request and returns
+  /// the round-trip latency in milliseconds on HTTP 200.
+  ///
+  /// The API key only leaves the app through this service: the endpoint is
+  /// checked by the same guard as every real call ([_validatedBaseUrl])
+  /// before the request is built, so a disallowed scheme/host never receives
+  /// the key (#205).
+  Future<Result<int>> testConnection() async {
+    // Fail closed like _baseUrl (#985): a custom provider without a base URL
+    // must never be probed against another provider's host.
+    if (config.isCustomWithoutBaseUrl) {
+      return Result.failure('Base URL required for custom provider');
+    }
+    final stopwatch = Stopwatch()..start();
+    final attempted = (config.baseUrl.isEmpty
+            ? switch (config.provider) {
+                LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
+                LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
+                LlmProvider.openAI || LlmProvider.custom =>
+                  ApiConfig.openAIDefaultUrl,
+              }
+            : config.baseUrl)
+        .replaceFirst(RegExp(r'/+$'), '');
+    final String endpoint;
+    try {
+      endpoint = _validatedBaseUrl(attempted);
+    } on FormatException {
+      _logger.w('Connection probe blocked: disallowed endpoint', attempted);
+      return Result.failure('Blocked endpoint: $attempted');
+    }
+    final isOllama = config.provider == LlmProvider.ollama;
+    final model = config.model.isNotEmpty
+        ? config.model
+        : defaultModelForProvider(config.provider);
+    // The probe is a real, billable provider call, so it is metered like any
+    // other LLM call (#3382): a short-lived task makes it visible in the task
+    // portal and a usage record attributes its spend to `connection_test`.
+    final taskManager = _taskManager;
+    final usageMeter = _usageMeter;
+    String? taskId;
+    if (taskManager != null) {
+      taskId = taskManager.createTask(
+        feature: 'connection_test',
+        modelId: model,
+        description:
+            'Settings connection test (${config.provider.name})',
+      );
+      taskManager.startTask(taskId);
+    }
+    const probePrompt = 'Reply with exactly: OK';
+    try {
+      final response = await _httpClient
+          .post(
+            Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
+            headers: {
+              'Content-Type': 'application/json',
+              if (!isOllama)
+                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+            },
+            body: jsonEncode({
+              'model': model,
+              'messages': [
+                {'role': 'user', 'content': probePrompt},
+              ],
+              if (isOllama) ...{
+                'stream': false,
+                'options': {'num_predict': 10},
+              } else
+                'max_tokens': 10,
+            }),
+          )
+          .timeout(Timeouts.apiCall);
+      stopwatch.stop();
+      if (response.statusCode != 200) {
+        if (taskId != null) {
+          taskManager!.failTask(taskId, 'HTTP ${response.statusCode}');
+        }
+        return Result.failure('HTTP ${response.statusCode}');
+      }
+      if (taskId != null) {
+        final probeJson = _probeJson(response.body);
+        final inputTokens =
+            _probeInputTokens(probeJson) ?? (probePrompt.length ~/ 4);
+        final outputTokens = _probeOutputTokens(probeJson) ??
+            (_probeContent(probeJson, isOllama: isOllama).length ~/ 4);
+        usageMeter?.recordUsage(
+          id: taskId,
+          feature: 'connection_test',
+          modelId: model,
+          inputTokens: inputTokens,
+          outputTokens: outputTokens,
+        );
+        taskManager!.completeTaskWithTokenSplit(
+          taskId,
+          tokensUsed: inputTokens + outputTokens,
+          inputTokens: inputTokens,
+          outputTokens: outputTokens,
+        );
+      }
+      return Result.success(stopwatch.elapsedMilliseconds);
+    } on TimeoutException {
+      if (taskId != null) {
+        taskManager!.failTask(taskId, 'Connection timed out');
+      }
+      return Result.failure('Connection timed out');
+    } catch (e) {
+      _logger.w('Connection probe failed', e);
+      if (taskId != null) taskManager!.failTask(taskId, e.toString());
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Decodes the connection probe's response body, tolerating a non-JSON
+  /// body (the probe only needs token estimates in that case).
+  Map<String, dynamic>? _probeJson(String body) {
+    if (body.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (e) {
+      _logger.w('Connection test body is not JSON; estimating token usage', e);
+      return null;
+    }
+  }
+
+  /// Provider-reported input tokens for the probe, or null when the provider
+  /// returned no usage data (the caller then estimates from the prompt).
+  int? _probeInputTokens(Map<String, dynamic>? json) {
+    final usage = json?['usage'];
+    if (usage is Map && usage['prompt_tokens'] is num) {
+      return (usage['prompt_tokens'] as num).toInt();
+    }
+    final ollamaPromptEval = json?['prompt_eval_count'];
+    return ollamaPromptEval is num ? ollamaPromptEval.toInt() : null;
+  }
+
+  /// Provider-reported output tokens for the probe, or null when the provider
+  /// returned no usage data (the caller then estimates from the content).
+  int? _probeOutputTokens(Map<String, dynamic>? json) {
+    final usage = json?['usage'];
+    if (usage is Map && usage['completion_tokens'] is num) {
+      return (usage['completion_tokens'] as num).toInt();
+    }
+    final ollamaEval = json?['eval_count'];
+    return ollamaEval is num ? ollamaEval.toInt() : null;
+  }
+
+  /// The assistant text of the probe response (OpenAI-compatible or Ollama),
+  /// used only to estimate output tokens when the provider reports none.
+  String _probeContent(Map<String, dynamic>? json, {required bool isOllama}) {
+    if (json == null) return '';
+    if (isOllama) {
+      final message = json['message'];
+      return message is Map ? (message['content'] as String? ?? '') : '';
+    }
+    final choices = json['choices'];
+    if (choices is List && choices.isNotEmpty && choices.first is Map) {
+      final message = (choices.first as Map)['message'];
+      if (message is Map) return message['content'] as String? ?? '';
+    }
+    return '';
+  }
 
   /// Status code to typed error mapping (B2)
   static String _errorForStatusCode(int code, String providerName) {

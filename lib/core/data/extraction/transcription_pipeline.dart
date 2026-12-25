@@ -514,8 +514,17 @@ class TranscriptionPipeline {
           }
         } finally {
           // Drop each chunk file as soon as it is transcribed (#1388).
-          if (chunkFile.existsSync()) {
-            await chunkFile.delete();
+          // Cleanup is best-effort: it must never replace the ASR result
+          // with a filesystem exception (#1852).
+          try {
+            if (chunkFile.existsSync()) {
+              await chunkFile.delete();
+            }
+          } catch (e) {
+            _logger.w(
+              'Pipeline: failed to delete chunk file ${redactPath(chunkPath)}',
+              e,
+            );
           }
         }
         // Each chunk occupies its own slice of the timeline even when it
@@ -624,8 +633,20 @@ class TranscriptionPipeline {
         ),
       );
     } finally {
-      if (chunkDir.existsSync()) {
-        await chunkDir.delete();
+      // Cleanup is best-effort: a failed delete (e.g. a partially written
+      // chunk that never made it into the chunk list, or a locked file) must
+      // never replace the computed transcription result with a filesystem
+      // exception (#1852).
+      try {
+        if (chunkDir.existsSync()) {
+          await chunkDir.delete(recursive: true);
+        }
+      } catch (e) {
+        _logger.w(
+          'Pipeline: failed to delete chunk directory '
+          '${redactPath(chunkDir.path)}',
+          e,
+        );
       }
     }
   }

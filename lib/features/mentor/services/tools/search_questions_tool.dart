@@ -1,4 +1,4 @@
-import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/services/text_retrieval.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -63,11 +63,11 @@ class SearchQuestionsTool extends AgentTool {
       questions = questions.where((q) => q.topicId == topicId).toList();
     }
     if (keyword != null && keyword.isNotEmpty) {
-      final lower = keyword.normalized;
+      final normalized = TextRetrieval.normalizeQuery(keyword);
       questions = questions
-          .where((q) =>
-              q.text.normalized.contains(lower) ||
-              (q.topic ?? '').normalized.contains(lower))
+          .where(
+            (q) => TextRetrieval.matchesAny([q.text, q.topic ?? ''], normalized),
+          )
           .toList();
     }
 

@@ -1,5 +1,4 @@
 // ignore_for_file: discarded_futures, unawaited_futures
-// ignore_for_file: override_on_non_overriding_member
 
 import 'dart:async';
 import 'dart:convert';
@@ -107,9 +106,13 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<UserProfile?>> getProfileData() async => Result.success(null);
   @override
+  Future<Result<UserProfile>> updateProfileLanguage(String language, {UserProfile? fallback}) async =>
+      Result.success((fallback ?? UserProfile(id: 'default_profile', name: '')).copyWith(language: language));
+  @override
   Future<Result<void>> clearSettings() async => Result.success(null);
   @override
   Future<Result<void>> clearProfile() async => Result.success(null);
+
   @override
   Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) {
     if (failAuxiliaryRead) {
@@ -539,8 +542,6 @@ class _FakeHttpHeaders implements HttpHeaders {
   @override
   DateTime? ifModifiedSince;
   @override
-  DateTime? lastModified;
-  @override
   ContentType? contentType;
   @override
   int contentLength = -1;
@@ -551,17 +552,9 @@ class _FakeHttpHeaders implements HttpHeaders {
   @override
   bool chunkedTransferEncoding = false;
   @override
-  String? connection;
-  @override
-  String? proxyAuthenticate;
-  @override
-  String? wwwAuthenticate;
-  @override
   String? host;
   @override
   int? port;
-  @override
-  String? pragma;
 }
 
 class _FakeHttpClientRequest implements HttpClientRequest {
@@ -745,8 +738,6 @@ class _FakeHttpClient implements HttpClient {
   @override
   int? maxConnectionsPerHost;
   @override
-  bool? persistentConnection;
-  @override
   String Function(Uri url)? findProxy = (Uri url) => 'DIRECT';
   @override
   void Function(String line)? keyLog;
@@ -779,11 +770,6 @@ class _FakeHttpClient implements HttpClient {
   )? connectionFactory;
   @override
   Duration? connectionTimeout;
-  @override
-  SecurityContext? context;
-  @override
-  void Function(String host, int port, String path, String method)?
-      onBadCertificate;
 }
 
 /// Installs [overrides] as the global HTTP override for the current test and

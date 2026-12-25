@@ -212,45 +212,46 @@ class SubjectColorSelector extends StatelessWidget {
                 button: true,
                 selected: isSelected,
                 child: InkWell(
-              onTap: () => onColorSelected(colorString),
-              borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 48),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.2),
-                  border: Border.all(
-                    color: isSelected ? color : Theme.of(context).colorScheme.outlineVariant,
-                    width: isSelected ? 2 : 1,
-                  ),
+                  onTap: () => onColorSelected(colorString),
                   borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      ColorUtils.getColorLabel(colorString, l10n: l10n),
-                      style: TextStyle(
-                        color: isSelected && archive == null
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.2),
+                      border: Border.all(
+                        color: isSelected
                             ? color
-                            : Theme.of(context).colorScheme.onSurface,
-                        fontWeight:
-                            isSelected ? AppWeight.emphasis : AppWeight.regular,
+                            : Theme.of(context).colorScheme.outlineVariant,
+                        width: isSelected ? 2 : 1,
                       ),
+                      borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
                     ),
-                  ],
-                ),
-              ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          ColorUtils.getColorLabel(colorString, l10n: l10n),
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.onSurface,
+                            fontWeight: isSelected
+                                ? AppWeight.emphasis
+                                : AppWeight.regular,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             );

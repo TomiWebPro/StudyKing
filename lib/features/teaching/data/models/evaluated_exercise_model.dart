@@ -25,6 +25,17 @@ class EvaluatedExercise {
   /// When the answer was evaluated, used as the attempt timestamp.
   final DateTime evaluatedAt;
 
+  /// Active time the student spent on this exercise before answering, in
+  /// milliseconds, measured from when the question was posed (or from the
+  /// previous answer in the same exercise block) to [evaluatedAt].
+  ///
+  /// This is deliberately an interval of the exercise itself, not a share of
+  /// the whole class hour: explanation time and idle time between exercises
+  /// must not be charged to the attempt (#3312). Null means the interval was
+  /// not measured (e.g. a question restored from a previous app run); readers
+  /// must represent that as a missing observation, never invent a duration.
+  final int? activeDurationMs;
+
   /// Whether the evaluator actually graded this answer.
   ///
   /// When the evaluator fails or throws, the manager records a neutral
@@ -51,6 +62,7 @@ class EvaluatedExercise {
     required this.studentAnswer,
     required this.result,
     required this.evaluatedAt,
+    this.activeDurationMs,
     this.evaluable = true,
     this.subjectId,
     this.topicId,

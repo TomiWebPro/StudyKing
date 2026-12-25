@@ -17,11 +17,12 @@ class _RecordingBackupService extends FakeDataBackupService {
 }
 
 /// Walks the export flow up to the encryption-password dialog.
+///
+/// The primary export action is the safe one (sensitive data excluded), so it
+/// leads straight to the password dialog with no second confirmation.
 Future<void> _openEncryptionDialog(WidgetTester tester) async {
   await scrollToWidget(tester, find.widgetWithText(ListTile, 'Export Backup'));
   await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
   await tester.pumpAndSettle();
   await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
   await tester.pumpAndSettle();
