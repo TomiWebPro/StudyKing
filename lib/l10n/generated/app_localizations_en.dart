@@ -4185,6 +4185,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get calendar => 'Calendar';
 
   @override
+  String get calendarRestDay => 'Rest day';
+
+  @override
+  String get calendarMilestoneDeadline => 'Milestone deadline';
+
+  @override
   String get redistribute => 'Redistribute';
 
   @override
@@ -6205,6 +6211,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'The backup was restored, but its legacy API keys could not be saved: $error';
+  }
+
+  @override
   String scheduleTimeLabel(String time) {
     return 'Time: $time';
   }
@@ -7200,6 +7211,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get uploadPhotoOfWork => 'Upload a photo of your work';
+
+  @override
+  String get describeYourGraphAnswer => 'Describe your graph answer...';
 
   @override
   String get interpretingImage => 'Interpreting image…';

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -51,6 +52,8 @@ Question _q({
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   EvaluationResult? nextResult;
   bool shouldFail = false;
+  int graphCallCount = 0;
+  int textCallCount = 0;
 
   _FakeLlmAnswerEvaluator()
       : super(
@@ -60,10 +63,25 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
         );
 
   @override
+  Future<Result<EvaluationResult>> evaluateTextAnswer({
+    required String question,
+    required String answer,
+    required Markscheme markscheme,
+    List<String> options = const [],
+    String kind = 'written answer',
+  }) async {
+    textCallCount++;
+    if (shouldFail) return Result.failure('eval failed');
+    return Result.success(nextResult ??
+        const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
+  }
+
+  @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
     Markscheme? markscheme,
   ) async {
+    graphCallCount++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -1055,6 +1073,45 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+    });
+
+    test('evaluateRichAnswer routes graph text answers to the text evaluator (#3738)', () async {
+      final evaluator = _FakeLlmAnswerEvaluator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        evaluator: evaluator,
+      );
+
+      final result = await service.evaluateRichAnswer(
+        QuestionType.graphDrawing,
+        'a line rising to the right',
+        Markscheme(questionId: 'q1', correctAnswer: 'y=x'),
+        questionText: 'Sketch y = x',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(evaluator.textCallCount, 1);
+      expect(evaluator.graphCallCount, 0);
+    });
+
+    test('evaluateRichAnswer keeps graph image answers on the graph evaluator (#3738)', () async {
+      final evaluator = _FakeLlmAnswerEvaluator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        evaluator: evaluator,
+      );
+
+      final result = await service.evaluateRichAnswer(
+        QuestionType.graphDrawing,
+        base64Encode([137, 80, 78, 71, 13, 10, 26, 10]),
+        Markscheme(questionId: 'q1', correctAnswer: 'y=x'),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(evaluator.graphCallCount, 1);
+      expect(evaluator.textCallCount, 0);
     });
   });
 
