@@ -17,6 +17,7 @@ import 'package:studyking/features/lessons/data/repositories/lesson_repository.d
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/subjects/presentation/subject_detail_screen.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_stats_tab.dart';
@@ -38,6 +39,10 @@ class _FakeSubjectRepository extends SubjectRepository {
   void setFailOnGet(bool value) => _shouldFailOnGet = value;
   void setFailOnDependents(bool value) => _shouldFailOnDependents = value;
   void setDependents(SubjectDependents value) => _dependents = value;
+
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.success(_subjects.values.toList());
 
   @override
   Future<Result<Subject?>> get(String key) async {
@@ -789,6 +794,10 @@ void main() {
       ));
       final observer = TestNavigatorObserver();
       await tester.pumpWidget(_buildTestAppWithSubjectRepo(subjectRepo));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SubjectDetailScreen)), listen: false,
+      );
+      expect((await container.read(subjectListProvider.future)).single.id, 'test-id');
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -836,6 +845,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect((await subjectRepo.get('test-id')).data, isNull);
+      expect(await container.read(subjectListProvider.future), isEmpty);
     });
 
     testWidgets('upload content in bottom sheet navigates to upload', (tester) async {
@@ -863,7 +873,15 @@ void main() {
     });
 
     testWidgets('dashboard in bottom sheet navigates to dashboard', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      // This route needs an initialized, persisted identity (#588).
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          studentIdServiceProvider.overrideWithValue(
+            _FakeStudentIdService(Result.success('test-student')),
+          ),
+        ],
+        child: _buildTestApp(),
+      ));
       await tester.pump();
 
       final iconButtons = find.byType(IconButton);

@@ -2105,6 +2105,7 @@
   "backupBoxLessonRecaps": "Lektionszusammenfassungen",
   "backupBoxPlanAdvisorSuggestions": "Planberater-Vorschläge",
   "backupBoxPlanContext": "Plankontext",
+  "backupBoxChunkEmbeddings": "Chunk-Einbettungen",
   "backupBoxStudyGuides": "Lernleitfäden",
   "backupCreatedShareFailed": "Sicherung gespeichert, konnte aber nicht geteilt werden. Datei: {path}",
   "calendarMilestoneDeadline": "Meilenstein-Frist",

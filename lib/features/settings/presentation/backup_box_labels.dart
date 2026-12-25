@@ -13,6 +13,7 @@ Map<String, String> backupBoxDisplayNames(AppLocalizations l10n) => {
       HiveBoxNames.attempts: l10n.backupBoxAttempts,
       HiveBoxNames.badges: l10n.backupBoxBadges,
       HiveBoxNames.bulkIngestionJobs: l10n.backupBoxBulkIngestionJobs,
+      HiveBoxNames.chunkEmbeddings: l10n.backupBoxChunkEmbeddings,
       HiveBoxNames.conceptMaps: l10n.backupBoxConceptMaps,
       HiveBoxNames.conversations: l10n.backupBoxConversations,
       HiveBoxNames.dashboardLayoutPrefs: l10n.backupBoxDashboardLayout,

@@ -2105,6 +2105,7 @@
   "backupBoxLessonRecaps": "课程回顾",
   "backupBoxPlanAdvisorSuggestions": "计划顾问建议",
   "backupBoxPlanContext": "计划上下文",
+  "backupBoxChunkEmbeddings": "分块嵌入",
   "backupBoxStudyGuides": "学习指南",
   "backupCreatedShareFailed": "备份已保存，但无法分享。文件：{path}",
   "calendarMilestoneDeadline": "里程碑截止日期",

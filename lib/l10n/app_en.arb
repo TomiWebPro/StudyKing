@@ -6849,6 +6849,7 @@
   "@backupBoxPlanContext": {
     "description": "Backup box display name for the active plan selection"
   },
+  "backupBoxChunkEmbeddings": "Chunk Embeddings",
   "backupBoxStudyGuides": "Study Guides",
   "@backupBoxStudyGuides": {
     "description": "Backup box display name for study guides"

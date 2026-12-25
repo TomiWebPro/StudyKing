@@ -726,8 +726,8 @@ void main() {
       // The LLM is never consulted for video URLs.
       expect(chatCalls, 0);
       // A single extractor pass queries the transcript API twice
-      // (its two endpoint attempts) and the video page once. A
-      // duplicate fallback call would double these counts.
+      // (its two endpoint attempts) and never fetches the unused watch
+      // page (#378). A duplicate fallback call would double these counts.
       final transcriptApiCalls = requestedUris
           .where((uri) => uri.host == 'youtubetranscript.com')
           .length;
@@ -735,7 +735,7 @@ void main() {
           .where((uri) => uri.host == 'www.youtube.com' && uri.path == '/watch')
           .length;
       expect(transcriptApiCalls, 2);
-      expect(pageFetches, 1);
+      expect(pageFetches, 0);
       pipeline.dispose();
     });
 

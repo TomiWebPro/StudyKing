@@ -517,6 +517,8 @@ void main() {
       expect(plannerService.markRestDayCallCount, 0);
 
       final token = proposal['confirmationToken'] as String;
+      // The student replies in the next turn, as the gate requires (#3708).
+      gate.beginStudentTurn();
       final confirmLlm = FakeAgentLlmService([
         'TOOL_CALL: schedule_rest_day\n'
         'ARGUMENTS: {"date": "2026-03-01T08:00:00Z", '
@@ -608,6 +610,8 @@ void main() {
       expect(receivedArgs, isNull);
 
       final token = proposal['confirmationToken'] as String;
+      // The student replies in the next turn, as the gate requires (#3708).
+      gate.beginStudentTurn();
       final confirmLlm = FakeAgentLlmService([
         'TOOL_CALL: wellbeing_adjust_schedule\n'
         'ARGUMENTS: {"reminderType": "break", "time": "15:00", '

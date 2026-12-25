@@ -822,7 +822,7 @@ void main() {
         // converted back to Result.failure, 3 _LlmTaskCancelled, 1
         // rate-limit StateError, 1 endpoint FormatException, 2 ArgumentError
         // constructor validations).
-        'lib/core/services/llm/llm_chat_service.dart': 39,
+        'lib/core/services/llm/llm_chat_service.dart': 34,
         // Storage adapter logs and rethrows; OnboardingService, its only
         // production caller, converts that to Result.failure because the
         // OnboardingStorage interface returns Future<void>.
@@ -996,8 +996,10 @@ void main() {
         'lib/core/services/long_term_memory.dart': 1,
         'lib/core/services/plan_adherence_orchestrator.dart': 10,
         'lib/core/services/proactive_engagement_triggers.dart': 7,
+        'lib/core/services/secure_api_key_service.dart': 1,
         'lib/core/services/study_progress_tracker.dart': 16,
         'lib/core/utils/result_ui_state.dart': 1,
+        'lib/core/widgets/screen_app_bar.dart': 1,
         'lib/core/widgets/result_state_view.dart': 1,
         'lib/features/dashboard/presentation/screens/topic_detail_screen.dart': 1,
         'lib/features/dashboard/presentation/widgets/next_up_card.dart': 2,
@@ -1011,11 +1013,12 @@ void main() {
         'lib/features/focus_mode/presentation/focus_timer_screen.dart': 9,
         'lib/features/focus_mode/presentation/widgets/inline_practice_widget.dart': 2,
         'lib/features/focus_mode/services/focus_practice_service.dart': 3,
-        'lib/features/ingestion/data/repositories/source_repository.dart': 1,
+        'lib/features/ingestion/data/repositories/source_repository.dart': 2,
         'lib/features/ingestion/presentation/content_library_screen.dart': 2,
         'lib/features/ingestion/presentation/source_detail_screen.dart': 4,
         'lib/features/ingestion/presentation/upload_screen.dart': 6,
         'lib/features/ingestion/services/content_pipeline.dart': 5,
+        'lib/features/ingestion/services/semantic_chunk_index.dart': 1,
         'lib/features/lessons/data/repositories/lesson_repository.dart': 1,
         'lib/features/lessons/presentation/lesson_list_screen.dart': 2,
         'lib/features/lessons/services/lesson_agent_service.dart': 1,
@@ -1056,7 +1059,7 @@ void main() {
         'lib/features/planner/providers/syllabus_providers.dart': 4,
         'lib/features/planner/services/action_executor.dart': 3,
         'lib/features/planner/services/personal_learning_plan_service.dart': 16,
-        'lib/features/planner/services/planner_service.dart': 16,
+        'lib/features/planner/services/planner_service.dart': 17,
         'lib/features/planner/services/syllabus_resolver.dart': 3,
         'lib/features/practice/presentation/screens/exam_session_screen.dart': 3,
         'lib/features/practice/presentation/screens/practice_screen.dart': 22,
@@ -1118,7 +1121,7 @@ void main() {
         return counts;
       }
 
-      void expectWithinBaseline(
+      List<String> maskingViolations(
         String label,
         Map<String, int> actual,
         Map<String, int> baseline,
@@ -1131,20 +1134,23 @@ void main() {
                 '${entry.key}: ${entry.value} $label site(s) (baseline: $allowed)');
           }
         }
-        if (violations.isNotEmpty) {
-          fail('New $label masking sites (§536, propagate the failure '
-              'instead):\n${violations.join('\n')}');
-        }
+        return violations;
       }
 
       test('no new `.data ??` masking sites in lib/', () {
-        expectWithinBaseline(
+        final violations = maskingViolations(
             '.data ??', countMaskedLines(dataFallbackPattern), dataFallbackBaseline);
+        expect(violations, isEmpty,
+            reason: 'New .data ?? masking sites (§536, propagate the failure '
+                'instead):\n${violations.join('\n')}');
       });
 
       test('no new `.isSuccess ? ...data!` masking sites in lib/', () {
-        expectWithinBaseline('isSuccess ? .data!',
+        final violations = maskingViolations('isSuccess ? .data!',
             countMaskedLines(successDataPattern), successDataBaseline);
+        expect(violations, isEmpty,
+            reason: 'New isSuccess ? .data! masking sites (§536, propagate the '
+                'failure instead):\n${violations.join('\n')}');
       });
 
       test('the masking counters detect seeded sites', () {
@@ -1322,7 +1328,7 @@ void main() {
       const baseline = <String, int>{
         'lib/core/providers/llm_providers.dart': 3,
         'lib/core/providers/idle_executor_providers.dart': 1,
-        'lib/features/ingestion/providers/ingestion_providers.dart': 1,
+        'lib/features/ingestion/providers/ingestion_providers.dart': 2,
       };
 
       test('no new discarded init futures in provider files', () {

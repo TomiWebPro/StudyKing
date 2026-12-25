@@ -4056,6 +4056,10 @@ void main() {
       // attached, so drain the fire-and-forget run before asserting.
       await pumpEventQueue();
 
+      // The prep closure runs asynchronously after enqueue notifies; drain
+      // the event queue before asserting on the aggregated totals.
+      await pumpEventQueue();
+
       expect(meter.getTotalTokensPerTaskType()['pdf_ingestion'], 100);
       expect(meter.getRecords(), hasLength(1));
       final outer = manager.tasks.singleWhere((t) => t.modelId == 'background');

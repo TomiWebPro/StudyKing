@@ -14,6 +14,7 @@ class _FakeBadgeRepository implements BadgeRepository {
   Map<String, BadgeModel> _badgeMap = {};
   bool _hasBadgeResult = false;
   int _badgeCount = 0;
+  bool failInit = false;
   bool failGetByStudent = false;
   bool failGetBadgeMap = false;
   bool failHasBadge = false;
@@ -27,7 +28,9 @@ class _FakeBadgeRepository implements BadgeRepository {
   Future<Result<void>> ensureOpen() async => Result.success(null);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => failInit
+      ? Result.failure('unavailable')
+      : Result.success(null);
 
   @override
   Future<Result<List<BadgeModel>>> getByStudent(String studentId) async {
@@ -136,6 +139,15 @@ void main() {
         }),
         notificationService: null,
       );
+    });
+
+    test('an unavailable badge box stops reads and unlocks (#529)', () async {
+      mockRepo.failInit = true;
+      expect((await service.getBadges('s')).error, 'unavailable');
+      expect((await service.checkAndUnlockBadges('s')).error, 'unavailable');
+      expect((await service.hasBadge('s', 'b')).error, 'unavailable');
+      expect((await service.getBadgeCount('s')).error, 'unavailable');
+      expect((await service.getLockedBadges('s')).error, 'unavailable');
     });
 
     group('getBadges', () {

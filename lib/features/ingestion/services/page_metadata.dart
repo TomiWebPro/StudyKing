@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -172,14 +173,14 @@ class HiveScrapeCache implements ScrapeCache {
   bool _disposed = false;
 
   HiveScrapeCache({
-    this.boxName = 'web_scraper_cache',
+    this.boxName = HiveBoxNames.webScraperCache,
     this.ttl = const Duration(hours: 24),
     this.retryAfter = const Duration(minutes: 5),
     ScrapeBoxOpener? openBox,
   }) : _openBox = openBox ?? _defaultOpenBox;
 
   static Future<Box<dynamic>> _defaultOpenBox(String name) =>
-      HiveInitializer.box<dynamic>(name);
+      HiveInitializer.box<Map>(name);
 
   /// The cache box, or null when the cache is disposed or paused after
   /// repeated storage failures - callers then skip the operation instead of
@@ -373,6 +374,9 @@ class HiveScrapeCache implements ScrapeCache {
     _disposed = true;
     final box = _box;
     _box = null;
+    // The registry owns the shared scrape-cache box. Clearing study data
+    // needs it open, so leave it to HiveInitializer's lifecycle (#561).
+    if (boxName == HiveBoxNames.webScraperCache) return;
     try {
       await box?.close();
     } catch (e) {

@@ -602,7 +602,8 @@ Future<Result<void>> _runAppInitialization({
     // timestamp. Activity is recorded on app resume, on session
     // completion, and by the periodic in-use heartbeat instead.
     final studentIdService = StudentIdService.shared;
-    await studentIdService.init();
+    final identity = await studentIdService.init();
+    if (identity.isFailure) return identity;
 
     // Load initial settings, reading API keys from secure storage if available
     final settingsResult = await initSettingsRepo.getSettings();
@@ -1968,11 +1969,19 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (l10n == null) return;
 
       final studentId = _resolveStudentId();
+      if (studentId.trim().isEmpty) {
+        _mainLogger.w('Skipping plan extension without a student id'); // #602
+        return;
+      }
       // The provider-built service carries the app's locale, clock and
       // repository wiring; a bare `PlannerService()` would silently drop
       // them (#2649).
       final plannerService = ref.read(plannerServiceProvider);
       final planResult = await plannerService.loadExistingPlan();
+      if (planResult.isFailure) {
+        _mainLogger.w('Failed to load plan for extension: ${planResult.error}');
+        return;
+      }
       final plan = planResult.data;
       if (plan == null) return;
 
@@ -2029,6 +2038,17 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final studentId = _resolveStudentId();
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
+      // A failed lookup is not an empty recovery list (#601).
+      if (activeResult.isFailure) {
+        _mainLogger.w('Failed to query active sessions: ${activeResult.error}');
+        if (!mounted) return;
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.somethingWentWrong),
+          action: SnackBarAction(label: l10n.retry, onPressed: _checkOrphanedSessions),
+        ));
+        return;
+      }
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 

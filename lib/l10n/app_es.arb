@@ -6713,6 +6713,7 @@
   "backupBoxLessonRecaps": "Resúmenes de clases",
   "backupBoxPlanAdvisorSuggestions": "Sugerencias del asesor de planes",
   "backupBoxPlanContext": "Contexto del plan",
+  "backupBoxChunkEmbeddings": "Embeddings de fragmentos",
   "backupBoxStudyGuides": "Guías de estudio",
   "apiKeyPlaintextWarning": "Tus claves API serán legibles como texto plano en el archivo de respaldo. Cualquier persona con acceso a este archivo puede usar tus claves API.",
   "@apiKeyPlaintextWarning": {

@@ -322,7 +322,9 @@ class DataBackupService {
           (unreadable[boxName] ??= []).add('$key');
         }
       }
-      if (records.isNotEmpty) data[boxName] = records;
+      // An explicitly empty box clears stale records on replace. Missing
+      // boxes remain distinct for partial and older backups (#558).
+      data[boxName] = records;
     }
     if (excludeSensitive) {
       // Keep the restorable preferences, drop only credential material
@@ -1603,6 +1605,7 @@ class DataBackupService {
         ),
         HiveBoxNames.questions => _BackupBox(Hive.box<Question>(name)),
         HiveBoxNames.roadmaps => _BackupBox(Hive.box<RoadmapModel>(name)),
+        HiveBoxNames.webScraperCache ||
         HiveBoxNames.llmResponseCache => _BackupBox(Hive.box<Map>(name)),
         HiveBoxNames.sessions => _BackupBox(Hive.box<String>(name)),
         HiveBoxNames.sessionsTyped => _BackupBox(Hive.box<Session>(name)),

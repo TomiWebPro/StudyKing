@@ -47,8 +47,8 @@ class _FakeInstrumentation extends InstrumentationService {
           String studentId) async =>
       Result.success({
         'generatedAt': DateTime.now().toIso8601String(),
-        'planAdherence': {},
-        'masteryImprovement': {},
+        'planAdherence': <String, dynamic>{},
+        'masteryImprovement': <String, dynamic>{},
       });
 }
 
@@ -159,6 +159,22 @@ void main() {
       expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
       expect(bytes.skip(3).take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
       expect(utf8.decode(bytes.sublist(3)), _progressCsv);
+    });
+  });
+
+  group('ExportSection instrumentation share (#591)', () {
+    testWidgets('the plain-text report is shared as .txt, not .json',
+        (tester) async {
+      await pumpSection(tester);
+
+      final bytes = await tapAndCapture(tester, 'Progress Analytics');
+      final file = sharePlatform.calls.single.files!.single;
+
+      expect(sharePlatform.calls.single.fileNameOverrides!.single,
+          matches(r'^studyking_instrumentation_\d+\.txt$'));
+      expect(file.mimeType, 'text/plain');
+      // The content really is the localized text report, not JSON.
+      expect(utf8.decode(bytes), startsWith('=== Instrumentation Dashboard ==='));
     });
   });
 }

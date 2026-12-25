@@ -17,6 +17,8 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/llm_agent_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -422,6 +424,10 @@ ProviderContainer _createContainer({
         llmService: ref.watch(llmServiceProvider),
         modelId: ref.watch(mentorModelIdProvider),
       )),
+      // #588: the agent tools read the persisted student id through the
+      // provider; keep these unit tests Hive-free with a ready identity.
+      studentIdServiceProvider
+          .overrideWithValue(shared_fakes.FakeStudentIdService()),
     ],
   );
 }

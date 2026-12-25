@@ -241,6 +241,7 @@ class HiveInitializer {
     visit<ConceptMap>(HiveBoxNames.conceptMaps);
     visit<LearningPreference>(HiveBoxNames.learningPreferences);
     visit<Map>(HiveBoxNames.llmResponseCache);
+    visit<Map>(HiveBoxNames.webScraperCache);
     visit<LessonFeedbackModel>(HiveBoxNames.lessonFeedback);
     visit<LessonRecapModel>(HiveBoxNames.lessonRecaps);
     visit<dynamic>(HiveBoxNames.idleTasks);
@@ -908,6 +909,16 @@ class HiveInitializer {
         !failed.contains(name) && Hive.isBoxOpen(name);
     if (kIsWeb && healthy(HiveBoxNames.llmResponseCache)) {
       await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
+    }
+    // Expired pages must go even if their URL is never requested again (#561).
+    if (healthy(HiveBoxNames.webScraperCache)) {
+      final pages = Hive.box<Map>(HiveBoxNames.webScraperCache);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final expired = pages.keys.where((key) {
+        final expiry = pages.get(key)?['expiresAt'];
+        return expiry is! int || expiry <= now;
+      }).toList();
+      if (expired.isNotEmpty) await pages.deleteAll(expired);
     }
     final sessionBoxes = [
       HiveBoxNames.dbVersion,

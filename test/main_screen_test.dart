@@ -204,6 +204,7 @@ class _FakeAttemptRepository extends AttemptRepository {
 /// tests can prove the orphaned-session check ran (#2272).
 class _RecordingTutorSessionRepository extends TutorSessionRepository {
   int getActiveSessionsCalls = 0;
+  bool failQuery = false;
 
   String? lastActiveSessionsStudentId;
 
@@ -211,6 +212,7 @@ class _RecordingTutorSessionRepository extends TutorSessionRepository {
   Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
     getActiveSessionsCalls++;
     lastActiveSessionsStudentId = studentId;
+    if (failQuery) return Result.failure('read failed');
     return Result.success([]);
   }
 }
@@ -292,20 +294,17 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
 /// (#2647), and a controllable absence length for the catch-up check
 /// (#2649).
 class _StubStudentIdService extends StudentIdService {
-  _StubStudentIdService({
-    this.studentId = 'service-student',
-    this.daysSinceLastActivity = -1,
-  });
+  _StubStudentIdService({this.daysSinceLastActivity = -1, this.id = 'service-student'});
 
-  final String studentId;
+  final String id;
   final int daysSinceLastActivity;
 
   // No Hive in widget tests: the real init opens the student-id box.
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Result<String> getStudentId() => Result.success(studentId);
+  Result<String> getStudentId() => Result.success(id);
 
   @override
   int getDaysSinceLastActivity() => daysSinceLastActivity;
@@ -790,6 +789,8 @@ void main() {
   group('MainScreen', () {
     setUpAll(() async {
       HiveInitializer.registerAdapters();
+      // Startup normally persists the ID before any recovery checks (#601).
+      expect((await StudentIdService.shared.init()).isSuccess, isTrue);
       await SubjectRepository().init();
       await TopicRepository().init();
       await QuestionRepository().init();
@@ -1652,6 +1653,11 @@ void main() {
               settingsProvider.overrideWith(
                 (ref) => SettingsController(_FakeSettingsRepository()),
               ),
+              // Startup awaits the box-backed LLM core services (#1156);
+              // real box opens do not complete under the widget-test fake
+              // async zone.
+              llmCoreServicesReadyProvider
+                  .overrideWith((ref) => Future<void>.value()),
             ],
             child: StudyKingApp(
               startupInitializer: ({onSettingsLoaded}) async => Result<void>.success(null),
@@ -2116,6 +2122,53 @@ void main() {
       },
     );
 
+    for (final missingId in [true, false]) {
+      testWidgets('catch-up logs and stops on ${missingId ? "no ID" : "read failure"} (#602)',
+          (tester) async {
+        final logged = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logged.add(message);
+        };
+        try {
+          final planService =
+              _FakePersonalLearningPlanService(Result.success(null));
+          final planner = _FakePlannerService(
+            planService: planService,
+            planResult: missingId
+                ? Result.success(_testPlan())
+                : Result.failure('read failed'),
+          );
+          await tester.pumpWidget(_buildTestApp(
+            fixedStudentId: null,
+            studentIdService: _StubStudentIdService(
+              daysSinceLastActivity: 10, id: missingId ? '' : 'student',
+            ),
+            plannerService: planner,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage(
+                  {OnboardingService.onboardingKey: true}),
+            ),
+          ));
+          await pumpAndSettleSafe(tester);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(
+              logged,
+              contains(contains(missingId
+                  ? 'Skipping plan extension without a student id'
+                  : 'Failed to load plan for extension')));
+          expect(
+              find.text(lookupAppLocalizations(const Locale('en'))
+                  .absenceDetectedTitle),
+              findsNothing);
+          expect(planService.extendPlanCalls, 0);
+        } finally {
+          // Restore before the framework verifies foundation debug vars.
+          debugPrint = original;
+        }
+      });
+    }
+
     testWidgets(
       'a failed catch-up extension surfaces an error instead of success (#2649)',
       (tester) async {
@@ -2127,7 +2180,7 @@ void main() {
           planResult: Result.success(_testPlan()),
         );
         final studentIdService = _StubStudentIdService(
-          studentId: 'test-student',
+          id: 'test-student',
           daysSinceLastActivity: 10,
         );
 
@@ -2165,6 +2218,44 @@ void main() {
         expect(planService.lastExtraDays, 10);
         expect(find.text(l10n.failedToExtendPlan), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('active session query failure offers a working retry (#601)',
+      (tester) async {
+        final tutorRepo = _RecordingTutorSessionRepository()..failQuery = true;
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            databaseService: databaseService,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.orphanedSessionFound), findsNothing);
+        expect(find.widgetWithText(SnackBar, l10n.somethingWentWrong), findsOneWidget);
+        final before = tutorRepo.getActiveSessionsCalls;
+        tutorRepo.failQuery = false;
+        await tester.tap(find.widgetWithText(SnackBarAction, l10n.retry));
+        await pumpAndSettleSafe(tester);
+        expect(tutorRepo.getActiveSessionsCalls, before + 1);
       },
     );
 

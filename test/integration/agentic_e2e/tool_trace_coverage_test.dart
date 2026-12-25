@@ -2102,6 +2102,8 @@ void main() {
           'time': '22:00',
           'enabled': true,
         });
+        // The confirming call arrives in a later student turn (#3708).
+        gate.beginStudentTurn();
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: wellbeing_adjust_schedule\n'
           'ARGUMENTS: {"reminderType": "bedtime", "time": "22:00", '

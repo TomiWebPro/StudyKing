@@ -785,6 +785,7 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: tripwire,
             localeName: 'en',
+            confirmationGate: gate,
           );
 
           final result = await tool.execute({
@@ -830,6 +831,7 @@ void main() {
           final tool = ModifyPlanTool(
             plannerService: tripwire,
             localeName: 'en',
+            confirmationGate: gate,
           );
 
           final result = await tool.execute({

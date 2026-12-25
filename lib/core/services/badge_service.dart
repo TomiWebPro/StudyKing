@@ -47,7 +47,8 @@ class BadgeService {
 
   Future<Result<List<BadgeModel>>> getBadges(String studentId) async {
     try {
-      await _repository.init();
+      final opened = await _repository.init();
+      if (opened.isFailure) return Result.failure(opened.error);
       final result = await _repository.getByStudent(studentId);
       if (result.isFailure) {
         _logger.w('getBadges failed for $studentId: ${result.error}');
@@ -62,7 +63,8 @@ class BadgeService {
 
   Future<Result<List<BadgeModel>>> checkAndUnlockBadges(String studentId) async {
     try {
-      await _repository.init();
+      final opened = await _repository.init();
+      if (opened.isFailure) return Result.failure(opened.error);
       final statsResult = _getStats != null ? await _getStats(studentId) : null;
       if (statsResult != null && statsResult.isFailure) {
         _logger.w('getStats failed for $studentId: ${statsResult.error}');
@@ -135,7 +137,8 @@ class BadgeService {
 
   Future<Result<bool>> hasBadge(String studentId, String badgeId) async {
     try {
-      await _repository.init();
+      final opened = await _repository.init();
+      if (opened.isFailure) return Result.failure(opened.error);
       final result = await _repository.hasBadge(studentId, badgeId);
       if (result.isFailure) {
         _logger.w('hasBadge failed for $studentId badge $badgeId: ${result.error}');
@@ -150,7 +153,8 @@ class BadgeService {
 
   Future<Result<int>> getBadgeCount(String studentId) async {
     try {
-      await _repository.init();
+      final opened = await _repository.init();
+      if (opened.isFailure) return Result.failure(opened.error);
       final result = await _repository.getBadgeCount(studentId);
       if (result.isFailure) {
         _logger.w('getBadgeCount failed for $studentId: ${result.error}');
@@ -183,7 +187,8 @@ class BadgeService {
 
   Future<Result<List<BadgeDefinition>>> getLockedBadges(String studentId) async {
     try {
-      await _repository.init();
+      final opened = await _repository.init();
+      if (opened.isFailure) return Result.failure(opened.error);
       final existingResult = await _repository.getBadgeMap(studentId);
       if (existingResult.isFailure) {
         _logger.w('getLockedBadges failed for $studentId: ${existingResult.error}');

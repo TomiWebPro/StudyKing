@@ -256,6 +256,7 @@ class DocumentExtractor {
       text: truncatedText,
       extractionMethod: result.extractionMethod,
       pageCount: result.pageCount,
+      pagesWithoutText: result.pagesWithoutText,
       ocrConfidence: result.ocrConfidence,
       transcriptionConfidence: result.transcriptionConfidence,
       durationSeconds: result.durationSeconds,
@@ -1126,6 +1127,7 @@ class DocumentExtractor {
                     text: data.text,
                     extractionMethod: data.extractionMethod,
                     pageCount: data.pageCount,
+                    pagesWithoutText: data.pagesWithoutText,
                     chunks: chunks,
                     figures: figuresFromPdfImages(data.images),
                     // #2226: CID/Type0 text with no /ToUnicode mapping is

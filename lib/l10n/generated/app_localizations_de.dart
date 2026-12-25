@@ -5380,6 +5380,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get backupBoxPlanContext => 'Plankontext';
 
   @override
+  String get backupBoxChunkEmbeddings => 'Chunk-Einbettungen';
+
+  @override
   String get backupBoxStudyGuides => 'Lernleitfäden';
 
   @override
@@ -5590,6 +5593,21 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get dailyReminderNotificationBody =>
       'Zeit zum Lernen! Für heute sind Aufgaben geplant.';
+
+  @override
+  String get wellbeingReminderNotificationTitle => 'Wellbeing Reminder';
+
+  @override
+  String get wellbeingReminderBedtimeBody =>
+      'Time to wind down and rest. Tomorrow\'s study will be easier for it.';
+
+  @override
+  String get wellbeingReminderBreakBody =>
+      'Take a short break: stretch, hydrate, breathe.';
+
+  @override
+  String get wellbeingReminderPacingBody =>
+      'Check your pace. Steady progress beats burnout.';
 
   @override
   String get addSubjectsForFocusHint =>
@@ -6311,6 +6329,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get selectedBoxesWillBeOverwritten =>
       'Gewählte Bereiche werden vollständig überschrieben.';
+
+  @override
+  String get restoreKeepsLocalApiEndpoint =>
+      'Your current AI provider and endpoints will be kept: a backup cannot replace the provider paired with your stored API key.';
 
   @override
   String get autoBackup => 'Automatische Sicherung';

@@ -524,7 +524,7 @@ void main() {
         expect(scraper.cache, same(cache));
       });
 
-      test('behavioral: container dispose closes the scrape cache box',
+      test('behavioral: container dispose keeps the registered scrape cache box open for clearing (#561)',
           () async {
         final dir = await Directory.systemTemp.createTemp();
         addTearDown(() async {
@@ -541,15 +541,12 @@ void main() {
         expect(Hive.isBoxOpen('web_scraper_cache'), isTrue);
 
         container.dispose();
+        await pumpEventQueue();
 
-        // onDispose is synchronous, the box close it starts is not: wait for
-        // it instead of assuming a teardown ordering.
-        final deadline = DateTime.now().add(const Duration(seconds: 5));
-        while (Hive.isBoxOpen('web_scraper_cache') &&
-            DateTime.now().isBefore(deadline)) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-        expect(Hive.isBoxOpen('web_scraper_cache'), isFalse);
+        // The registry owns the shared cache box; closing it on provider
+        // dispose would skip it during clearStudyData and leave page text
+        // behind on sign-out (#561).
+        expect(Hive.isBoxOpen('web_scraper_cache'), isTrue);
       });
 
       test('behavioral: fetches content through overridden HTTP client', () async {

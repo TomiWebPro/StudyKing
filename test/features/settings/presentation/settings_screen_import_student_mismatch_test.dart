@@ -71,6 +71,11 @@ void main() {
   });
 
   setUp(() async {
+    // #588: identities are persisted before they are exposed, so the box
+    // must be open and the write awaited.
+    if (!Hive.isBoxOpen(HiveBoxNames.studentId)) {
+      await Hive.openBox<dynamic>(HiveBoxNames.studentId);
+    }
     final result = await StudentIdService.shared.setStudentId('current-student');
     expect(result.isSuccess, isTrue);
   });

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -56,11 +57,12 @@ void main() {
       expect(first, second);
     });
 
-    test('getStudentId returns cached value without Hive box', () async {
+    test('closing the box invalidates an existing identity (#588)', () async {
       final service = StudentIdService();
-      final first = service.getStudentId().data ?? '';
-      final second = service.getStudentId().data ?? '';
-      expect(first, second);
+      expect((await service.init()).isSuccess, isTrue);
+      await Hive.box(HiveBoxNames.studentId).close();
+      expect(service.getStudentId().isFailure, isTrue);
+      expect((await service.setStudentId('lost')).isFailure, isTrue);
     });
 
     test('setStudentId persists the value', () async {
@@ -267,6 +269,9 @@ void main() {
       expect(service.getLastActivityAt(), isNull);
       expect(service.getDaysSinceLastActivity(), -1,
           reason: 'captured days are dropped with the timestamp');
+      // #588: ids are only minted during awaited init, never synchronously.
+      expect(service.getStudentId().isFailure, isTrue);
+      expect((await service.init()).isSuccess, isTrue);
       final second = service.getStudentId().data ?? '';
       expect(second, isNotEmpty);
       expect(second, isNot(first), reason: 'a fresh UUID is minted');
@@ -303,17 +308,24 @@ void main() {
   });
 
   group('StudentIdService without init (no Hive)', () {
-    test('getStudentId generates UUID without prior init', () {
+    test('unavailable storage cannot issue a volatile id (#588)', () async {
       final service = StudentIdService();
-      final id = service.getStudentId().data ?? '';
-      expect(id, isA<String>());
-      expect(id.length, greaterThan(0));
+      expect(service.getStudentId().isFailure, isTrue);
+      expect((await service.setStudentId('lost')).isFailure, isTrue);
     });
 
-    test('setStudentId works without prior init', () async {
-      final service = StudentIdService();
-      await service.setStudentId('no-init-id');
-      expect(service.getStudentId().data ?? '', 'no-init-id');
+    test('a pending or failed write never publishes the new ID (#588)', () async {
+      final box = _DelayedBox();
+      final service = StudentIdService.withBox(box);
+      final observer = StudentIdService.withBox(box);
+      final init = service.init();
+      await box.started.future;
+      expect(observer.getStudentId().isFailure, isTrue);
+      box.write.completeError(StateError('disk full'));
+      expect((await init).isFailure, isTrue);
+      expect(service.getStudentId().isFailure, isTrue);
+      expect((await service.setStudentId('retry')).isFailure, isTrue);
+      expect(observer.getStudentId().isFailure, isTrue);
     });
   });
 
@@ -356,6 +368,29 @@ void main() {
   });
 }
 
+class _DelayedBox extends Fake implements Box<dynamic> {
+  final started = Completer<void>();
+  final write = Completer<void>();
+  String? value;
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) => value;
+
+  @override
+  Future<void> put(dynamic key, dynamic next) async {
+    value = next as String;
+    if (!started.isCompleted) started.complete();
+    try {
+      await write.future;
+    } finally {
+      value = null;
+    }
+  }
+}
+
 class _FakeStudentIdService extends StudentIdService {
   _FakeStudentIdService(this._id);
 
@@ -363,8 +398,9 @@ class _FakeStudentIdService extends StudentIdService {
   int initCalls = 0;
 
   @override
-  Future<void> init() async {
+  Future<Result<void>> init() async {
     initCalls++;
+    return Result.success(null);
   }
 
   @override

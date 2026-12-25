@@ -602,26 +602,40 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       // setting the new one.
       await loadRoadmaps();
       state = state.clearMessages();
-      if (result.isFailure) {
-        _logger.w('Failed to update roadmap', result.error);
-        state = state.copyWith(error: l10n.failedToCreateRoadmap);
+      // A successful lookup can also mean the roadmap was removed (#671).
+      if (result.isFailure || result.data == null) {
+        if (result.isFailure) {
+          _logger.w('Failed to update roadmap', result.error);
+        }
+        state = state.copyWith(
+          error: result.isFailure
+              ? l10n.somethingWentWrong
+              : l10n.errorApiNotFound,
+        );
         return;
       }
       state = state.copyWith(successMessage: l10n.roadmapUpdated);
     } catch (e) {
       _logger.w('Failed to update roadmap', e);
-      state = state.copyWith(error: l10n.failedToCreateRoadmap);
+      state = state.copyWith(error: l10n.somethingWentWrong);
     }
   }
 
   Future<void> deleteRoadmap(String roadmapId, AppLocalizations l10n) async {
     try {
-      await _service.roadmapRepo.deleteRoadmap(roadmapId);
+      final result = await _service.roadmapRepo.deleteRoadmap(roadmapId);
+      if (result.isFailure) {
+        _logger.w('Failed to delete roadmap', result.error);
+        state = state.clearMessages().copyWith(error: l10n.somethingWentWrong);
+        return;
+      }
       await loadRoadmaps();
-      state = state.copyWith(successMessage: l10n.roadmapDeleted);
+      state = state.clearMessages().copyWith(
+        successMessage: l10n.roadmapDeleted,
+      );
     } catch (e) {
       _logger.w('Failed to delete roadmap', e);
-      state = state.copyWith(error: l10n.failedToCreateRoadmap);
+      state = state.clearMessages().copyWith(error: l10n.somethingWentWrong);
     }
   }
 

@@ -21,14 +21,17 @@ import 'package:studyking/features/subjects/providers/subjects_list_provider.dar
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-final _dashboardUpcomingLessonsProvider =
+final dashboardUpcomingLessonsProvider =
     FutureProvider.family<List<Session>, String>((ref, studentId) async {
       final plannerService = ref.watch(plannerServiceProvider);
       final result = await plannerService.getScheduledLessons();
-      return result.data ?? [];
+      // Both repositories can contain several students after a restore (#535).
+      return (result.data ?? <Session>[])
+          .where((s) => s.studentId == studentId)
+          .toList();
     });
 
-final _dashboardWeakTopicsProvider =
+final dashboardWeakTopicsProvider =
     FutureProvider.family<List<MasteryState>, String>((ref, studentId) async {
       final masteryService = ref.watch(masteryGraphServiceProvider);
       final result = await masteryService.getWeakTopics(studentId);
@@ -57,9 +60,9 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
     final studentId = widget.studentId;
     final dueReviewsAsync = ref.watch(dashboardDueReviewsProvider(studentId));
     final upcomingLessonsAsync = ref.watch(
-      _dashboardUpcomingLessonsProvider(studentId),
+      dashboardUpcomingLessonsProvider(studentId),
     );
-    final weakTopicsAsync = ref.watch(_dashboardWeakTopicsProvider(studentId));
+    final weakTopicsAsync = ref.watch(dashboardWeakTopicsProvider(studentId));
     final subjectsAsync = ref.watch(subjectListProvider);
     final topicTitles =
         ref.watch(topicTitlesProvider).valueOrNull ?? const <String, String>{};

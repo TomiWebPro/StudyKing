@@ -43,7 +43,11 @@ class _DrawingCanvasDialogState extends State<DrawingCanvasDialog> {
   Widget build(BuildContext context) {
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
-      child: Padding(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height - 32,
+        ),
+        child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -91,6 +95,7 @@ class _DrawingCanvasDialogState extends State<DrawingCanvasDialog> {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

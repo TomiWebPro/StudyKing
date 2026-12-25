@@ -5128,6 +5128,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backupBoxPlanContext => '计划上下文';
 
   @override
+  String get backupBoxChunkEmbeddings => '分块嵌入';
+
+  @override
   String get backupBoxStudyGuides => '学习指南';
 
   @override
@@ -5326,6 +5329,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get dailyReminderNotificationBody => '该学习了！今天还有计划好的学习任务。';
+
+  @override
+  String get wellbeingReminderNotificationTitle => 'Wellbeing Reminder';
+
+  @override
+  String get wellbeingReminderBedtimeBody =>
+      'Time to wind down and rest. Tomorrow\'s study will be easier for it.';
+
+  @override
+  String get wellbeingReminderBreakBody =>
+      'Take a short break: stretch, hydrate, breathe.';
+
+  @override
+  String get wellbeingReminderPacingBody =>
+      'Check your pace. Steady progress beats burnout.';
 
   @override
   String get addSubjectsForFocusHint => '添加科目，即可按科目记录专注时间。';
@@ -6010,6 +6028,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get selectedBoxesWillBeOverwritten => '所选部分会被完全覆盖。';
+
+  @override
+  String get restoreKeepsLocalApiEndpoint =>
+      'Your current AI provider and endpoints will be kept: a backup cannot replace the provider paired with your stored API key.';
 
   @override
   String get autoBackup => '自动备份';

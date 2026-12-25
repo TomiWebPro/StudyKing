@@ -59,10 +59,10 @@ class _FakePlannerService extends PlannerService {
       Result.success(scheduledLessons);
 }
 
-Session _makeSession({String id = 's1', String topicTitle = 'Algebra 101'}) {
+Session _makeSession({String id = 's1', String studentId = 'test', String topicTitle = 'Algebra 101'}) {
   return Session(
     id: id,
-    studentId: 'test',
+    studentId: studentId,
     startTime: DateTime.now().add(const Duration(hours: 1)),
     plannedDurationMinutes: 30,
     type: SessionType.practice,
@@ -175,7 +175,10 @@ void main() {
     testWidgets('renders upcoming lesson tile when lessons exist', (
       tester,
     ) async {
-      final lessons = [_makeSession()];
+      final lessons = [
+        _makeSession(id: 'other', studentId: 'other', topicTitle: 'Private'),
+        _makeSession(),
+      ];
       await tester.pumpWidget(
         _buildTestApp(
           subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],

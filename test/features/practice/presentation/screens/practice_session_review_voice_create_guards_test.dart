@@ -546,6 +546,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('First question'), findsOneWidget);
 
+        await tester.ensureVisible(find.byIcon(Icons.mic_none));
+        await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.mic_none));
         await tester.pump();
         expect(voiceService.isListening, isTrue);
@@ -615,6 +617,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('First question'), findsOneWidget);
 
+        await tester.ensureVisible(find.byIcon(Icons.mic_none));
+        await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.mic_none));
         await tester.pump();
         expect(voiceService.isListening, isTrue);
@@ -669,6 +673,8 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.byIcon(Icons.mic_none));
+      await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.mic_none));
       await tester.pump();
       expect(voiceService.isListening, isTrue);

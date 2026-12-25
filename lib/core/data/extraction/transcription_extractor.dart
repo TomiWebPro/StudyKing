@@ -426,9 +426,6 @@ class TranscriptionExtractor {
         );
       }
 
-      // No transcript found or fetch failed; try getting page content as fallback context
-      await _fetchYoutubePageContent(videoId);
-
       _logger.w('Pipeline: YouTube video has no captions/transcript available');
       return const TranscriptionResult(
         text: '',
@@ -475,36 +472,36 @@ class TranscriptionExtractor {
         if (response.statusCode == 200) {
           final body = bodyResult.data!;
           final trimmed = body.trim();
-          if (body.isEmpty) continue;
+          if (trimmed.isEmpty) continue;
 
-          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-            // The body is JSON: either a transcript payload or an error
-            // object/segment list without text. Never fall through to the
-            // plain-text path below for it - a JSON error body must not be
-            // ingested as lecture material.
-            try {
-              final decoded = jsonDecode(body);
-              if (decoded is List && decoded.isNotEmpty) {
-                final textParts = decoded
-                    .map((segment) =>
-                        (segment is Map ? segment['text'] : null) as String?)
-                    .where((t) => t != null && t.isNotEmpty)
-                    .join(' ');
-                if (textParts.isNotEmpty) return textParts;
-              }
-            } catch (e) {
-              _logger.w('Failed to parse YouTube transcript JSON', e);
-            }
+          // Long error pages and plain HTTP 200 responses are not captions
+          // (#378). Only accept the transcript service's structured segment
+          // list.
+          if (!trimmed.startsWith('[')) {
             _logger.w(
-              'YouTube transcript API returned JSON without transcript text; '
+              'YouTube transcript API returned a non-JSON body; '
               'ignoring it as a transcript',
             );
             continue;
           }
-
-          if (!trimmed.startsWith('<') && body.length > 50) {
-            return body;
+          try {
+            final decoded = jsonDecode(body);
+            if (decoded is List && decoded.isNotEmpty) {
+              final textParts = decoded
+                  .map((segment) =>
+                      (segment is Map ? segment['text'] : null) as String?)
+                  .where((t) => t != null && t.isNotEmpty)
+                  .join(' ');
+              if (textParts.isNotEmpty) return textParts;
+            }
+          } catch (e) {
+            _logger.w('Failed to parse YouTube transcript JSON', e);
           }
+          _logger.w(
+            'YouTube transcript API returned JSON without transcript text; '
+            'ignoring it as a transcript',
+          );
+          continue;
         }
       } catch (e) {
         // Network error: keep trying other URLs
@@ -515,53 +512,6 @@ class TranscriptionExtractor {
     // All URL attempts exhausted (either network errors or no content returned)
     // We can't distinguish here, so we return a special value to signal caller
     return '';
-  }
-
-  Future<String?> _fetchYoutubePageContent(String videoId) async {
-    try {
-      final request =
-          http.Request('GET', Uri.parse('https://www.youtube.com/watch?v=$videoId'))
-            ..headers.addAll({
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              'Accept-Language': 'en-US,en;q=0.9',
-            });
-      final response = await _httpClient.send(request).timeout(httpTimeout);
-      // Bound the body (#3764), same ceiling and time bounds as the
-      // transcript reads.
-      final bodyResult = await readBoundedBody(
-        response,
-        chunkTimeout: httpTimeout,
-        deadline: httpTimeout * 2,
-      );
-      if (bodyResult.isFailure) {
-        _logger.w('YouTube page response rejected: ${bodyResult.error}');
-        return null;
-      }
-
-      if (response.statusCode == 200) {
-        final body = bodyResult.data!;
-        final titleMatch =
-            RegExp(r'<title>(.+?)</title>').firstMatch(body);
-        final descMatch = RegExp(
-          r'<meta\s+name="description"\s+content="([^"]+)"',
-        ).firstMatch(body);
-
-        final buffer = StringBuffer();
-        if (titleMatch != null) {
-          buffer.writeln('Title: ${titleMatch.group(1)}');
-        }
-        if (descMatch != null) {
-          buffer.writeln('Description: ${descMatch.group(1)}');
-        }
-
-        if (buffer.isNotEmpty) return buffer.toString().trim();
-      }
-      return null;
-    } catch (e) {
-      _logger.w('Failed to fetch YouTube page', e);
-      return '__URL_FETCH_FAILED__';
-    }
   }
 
   Future<TranscriptionResult> _transcribeWithLlm(String content) async {

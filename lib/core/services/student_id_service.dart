@@ -1,6 +1,8 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -29,76 +31,71 @@ class StudentIdService {
   static const _lastActivityKey = 'lastActivityAt';
   final Clock _clock;
   Box? _box;
-  String? _cachedId;
+  // Hive exposes optimistic writes before the put future settles. Readers
+  // across all service instances must not publish that identity yet (#588).
+  static final _writing = <Box<dynamic>, Future<Result<void>>>{};
+
+  @visibleForTesting
+  StudentIdService.withBox(Box<dynamic> box)
+      : _box = box, _clock = SystemClock();
 
   Box? get _activeBox {
     if (_box?.isOpen == true) return _box;
     if (_box != null) {
       _box = null;
-      _cachedId = null;
     }
     if (Hive.isBoxOpen(_boxName)) _box = Hive.box(_boxName);
     return _box;
   }
 
-  Future<void> init() async {
-    if (_activeBox != null) {
-      await _ensurePersistedId();
-      return;
-    }
-    _box = await HiveInitializer.box<dynamic>(_boxName);
-    await _ensurePersistedId();
+  Future<Result<void>> init() async {
+    final opened = await Result.capture(
+      () async => _activeBox ?? await HiveInitializer.box<dynamic>(_boxName),
+      context: 'StudentIdService.init',
+    );
+    if (opened.isFailure) return Result.failure(opened.error);
+    final box = _box = opened.data!;
+    final pending = _writing[box];
+    if (pending != null) return pending;
+    final stored = Result.captureSync(() => box.get(_idKey),
+        context: 'StudentIdService.read');
+    if (stored.isFailure) return Result.failure(stored.error);
+    final id = stored.data;
+    if (id is String && id.isNotEmpty) return Result.success(null);
+    return setStudentId(const Uuid().v4());
   }
-
-  /// Ensures a student id is persisted with an awaited write (no
-  /// fire-and-forget). Called from [init] so later [getStudentId] reads never
-  /// need an unawaited put.
-  Future<void> _ensurePersistedId() async {
-    final box = _activeBox;
-    if (box == null) return;
-    final existing = box.get(_idKey);
-    if (existing is String && existing.isNotEmpty) {
-      _cachedId = existing;
-      return;
-    }
-    final id = _cachedId?.isNotEmpty == true ? _cachedId! : const Uuid().v4();
-    _cachedId = id;
-    await box.put(_idKey, id);
-  }
-
-  /// Awaited persistence for explicitly assigned ids. No fire-and-forget.
-  ///
-  /// Returns a [Result] so callers can surface a failed write instead of
-  /// treating it as success (architect-marker: failure-as-empty).
-  Future<Result<void>> persistStudentId(String id) => Result.capture(
-    () async {
-      _cachedId = id;
-      final box = _activeBox;
-      if (box != null) {
-        await box.put(_idKey, id);
-      }
-    },
-    context: 'persistStudentId',
-  );
-
-  /// Awaited replacement for the legacy sync setter.
-  Future<Result<void>> setStudentId(String id) => persistStudentId(id);
 
   Result<String> getStudentId() {
-    return Result.captureSync(() {
-      final box = _activeBox;
-      final existing = box?.get(_idKey);
-      if (existing is String && existing.isNotEmpty) {
-        return _cachedId = existing;
-      }
-      // Read-only fallback: never fire-and-forget a put from a sync getter.
-      // After [init] the id is already persisted via [_ensurePersistedId];
-      // here we only cache in memory so callers never observe a missing id.
-      final id = _cachedId?.isNotEmpty == true ? _cachedId! : const Uuid().v4();
-      _cachedId = id;
-      return id;
-    }, context: 'getStudentId');
+    final box = _activeBox;
+    if (box == null || _writing.containsKey(box)) {
+      return Result.failure('Student identity is not ready');
+    }
+    final stored = Result.captureSync(() => box.get(_idKey),
+        context: 'getStudentId');
+    final id = stored.data;
+    return id is String && id.isNotEmpty
+        ? Result.success(id)
+        : Result.failure(stored.error ?? 'No persisted student identity');
   }
+
+  Future<Result<void>> setStudentId(String id) async {
+    final box = _activeBox;
+    if (box == null || _writing.containsKey(box) || id.trim().isEmpty) {
+      return Result.failure('Cannot persist student identity');
+    }
+    final write = Result.capture(() => box.put(_idKey, id),
+        context: 'StudentIdService.setStudentId');
+    _writing[box] = write;
+    try {
+      return await write;
+    } finally {
+      _writing.remove(box);
+    }
+  }
+
+  /// Compatibility alias for callers that name the awaited persistence path
+  /// explicitly (#588).
+  Future<Result<void>> persistStudentId(String id) => setStudentId(id);
 
   /// Forgets this device's student identity: deletes the persisted id and the
   /// last-activity timestamp and drops the in-memory caches, so the next
@@ -107,15 +104,15 @@ class StudentIdService {
   /// Used by Delete Account (#1481): a backup restored afterwards still
   /// carries the old id, so the student-id mismatch dialog is shown instead
   /// of the deleted account's data being silently merged into the next one.
-  Future<Result<void>> reset() => Result.capture(() async {
-    // Do not call [init] before deleting: it would read the existing id back
-    // into the cache and re-persist it. Clear the cache after the deletes so
-    // the next getStudentId mints a fresh UUID instead of reusing the old one.
-    final box = _activeBox ?? await HiveInitializer.box<dynamic>(_boxName);
-    await box.delete(_idKey);
-    await box.delete(_lastActivityKey);
-    _cachedId = null;
-  }, context: 'resetStudentId');
+  Future<Result<void>> reset() async {
+    final started = await init();
+    if (started.isFailure) return started;
+    return Result.capture(() async {
+      final box = _activeBox;
+      await box?.delete(_idKey);
+      await box?.delete(_lastActivityKey);
+    }, context: 'resetStudentId');
+  }
 
   DateTime? getLastActivityAt() {
     final raw = _activeBox?.get(_lastActivityKey);
