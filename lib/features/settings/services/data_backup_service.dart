@@ -903,6 +903,11 @@ class DataBackupService {
     // Written by EngagementScheduler as the List<String> of lesson reminder
     // dedupe keys already shown (#1579); read back filtered to String.
     'notified_lesson_reminder_keys': _isStringList,
+    // Written by SettingsService.setSyllabusFocus as
+    // {subjectId, subjectTitle, days, expiresAt (ISO string)} and read back
+    // field by field with per-field fallbacks (settings_service.dart
+    // getSyllabusFocus; SyllabusFocusService parses it, #4054).
+    SettingsService.syllabusFocusKey: _isMap,
     // Remaining PrepBudgetRepository keys.
     'prepBudgetEnabled': _isBool,
     'prepBudgetQuietStart': _isInt,
