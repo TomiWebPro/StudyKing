@@ -93,6 +93,7 @@ final readinessScorerProvider = Provider<ReadinessScorer>((ref) {
   return ReadinessScorer(
     masteryService: masteryService,
     studentIdService: studentIdService,
+    attemptRepo: ref.watch(attemptRepositoryProvider),
   );
 });
 
