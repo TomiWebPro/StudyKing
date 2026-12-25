@@ -146,6 +146,26 @@ void main() {
       final result = await container.read(onboardingNeededProvider.future);
       expect(result, isTrue);
     });
+
+    test('invalidation refreshes a cached value after resetOnboarding',
+        () async {
+      await service.markCompleted();
+      final container = ProviderContainer(
+        overrides: [
+          onboardingServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(() => container.dispose());
+      expect(await container.read(onboardingNeededProvider.future), isFalse);
+
+      await service.resetOnboarding();
+      // A cached reader keeps the old value until the mutation site
+      // invalidates it - the contract the onboarding dialog fulfils on
+      // completion (#1792).
+      expect(await container.read(onboardingNeededProvider.future), isFalse);
+      container.invalidate(onboardingNeededProvider);
+      expect(await container.read(onboardingNeededProvider.future), isTrue);
+    });
   });
 
   group('isFirstLaunchProvider', () {
