@@ -138,11 +138,10 @@ void main() {
       expect(child.parentId, root.id);
       expect(grandchild.parentId, child.id);
 
-      // The hierarchy has one persisted source of truth: seeding never
-      // writes the childTopicIds mirror (architect direction
-      // denormalized-topic-hierarchy). Children are read back by parentId.
-      expect(root.childTopicIds, isEmpty);
-      expect(child.childTopicIds, isEmpty);
+      // Parent links are the source of truth; TopicRepository derives the
+      // denormalized childTopicIds mirror from them when persisting.
+      expect(root.childTopicIds, [child.id]);
+      expect(child.childTopicIds, [grandchild.id]);
       expect(grandchild.childTopicIds, isEmpty);
       expect(
         repo.storage.values
