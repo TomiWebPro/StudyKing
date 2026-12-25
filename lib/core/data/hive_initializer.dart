@@ -723,35 +723,10 @@ class HiveInitializer {
     }
     if (healthy(HiveBoxNames.lessonRecaps) &&
         healthy(HiveBoxNames.dbVersion)) {
-      final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
-      final versions = Hive.box<int>(HiveBoxNames.dbVersion);
-      if (versions.get('recaps45') != 1) {
-        try {
-          if (recaps.isNotEmpty) {
-            // Rewrite record by record: one unreadable recap must neither
-            // abort startup nor be retried on every launch (#564).
-            for (final key in recaps.keys.toList()) {
-              try {
-                final recap = recaps.get(key);
-                if (recap != null) await recaps.put(key, recap);
-              } catch (e) {
-                _logger.w(
-                  'Skipping unreadable lesson recap "$key" during rewrite',
-                  e,
-                );
-              }
-            }
-            await recaps.compact();
-          }
-        } catch (e) {
-          _logger.w(
-            'Lesson recap rewrite failed; marking it done to avoid a retry loop',
-            e,
-          );
-        } finally {
-          await versions.put('recaps45', 1);
-        }
-      }
+      await migrateLessonRecaps(
+        Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps),
+        Hive.box<int>(HiveBoxNames.dbVersion),
+      );
     } else {
       _logger.w(
         'Skipping recaps45 rewrite; unavailable box(es): '
@@ -761,6 +736,77 @@ class HiveInitializer {
     if (migrationError != null) {
       Error.throwWithStackTrace(migrationError, migrationStack!);
     }
+  }
+
+  /// Rewrites legacy type-30 lesson recap frames through the current type-45
+  /// adapter, one entry at a time (#2616).
+  ///
+  /// The historic shared type id 30 also holds plan-adherence metrics, so a
+  /// metric-shaped frame in the recap box decodes to the wrong model. This
+  /// migration isolates every entry: an unreadable frame is logged and
+  /// skipped instead of aborting startup on every launch. Each rewritten
+  /// entry is read back and compared, and the version flag is only set once
+  /// every entry verified - a partially migrated box is retried next launch
+  /// rather than marked done. The version lives in the device-local
+  /// [HiveBoxNames.dbVersion] box; #2610 tracks travelling schema versions
+  /// with backup data.
+  @visibleForTesting
+  static Future<void> migrateLessonRecaps(
+    Box<LessonRecapModel> recaps,
+    Box<int> versions,
+  ) async {
+    const flag = 'recaps45';
+    if ((versions.get(flag) ?? 0) >= 1) return;
+
+    var unverified = 0;
+    final unreadableKeys = <dynamic>[];
+    for (final key in recaps.keys.toList()) {
+      try {
+        final recap = recaps.get(key);
+        if (recap == null) continue;
+        await recaps.put(key, recap);
+        final written = recaps.get(key);
+        if (written == null ||
+            written.id != recap.id ||
+            written.generatedAt != recap.generatedAt ||
+            written.generatedAt.isUtc != recap.generatedAt.isUtc) {
+          unverified++;
+          _logger.w(
+            'Lesson recap "$key" did not round-trip; migration stays incomplete',
+          );
+        }
+      } catch (e) {
+        unreadableKeys.add(key);
+        _logger.w(
+          'Skipping unreadable lesson recap frame "$key" during migration',
+          e,
+        );
+      }
+    }
+
+    if (unverified > 0) {
+      _logger.w(
+        'Lesson recap migration incomplete ($unverified unverified); '
+        'version flag left unset for retry',
+      );
+      return;
+    }
+    if (unreadableKeys.isNotEmpty) {
+      // A frame that cannot be read will not become readable by retrying, so
+      // it must not keep the migration pending on every launch (#564). It is
+      // skipped and the flag is still set; only a failed round-trip of a
+      // written entry (possibly transient I/O) is retried.
+      _logger.w(
+        'Skipped ${unreadableKeys.length} unreadable lesson recap frame(s): '
+        '$unreadableKeys',
+      );
+    }
+
+    await recaps.flush();
+    if (recaps.isNotEmpty) await recaps.compact();
+    await versions.put(flag, 1);
+    await versions.flush();
+    _logger.i('Lesson recap migration verified for ${recaps.length} frame(s)');
   }
 
   /// Repositories borrow shared handles. Close only after all users have

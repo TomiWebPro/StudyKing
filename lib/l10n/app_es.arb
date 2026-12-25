@@ -6261,6 +6261,10 @@
   "@defaultLessonGoal": {
     "description": "Default lesson goal text"
   },
+  "lessonPlanDefaultNotice": "No pudimos adaptar este plan de clase, así que se usará un plan estándar para el tema.",
+  "@lessonPlanDefaultNotice": {
+    "description": "Notice shown when the LLM lesson plan was discarded and the generic default plan is used"
+  },
   "sectionIntroduction": "Introducción",
   "@sectionIntroduction": {
     "description": "Default section title for introduction"
