@@ -23,6 +23,7 @@ import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
+import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
@@ -416,6 +417,71 @@ void main() {
       expect(evaluator.lastAudio, '/tmp/expected.m4a');
       expect(recorder.callCount, 1);
       expect(recorder.lastIsCorrect, isFalse);
+    });
+
+    testWidgets('image canvas answer is graded by the evaluator',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: true,
+          score: 1.0,
+          feedback: 'Sketch matches',
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildApp(
+        question: _richQuestion('q-canvas', QuestionType.canvas),
+        evaluator: evaluator,
+        recorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      tester
+          .widget<CanvasDrawingWidget>(find.byType(CanvasDrawingWidget))
+          .onDrawingComplete(Uint8List.fromList(
+              [0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6]));
+      await tester.pump();
+      await _submit(tester);
+
+      // The old sync stub marked any non-empty drawing correct; the
+      // evaluator decided instead.
+      expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 1);
+      expect(recorder.lastIsCorrect, isTrue);
+    });
+
+    testWidgets('manual-review canvas outcome records no mastery',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Needs a human',
+          needsManualReview: true,
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildApp(
+        question: _richQuestion('q-canvas', QuestionType.canvas),
+        evaluator: evaluator,
+        recorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      tester
+          .widget<CanvasDrawingWidget>(find.byType(CanvasDrawingWidget))
+          .onDrawingComplete(Uint8List.fromList(
+              [0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6]));
+      await tester.pump();
+      await _submit(tester);
+
+      expect(evaluator.graphCalls, 1);
+      // An ungraded answer must never persist an attempt/SM-2/mastery.
+      expect(recorder.callCount, 0);
+      // The exam reports the ungraded outcome instead of showing a
+      // synthetic verdict.
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
     });
   });
 }
