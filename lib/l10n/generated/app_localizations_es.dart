@@ -1760,19 +1760,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get openCodeGoApiKeyHint => 'oc_sk_...';
 
   @override
-  String get customProvider => 'Personalizado';
-
-  @override
-  String get ollamaNoKeyRequired => 'No se requiere para Ollama local';
-
-  @override
-  String get customApiKeyHint => 'tu-clave-de-api';
-
-  @override
-  String get customKeyDescription =>
-      'Se envía como token Bearer a tu endpoint personalizado.';
-
-  @override
   String get apiBaseUrlHint => 'https://openrouter.ai/api/v1';
 
   @override

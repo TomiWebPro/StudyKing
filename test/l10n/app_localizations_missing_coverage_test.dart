@@ -1242,10 +1242,6 @@ void main() {
     test('openCodeGoApiKeyHint', () => expect(l10n.openCodeGoApiKeyHint, 'oc_sk_...'));
     test('openCodeGoApiKeyDescription', () => expect(l10n.openCodeGoApiKeyDescription, 'Sent to OpenCode Go. Get your key from https://opencode.ai/console'));
     test('openCodeGoSetupGuide', () => expect(l10n.openCodeGoSetupGuide, 'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here'));
-    test('customProvider', () => expect(l10n.customProvider, 'Custom'));
-    test('customApiKeyHint', () => expect(l10n.customApiKeyHint, 'your-api-key'));
-    test('customKeyDescription', () => expect(l10n.customKeyDescription, 'Sent as a Bearer token to your custom endpoint.'));
-    test('ollamaNoKeyRequired', () => expect(l10n.ollamaNoKeyRequired, 'Not required for local Ollama'));
     test('orPasteDataDirectly', () => expect(l10n.orPasteDataDirectly, 'Or paste data directly:'));
     test('overworkAlerts', () => expect(l10n.overworkAlerts, 'Overwork Alerts'));
     test('partialLabel', () => expect(l10n.partialLabel, 'Partial'));
@@ -3008,10 +3004,6 @@ void main() {
     test('openCodeGoApiKeyHint', () => expect(l10n.openCodeGoApiKeyHint, 'oc_sk_...'));
     test('openCodeGoApiKeyDescription', () => expect(l10n.openCodeGoApiKeyDescription, 'Se envía a OpenCode Go. Obtenga su clave en https://opencode.ai/console'));
     test('openCodeGoSetupGuide', () => expect(l10n.openCodeGoSetupGuide, 'Visite opencode.ai/console → Suscríbase a Go → Copie la clave API → Péguela aquí'));
-    test('customProvider', () => expect(l10n.customProvider, 'Personalizado'));
-    test('customApiKeyHint', () => expect(l10n.customApiKeyHint, 'tu-clave-de-api'));
-    test('customKeyDescription', () => expect(l10n.customKeyDescription, 'Se envía como token Bearer a tu endpoint personalizado.'));
-    test('ollamaNoKeyRequired', () => expect(l10n.ollamaNoKeyRequired, 'No se requiere para Ollama local'));
     test('orPasteDataDirectly', () => expect(l10n.orPasteDataDirectly, 'O pegue los datos directamente:'));
     test('overworkAlerts', () => expect(l10n.overworkAlerts, 'Alertas de sobrecarga'));
     test('partialLabel', () => expect(l10n.partialLabel, 'Parcial'));

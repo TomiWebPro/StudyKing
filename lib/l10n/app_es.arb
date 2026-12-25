@@ -2098,22 +2098,6 @@
   "@openCodeGoApiKeyHint": {
     "description": "API key field hint for the OpenCode Go provider"
   },
-  "customProvider": "Personalizado",
-  "@customProvider": {
-    "description": "Name of the custom LLM provider option"
-  },
-  "ollamaNoKeyRequired": "No se requiere para Ollama local",
-  "@ollamaNoKeyRequired": {
-    "description": "API key hint when the selected provider is Ollama"
-  },
-  "customApiKeyHint": "tu-clave-de-api",
-  "@customApiKeyHint": {
-    "description": "API key field hint for a custom provider"
-  },
-  "customKeyDescription": "Se envía como token Bearer a tu endpoint personalizado.",
-  "@customKeyDescription": {
-    "description": "API key description for a custom provider"
-  },
   "apiBaseUrlHint": "https://openrouter.ai/api/v1",
   "@apiBaseUrlHint": {
     "description": "Hint text for API base URL input"

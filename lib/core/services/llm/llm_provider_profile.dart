@@ -230,7 +230,7 @@ class LlmProviderProfile {
       defaultModel: 'llama3',
       cheapDefaultModel: 'llama3.2',
       multimodalDefaultModel: 'llava',
-      apiKeyHint: (l10n) => l10n.ollamaNoKeyRequired,
+      apiKeyHint: (l10n) => l10n.localProviderNoKeyHint,
       keyDescription: (l10n) => l10n.localProviderNoKeyNeeded('Ollama'),
       setupGuide: (l10n) => l10n.ollamaSetupGuide,
       parseModel: AiModel.fromOllama,
@@ -291,7 +291,7 @@ class LlmProviderProfile {
     LlmProvider.custom: LlmProviderProfile(
       provider: LlmProvider.custom,
       wireProtocol: LlmWireProtocol.openAICompatible,
-      displayName: (l10n) => l10n.customProvider,
+      displayName: (l10n) => l10n.providerLabelCustom,
       modelListProviderName: 'OpenAI',
       defaultBaseUrl: () => '',
       requiresExplicitBaseUrl: true,

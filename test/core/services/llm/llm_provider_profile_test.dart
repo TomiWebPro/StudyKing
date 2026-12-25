@@ -110,10 +110,10 @@ void main() {
       expect(LlmProvider.openAI.profile.keyDescription(es), es.openAiKeyDescription);
       expect(LlmProvider.custom.profile.keyDescription(en), en.customEndpointKeyDescription);
       expect(LlmProvider.custom.profile.keyDescription(es), es.customEndpointKeyDescription);
-      expect(LlmProvider.custom.profile.displayName(en), en.customProvider);
-      expect(LlmProvider.custom.profile.displayName(es), es.customProvider);
+      expect(LlmProvider.custom.profile.displayName(en), en.providerLabelCustom);
+      expect(LlmProvider.custom.profile.displayName(es), es.providerLabelCustom);
       expect(LlmProvider.custom.profile.apiKeyHint(en), en.apiKeyHintCustom);
-      expect(LlmProvider.ollama.profile.apiKeyHint(en), en.ollamaNoKeyRequired);
+      expect(LlmProvider.ollama.profile.apiKeyHint(en), en.localProviderNoKeyHint);
       expect(LlmProvider.openAI.profile.apiKeyHint(en), en.openAiApiKeyHint);
       expect(LlmProvider.openCodeGo.profile.apiKeyHint(en), en.openCodeGoApiKeyHint);
       expect(LlmProvider.openRouter.profile.apiKeyHint(en), en.apiKeyHint);

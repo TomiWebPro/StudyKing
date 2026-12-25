@@ -2950,30 +2950,6 @@ abstract class AppLocalizations {
   /// **'oc_sk_...'**
   String get openCodeGoApiKeyHint;
 
-  /// Name of the custom LLM provider option
-  ///
-  /// In en, this message translates to:
-  /// **'Custom'**
-  String get customProvider;
-
-  /// API key hint when the selected provider is Ollama
-  ///
-  /// In en, this message translates to:
-  /// **'Not required for local Ollama'**
-  String get ollamaNoKeyRequired;
-
-  /// API key field hint for a custom provider
-  ///
-  /// In en, this message translates to:
-  /// **'your-api-key'**
-  String get customApiKeyHint;
-
-  /// API key description for a custom provider
-  ///
-  /// In en, this message translates to:
-  /// **'Sent as a Bearer token to your custom endpoint.'**
-  String get customKeyDescription;
-
   /// Hint text for API base URL input
   ///
   /// In en, this message translates to:
