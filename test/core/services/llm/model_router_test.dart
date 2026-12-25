@@ -13,6 +13,7 @@ void main() {
       expect(config.summarizationModelId, isEmpty);
       expect(config.evaluationModelId, isEmpty);
       expect(config.transcriptionModelId, isEmpty);
+      expect(config.backgroundModelId, isEmpty);
       expect(config.useLocalForBackground, isFalse);
     });
 
@@ -33,6 +34,7 @@ void main() {
         summarizationModelId: 's',
         evaluationModelId: 'e',
         transcriptionModelId: 'tr',
+        backgroundModelId: 'bg',
         useLocalForBackground: true,
       );
       final json = config.toJson();
@@ -71,8 +73,8 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-2-2b-it'));
-      expect(router.resolve(LlmTaskType.background), equals('google/gemma-2-2b-it'));
+      expect(router.resolve(LlmTaskType.classification), equals('google/gemma-3-4b-it'));
+      expect(router.resolve(LlmTaskType.background), equals('google/gemma-3-4b-it'));
     });
 
     test('transcription uses a multimodal default', () {
@@ -81,7 +83,7 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      expect(router.resolve(LlmTaskType.transcription), equals('google/gemini-2.0-flash-001'));
+      expect(router.resolve(LlmTaskType.transcription), equals('google/gemini-2.5-flash-lite'));
     });
 
     test('falls back to provider default when fallback model is empty', () {
@@ -112,8 +114,36 @@ void main() {
         fallbackModelId: 'main-model',
         provider: LlmProvider.openRouter,
       );
-      // Not multimodal -> fall back to main model.
-      expect(router.resolve(LlmTaskType.transcription), equals('main-model'));
+      // The main model is text-only too, so it cannot take over (#390).
+      expect(router.resolve(LlmTaskType.transcription),
+          equals('google/gemini-2.5-flash-lite'));
+    });
+
+    test('transcription falls back to a multimodal selected model', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: 'openai/gpt-4o',
+        provider: LlmProvider.openRouter,
+      );
+      expect(router.resolve(LlmTaskType.transcription), 'openai/gpt-4o');
+    });
+
+    test('current vision model ids are recognised (#1671)', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'main-model',
+        provider: LlmProvider.openRouter,
+      );
+      for (final id in [
+        'qwen/qwen3-vl-8b-instruct',
+        'qwen2.5vl:7b',
+        'meta-llama/llama-4-maverick',
+        'openai/gpt-5',
+      ]) {
+        expect(router.resolveMultimodal(preferredModelId: id), id);
+      }
+      expect(router.resolveMultimodal(preferredModelId: 'google/gemma-2-2b-it'),
+          isNot('google/gemma-2-2b-it'));
     });
 
     test('transcription keeps a multimodal-configured model', () {
@@ -125,13 +155,13 @@ void main() {
       expect(router.resolve(LlmTaskType.transcription), equals('openai/gpt-4o-mini'));
     });
 
-    test('background uses local model only with ollama provider', () {
+    test('background uses the selected local model, not a literal (#2123)', () {
       const localRouter = ModelRouter(
         config: TaskModelConfig(useLocalForBackground: true),
-        fallbackModelId: 'main-model',
+        fallbackModelId: 'llama3.2',
         provider: LlmProvider.ollama,
       );
-      expect(localRouter.resolve(LlmTaskType.background), equals('llama3'));
+      expect(localRouter.resolve(LlmTaskType.background), equals('llama3.2'));
 
       const cloudRouter = ModelRouter(
         config: TaskModelConfig(useLocalForBackground: true),
@@ -139,6 +169,35 @@ void main() {
         provider: LlmProvider.openRouter,
       );
       expect(cloudRouter.resolve(LlmTaskType.background), equals('main-model'));
+    });
+
+    test('a configured background model wins over the selected model (#2123)',
+        () {
+      const router = ModelRouter(
+        config: TaskModelConfig(
+          useLocalForBackground: true,
+          backgroundModelId: 'local-cheap',
+        ),
+        fallbackModelId: 'llama3.2',
+        provider: LlmProvider.ollama,
+      );
+      expect(router.resolve(LlmTaskType.background), equals('local-cheap'));
+    });
+
+    test('no configured or selected background model is a surfaced failure '
+        '(#2123)', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(useLocalForBackground: true),
+        fallbackModelId: '',
+        provider: LlmProvider.ollama,
+      );
+      final result = router.tryResolve(LlmTaskType.background);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No local background model'));
+      expect(
+        () => router.resolve(LlmTaskType.background),
+        throwsA(isA<ModelResolutionException>()),
+      );
     });
 
     test('resolveMultimodal prefers a multimodal configured model', () {
@@ -163,7 +222,7 @@ void main() {
       // text-only fallback are rejected in favour of the vision default.
       expect(
         router.resolveMultimodal(preferredModelId: 'some-text-only-model'),
-        equals('google/gemini-2.0-flash-001'),
+        equals('google/gemini-2.5-flash-lite'),
       );
     });
   });

@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/constants/token_pricing_config.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 
@@ -24,6 +26,31 @@ class _FakeHttpClient extends http.BaseClient {
   }
 }
 
+/// Fake client whose body streams past any sane byte ceiling and records
+/// whether the reader cancelled it (#3764).
+class _OversizeStreamHttpClient extends http.BaseClient {
+  static const int chunkSize = 1024 * 1024;
+  static const int chunkCount = 20;
+  bool cancelled = false;
+  int deliveredChunks = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Stream<List<int>> body() async* {
+      try {
+        for (var i = 0; i < chunkCount; i++) {
+          deliveredChunks++;
+          yield List<int>.filled(chunkSize, 0x20);
+        }
+      } finally {
+        cancelled = true;
+      }
+    }
+
+    return http.StreamedResponse(body(), 200);
+  }
+}
+
 void main() {
   group('AiModel', () {
     group('constructor', () {
@@ -37,15 +64,16 @@ void main() {
       });
 
       test('creates with optional fields', () {
+        const pricing = TokenPricingConfig(inputCostPerToken: 0.01);
         final model = AiModel(
           id: 'test',
           name: 'Test',
           provider: 'P',
           contextLength: '8192',
-          pricing: '0.01',
+          pricing: pricing,
         );
         expect(model.contextLength, '8192');
-        expect(model.pricing, '0.01');
+        expect(model.pricing, same(pricing));
       });
     });
 
@@ -58,6 +86,23 @@ void main() {
         expect(model.provider, 'Ollama');
         expect(model.contextLength, isNull);
         expect(model.pricing, isNull);
+      });
+
+      test('chat model is chat capable', () {
+        final model = AiModel.fromOllama({'name': 'llama3.2:latest'});
+        expect(model.isChatCapable, isTrue);
+      });
+
+      test('flags embedding families as non-chat (#2580)', () {
+        for (final id in [
+          'nomic-embed-text:latest',
+          'mxbai-embed-large',
+          'all-minilm:l6-v2',
+          'bge-m3:latest',
+        ]) {
+          final model = AiModel.fromOllama({'name': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
       });
 
       test('handles missing name field', () {
@@ -100,6 +145,25 @@ void main() {
         expect(model.name, 'unknown');
         expect(model.provider, 'OpenAI');
       });
+
+      test('chat model is chat capable', () {
+        expect(AiModel.fromOpenAI({'id': 'gpt-4o'}).isChatCapable, isTrue);
+      });
+
+      test('flags embedding, tts, whisper, image and moderation models as non-chat (#2580)', () {
+        for (final id in [
+          'text-embedding-3-small',
+          'text-embedding-ada-002',
+          'tts-1-hd',
+          'whisper-1',
+          'dall-e-3',
+          'omni-moderation-latest',
+          'text-moderation-latest',
+        ]) {
+          final model = AiModel.fromOpenAI({'id': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
+      });
     });
 
     group('fromOpenRouter', () {
@@ -108,13 +172,45 @@ void main() {
           'id': 'openrouter/test-model',
           'name': 'Test Model',
           'context_length': 8192,
-          'pricing': {'prompt': '0.01'},
+          'pricing': {
+            'prompt': '0.01',
+            'completion': '0.02',
+            'input_cache_read': '0.005',
+          },
         };
         final model = AiModel.fromOpenRouter(data);
         expect(model.id, 'openrouter/test-model');
         expect(model.name, 'Test Model');
         expect(model.contextLength, '8192');
-        expect(model.pricing, '0.01');
+        expect(model.pricing, isNotNull);
+        expect(model.pricing!.inputCostPerToken, 0.01);
+        expect(model.pricing!.outputCostPerToken, 0.02);
+        expect(model.pricing!.cachedInputCostPerToken, 0.005);
+      });
+
+      test('catalog price is null without a completion price', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': '0.01'},
+        };
+        expect(AiModel.fromOpenRouter(data).pricing, isNull);
+      });
+
+      test('catalog price is null on malformed prices', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': 'n/a', 'completion': '0.02'},
+        };
+        expect(AiModel.fromOpenRouter(data).pricing, isNull);
+      });
+
+      test('missing cached-input price falls back to the prompt price', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': '0.01', 'completion': '0.02'},
+        };
+        final pricing = AiModel.fromOpenRouter(data).pricing!;
+        expect(pricing.cachedInputCostPerToken, 0.01);
       });
 
       test('derives name from id when name is null', () {
@@ -160,7 +256,7 @@ void main() {
           'providers': null,
         };
         final model = AiModel.fromOpenRouter(data);
-        expect(model.provider, equals('Unknown'));
+        expect(model.provider, equals('test'));
       });
 
       test('handles empty provider map type', () {
@@ -170,7 +266,69 @@ void main() {
           'providers': <String, String>{},
         };
         final model = AiModel.fromOpenRouter(data);
-        expect(model.provider, equals('Unknown'));
+        expect(model.provider, equals('test'));
+      });
+
+      test('parses real-shaped OpenRouter payload (#582)', () {
+        // Shape returned by https://openrouter.ai/api/v1/models: there is no
+        // `providers` key, only the namespaced id and `top_provider` metadata.
+        final data = {
+          'id': 'anthropic/claude-3.5-sonnet',
+          'canonical_slug': 'anthropic/claude-3.5-sonnet',
+          'name': 'Anthropic: Claude 3.5 Sonnet',
+          'created': 1728413088,
+          'description': 'Claude 3.5 Sonnet model',
+          'context_length': 200000,
+          'architecture': {
+            'modality': 'text+image->text',
+            'input_modalities': ['text', 'image'],
+            'output_modalities': ['text'],
+            'tokenizer': 'Claude',
+            'instruct_type': null,
+          },
+          'pricing': {
+            'prompt': '0.000003',
+            'completion': '0.000015',
+            'request': '0',
+            'image': '0.00408',
+          },
+          'top_provider': {
+            'context_length': 200000,
+            'max_completion_tokens': 8192,
+            'is_moderated': false,
+          },
+          'per_request_limits': null,
+        };
+        final model = AiModel.fromOpenRouter(data);
+        expect(model.id, 'anthropic/claude-3.5-sonnet');
+        expect(model.name, 'Anthropic: Claude 3.5 Sonnet');
+        expect(model.provider, 'anthropic');
+        expect(model.provider, isNot('Unknown'));
+        expect(model.contextLength, '200000');
+        expect(model.pricing, isNotNull);
+        expect(model.pricing!.inputCostPerToken, 0.000003);
+        expect(model.pricing!.outputCostPerToken, 0.000015);
+        // No cached-input price in the payload: cached input is billed at
+        // the prompt price, never below it.
+        expect(model.pricing!.cachedInputCostPerToken, 0.000003);
+      });
+
+      test('providers map takes precedence over id prefix', () {
+        final data = {
+          'id': 'vendor/model',
+          'name': 'Test',
+          'providers': {
+            'some-key': {'id': 'CustomProvider'},
+          },
+        };
+        final model = AiModel.fromOpenRouter(data);
+        expect(model.provider, 'CustomProvider');
+      });
+
+      test('falls back to Unknown for an id without vendor prefix', () {
+        final data = {'id': 'bare-model', 'name': 'Bare'};
+        final model = AiModel.fromOpenRouter(data);
+        expect(model.provider, 'Unknown');
       });
 
       test('sets default id to unknown when id is null', () {
@@ -185,6 +343,21 @@ void main() {
         expect(model.contextLength, isNull);
         expect(model.pricing, isNull);
       });
+
+      test('chat model is chat capable', () {
+        final model = AiModel.fromOpenRouter({'id': 'anthropic/claude-3', 'name': 'Claude 3'});
+        expect(model.isChatCapable, isTrue);
+      });
+
+      test('flags embedding models as non-chat (#2580)', () {
+        for (final id in [
+          'openai/text-embedding-3-small',
+          'nomic-ai/nomic-embed-text-v1.5',
+        ]) {
+          final model = AiModel.fromOpenRouter({'id': id, 'name': id});
+          expect(model.isChatCapable, isFalse, reason: '$id is not a chat model');
+        }
+      });
     });
 
     group('fromId', () {
@@ -193,12 +366,31 @@ void main() {
         expect(model.id, 'gpt-4');
         expect(model.name, 'gpt 4');
         expect(model.provider, 'Unknown');
+        expect(model.vendor, isEmpty);
+      });
+
+      test('derives both provider and name from a namespaced id (#582)', () {
+        final model = AiModel.fromId('anthropic/claude-3.5-sonnet');
+        expect(model.provider, 'anthropic');
+        expect(model.name, 'claude 3.5 sonnet');
+        expect(model.vendor, 'anthropic');
+      });
+
+      test('agrees with fromOpenRouter on provider and name for the same id',
+          () {
+        const id = 'anthropic/claude-3.5-sonnet';
+        final fromId = AiModel.fromId(id);
+        final fromOpenRouter = AiModel.fromOpenRouter({'id': id});
+        expect(fromOpenRouter.provider, fromId.provider);
+        expect(fromOpenRouter.name, fromId.name);
+        expect(fromOpenRouter.vendor, fromId.vendor);
       });
 
       test('creates from provider/id format', () {
         final model = AiModel.fromId('openrouter/gpt-4-turbo');
         expect(model.id, 'openrouter/gpt-4-turbo');
         expect(model.name, 'gpt 4 turbo');
+        expect(model.provider, 'openrouter');
       });
 
       test('handles id with special characters', () {
@@ -223,6 +415,7 @@ void main() {
       test('hashCode consistent with equality', () {
         final a = AiModel(id: 'm1', name: 'M1', provider: 'P');
         final b = AiModel(id: 'm1', name: 'M1', provider: 'P');
+        expect(a, equals(b)); // equality precondition
         expect(a.hashCode, equals(b.hashCode));
       });
     });
@@ -232,6 +425,42 @@ void main() {
         final model = AiModel(id: 'test-id', name: 'Test Name', provider: 'TestProv');
         expect(model.toString(), 'AiModel(id: test-id, name: Test Name, provider: TestProv)');
       });
+    });
+  });
+
+  group('ModelIdentity', () {
+    test('parses vendor and model from a namespaced id', () {
+      final identity = ModelIdentity.parse('anthropic/claude-3.5-sonnet');
+      expect(identity.vendor, 'anthropic');
+      expect(identity.model, 'claude-3.5-sonnet');
+      expect(identity.hasVendor, isTrue);
+    });
+
+    test('keeps nested segments in the model part', () {
+      final identity = ModelIdentity.parse('vendor/family/model');
+      expect(identity.vendor, 'vendor');
+      expect(identity.model, 'family/model');
+    });
+
+    test('treats an unnamespaced id as model only', () {
+      final identity = ModelIdentity.parse('gpt-4');
+      expect(identity.vendor, isEmpty);
+      expect(identity.model, 'gpt-4');
+      expect(identity.hasVendor, isFalse);
+    });
+
+    test('treats an empty vendor prefix as no vendor', () {
+      final identity = ModelIdentity.parse('/model');
+      expect(identity.vendor, isEmpty);
+      expect(identity.hasVendor, isFalse);
+      expect(identity.model, 'model');
+    });
+
+    test('displayName normalizes separators', () {
+      expect(
+        ModelIdentity.parse('v/claude-3:opus_turbo').displayName,
+        'claude 3opus turbo',
+      );
     });
   });
 
@@ -260,13 +489,90 @@ void main() {
         expect(result.data![1].id, 'model-b');
       });
 
-      test('returns empty list on API error', () async {
+      test('returns failure on API error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Not Found', 404);
 
         final service = ModelListingService(apiKey: 'key', httpClient: client);
         final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('404'));
+      });
+
+      // #3692: the endpoint guard validates only the first URL, so a redirect
+      // from the provider must never be followed to an unvalidated host.
+      test('a provider redirect is surfaced, not followed (#3692)', () async {
+        final client = _FakeHttpClient();
+        final attempted = <http.Request>[];
+        client.handler = (request) async {
+          attempted.add(request);
+          if (request.followRedirects) {
+            // Emulate package:http/IOClient following the 302.
+            attempted.add(
+              http.Request('GET', Uri.parse('http://127.0.0.1:8080/admin')),
+            );
+          }
+          return http.Response(
+            '',
+            302,
+            headers: {'location': 'http://127.0.0.1:8080/admin'},
+          );
+        };
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(
+          attempted,
+          hasLength(1),
+          reason: 'exactly one request, to the validated provider host',
+        );
+        expect(attempted.single.url.host, isNot('127.0.0.1'));
+      });
+
+      test('returns empty success for a verified-empty 200', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'data': []}), 200);
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+        expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
+      });
+
+      test('returns failure on a malformed 200 body', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('not valid json {{{', 200);
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.malformedResponse);
+      });
+
+      test('returns failure when a 200 body has no model list', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'error': 'nope'}), 200);
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.malformedResponse);
+      });
+
+      test('rejects a body past the byte ceiling', () async {
+        final client = _OversizeStreamHttpClient();
+
+        final service =
+            ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.responseTooLarge);
+        expect(client.deliveredChunks, lessThan(_OversizeStreamHttpClient.chunkCount));
+        expect(client.cancelled, isTrue);
       });
 
       test('returns failure on network error', () async {
@@ -277,6 +583,47 @@ void main() {
         final result = await service.fetchAvailableModels();
         expect(result.isFailure, isTrue);
     });
+
+    // Every provider path must propagate a non-200 as a failure: an empty
+    // list is reserved for a verified-empty 200.
+    final providerCases =
+        <String, ModelListingService Function(_FakeHttpClient)>{
+      'Ollama': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.ollama,
+          ),
+      'OpenAI': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.openAI,
+          ),
+      'OpenRouter': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.openRouter,
+          ),
+      'custom': (client) => ModelListingService(
+            apiKey: 'key',
+            baseUrl: 'https://models.example',
+            httpClient: client,
+            provider: LlmProvider.custom,
+          ),
+    };
+    for (final entry in providerCases.entries) {
+      for (final status in [401, 503]) {
+        test('${entry.key} HTTP $status yields failure, not empty success',
+            () async {
+          final client = _FakeHttpClient();
+          client.handler = (_) async => http.Response('provider error', status);
+
+          final result = await entry.value(client).fetchAvailableModels();
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('$status'));
+        });
+      }
+    }
     });
 
     group('getModelById', () {
@@ -287,23 +634,25 @@ void main() {
         ];
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model-1', models);
-        expect(result?.id, 'model-1');
-        expect(result?.name, 'Model 1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.id, 'model-1');
+        expect(result.data?.name, 'Model 1');
       });
 
-      test('returns fallback AiModel when id not found', () {
+      test('returns modelNotFound failure when id not found', () {
         final models = [AiModel(id: 'model-1', name: 'Model 1', provider: 'P')];
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('unknown-model', models);
-        expect(result?.id, 'unknown-model');
-        expect(result?.name, 'unknown model');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('unknown-model'));
+        expect(result.errorKind, ResultErrorKind.modelNotFound);
       });
 
       test('handles empty list', () {
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model1', []);
-        expect(result, isNotNull);
-        expect(result!.id, equals('model1'));
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.modelNotFound);
       });
 
       test('returns first match when duplicate ids', () {
@@ -313,7 +662,10 @@ void main() {
         ];
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model1', models);
-        expect(result, isNotNull);
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.name, 'Model 1');
+        expect(result.data?.provider, 'Provider A',
+            reason: 'firstWhere must keep the first duplicate, not the last');
       });
     });
 
@@ -347,7 +699,7 @@ void main() {
         expect(result.data![1].provider, 'Ollama');
       });
 
-      test('returns empty list on Ollama API error', () async {
+      test('returns failure on Ollama API error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Error', 500);
 
@@ -357,6 +709,21 @@ void main() {
           provider: LlmProvider.ollama,
         );
         final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('500'));
+      });
+
+      test('returns empty success for a verified-empty Ollama 200', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'models': []}), 200);
+
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.ollama,
+        );
+        final result = await service.fetchAvailableModels();
+        expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
       });
     });
@@ -391,7 +758,7 @@ void main() {
         expect(result.data![1].provider, 'OpenAI');
       });
 
-      test('returns empty list on OpenAI API error', () async {
+      test('returns failure on OpenAI API error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Unauthorized', 401);
 
@@ -401,7 +768,55 @@ void main() {
           provider: LlmProvider.openAI,
         );
         final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('401'));
+        expect(result.errorKind, ResultErrorKind.auth);
+      });
+
+      test('returns empty success for a verified-empty OpenAI 200', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'data': []}), 200);
+
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result = await service.fetchAvailableModels();
+        expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
+      });
+
+      test('flags embedding models in the listing (#2580)', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+              jsonEncode({
+                'data': [
+                  {'id': 'gpt-4o'},
+                  {'id': 'text-embedding-3-small'},
+                ],
+              }),
+              200,
+            );
+
+        final service = ModelListingService(
+          apiKey: 'test_key',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(
+          result.data!.firstWhere((m) => m.id == 'gpt-4o').isChatCapable,
+          isTrue,
+        );
+        expect(
+          result.data!
+              .firstWhere((m) => m.id == 'text-embedding-3-small')
+              .isChatCapable,
+          isFalse,
+          reason: 'embedding models must never be offered as the chat model',
+        );
       });
     });
 
@@ -674,6 +1089,89 @@ void main() {
         expect(result.data!.length, 1);
         expect(result.data![0].id, 'custom-model');
       });
+
+      test('custom at http localhost without a key lists local models (#1030)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.scheme, 'http');
+          expect(request.url.host, 'localhost');
+          expect(request.url.port, 1234);
+          expect(request.headers.containsKey('Authorization'), isFalse);
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'local-model'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final service = ModelListingService(
+          apiKey: '',
+          baseUrl: 'http://localhost:1234/v1',
+          httpClient: client,
+          provider: LlmProvider.custom,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data![0].id, 'local-model');
+      });
+    });
+  });
+
+  group('registerCatalogPricing', () {
+    tearDown(TokenPricingConfig.clearModelPricing);
+
+    test('prices two catalog models differently for equal tokens', () {
+      // The production path: the fetched listing teaches the single table
+      // the usage meter reads; nothing here calls registerModelPricing.
+      final cheap = AiModel.fromOpenRouter({
+        'id': 'vendor/cheap',
+        'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+      });
+      final flagship = AiModel.fromOpenRouter({
+        'id': 'vendor/flagship',
+        'pricing': {'prompt': '0.00001', 'completion': '0.00003'},
+      });
+
+      expect(registerCatalogPricing([cheap, flagship]), 2);
+
+      final at = DateTime.utc(2026, 12, 21);
+      final cheapCost = TokenPricingConfig.pricingFor('vendor/cheap', at)!
+          .calculateTotalCost(1000, 500, 0);
+      final flagshipCost = TokenPricingConfig.pricingFor('vendor/flagship', at)!
+          .calculateTotalCost(1000, 500, 0);
+      expect(flagshipCost, greaterThan(cheapCost));
+    });
+
+    test('skips models without a published price', () {
+      final unpriced = AiModel.fromOllama({'name': 'llama3.2:latest'});
+      expect(registerCatalogPricing([unpriced]), 0);
+      expect(
+        TokenPricingConfig.pricingFor('llama3.2:latest', DateTime.utc(2026)),
+        isNull,
+      );
+    });
+
+    test('a later listing overwrites the earlier price', () {
+      final first = AiModel.fromOpenRouter({
+        'id': 'vendor/m',
+        'pricing': {'prompt': '0.000001', 'completion': '0.000001'},
+      });
+      final second = AiModel.fromOpenRouter({
+        'id': 'vendor/m',
+        'pricing': {'prompt': '0.000002', 'completion': '0.000002'},
+      });
+      registerCatalogPricing([first]);
+      registerCatalogPricing([second]);
+      expect(
+        TokenPricingConfig.pricingFor('vendor/m', DateTime.utc(2026))!
+            .inputCostPerToken,
+        0.000002,
+      );
     });
   });
 }

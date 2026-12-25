@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -40,7 +41,7 @@ class _FakeSourceRepo extends SourceRepository {
   set createShouldFail(bool v) => _createShouldFail = v;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Source?>> get(String key) async {
@@ -94,6 +95,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success('');
   }
@@ -107,9 +109,14 @@ class _FakeReprocessPipeline extends ContentPipeline {
   bool shouldFail = false;
   int reprocessCalls = 0;
   int cancelCalls = 0;
+  final List<String> cancelForSourceCalls = <String>[];
   bool? lastGenerateQuestions;
   List<String>? lastOldQuestionIds;
   Completer<Result<Source>>? gate;
+  /// Optional staged progress emissions (#3861 tests): each entry is
+  /// emitted through `onProgress` and then waits for the matching gate.
+  List<(ProcessingStatus, String)> stageEmissions = const [];
+  List<Completer<void>> stageGates = const [];
 
   _FakeReprocessPipeline(this._store)
       : super(
@@ -147,6 +154,10 @@ class _FakeReprocessPipeline extends ContentPipeline {
     lastGenerateQuestions = generateQuestions;
     lastOldQuestionIds =
         oldQuestionIds == null ? null : List<String>.from(oldQuestionIds);
+    for (var i = 0; i < stageEmissions.length; i++) {
+      onProgress?.call(stageEmissions[i].$1, stageEmissions[i].$2);
+      if (i < stageGates.length) await stageGates[i].future;
+    }
     if (gate != null) {
       final gated = await gate!.future;
       if (gated.isSuccess && gated.data != null) {
@@ -175,13 +186,19 @@ class _FakeReprocessPipeline extends ContentPipeline {
     cancelCalls++;
     super.cancel();
   }
+
+  @override
+  void cancelForSource(String sourceId) {
+    cancelForSourceCalls.add(sourceId);
+    super.cancelForSource(sourceId);
+  }
 }
 
 class _FakeSubjectRepo extends SubjectRepository {
   bool failOnGet = false;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
@@ -213,22 +230,46 @@ class _FakeTopicRepo extends TopicRepository {
 }
 
 class _FakeQuestionRepo extends QuestionRepository {
-  final List<Question> _questions;
+  final Map<String, Question> _questions;
+  final Set<String> failDeleteIds = {};
   bool failOnGetAll = false;
+  bool failOnGet = false;
+  bool deleteShouldFail = false;
+  bool createShouldFail = false;
 
-  _FakeQuestionRepo([this._questions = const []]);
+  _FakeQuestionRepo([List<Question> questions = const []])
+      : _questions = {for (final q in questions) q.id: q};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async {
     if (failOnGetAll) return Result.failure('Hive read failed');
-    return Result.success(List.from(_questions));
+    return Result.success(_questions.values.toList());
   }
 
   @override
-  Future<Result<void>> delete(String key) async => Result.success(null);
+  Future<Result<Question?>> get(String key) async {
+    if (failOnGet) return Result.failure('Hive read failed');
+    return Result.success(_questions[key]);
+  }
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    if (createShouldFail) return Result.failure('Hive write failed');
+    _questions[question.id] = question;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    if (deleteShouldFail || failDeleteIds.contains(key)) {
+      return Result.failure('Hive write failed');
+    }
+    _questions.remove(key);
+    return Result.success(null);
+  }
 }
 
 Widget _buildWidget({
@@ -267,6 +308,7 @@ Widget _buildWidget({
 Future<void> _pumpDetailOverHome(
   WidgetTester tester, {
   required _FakeSourceRepo sourceRepo,
+  QuestionRepository? questionRepo,
   ContentPipeline? pipeline,
 }) async {
   await tester.pumpWidget(ProviderScope(
@@ -289,7 +331,7 @@ Future<void> _pumpDetailOverHome(
                     sourceRepo: sourceRepo,
                     subjectRepo: _FakeSubjectRepo(),
                     topicRepo: _FakeTopicRepo(),
-                    questionRepo: _FakeQuestionRepo(),
+                    questionRepo: questionRepo ?? _FakeQuestionRepo(),
                   ),
                 ),
               );
@@ -306,16 +348,25 @@ Future<void> _pumpDetailOverHome(
 }
 
 /// Runs the overflow-menu delete flow: open menu, tap Delete, confirm dialog.
+/// Optionally ticks "also delete questions" before confirming.
 /// Ends with pumpAndSettle so the popped route's exit animation completes and
 /// the delete SnackBar (re-hosted by the still-mounted root Scaffold) is
 /// on-screen and hittable.
-Future<void> _deleteSourceViaMenu(WidgetTester tester) async {
+Future<void> _deleteSourceViaMenu(
+  WidgetTester tester, {
+  bool alsoDeleteQuestions = false,
+}) async {
   await tester.tap(find.byIcon(Icons.more_vert));
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
   await tester.tap(find.text('Delete').last);
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
+  if (alsoDeleteQuestions) {
+    await tester.tap(find.widgetWithText(
+        CheckboxListTile, 'Also delete questions generated from this source'));
+    await tester.pump();
+  }
   await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
   await tester.pumpAndSettle();
 }
@@ -537,6 +588,45 @@ void main() {
       expect(find.text('Mechanics'), findsNothing);
     });
 
+    testWidgets(
+        'topic read failure keeps the source visible and offers inline retry (#2604)',
+        (tester) async {
+      final mechanics = Topic(
+        id: 't1',
+        subjectId: 'sub1',
+        title: 'Mechanics',
+        description: '',
+        syllabusText: '',
+      );
+      final sourceWithTopic = mockSource.copyWith(topicId: 't1');
+      final topicRepo = _FakeTopicRepo([mechanics])..failOnGetBySubject = true;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithTopic}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: topicRepo,
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // The loaded source is not hidden by the auxiliary topic read.
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.textContaining('summary of physics'), findsOneWidget);
+      // The assigned topic id stays visible and the card reports the
+      // failure inline with a retry.
+      expect(find.text('t1'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      topicRepo.failOnGetBySubject = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mechanics'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsNothing);
+    });
+
     // #945: the topic picker must scroll on a short screen instead of
     // overflowing as an unscrollable Column.
     testWidgets('topic picker sheet scrolls without overflow at 640dp and '
@@ -699,6 +789,147 @@ void main() {
       final restored = await sourceRepo.get('src1');
       expect(restored.data, isNull);
       expect(find.text('Something went wrong'), findsOneWidget);
+    });
+  });
+
+  group('SourceDetailScreen - delete source with questions (#2606)', () {
+    Source sourceWithQuestions() => Source(
+          id: 'src1',
+          title: 'Physics Textbook',
+          type: SourceType.pdf,
+          subjectId: 'sub1',
+          studentId: 'stu1',
+          processingStatus: 'completed',
+          generatedQuestionIds: ['sq1', 'sq2'],
+          createdAt: DateTime(2024, 1, 15),
+        );
+
+    Question question(String id) => Question(
+          id: id,
+          text: 'Question $id',
+          type: QuestionType.typedAnswer,
+          subjectId: 'sub1',
+          topicId: '',
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        );
+
+    testWidgets(
+        'also-delete-questions deletes them and Undo restores source and questions',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')]);
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester, alsoDeleteQuestions: true);
+
+      expect(find.text('Source deleted'), findsOneWidget);
+      expect((await questionRepo.getAll()).data!, isEmpty);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      // Undo restores exactly what the dialog removed: the source AND both
+      // of its questions.
+      final restored = await sourceRepo.get('src1');
+      expect(restored.data, isNotNull);
+      expect((await questionRepo.getAll()).data!.map((q) => q.id),
+          containsAll(['sq1', 'sq2']));
+    });
+
+    testWidgets('not opting in keeps the questions in the bank',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')]);
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester);
+
+      expect(find.text('Source deleted'), findsOneWidget);
+      expect((await questionRepo.getAll()).data!.map((q) => q.id),
+          containsAll(['sq1', 'sq2']));
+    });
+
+    testWidgets('failed source delete keeps every question untouched',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      sourceRepo.setFailOnDelete(true);
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')]);
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester, alsoDeleteQuestions: true);
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect((await questionRepo.getAll()).data!.map((q) => q.id),
+          containsAll(['sq1', 'sq2']));
+    });
+
+    testWidgets('question delete failure is surfaced and only deleted '
+        'questions are restorable', (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')])
+        ..failDeleteIds.add('sq2');
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester, alsoDeleteQuestions: true);
+
+      // The failure is surfaced, not silent...
+      expect(find.text('Something went wrong'), findsOneWidget);
+      // ...sq1 was destroyed, sq2 was not.
+      expect((await questionRepo.getAll()).data!.map((q) => q.id), ['sq2']);
+
+      // After the warning's display time, the queued source-deleted message
+      // (with its Undo action) appears.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      final restored = await sourceRepo.get('src1');
+      expect(restored.data, isNotNull);
+      expect((await questionRepo.getAll()).data!.map((q) => q.id),
+          containsAll(['sq1', 'sq2']));
+    });
+
+    testWidgets('Undo drops unrestorable question ids from the restored source',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo({'src1': sourceWithQuestions()});
+      final questionRepo = _FakeQuestionRepo([question('sq1'), question('sq2')])
+        ..createShouldFail = true;
+      await _pumpDetailOverHome(
+        tester,
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      await _deleteSourceViaMenu(tester, alsoDeleteQuestions: true);
+      expect(find.text('Source deleted'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      // The questions could not be recreated, so the restored source must
+      // not keep referencing them.
+      final restored = await sourceRepo.get('src1');
+      expect(restored.data, isNotNull);
+      expect(restored.data!.generatedQuestionIds, isEmpty);
+      expect((await questionRepo.getAll()).data!, isEmpty);
     });
   });
 
@@ -903,6 +1134,37 @@ void main() {
       expect(find.text('Source Content (0)'), findsOneWidget);
       expect(find.text('No structured content available for this source'),
           findsOneWidget);
+    });
+
+    testWidgets(
+        'surfaces unreadable chunk entries instead of a silent empty list (#1964)',
+        (tester) async {
+      final sourceWithCorruptChunks = Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        processingStatus: 'completed',
+        // Second entry stores pageStart as a double, which fromJson rejects.
+        chunks: '[{"chunkIndex":0,"text":"valid content"},'
+            '{"chunkIndex":1,"pageStart":2.5,"text":"bad content"}]',
+        extractedText: 'some text',
+      );
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithCorruptChunks}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // The valid chunk survives...
+      expect(find.text('Source Content (1)'), findsOneWidget);
+      expect(find.text('Chunk 1'), findsOneWidget);
+      // ...and the corruption is stated with a way to re-parse the source.
+      expect(find.text('1 stored chunk could not be read'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Reprocess'), findsOneWidget);
     });
   });
 
@@ -1184,6 +1446,85 @@ void main() {
       expect(find.text('Reprocessed summary'), findsOneWidget);
       expect(find.text('Something went wrong'), findsNothing);
     });
+
+    testWidgets('announces reprocess stage changes once via a live region (#3861)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      final store = {'src1': mockSource};
+      final sourceRepo = _FakeSourceRepo(store);
+      final pipeline = _FakeReprocessPipeline(store)
+        ..stageEmissions = [
+          (ProcessingStatus.summarizing, 'Summarizing source'),
+          (ProcessingStatus.generatingQuestions, 'Generating questions'),
+        ]
+        ..stageGates = [Completer<void>(), Completer<void>()];
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final button = find.text('Reprocess');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue Anyway'));
+      // No pumpAndSettle: the run is gated on the fake pipeline, and the
+      // loading spinner animates forever while it is pending.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      List<String> liveRegionLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.getSemanticsData().flagsCollection.isLiveRegion) {
+            labels.add(node.getSemanticsData().label);
+          }
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(tester
+            .binding
+            .renderViews
+            .first
+            .owner!
+            .semanticsOwner!
+            .rootSemanticsNode!);
+        return labels;
+      }
+
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Summarizing source')),
+          hasLength(1),
+          reason: 'first stage announced exactly once');
+
+      pipeline.stageGates[0].complete();
+      await tester.pump();
+
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Generating questions')),
+          hasLength(1),
+          reason: 'second stage announced exactly once');
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Summarizing source')),
+          isEmpty,
+          reason: 'the previous stage must not stay announced');
+
+      pipeline.stageGates[1].complete();
+      await tester.pumpAndSettle();
+      handle.dispose();
+    });
   });
 
   group('SourceDetailScreen - reprocess regenerates questions (#1848)', () {
@@ -1330,8 +1671,10 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
 
-    testWidgets('topics read Result.failure shows an error with retry',
-        (tester) async {
+    // #2604: the topic list is auxiliary - a failed read is reported inline
+    // in the topic card, never as a full-screen error over a loaded source.
+    testWidgets('topics read Result.failure keeps the source and shows inline '
+        'error with retry', (tester) async {
       final topicRepo = _FakeTopicRepo()..failOnGetBySubject = true;
 
       await tester.pumpWidget(_buildWidget(
@@ -1343,8 +1686,11 @@ void main() {
       ));
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
       expect(find.text('Source not found'), findsNothing);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.textContaining('summary of physics'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
     });
 
@@ -1591,7 +1937,8 @@ void main() {
       expect(store.containsKey('src1'), isTrue);
     });
 
-    testWidgets('delete cancels the pipeline before deleting', (tester) async {
+    testWidgets('delete cancels only this source\'s pipeline runs, never the global cancel',
+        (tester) async {
       final store = {'src1': mockSource};
       final sourceRepo = _FakeSourceRepo(store);
       final pipeline = _FakeReprocessPipeline(store);
@@ -1600,7 +1947,8 @@ void main() {
 
       await _deleteSourceViaMenu(tester);
 
-      expect(pipeline.cancelCalls, 1);
+      expect(pipeline.cancelForSourceCalls, ['src1']);
+      expect(pipeline.cancelCalls, 0);
       expect(store.containsKey('src1'), isFalse);
     });
   });

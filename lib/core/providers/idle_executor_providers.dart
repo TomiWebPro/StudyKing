@@ -1,3 +1,7 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmTaskManagerProvider, llmUsageMeterProvider, systemMonitorServiceProvider;
@@ -60,15 +64,21 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   // dead LlmTask nobody starts (#2127): the executor owns the mapping from a
   // failed parent task back to its IdleTask via LlmTask.sourceId.
   taskManager.onRetry = executor.retryOwnedTask;
+  // Only prep parents carry the source the executor re-runs from.
+  taskManager.retryableTask = (task) => task.sourceId != null;
   // Push budget edits into the live executor; never rebuild it (issue #574).
   ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
     executor.updatePrepBudget(next);
   });
-  executor.init();
+  // Fire-and-forget by design: the executor's shared InitGate serializes
+  // pending work behind init (see initComplete), so this is an explicit
+  // unawaited call instead of a discarded future.
+  unawaited(executor.init());
   executor.startIdleMonitoring();
   ref.onDispose(() {
     if (taskManager.onRetry == executor.retryOwnedTask) {
       taskManager.onRetry = null;
+      taskManager.retryableTask = null;
     }
     executor.dispose();
   });

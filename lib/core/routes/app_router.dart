@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/routes/app_page_route.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/widgets/not_found_screen.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
@@ -82,10 +82,7 @@ class ExamSessionArgs {
   final String subjectId;
   final String subjectName;
 
-  const ExamSessionArgs({
-    required this.subjectId,
-    required this.subjectName,
-  });
+  const ExamSessionArgs({required this.subjectId, required this.subjectName});
 }
 
 class LessonDetailArgs {
@@ -120,6 +117,16 @@ class DashboardArgs {
   const DashboardArgs({required this.studentId});
 }
 
+/// Route arguments for [AppRoutes.settings].
+class SettingsScreenArgs {
+  /// Opens the existing Backup & Restore import picker after the first
+  /// frame - the restore entry offered after a confirmed local-data reset
+  /// (#3403).
+  final bool openBackupImport;
+
+  const SettingsScreenArgs({this.openBackupImport = false});
+}
+
 class TutorArgs {
   final String topicId;
   final String topicTitle;
@@ -144,7 +151,10 @@ class TutorArgs {
   /// this id, so the detail screen can read it back (#1853).
   final String? lessonId;
 
+  final bool byCall;
+
   const TutorArgs({
+    this.byCall = false,
     required this.topicId,
     required this.topicTitle,
     required this.subjectId,
@@ -173,11 +183,22 @@ class FocusTimerScreenArgs {
   });
 }
 
-Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? studentIdService]) {
+Route<dynamic>? onGenerateRoute(
+  RouteSettings routeSettings, [
+  StudentIdService? studentIdService,
+]) {
   final service = studentIdService ?? StudentIdService.shared;
   switch (routeSettings.name) {
     case AppRoutes.settings:
-      return _materialPageRoute(const SettingsScreen(), routeSettings);
+      final settingsArgs = routeSettings.arguments;
+      return _materialPageRoute(
+        SettingsScreen(
+          openBackupImport:
+              settingsArgs is SettingsScreenArgs &&
+              settingsArgs.openBackupImport,
+        ),
+        routeSettings,
+      );
     case AppRoutes.profile:
       return _materialPageRoute(const ProfileScreen(), routeSettings);
     case AppRoutes.apiConfig:
@@ -220,9 +241,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
         );
       }
       return _materialPageRoute(
-        DashboardScreen(
-          studentId: service.getStudentId().data ?? '',
-        ),
+        DashboardScreen(studentId: service.getStudentId().data ?? ''),
         routeSettings,
       );
     case AppRoutes.subjectDetail:
@@ -246,10 +265,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
     case AppRoutes.lessonList:
       final args = routeSettings.arguments;
       if (args is LessonListArgs) {
-        return _materialPageRoute(
-          LessonListScreen(args: args),
-          routeSettings,
-        );
+        return _materialPageRoute(LessonListScreen(args: args), routeSettings);
       }
       return _errorRoute(routeSettings);
     case AppRoutes.lessonDetail:
@@ -266,6 +282,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
       if (args is TutorArgs) {
         return _materialPageRoute(
           TutorScreen(
+            byCall: args.byCall,
             topicId: args.topicId,
             topicTitle: args.topicTitle,
             subjectId: args.subjectId,
@@ -280,10 +297,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
       }
       return _errorRoute(routeSettings);
     case AppRoutes.llmTasks:
-      return _materialPageRoute(
-        const LlmTaskManagerScreen(),
-        routeSettings,
-      );
+      return _materialPageRoute(const LlmTaskManagerScreen(), routeSettings);
     case AppRoutes.examSession:
       final args = routeSettings.arguments;
       if (args is ExamSessionArgs) {
@@ -309,33 +323,31 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
           routeSettings,
         );
       }
-      return _materialPageRoute(
-        const FocusTimerScreen(),
-        routeSettings,
-      );
+      return _materialPageRoute(const FocusTimerScreen(), routeSettings);
     case AppRoutes.contentLibrary:
-      final subjectId = routeSettings.arguments as String?;
+      final subjectId = routeSettings.arguments;
+      if (subjectId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         ContentLibraryScreen(preselectedSubjectId: subjectId),
         routeSettings,
       );
     case AppRoutes.sourceDetail:
-      final sourceId = routeSettings.arguments as String?;
-      if (sourceId != null) {
-        return _materialPageRoute(
-          SourceDetailScreen(sourceId: sourceId),
-          routeSettings,
-        );
-      }
-      return _errorRoute(routeSettings);
+      final sourceId = routeSettings.arguments;
+      if (sourceId is! String) return _errorRoute(routeSettings);
+      return _materialPageRoute(
+        SourceDetailScreen(sourceId: sourceId),
+        routeSettings,
+      );
     case AppRoutes.questionBank:
-      final initialQuestionId = routeSettings.arguments as String?;
+      final initialQuestionId = routeSettings.arguments;
+      if (initialQuestionId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         QuestionBankScreen(initialQuestionId: initialQuestionId),
         routeSettings,
       );
     case AppRoutes.flashcards:
-      final subjectId = routeSettings.arguments as String?;
+      final subjectId = routeSettings.arguments;
+      if (subjectId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         FlashcardReviewScreen(subjectId: subjectId),
         routeSettings,
@@ -346,10 +358,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
       final args = routeSettings.arguments;
       if (args is TopicDetailArgs) {
         return _materialPageRoute(
-          TopicDetailScreen(
-            topicId: args.topicId,
-            studentId: args.studentId,
-          ),
+          TopicDetailScreen(topicId: args.topicId, studentId: args.studentId),
           routeSettings,
         );
       }
@@ -359,32 +368,10 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
   }
 }
 
-PageRouteBuilder<dynamic> _materialPageRoute(Widget page, RouteSettings settings) {
-  return PageRouteBuilder(
-    settings: settings,
-    pageBuilder: (context, animation, secondaryAnimation) => page,
-    transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      if (MediaQuery.disableAnimationsOf(context)) return child;
-      return FadeTransition(
-        opacity: animation,
-        child: child,
-      );
-    },
-    transitionDuration: Timeouts.routeTransition,
-  );
-}
+PageRouteBuilder<dynamic> _materialPageRoute(
+  Widget page,
+  RouteSettings settings,
+) => AppPageRoute(page: page, settings: settings);
 
-PageRouteBuilder<dynamic> _errorRoute(RouteSettings routeSettings) {
-  return PageRouteBuilder(
-    settings: routeSettings,
-    pageBuilder: (context, animation, secondaryAnimation) => const NotFoundScreen(),
-    transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      if (MediaQuery.disableAnimationsOf(context)) return child;
-      return FadeTransition(
-        opacity: animation,
-        child: child,
-      );
-    },
-    transitionDuration: Timeouts.routeTransition,
-  );
-}
+PageRouteBuilder<dynamic> _errorRoute(RouteSettings routeSettings) =>
+    AppPageRoute(page: const NotFoundScreen(), settings: routeSettings);

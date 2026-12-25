@@ -1,6 +1,9 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/features/mentor/presentation/widgets/lesson_duration_control.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
@@ -8,6 +11,7 @@ import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/date_utils.dart';
@@ -18,6 +22,7 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart'
     show mentorServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -56,6 +61,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   late final FocusNode _inputFocusNode;
   final List<ChatMessageData> _messages = [];
   StreamSubscription<String>? _voiceSubscription;
+  StreamIterator<String>? _streamIterator;
   bool _isSending = false;
   bool _isLoadingReport = false;
   bool _voiceOutputEnabled = false;
@@ -64,12 +70,20 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   bool _isRetrying = false;
   bool _throttleWasActive = false;
   String? _pendingRetryText;
+  Set<String> _failedTurnIds = const {};
   MentorAction? _suggestedAction;
   bool _suggestedActionError = false;
   bool _didInit = false;
+  String _studentId = '';
   List<Session> _upcomingLessons = [];
   bool _isLoadingUpcoming = false;
+  bool _upcomingError = false;
   Timer? _throttleTimer;
+  // Defense-in-depth re-entrancy guard for the reschedule entry paths; the
+  // service-side idempotency in MentorScheduleHandler is authoritative.
+  final InFlightGuard _rescheduleGuard = InFlightGuard();
+
+  String _rescheduleKey(String sessionId) => 'reschedule:$sessionId';
 
   @override
   void initState() {
@@ -90,58 +104,65 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Future<void> _loadUnreadNudges() async {
     try {
-      final recentNudgesResult = await _mentorService.getRecentNudges(limit: 5);
-      if (recentNudgesResult.isFailure) {
-        _logger.w('Failed to load pending messages', recentNudgesResult.error);
+      // Only unacted-upon nudges: showing the latest nudges regardless of
+      // wasActedUpon replayed the same ones on every Mentor entry (#1254).
+      final unactedResult = await _mentorService.getUnactedNudges();
+      if (unactedResult.isFailure) {
+        _logger.w('Failed to load pending messages', unactedResult.error);
         return;
       }
-      final recentNudges = recentNudgesResult.data ?? [];
-      if (recentNudges.isNotEmpty && mounted) {
-        final l10n = _localizations(context);
-        setState(() {
-          final nudgeMessages = recentNudges
-              .map(
-                (n) => ChatMessageData(
-                  message: ConversationMessage(
-                    id: 'nudge_${n.id}',
-                    sessionId: 'mentor',
-                    role: MessageRole.system,
-                    type: MessageType.text,
-                    content: n.message,
-                    timestamp: DateTime.now(),
-                  ),
-                  isComplete: true,
-                ),
-              )
-              .toList();
-          if (nudgeMessages.isNotEmpty) {
-            _messages.addAll([
-              ChatMessageData(
+      // Cap what one entry shows; the rest stay unacted for the next entry.
+      final nudges = (unactedResult.data ?? []).take(5).toList();
+      if (nudges.isEmpty || !mounted) return;
+      final l10n = _localizations(context);
+      setState(() {
+        final nudgeMessages = nudges
+            .map(
+              (n) => ChatMessageData(
                 message: ConversationMessage(
-                  id: 'while_away',
+                  id: 'nudge_${n.id}',
                   sessionId: 'mentor',
                   role: MessageRole.system,
                   type: MessageType.text,
-                  content: l10n.whileYouWereAway,
+                  content: n.message,
                   timestamp: DateTime.now(),
                 ),
                 isComplete: true,
               ),
-              ...nudgeMessages,
-              ChatMessageData(
-                message: ConversationMessage(
-                  id: 'while_away_end',
-                  sessionId: 'mentor',
-                  role: MessageRole.system,
-                  type: MessageType.text,
-                  content: l10n.endOfPendingMessages,
-                  timestamp: DateTime.now(),
-                ),
-                isComplete: true,
-              ),
-            ]);
-          }
-        });
+            )
+            .toList();
+        _messages.addAll([
+          ChatMessageData(
+            message: ConversationMessage(
+              id: 'while_away',
+              sessionId: 'mentor',
+              role: MessageRole.system,
+              type: MessageType.text,
+              content: l10n.whileYouWereAway,
+              timestamp: DateTime.now(),
+            ),
+            isComplete: true,
+          ),
+          ...nudgeMessages,
+          ChatMessageData(
+            message: ConversationMessage(
+              id: 'while_away_end',
+              sessionId: 'mentor',
+              role: MessageRole.system,
+              type: MessageType.text,
+              content: l10n.endOfPendingMessages,
+              timestamp: DateTime.now(),
+            ),
+            isComplete: true,
+          ),
+        ]);
+      });
+      // Mark each shown nudge acted upon so it appears exactly once.
+      for (final nudge in nudges) {
+        final markResult = await _mentorService.markNudgeActedUpon(nudge.id);
+        if (markResult.isFailure) {
+          _logger.w('Failed to mark nudge ${nudge.id} as shown', markResult.error);
+        }
       }
     } catch (e) {
       _logger.w('Failed to load pending messages', e);
@@ -152,6 +173,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     try {
       final studentId =
           ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+      _studentId = studentId;
       _mentorService = ref.read(mentorServiceProvider(studentId));
 
       final initResult = await _mentorService.initialize();
@@ -207,6 +229,39 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     }
   }
 
+  /// Adopts a rebuilt [MentorService] (API key/provider or locale change)
+  /// without restarting the screen (#1469).
+  ///
+  /// `mentorServiceProvider` watches `llmServiceProvider` and `l10nProvider`,
+  /// so a settings change disposes the old `LlmService` and creates a new
+  /// service. Keeping the first instance would leave the screen sending
+  /// through a closed client with a stale locale; instead we switch to the
+  /// new instance, carry the in-progress conversation into its fresh memory
+  /// and initialize it.
+  Future<void> _adoptRebuiltMentorService(MentorService next) async {
+    if (identical(_mentorService, next)) return;
+    final previous = _mentorService;
+    _mentorService = next;
+    final initResult = await next.initialize();
+    if (initResult.isFailure) {
+      _logger.w('Mentor re-initialization failed', initResult.error);
+      if (mounted) {
+        setState(() => _initError = true);
+      }
+      return;
+    }
+    // The rebuilt service owns a fresh ConversationMemory; replay the
+    // conversation so the mentor keeps context across the rebuild. Skip
+    // messages already loaded from a persisted session (same id).
+    final existingIds = next.memory.messages.map((m) => m.id).toSet();
+    next.memory.messages.addAll(
+      previous.memory.getHistory().where((m) => !existingIds.contains(m.id)),
+    );
+    if (mounted) {
+      setState(() => _initError = false);
+    }
+  }
+
   Future<void> _sendWelcomeMessage() async {
     if (!mounted) return;
     final l10n = _localizations(context);
@@ -226,7 +281,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     setState(() {
       _messages.add(ChatMessageData(message: welcome, isComplete: true));
     });
-    _scrollToBottom();
+    _scrollToStart();
   }
 
   void _clearConversation() {
@@ -288,16 +343,26 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     setState(() => _isLoadingUpcoming = true);
     try {
       final lessonsResult = await _mentorService.getUpcomingLessons();
+      if (lessonsResult.isFailure) {
+        _logger.w('Failed to load upcoming lessons', lessonsResult.error);
+      }
       if (mounted) {
         setState(() {
-          _upcomingLessons = lessonsResult.data ?? [];
+          // A failed read keeps the last list and offers a retry (#4037).
+          if (lessonsResult.isSuccess) {
+            _upcomingLessons = lessonsResult.data ?? [];
+          }
+          _upcomingError = lessonsResult.isFailure;
           _isLoadingUpcoming = false;
         });
       }
     } catch (e) {
       _logger.w('Failed to load upcoming lessons', e);
       if (mounted) {
-        setState(() => _isLoadingUpcoming = false);
+        setState(() {
+          _upcomingError = true;
+          _isLoadingUpcoming = false;
+        });
       }
     }
   }
@@ -329,6 +394,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
     final replyIndex = _messages.length + 1;
     setState(() {
+      // A new send supersedes any earlier failure: clear the stale retry
+      // banner so it cannot resend the old failed text over this message.
+      // If this send fails, the catch below re-arms _pendingRetryText with
+      // the new text.
+      _pendingRetryText = null;
       _messages.add(ChatMessageData(message: userMsg, isComplete: true));
       _messages.add(ChatMessageData(message: mentorMsg, isComplete: false));
       _isSending = true;
@@ -340,7 +410,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       setState(() {
         _messages[replyIndex] = ChatMessageData(
           message: _messages[replyIndex].message.copyWith(
-            content: '${l10n.mentorApiKeyMissing} ${l10n.goToSettings}',
+            content: l10n.mentorApiKeyMissing,
             isStreaming: false,
           ),
           isComplete: true,
@@ -353,8 +423,14 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     }
 
     final buffer = StringBuffer();
+    // Iterate explicitly so the composer's stop action can cancel the
+    // in-flight reply (#3385); a cancelled iterator ends the loop, keeps the
+    // partial text and re-enables the input below.
+    final iterator = StreamIterator<String>(_mentorService.chat(text));
+    _streamIterator = iterator;
     try {
-      await for (final chunk in _mentorService.chat(text)) {
+      while (await iterator.moveNext()) {
+        final chunk = iterator.current;
         buffer.write(chunk);
         if (!mounted) return;
         setState(() {
@@ -385,6 +461,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       if (!mounted) return;
       final l10n = _localizations(context);
       _pendingRetryText = text;
+      _failedTurnIds = {userMsg.id, mentorMsg.id};
       setState(() {
         _messages[replyIndex] = ChatMessageData(
           message: _messages[replyIndex].message.copyWith(
@@ -395,6 +472,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         );
         _isSending = false;
       });
+    } finally {
+      if (identical(_streamIterator, iterator)) _streamIterator = null;
+      _cancelStreamIterator(iterator);
     }
     if (mounted) {
       setState(() {
@@ -412,11 +492,31 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     await _handlePostChatIntents();
   }
 
+  /// Cancel the active mentor reply stream (#3385). The send loop drains the
+  /// cancelled iterator, keeps the partial text and re-enables the composer.
+  void _stopStreaming() {
+    final iterator = _streamIterator;
+    if (iterator == null) return;
+    _cancelStreamIterator(iterator);
+  }
+
+  /// Cancel the iterator and log errors that surface after cancellation
+  /// (e.g. a delayed provider connection drop), so they never become
+  /// unhandled async errors.
+  void _cancelStreamIterator(StreamIterator<String> iterator) {
+    unawaited(iterator.cancel().catchError((Object error) {
+      _logger.w('Mentor stream error after cancellation', error);
+    }));
+  }
+
   Future<void> _retryLastMessage() async {
     final text = _pendingRetryText;
     if (text == null || text.isEmpty || _isSending) return;
     _pendingRetryText = null;
     _textController.text = text;
+    // The retry takes the failed turn's place (#3674).
+    setState(() => _messages
+        .removeWhere((m) => _failedTurnIds.contains(m.message.id)));
     _sendMessage();
   }
 
@@ -433,30 +533,37 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       } else if (rescheduleSessionId != null) {
         _mentorService.clearPendingReschedule();
         if (!mounted) return;
-        final l10n = _localizations(context);
-        final result = await _mentorService.suggestReschedule(
-          rescheduleSessionId,
-        );
-        final content = result.isSuccess
-            ? result.data!
-            : (result.error ?? l10n.errorOccurred);
-        if (mounted) {
-          setState(() {
-            _messages.add(
-              ChatMessageData(
-                message: ConversationMessage(
-                  id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
-                  sessionId: 'mentor',
-                  role: MessageRole.mentor,
-                  type: MessageType.text,
-                  content: content,
-                  timestamp: DateTime.now(),
-                ),
-                isComplete: true,
-              ),
+        final key = _rescheduleKey(rescheduleSessionId);
+        if (_rescheduleGuard.tryEnter(key)) {
+          try {
+            final l10n = _localizations(context);
+            final result = await _mentorService.suggestReschedule(
+              rescheduleSessionId,
             );
-          });
-          _scrollToBottom();
+            final content = result.isSuccess
+                ? result.data!
+                : (result.error ?? l10n.errorOccurred);
+            if (mounted) {
+              setState(() {
+                _messages.add(
+                  ChatMessageData(
+                    message: ConversationMessage(
+                      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                      sessionId: 'mentor',
+                      role: MessageRole.mentor,
+                      type: MessageType.text,
+                      content: content,
+                      timestamp: DateTime.now(),
+                    ),
+                    isComplete: true,
+                  ),
+                );
+              });
+              _scrollToBottom();
+            }
+          } finally {
+            _rescheduleGuard.leave(key);
+          }
         }
       } else if (plan != null) {
         _mentorService.clearPendingPlan();
@@ -555,14 +662,28 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         : topics.where((t) => t.topicId == proposalTopic.topicId).firstOrNull;
     if (!mounted) return;
 
-    // Proposals can carry up to 480 minutes (see
-    // MentorService._extractDurationMinutes), but the slider spans
-    // 5-180 in 5-minute divisions. Clamp and snap the initial value
-    // onto that grid so the Slider's value>=min && value<=max assert
-    // cannot fire, and reuse the same snap for every later change so
-    // the confirmed duration is always the booked duration.
-    int snapDuration(int value) =>
-        (((value.clamp(5, 180) / 5).round()) * 5).clamp(5, 180).toInt();
+    // Proposals can carry up to 480 minutes (the planning-intent
+    // resolver bounds the student's stated duration to 1-480), so the
+    // slider spans that same 5-480 range in 5-minute steps. Snap onto
+    // that grid so the Slider's value>=min && value<=max assert cannot
+    // fire, and reuse the same snap for every later change so the
+    // confirmed duration is always the booked duration (#3565).
+    int snapDuration(int value) {
+      final clamped = value.clamp(
+        LessonDurationControl.minMinutes,
+        LessonDurationControl.maxMinutes,
+      );
+      final snapped =
+          (clamped / LessonDurationControl.stepMinutes).round() *
+          LessonDurationControl.stepMinutes;
+      return snapped
+          .clamp(
+            LessonDurationControl.minMinutes,
+            LessonDurationControl.maxMinutes,
+          )
+          .toInt();
+    }
+
     var editableDuration = snapDuration(proposal.durationMinutes);
 
     final resultDuration = await showDialog<int>(
@@ -576,77 +697,38 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             children: [
               Text(l10n.scheduleTimeLabel(dateStr)),
               const SizedBox(height: 8),
-              MergeSemantics(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.scheduleDurationLabel(
-                        l10n.minutesValue(editableDuration),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.remove_circle_outline),
-                          tooltip: l10n.decreaseDuration,
-                          onPressed: editableDuration > 5
-                              ? () => setDialogState(
-                                    () => editableDuration = snapDuration(
-                                      editableDuration - 5,
-                                    ),
-                                  )
-                              : null,
-                        ),
-                        Expanded(
-                          child: Slider(
-                            value: editableDuration.toDouble(),
-                            min: 5,
-                            max: 180,
-                            divisions: 35,
-                            label: l10n.minutesValue(editableDuration),
-                            onChanged: (v) => setDialogState(
-                              () => editableDuration = snapDuration(v.round()),
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.add_circle_outline),
-                          tooltip: l10n.increaseDuration,
-                          onPressed: editableDuration < 180
-                              ? () => setDialogState(
-                                    () => editableDuration = snapDuration(
-                                      editableDuration + 5,
-                                    ),
-                                  )
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ],
+              LessonDurationControl(
+                minutes: editableDuration,
+                onChanged: (value) => setDialogState(
+                  () => editableDuration = snapDuration(value),
                 ),
               ),
               const SizedBox(height: 8),
               if (topics.isEmpty)
                 Text(l10n.mentorNoSubjects)
               else
-                DropdownButtonFormField<MentorTopicCandidate>(
-                  initialValue: selectedTopic,
-                  decoration: InputDecoration(
-                    labelText: l10n.mentorSchedulePickTopic,
-                    border: const OutlineInputBorder(),
-                  ),
-                  items: [
-                    for (final topic in topics)
-                      DropdownMenuItem(
-                        value: topic,
-                        child: Text(topic.title),
-                      ),
-                  ],
-                  onChanged: (topic) =>
-                      setDialogState(() => selectedTopic = topic),
-                ),
+                Builder(builder: (context) {
+                  final dropdown = safeDropdown<MentorTopicCandidate>(
+                    items: [
+                      for (final topic in topics)
+                        DropdownMenuItem(
+                          value: topic,
+                          child: Text(topic.title),
+                        ),
+                    ],
+                    current: selectedTopic,
+                  );
+                  return DropdownButtonFormField<MentorTopicCandidate>(
+                    initialValue: dropdown.value,
+                    decoration: InputDecoration(
+                      labelText: l10n.mentorSchedulePickTopic,
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: dropdown.items,
+                    onChanged: (topic) =>
+                        setDialogState(() => selectedTopic = topic),
+                  );
+                }),
             ],
           ),
           actions: [
@@ -678,7 +760,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         subjectId:
             confirmedTopic.subjectId.isEmpty ? null : confirmedTopic.subjectId,
         proposedTime: proposal.proposedTime,
-        durationMinutes: resultDuration.clamp(5, 180).toInt(),
+        durationMinutes: resultDuration,
       );
       final result = await _mentorService.confirmSchedule(updatedProposal);
       final content = result.isSuccess
@@ -727,17 +809,26 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
+      // Defensive: the only caller (_handlePostChatIntents) opens this dialog
+      // only for a non-null goal, and MentorPlanningIntentResolver trims a
+      // blank goal to null, so neither branch is reachable today. Kept so a
+      // future caller can never crash on `plan.goal!`.
+      final goal = plan.goal;
+      if (goal == null || goal.trim().isEmpty) {
+        _logger.w('Roadmap creation skipped: plan goal is missing');
+        return false;
+      }
       final result = await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
-            goal: plan.goal!,
+            goal: goal,
             days: plan.days,
             l10n: l10nCtx,
             subjectId: plan.subjectId,
           );
       // Only claim the roadmap exists when creation actually succeeded.
       final content = result.isSuccess && result.data != null
-          ? l10nCtx.roadmapCreated(plan.goal!)
+          ? l10nCtx.roadmapCreated(goal)
           : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
         id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
@@ -759,21 +850,53 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   void _scrollToBottom() {
+    _scrollToEdge(toStart: false);
+  }
+
+  /// Scrolls to the visual start of the message list.
+  ///
+  /// The list is reversed, so offset 0 is the visual *end*: the welcome
+  /// message would otherwise open scrolled to its last lines at large text
+  /// scales (#239). `maxScrollExtent` is the visual start.
+  void _scrollToStart() {
+    _scrollToEdge(toStart: true);
+    // Content built right after init (cards above the list) can still change
+    // the extent for a frame or two; re-pin while it settles.
+    _keepAtStart();
+  }
+
+  void _scrollToEdge({required bool toStart}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
+        final target = toStart
+            ? _scrollController.position.maxScrollExtent
+            : _scrollController.position.minScrollExtent;
         final reduceMotion =
             ref.read(settingsProvider).reduceMotion ||
             MediaQuery.disableAnimationsOf(context);
         if (reduceMotion) {
-          _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+          _scrollController.jumpTo(target);
         } else {
           _scrollController.animateTo(
-            _scrollController.position.minScrollExtent,
+            target,
             duration: Timeouts.ms100,
             curve: Curves.easeOut,
           );
         }
       }
+    });
+  }
+
+  /// Re-pins to the visual start for a bounded number of frames.
+  void _keepAtStart([int remaining = 2]) {
+    if (remaining <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      if ((target - _scrollController.position.pixels).abs() > 0.5) {
+        _scrollController.jumpTo(target);
+      }
+      _keepAtStart(remaining - 1);
     });
   }
 
@@ -806,7 +929,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           if (voiceResult.isFailure) {
             ScaffoldMessenger.maybeOf(context)?.showSnackBar(
               SnackBar(
-                content: Text(voiceResult.error ?? 'Failed to start listening'),
+                content: Text(voiceResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed),
               ),
             );
             return;
@@ -828,6 +951,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   void dispose() {
     _throttleTimer?.cancel();
     _voiceSubscription?.cancel();
+    final iterator = _streamIterator;
+    if (iterator != null) _cancelStreamIterator(iterator);
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -838,9 +963,19 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   Widget build(BuildContext context) {
     final l10n = _localizations(context);
 
+    // A locale or LLM-config change rebuilds the mentor service provider and
+    // disposes the old LlmService; adopt the rebuilt instance so later sends
+    // never use the disposed one (#1469).
+    ref.listen<MentorService>(mentorServiceProvider(_studentId), (_, next) {
+      unawaited(_adoptRebuiltMentorService(next));
+    });
+
     return Scaffold(
       appBar: ScreenAppBar(
-        toolbarHeight: ScreenAppBar.heightFor(context),
+        // The greeting title is a fixed one-liner in every locale, so do
+        // not reserve a second line at large text scales.
+        toolbarHeight: ScreenAppBar.heightFor(context, titleLines: 1),
+        titleLines: 1,
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(l10n.mentorGreeting),
         commands: [
@@ -850,6 +985,23 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             _isLoadingReport ? null : _showProgressReport,
             primary: true,
           ),
+          if (_isInitialized)
+            AppBarAction(
+              Icons.graphic_eq,
+              l10n.liveVoice,
+              _isSending
+                  ? null
+                  : () => showLiveVoice(
+                      context,
+                      ref,
+                      _messages
+                          .where((m) => m.isComplete)
+                          .map((m) => m.message)
+                          .where((m) => m.isLiveVoiceContext)
+                          .map((m) => m.liveVoiceTurn),
+                      clock: ref.read(clockProvider),
+                    ),
+            ),
           if (_isInitialized)
             AppBarAction(
               _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
@@ -877,101 +1029,120 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: ResponsiveUtils.paddedFormWidth(context),
-          ),
-          child: Column(
-            children: [
-              if (_initError)
-                Expanded(child: _buildInitErrorCard(l10n))
-              else if (!_isInitialized)
-                const Expanded(child: LoadingScreen())
-              else ...[
-                if (_suggestedAction != null &&
-                    _messages.any((item) => item.message.role == MessageRole.student))
-                  _buildSuggestedActionCard(l10n)
-                else if (_suggestedActionError)
-                  _buildSuggestedActionError(l10n),
-                if (_pendingRetryText != null) _buildRetryBanner(l10n),
-                if (!_isLoadingUpcoming && _upcomingLessons.isNotEmpty)
-                  _buildRescheduleSection(l10n),
-                _buildReportedFeedbackSection(),
-                Expanded(
-                  child: _messages.isEmpty
-                      ? MentorWelcome(
-                          onSchedule: () {
-                            _textController.text = l10n.mentorHelpScheduleHint;
-                            _sendMessage();
-                          },
-                          onProgress: _showProgressReport,
-                          onTopics: _suggestTopicsInput,
-                        )
-                      : _buildMessageList(
-                          ref.watch(settingsProvider).reduceMotion ||
-                              MediaQuery.disableAnimationsOf(context),
+      body: FocusTraversalGroup(
+        // Makes the FocusTraversalOrder below count (#3440).
+        policy: OrderedTraversalPolicy(),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: ResponsiveUtils.paddedFormWidth(context),
+            ),
+            child: Column(
+              children: [
+                if (_initError)
+                  Expanded(child: _buildInitErrorCard(l10n))
+                else if (!_isInitialized)
+                  const Expanded(child: LoadingScreen())
+                else ...[
+                  if (_suggestedAction != null &&
+                      _messages.any((item) => item.message.role == MessageRole.student))
+                    _buildSuggestedActionCard(l10n)
+                  else if (_suggestedActionError)
+                    _buildLoadError(
+                      l10n,
+                      onRetry: () {
+                        setState(() => _suggestedActionError = false);
+                        _loadSuggestedAction();
+                      },
+                      onDismiss: () =>
+                          setState(() => _suggestedActionError = false),
+                    ),
+                  if (_upcomingError)
+                    _buildLoadError(
+                      l10n,
+                      onRetry: () {
+                        setState(() => _upcomingError = false);
+                        unawaited(_loadUpcomingLessons());
+                      },
+                      onDismiss: () => setState(() => _upcomingError = false),
+                    ),
+                  if (_pendingRetryText != null) _buildRetryBanner(l10n),
+                  if (!_isLoadingUpcoming && _upcomingLessons.isNotEmpty)
+                    _buildRescheduleSection(l10n),
+                  _buildReportedFeedbackSection(),
+                  Expanded(
+                    child: _messages.isEmpty
+                        ? MentorWelcome(
+                            onSchedule: () {
+                              _textController.text = l10n.mentorHelpScheduleHint;
+                              _sendMessage();
+                            },
+                            onProgress: _showProgressReport,
+                            onTopics: _suggestTopicsInput,
+                          )
+                        : _buildMessageList(
+                            ref.watch(settingsProvider).reduceMotion ||
+                                MediaQuery.disableAnimationsOf(context),
+                          ),
+                  ),
+                  if (_throttleWasActive)
+                    Semantics(
+                      liveRegion: true,
+                      label: l10n.pleaseWait,
+                      child: _buildInlineStatusBand(
+                        bandKey: const ValueKey('mentorThrottleBand'),
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest
+                            .withValues(alpha: 0.7),
+                        verticalPadding: 4,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: LoadingIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              l10n.pleaseWait,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
                         ),
-                ),
-                if (_throttleWasActive)
-                  Semantics(
-                    liveRegion: true,
-                    label: l10n.pleaseWait,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest
-                          .withValues(alpha: 0.7),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: LoadingIndicator(strokeWidth: 2),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            l10n.pleaseWait,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                          ),
-                        ],
                       ),
                     ),
-                  ),
-              ],
-              FocusTraversalOrder(
-                order: const NumericFocusOrder(1),
-                child: StreamBuilder<bool>(
-                  stream: ref.watch(voiceServiceProvider).listeningState,
-                  builder: (context, _) => ConversationInput(
-                    controller: _textController,
-                    focusNode: _inputFocusNode,
-                    isEnabled: _isInitialized,
-                    isLoading: _isSending,
-                    hintText: _initError
-                        ? l10n.mentorInitFailedHint
-                        : ResponsiveUtils.breakpointOf(context).isXs &&
-                              MediaQuery.textScalerOf(context).scale(16) > 16
-                        ? l10n.mentorShortHint
-                        : l10n.askMentorAnything,
-                    sendTooltip: l10n.send,
-                    onSend: _sendMessage,
-                    leading: _buildVoiceButton(),
+                ],
+                FocusTraversalOrder(
+                  order: const NumericFocusOrder(1),
+                  child: StreamBuilder<bool>(
+                    stream: ref.watch(voiceServiceProvider).listeningState,
+                    builder: (context, _) => ConversationInput(
+                      controller: _textController,
+                      focusNode: _inputFocusNode,
+                      isEnabled: _isInitialized,
+                      isLoading: _isSending,
+                      hintText: _initError
+                          ? l10n.mentorInitFailedHint
+                          : ResponsiveUtils.breakpointOf(context).isXs &&
+                                MediaQuery.textScalerOf(context).scale(16) > 16
+                          ? l10n.mentorShortHint
+                          : l10n.askMentorAnything,
+                      sendTooltip: l10n.send,
+                      onSend: _sendMessage,
+                      onStop: _isSending ? _stopStreaming : null,
+                      leading: _buildVoiceButton(),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -982,7 +1153,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     return ErrorRetryWidget(
       title: l10n.mentorLoadFailed,
       message: l10n.checkApiSettingsHint,
-      retryLabel: _isRetrying ? l10n.retrying : l10n.retry,
       retrying: _isRetrying,
       onRetry: () {
         setState(() => _isRetrying = true);
@@ -1007,54 +1177,56 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           children: [
             Icon(Icons.auto_awesome, color: theme.colorScheme.primary),
             const SizedBox(width: 8),
-            Text(l10n.mentorHelpTitle),
+            Flexible(child: Text(l10n.mentorHelpTitle)),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              l10n.mentorCapabilitiesIntro,
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 16),
-            _helpCapabilityRow(
-              theme,
-              Icons.trending_up,
-              l10n.mentorCapabilityProgress,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.schedule,
-              l10n.mentorCapabilitySchedule,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.map_outlined,
-              l10n.mentorCapabilityPlan,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.emoji_events,
-              l10n.mentorCapabilityMotivate,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.lightbulb_outline,
-              l10n.mentorCapabilityTopics,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.notifications_outlined,
-              l10n.mentorCapabilityNudge,
-            ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.mentorCapabilitiesIntro,
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              _helpCapabilityRow(
+                theme,
+                Icons.trending_up,
+                l10n.mentorCapabilityProgress,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.schedule,
+                l10n.mentorCapabilitySchedule,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.map_outlined,
+                l10n.mentorCapabilityPlan,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.emoji_events,
+                l10n.mentorCapabilityMotivate,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.lightbulb_outline,
+                l10n.mentorCapabilityTopics,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.notifications_outlined,
+                l10n.mentorCapabilityNudge,
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -1117,7 +1289,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
   }
 
-  Widget _buildSuggestedActionError(AppLocalizations l10n) {
+  Widget _buildLoadError(
+    AppLocalizations l10n, {
+    required VoidCallback onRetry,
+    required VoidCallback onDismiss,
+  }) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: ResponsiveUtils.screenPadding(context),
@@ -1142,10 +1318,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   ),
                   TextButton.icon(
                     style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
-                    onPressed: () {
-                      setState(() => _suggestedActionError = false);
-                      _loadSuggestedAction();
-                    },
+                    onPressed: onRetry,
                     icon: const Icon(Icons.refresh),
                     label: Text(l10n.retry),
                   ),
@@ -1153,8 +1326,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     color: cs.onErrorContainer,
                     icon: const Icon(Icons.close),
                     tooltip: l10n.dismiss,
-                    onPressed: () =>
-                        setState(() => _suggestedActionError = false),
+                    onPressed: onDismiss,
                   ),
                 ],
               ),
@@ -1165,8 +1337,57 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
   }
 
+  /// Inline status band shared by the retry and throttling notices (#237).
+  ///
+  /// The band follows the screen content gutter instead of a fixed 16 px
+  /// inset, so its fill matches the app bar/form column and its icon/text
+  /// line up with chat bubbles and cards at every width (12 px on phones,
+  /// 32 px at desktop inside the 840 px form column).
+  Widget _buildInlineStatusBand({
+    required Key bandKey,
+    required Color color,
+    required Widget child,
+    double verticalPadding = 8,
+  }) {
+    return Padding(
+      // Horizontal gutter only: the band joins the screen's content column
+      // without adding vertical bulk that would overflow at large text.
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).left,
+      ),
+      child: Container(
+        key: bandKey,
+        width: double.infinity,
+        padding: EdgeInsets.symmetric(vertical: verticalPadding),
+        color: color,
+        child: child,
+      ),
+    );
+  }
+
   Widget _buildRetryBanner(AppLocalizations l10n) {
     final cs = Theme.of(context).colorScheme;
+    final icon = Icon(
+      Icons.error_outline,
+      size: AppIconSize.inline,
+      color: cs.onErrorContainer,
+    );
+    final messageText = Text(
+      l10n.messageFailedRetry,
+      // Bounded so an extreme text scale can never squeeze the band past the
+      // viewport; the full sentence stays in the band's semantics label.
+      maxLines: 4,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: cs.onErrorContainer,
+      ),
+    );
+    final action = TextButton.icon(
+      style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
+      onPressed: _retryLastMessage,
+      icon: const Icon(Icons.refresh, size: AppIconSize.inline),
+      label: Text(l10n.retry),
+    );
     // The localized message already includes the retry instruction. Expose
     // the whole banner as one action so the button label isn't repeated.
     return Semantics(
@@ -1176,32 +1397,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       excludeSemantics: true,
       label: l10n.messageFailedRetry,
       onTap: _retryLastMessage,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: _buildInlineStatusBand(
+        bandKey: const ValueKey('mentorRetryBand'),
         color: cs.errorContainer,
         child: Row(
           children: [
-            Icon(
-              Icons.error_outline,
-              size: AppIconSize.inline,
-              color: cs.onErrorContainer,
-            ),
+            icon,
             const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                l10n.messageFailedRetry,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
-              ),
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
-              onPressed: _retryLastMessage,
-              icon: const Icon(Icons.refresh, size: AppIconSize.inline),
-              label: Text(l10n.retry),
-            ),
+            Expanded(child: messageText),
+            action,
           ],
         ),
       ),
@@ -1209,6 +1413,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Future<void> _onRescheduleLesson(Session lesson) async {
+    final key = _rescheduleKey(lesson.id);
+    // Defense-in-depth (#2299): a double tap must not reach the service
+    // twice; MentorScheduleHandler is idempotent per session regardless.
+    if (!_rescheduleGuard.tryEnter(key)) return;
+    setState(() {});
     try {
       final l10n = _localizations(context);
       final result = await _mentorService.suggestReschedule(lesson.id);
@@ -1245,6 +1454,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         );
       }
+    } finally {
+      _rescheduleGuard.leave(key);
+      if (mounted) setState(() {});
     }
   }
 
@@ -1254,7 +1466,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       padding: ResponsiveUtils.screenPadding(context),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: ResponsiveUtils.cardPadding(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -1299,7 +1511,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       TextButton.icon(
-                        onPressed: () => _onRescheduleLesson(lesson),
+                        onPressed:
+                            _rescheduleGuard.isInFlight(
+                              _rescheduleKey(lesson.id),
+                            )
+                            ? null
+                            : () => _onRescheduleLesson(lesson),
                         icon: const Icon(
                           Icons.refresh,
                           size: AppIconSize.small,
@@ -1362,21 +1579,41 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               _AnimatedMessageItem(
                 key: ValueKey(chatMsg.message.id),
                 reduceMotion: reduceMotion,
-                child: ChatBubble(
-                  message: chatMsg.message,
-                  reduceMotion: reduceMotion,
-                  onSpeak:
-                      chatMsg.message.role == MessageRole.mentor &&
-                          _voiceOutputEnabled &&
-                          !chatMsg.message.isStreaming &&
-                          chatMsg.message.content.isNotEmpty
-                      ? () => ref
-                            .read(voiceServiceProvider)
-                            .speak(
-                              chatMsg.message.content,
-                              localeName: l10n.localeName,
-                            )
-                      : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ChatBubble(
+                      message: chatMsg.message,
+                      bubble: true,
+                      reduceMotion: reduceMotion,
+                      onSpeak:
+                          chatMsg.message.role == MessageRole.mentor &&
+                              _voiceOutputEnabled &&
+                              !chatMsg.message.isStreaming &&
+                              chatMsg.message.content.isNotEmpty
+                          ? () => ref
+                                .read(voiceServiceProvider)
+                                .speak(
+                                  chatMsg.message.content,
+                                  localeName: l10n.localeName,
+                                )
+                          : null,
+                    ),
+                    if (chatMsg.isComplete &&
+                        chatMsg.message.role == MessageRole.mentor &&
+                        chatMsg.message.content == l10n.mentorApiKeyMissing)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          onPressed: () => Navigator.pushNamed(
+                            context,
+                            AppRoutes.apiConfig,
+                          ),
+                          icon: const Icon(Icons.settings),
+                          label: Text(l10n.goToSettings),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (isFailed)
@@ -1446,7 +1683,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 children: [
                   Icon(Icons.analytics, color: theme.colorScheme.primary),
                   const SizedBox(width: 8),
-                  Text(l10n.progressReport),
+                  Flexible(child: Text(l10n.progressReport)),
                 ],
               ),
               content: SingleChildScrollView(
@@ -1455,13 +1692,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Semantics(
-                      headingLevel: 3,
-                      child: _reportSectionHeader(
-                        ctx,
-                        Icons.track_changes,
-                        l10n.mentorAccuracy,
-                      ),
+                    _reportSectionHeader(
+                      ctx,
+                      Icons.track_changes,
+                      l10n.mentorAccuracy,
                     ),
                     if (report.totalAttempts == 0)
                       Padding(
@@ -1487,7 +1721,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                       )
                     else ...[
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.xs),
+                        borderRadius: AppRadius.circularXs,
                         child: LinearProgressIndicator(
                           value: (report.accuracy / 100).clamp(0.0, 1.0),
                           minHeight: AppTheme.regularProgressHeight,
@@ -1560,13 +1794,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ),
                     if (report.weakTopics.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.warning_amber_rounded,
-                          l10n.weakAreas,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.warning_amber_rounded,
+                        l10n.weakAreas,
                       ),
                       ...report.weakTopics
                           .take(3)
@@ -1639,13 +1870,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.badges.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.emoji_events,
-                          l10n.mentorBadges,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.emoji_events,
+                        l10n.mentorBadges,
                       ),
                       Wrap(
                         spacing: 8,
@@ -1672,13 +1900,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.recommendations.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.lightbulb_outline,
-                          l10n.mentorRecommendationsSection,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.lightbulb_outline,
+                        l10n.mentorRecommendationsSection,
                       ),
                       ...report.recommendations
                           .take(3)
@@ -1725,11 +1950,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     } catch (e) {
       _logger.w('Failed to load mentor progress report', e);
       if (!mounted) return;
-      try {
-        Navigator.of(context).pop();
-      } catch (e) {
-        _logger.w('Failed to pop navigator in error handler', e);
-      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

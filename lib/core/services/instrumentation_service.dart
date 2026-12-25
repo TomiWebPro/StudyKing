@@ -4,6 +4,7 @@ import '../errors/result.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import '../utils/logger.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -24,13 +25,33 @@ class MasteryImprovementTracker {
   MasteryImprovementTracker({Box<dynamic>? box}) : _injectedBox = box;
   final Box<dynamic>? _injectedBox;
 
+  /// (Re)loads metrics from the Hive box.
+  ///
+  /// Idempotent but reloadable: a second call re-reads the box instead of
+  /// returning early, so metrics recorded through a different
+  /// [InstrumentationService] instance (e.g. the session tracker) become
+  /// visible to a long-lived dashboard instance after a refresh.
   Future<void> init() async {
-    if (_initialized) return;
     _box = _injectedBox ??
         await HiveInitializer.box<MasteryImprovementMetric>(
             HiveBoxNames.masteryImprovementMetrics);
-    _metrics = _box.values.cast<MasteryImprovementMetric>().toList();
     _initialized = true;
+    _reloadFromBox();
+  }
+
+  /// Replaces the in-memory metrics with the box contents.
+  ///
+  /// Replacement (not append) keeps refreshes duplicate-free, and the
+  /// box-open guard keeps reads safe before [init] or after the box was
+  /// closed (e.g. in tests), falling back to the in-memory list.
+  void _reloadFromBox() {
+    if (!_initialized) return;
+    try {
+      if (!Hive.isBoxOpen(HiveBoxNames.masteryImprovementMetrics)) return;
+      _metrics = _box.values.cast<MasteryImprovementMetric>().toList();
+    } catch (e) {
+      _logger.w('Failed to reload mastery improvement metrics', e);
+    }
   }
 
   Future<Result<void>> trackImprovement({
@@ -71,10 +92,12 @@ class MasteryImprovementTracker {
   }
 
   List<MasteryImprovementMetric> getImprovements(String studentId) {
+    _reloadFromBox();
     return _metrics.where((m) => m.studentId == studentId).toList();
   }
 
   List<MasteryImprovementMetric> getRecentImprovements(String studentId, {int days = 7}) {
+    _reloadFromBox();
     final cutoff = DateTime.now().subtract(Duration(days: days));
     return _metrics.where((m) =>
         m.studentId == studentId &&
@@ -86,6 +109,7 @@ class MasteryImprovementTracker {
   /// metrics from the last [days] days count (same cutoff as
   /// [getRecentImprovements]); when omitted, the count is all-time.
   int getLevelUpCount(String studentId, {int? days}) {
+    _reloadFromBox();
     final metrics = days == null
         ? _metrics
         : getRecentImprovements(studentId, days: days);
@@ -93,6 +117,7 @@ class MasteryImprovementTracker {
   }
 
   double getAverageImprovement(String studentId) {
+    _reloadFromBox();
     final studentMetrics = _metrics.where((m) => m.studentId == studentId).toList();
     if (studentMetrics.isEmpty) return 0.0;
     return studentMetrics.map((m) => m.accuracyDelta).reduce((a, b) => a + b) / studentMetrics.length;
@@ -158,7 +183,7 @@ class InstrumentationService {
       if (createResult.isFailure) {
         _logger.w(
             'Failed to persist plan adherence for $studentId', createResult.error);
-        return Result.failure(createResult.error);
+        return Result.failure(createResult.error, errorKind: createResult.errorKind);
       }
       return Result.success(null);
     } catch (e) {
@@ -230,7 +255,7 @@ class InstrumentationService {
         // (#1494, architect direction on failure-as-empty).
         _logger.w(
             'getMasterySnapshot failed for $studentId: ${snapshotResult.error}');
-        return Result.failure(snapshotResult.error);
+        return Result.failure(snapshotResult.error, errorKind: snapshotResult.errorKind);
       }
       final snapshot = snapshotResult.data!;
 
@@ -248,7 +273,7 @@ class InstrumentationService {
           'totalTopicsTracked': snapshot['totalTopics'],
           'masteredTopics': snapshot['masteredTopics'],
         },
-        'generatedAt': DateTime.now().toIso8601String(),
+        'generatedAt': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (e) {
       _logger.w('getInstrumentationDashboard failed for $studentId', e);
@@ -295,7 +320,7 @@ class InstrumentationService {
 
       final data = {
         'studentId': studentId,
-        'exportedAt': DateTime.now().toIso8601String(),
+        'exportedAt': formatExportTimestamp(DateTime.now()),
         'adherenceMetrics': adherenceData,
         'improvementMetrics': improvements.map((m) => m.toJson()).toList(),
       };
