@@ -12838,6 +12838,12 @@ abstract class AppLocalizations {
   /// **'Stored AI provider is not recognized'**
   String get unknownLlmProvider;
 
+  /// Shown when the before/after mastery snapshots could not be read, so no mastery deltas are reported
+  ///
+  /// In en, this message translates to:
+  /// **'Mastery changes unavailable for this session'**
+  String get masteryChangesUnavailable;
+
   /// Error shown when reading the question bank fails, with a retry action
   ///
   /// In en, this message translates to:

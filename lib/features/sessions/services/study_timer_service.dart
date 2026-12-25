@@ -119,7 +119,18 @@ class StudyTimerService {
   /// non-positive durations (#1450).
   Result<bool> reconcileElapsedMs(int expectedMs) {
     if (!hasActiveSession || isPaused) return Result.success(false);
-    _activeElapsed.credit(Duration(milliseconds: expectedMs));
+    // Never credit time beyond the planned duration: the gap is added on
+    // top of time already elapsed, so clamp against what remains of the
+    // plan, not the full plan (#1601). A session already at/over its plan
+    // credits nothing more and falls through to the completion check.
+    final plannedMs =
+        (_currentSession!.plannedDurationMinutes ?? 25) * msPerMinute;
+    final remainingMs = plannedMs - _activeElapsed.elapsed.inMilliseconds;
+    if (remainingMs > 0) {
+      _activeElapsed.credit(
+        Duration(milliseconds: expectedMs.clamp(0, remainingMs).toInt()),
+      );
+    }
     final plannedSeconds = (_currentSession!.plannedDurationMinutes ?? 25) * 60;
     if (_activeElapsed.elapsed.inSeconds >= plannedSeconds) {
       _timer?.cancel();

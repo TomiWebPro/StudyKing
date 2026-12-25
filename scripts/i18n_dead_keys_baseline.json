@@ -15,8 +15,6 @@
     "answerTooShortForCredit": "referenced only from test/",
     "apiBaseUrlHint": "referenced only from test/",
     "apiKeyHint": "referenced only from test/",
-    "apiKeyRequiredForUpload": "referenced only from test/",
-    "apiKeyRequiredForUploadTitle": "referenced only from test/",
     "atRiskTopics": "referenced only from test/",
     "autoDetectFromData": "referenced only from test/",
     "backupAndRestoreTooltip": "referenced only from test/",
@@ -66,7 +64,6 @@
     "fileShared": "referenced only from test/",
     "fileUploadImplemented": "referenced only from test/",
     "focusTimerLabel": "referenced only from test/",
-    "fullPracticeSubtitle": "referenced only from test/",
     "generateQuestionTypes": "referenced only from test/",
     "generatedPlanOverDays": "referenced only from test/",
     "generatedQuestions": "referenced only from test/",
@@ -99,7 +96,6 @@
     "llmValidation": "referenced only from test/",
     "loadingWithEllipsis": "referenced only from test/",
     "masteredLabel": "referenced only from test/",
-    "maybeLater": "referenced only from test/",
     "mcq": "referenced only from test/",
     "mentorActivityCheckError": "referenced only from test/",
     "mentorAreasNeedingAttention": "referenced only from test/",
@@ -175,7 +171,6 @@
     "readyToAdvance": "referenced only from test/",
     "recapNotAvailable": "referenced only from test/",
     "recommendedForBeginners": "referenced only from test/",
-    "recordAudio": "referenced only from test/",
     "refreshGraph": "referenced only from test/",
     "renderedGraph": "referenced only from test/",
     "scatterPlot": "referenced only from test/",
@@ -232,11 +227,6 @@
     "visionUnavailable": "referenced only from test/",
     "voiceListeningHint": "referenced only from test/",
     "weakLabel": "referenced only from test/",
-    "welcomeToStudyKing": "referenced only from test/",
-    "fullPracticeSubtitle": "referenced only from test/",
-    "recordAudio": "referenced only from test/",
-    "apiKeyRequiredForUploadTitle": "referenced only from test/",
-    "maybeLater": "referenced only from test/",
-    "apiKeyRequiredForUpload": "referenced only from test/"
+    "welcomeToStudyKing": "referenced only from test/"
   }
 }

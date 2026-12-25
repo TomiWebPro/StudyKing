@@ -7978,5 +7978,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get unknownLlmProvider => 'Stored AI provider is not recognized';
 
   @override
+  String get masteryChangesUnavailable =>
+      'Mastery changes unavailable for this session';
+
+  @override
   String get failedToLoadQuestions => 'Could not load questions.';
 }

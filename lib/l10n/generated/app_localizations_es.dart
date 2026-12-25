@@ -8072,5 +8072,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'El proveedor de IA guardado no se reconoce';
 
   @override
+  String get masteryChangesUnavailable =>
+      'Cambios de dominio no disponibles para esta sesión';
+
+  @override
   String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 }
