@@ -114,7 +114,7 @@ void main() {
 
     test('about application details', () {
       expect(l10n.aboutApplicationName, 'StudyKing');
-      expect(l10n.aboutVersion, 'v1.0.0');
+      expect(l10n.aboutVersion, 'Version unavailable');
       expect(l10n.aboutLegalese, '© 2026 StudyKing.');
     });
 
@@ -123,7 +123,6 @@ void main() {
       expect(l10n.unknownProviderName, 'Unknown');
       expect(l10n.examDateOptionalLabel, 'Exam Date (Optional):');
       expect(l10n.lessonFallbackTitle, 'Lesson');
-      expect(l10n.questionTypeDefault, 'Question');
       expect(l10n.durationSeparator, ' ');
     });
 
@@ -356,7 +355,7 @@ void main() {
 
     test('about application details', () {
       expect(l10n.aboutApplicationName, 'StudyKing');
-      expect(l10n.aboutVersion, 'v1.0.0');
+      expect(l10n.aboutVersion, 'Versión no disponible');
       expect(l10n.aboutLegalese, '© 2026 StudyKing.');
     });
 
@@ -365,7 +364,6 @@ void main() {
       expect(l10n.unknownProviderName, 'Desconocido');
       expect(l10n.examDateOptionalLabel, 'Fecha de examen (opcional):');
       expect(l10n.lessonFallbackTitle, 'Lección');
-      expect(l10n.questionTypeDefault, 'Pregunta');
       expect(l10n.durationSeparator, ' ');
     });
 

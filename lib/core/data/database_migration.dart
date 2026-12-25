@@ -106,38 +106,70 @@ class DatabaseMigration {
     }
   }
 
+  /// Boxes that are no longer part of the live schema.
+  ///
+  /// `answers` has no reader or writer left in the app (only backup labels)
+  /// and `sessions` is the legacy box drained into `sessions_typed` by
+  /// [SessionMigrationService]. Their state says nothing about the health of
+  /// the current database, so [validateSchema] does not check them (#795).
+  static const Set<String> _retiredValidationBoxes = {
+    HiveBoxNames.answers,
+    HiveBoxNames.sessions,
+  };
+
+  /// Checks that every box the app registers can actually be opened and read.
+  ///
+  /// The box list comes from [HiveInitializer.visitBoxes] - the same schema
+  /// the app opens at startup - instead of a hand-maintained subset that
+  /// drifts from it. Boxes are opened through [HiveInitializer.box], so a
+  /// corrupt file is reported as invalid instead of passing on existence
+  /// alone, and a missing box is reported without being created (#795).
   static Future<DatabaseValidationResult> validateSchema() async {
+    var currentVersion = 0;
     try {
-      final boxes = [
-        HiveBoxNames.topics,
-        HiveBoxNames.questions,
-        HiveBoxNames.answers,
-        HiveBoxNames.sources,
-        HiveBoxNames.attempts,
-        HiveBoxNames.lessons,
-        HiveBoxNames.sessions,
-      ];
-
-      final missingBoxes = <String>[];
-      for (final boxName in boxes) {
-        try {
-          if (!Hive.isBoxOpen(boxName) && !await Hive.boxExists(boxName)) {
-            missingBoxes.add(boxName);
+      final invalidBoxes = <String>[];
+      final checks = <Future<void> Function()>[];
+      HiveInitializer.visitBoxes(<T>(String boxName) {
+        if (_retiredValidationBoxes.contains(boxName)) return;
+        checks.add(() async {
+          try {
+            // Opening a missing box would create it; validation is read-only.
+            if (!Hive.isBoxOpen(boxName) && !await Hive.boxExists(boxName)) {
+              invalidBoxes.add(boxName);
+              return;
+            }
+            final box = await HiveInitializer.box<T>(boxName);
+            // Opening decodes the file, reading an entry proves the records
+            // are usable too.
+            if (box.isNotEmpty) box.get(box.keys.first);
+          } catch (e) {
+            _logger.w('Failed to read box "$boxName"', e);
+            invalidBoxes.add(boxName);
           }
-        } catch (e) {
-          _logger.w('Failed to open box "$boxName"', e);
-          missingBoxes.add(boxName);
-        }
+        });
+      });
+      // Sequential: keeps the schema order deterministic and does not open
+      // the whole database at once.
+      for (final check in checks) {
+        await check();
       }
-
+      // Guarded: on a first run the version box may not exist yet. The
+      // unguarded read used to throw out of the method instead (#795).
+      if (Hive.isBoxOpen(versionBoxName)) {
+        currentVersion = Hive.box<int>(versionBoxName).get('version') ?? 0;
+      }
       return DatabaseValidationResult(
-        isValid: missingBoxes.isEmpty,
-        missingBoxes: missingBoxes,
-        currentVersion: Hive.box<int>(versionBoxName).get('version') ?? 0,
+        isValid: invalidBoxes.isEmpty,
+        missingBoxes: invalidBoxes,
+        currentVersion: currentVersion,
       );
     } catch (e) {
       _logger.w('Schema validation failed', e);
-      return DatabaseValidationResult(isValid: false, error: e.toString());
+      return DatabaseValidationResult(
+        isValid: false,
+        error: e.toString(),
+        currentVersion: currentVersion,
+      );
     }
   }
 }

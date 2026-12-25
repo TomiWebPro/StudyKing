@@ -251,14 +251,11 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                     ],
                                   ),
                                 ),
-                                Semantics(
-                                  label: l10n.settings,
-                                  child: IconButton(
-                                    icon: const Icon(Icons.more_vert),
-                                    color: theme.colorScheme.onPrimary,
-                                    tooltip: l10n.moreOptions,
-                                    onPressed: () => _showMoreOptions(),
-                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.more_vert),
+                                  color: theme.colorScheme.onPrimary,
+                                  tooltip: l10n.moreOptions,
+                                  onPressed: () => _showMoreOptions(),
                                 ),
                               ],
                             ),
@@ -694,6 +691,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.sessionDetails),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -705,12 +703,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             if (correct > 0)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(l10n.correctOf(correct, questions)),
-                  ],
-                ),
+                child: Text(l10n.correctOf(correct, questions)),
               ),
           ],
         ),
@@ -728,10 +721,18 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label),
-          Text(value, style: const TextStyle(fontWeight: AppWeight.emphasis)),
+          Expanded(child: Text(label)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: AppWeight.emphasis),
+            ),
+          ),
         ],
       ),
     );

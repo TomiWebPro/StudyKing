@@ -385,6 +385,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       title: l10n.redistribute,
       message: l10n.redistributeConfirm,
       confirmLabel: l10n.redistribute,
+      destructive: false,
     );
     if (confirmed && mounted) {
       await ref
@@ -591,7 +592,13 @@ class _PlanSwitcher extends ConsumerWidget {
         );
       },
       loading: () => const SizedBox.shrink(),
-      error: (_, __) => const SizedBox.shrink(),
+      // A failed plan-list read is not "no plans": keep an affordance so
+      // the switcher cannot silently vanish on a Hive read error (#2370).
+      error: (_, __) => IconButton(
+        tooltip: l10n.retry,
+        icon: const Icon(Icons.error_outline),
+        onPressed: () => ref.invalidate(plansProvider),
+      ),
     );
   }
 
