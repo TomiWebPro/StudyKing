@@ -11,6 +11,8 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show PreparationGate;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
+import 'package:studyking/core/services/llm_agent/agent_tool.dart'
+    show prepReservationKey;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
 import 'package:studyking/core/services/prep_budget.dart'
@@ -1269,7 +1271,13 @@ class IdleExecutor with InitGate {
       _logger.d('Executing idle task: ${next.description}');
       final work = runZoned(
         () => next.taskFn!(),
-        zoneValues: {prepAttributionKey: attributionId},
+        zoneValues: {
+          prepAttributionKey: attributionId,
+          // #3442: the lease taken above is the single reservation for this
+          // run - prep tools reuse it (reservePrepBudget) instead of
+          // reserving the same estimate again in their own category.
+          prepReservationKey: budgetReservation,
+        },
       );
       // Race the closure against a portal cancel so the cancel stops this run
       // at the next await. Dart cannot kill the closure, but aborting its
