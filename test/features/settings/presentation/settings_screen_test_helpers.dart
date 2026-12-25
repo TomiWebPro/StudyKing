@@ -1,5 +1,4 @@
 // ignore_for_file: discarded_futures, unawaited_futures
-// ignore_for_file: override_on_non_overriding_member
 
 import 'dart:async';
 import 'dart:convert';
@@ -543,8 +542,6 @@ class _FakeHttpHeaders implements HttpHeaders {
   @override
   DateTime? ifModifiedSince;
   @override
-  DateTime? lastModified;
-  @override
   ContentType? contentType;
   @override
   int contentLength = -1;
@@ -555,17 +552,9 @@ class _FakeHttpHeaders implements HttpHeaders {
   @override
   bool chunkedTransferEncoding = false;
   @override
-  String? connection;
-  @override
-  String? proxyAuthenticate;
-  @override
-  String? wwwAuthenticate;
-  @override
   String? host;
   @override
   int? port;
-  @override
-  String? pragma;
 }
 
 class _FakeHttpClientRequest implements HttpClientRequest {
@@ -749,8 +738,6 @@ class _FakeHttpClient implements HttpClient {
   @override
   int? maxConnectionsPerHost;
   @override
-  bool? persistentConnection;
-  @override
   String Function(Uri url)? findProxy = (Uri url) => 'DIRECT';
   @override
   void Function(String line)? keyLog;
@@ -783,11 +770,6 @@ class _FakeHttpClient implements HttpClient {
   )? connectionFactory;
   @override
   Duration? connectionTimeout;
-  @override
-  SecurityContext? context;
-  @override
-  void Function(String host, int port, String path, String method)?
-      onBadCertificate;
 }
 
 /// Installs [overrides] as the global HTTP override for the current test and
