@@ -580,6 +580,17 @@ void main() {
       await Hive.deleteBoxFromDisk('question_evaluations');
     });
 
+    test('init returns failure when the question evaluation box mismatches',
+        () async {
+      await Hive.box<QuestionEvaluation>('question_evaluations').close();
+      final wrongBox = await Hive.openBox('question_evaluations');
+      final result = await repository.init();
+      expect(result.isFailure, isTrue);
+      await wrongBox.close();
+      // Restore a correctly typed box so the shared tearDown can close it.
+      expect((await repository.init()).isSuccess, isTrue);
+    });
+
     test('init opens boxes and supports CRUD', () async {
       final state = MasteryState.initial(studentId: 's1', topicId: 't1');
       await repository.updateMasteryState(state);

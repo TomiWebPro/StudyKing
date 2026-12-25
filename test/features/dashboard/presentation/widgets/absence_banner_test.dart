@@ -120,5 +120,24 @@ void main() {
 
       expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
     });
+
+    testWidgets('14+ days has its own message (#540)', (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      await tester.pumpWidget(_buildTestApp(daysSinceLastActivity: 7));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.welcomeBackDays(7)), findsOneWidget);
+      expect(find.text(l10n.welcomeBackExtendedDays(7)), findsNothing);
+
+      await tester.pumpWidget(_buildTestApp(daysSinceLastActivity: 13));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.welcomeBackDays(13)), findsOneWidget);
+      expect(find.text(l10n.welcomeBackExtendedDays(13)), findsNothing);
+
+      await tester.pumpWidget(_buildTestApp(daysSinceLastActivity: 14));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.welcomeBackExtendedDays(14)), findsOneWidget);
+      expect(find.text(l10n.welcomeBackDays(14)), findsNothing);
+    });
   });
 }
