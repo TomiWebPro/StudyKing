@@ -1654,7 +1654,7 @@ void main() {
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('sess_001').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
       await tester.pumpAndSettle();
 
       // The matching-session task and the session-less task remain; the
@@ -1790,7 +1790,7 @@ void main() {
 
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('sess_001').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Session Usage'), findsOneWidget);
@@ -1812,7 +1812,7 @@ void main() {
 
       await tester.tap(find.byType(DropdownMenu<String>).last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('sess_001').last);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sess_001').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Session Usage'), findsOneWidget);

@@ -331,7 +331,7 @@ void main() {
         expect(outcome, findsOneWidget);
       }
 
-      await generateUntil(find.text('Failed to generate plan'));
+      await generateUntil(find.text('disk full'));
       expect((await planRepo.getAllPlans()).data, isEmpty);
 
       planRepo.failSaves = false;
