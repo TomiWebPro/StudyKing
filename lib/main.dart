@@ -948,6 +948,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// completion are ignored instead of overwriting the fresh run's state.
   int _startupGeneration = 0;
 
+  /// A second tap must not repeat pre-launch setup while Retry awaits it.
+  bool _retryingStartup = false;
+
   /// Kind of the last storage-key failure, when there was one: gates the
   /// destructive reset action on [StartupErrorScreen] (#3403).
   HiveKeyFailureKind? _startupKeyFailureKind;
@@ -1030,6 +1033,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       }
     }
 
+    _startupHandle?.cancel();
     final handle = StartupRunHandle();
     _startupHandle = handle;
     final startupFuture = runStartupWithTimeout(
@@ -1077,35 +1081,40 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     // A reset that outlived its timeout may still be closing and deleting
     // boxes; reopening them now would let the late reset tear the fresh
     // startup down (#3975).
-    if (_pendingStorageReset != null) return;
-    _startupLaunched = false;
-    setState(() {
-      _startupFailed = false;
-      _initialized = false;
-      _startupErrorDetail = null;
-      _startupKeyFailureKind = null;
-      _resetLocalDataFailed = false;
-    });
-    // A failure before the first frame (security guards, Hive) is not
-    // re-attempted by the post-first-frame startup path, so redo that stage
-    // here before relaunching (#1435).
-    if (_preRunAppFailed) {
-      _startupStateNotifier.value = AppStartupState.initializing;
-      final preRunApp =
-          await (widget.preRunAppInitializer ?? initializePreRunApp)();
-      if (!mounted) return;
-      if (preRunApp.isFailure) {
-        _startupStateNotifier.value = AppStartupState.failed;
-        setState(() {
-          _startupFailed = true;
-          _startupErrorDetail = preRunApp.error;
-        });
-        return;
+    if (_pendingStorageReset != null || _retryingStartup) return;
+    _retryingStartup = true;
+    try {
+      _startupLaunched = false;
+      setState(() {
+        _startupFailed = false;
+        _initialized = false;
+        _startupErrorDetail = null;
+        _startupKeyFailureKind = null;
+        _resetLocalDataFailed = false;
+      });
+      // A failure before the first frame (security guards, Hive) is not
+      // re-attempted by the post-first-frame startup path, so redo that stage
+      // here before relaunching (#1435).
+      if (_preRunAppFailed) {
+        _startupStateNotifier.value = AppStartupState.initializing;
+        final preRunApp =
+            await (widget.preRunAppInitializer ?? initializePreRunApp)();
+        if (!mounted) return;
+        if (preRunApp.isFailure) {
+          _startupStateNotifier.value = AppStartupState.failed;
+          setState(() {
+            _startupFailed = true;
+            _startupErrorDetail = preRunApp.error;
+          });
+          return;
+        }
+        _preRunAppFailed = false;
       }
-      _preRunAppFailed = false;
+      if (!mounted) return;
+      _launchStartup();
+    } finally {
+      _retryingStartup = false;
     }
-    if (!mounted) return;
-    _launchStartup();
   }
 
   /// One-time seeding of the AI configuration providers from the values
