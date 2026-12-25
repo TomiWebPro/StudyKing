@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -48,6 +49,25 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     }
     return Result.success(
       _storage.where((m) => m.studentId == studentId).toList(),
+    );
+  }
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getByPlan(
+    String studentId,
+    String planId,
+  ) async {
+    if (failOnGetByStudent) {
+      return Result.failure('adherence read failed');
+    }
+    return Result.success(
+      _storage
+          .where(
+            (m) =>
+                m.studentId == studentId &&
+                PlanAdherenceRepository.matchesPlan(m, planId),
+          )
+          .toList(),
     );
   }
 
@@ -108,15 +128,20 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
               PlanAdherenceRepository.matchesPlan(m, planId),
         )
         .toList();
-    int consecutive = 0;
-    for (final metric in metrics) {
-      if (metric.adherenceScore < threshold) {
-        consecutive++;
-      } else {
-        break;
-      }
-    }
-    return Result.success(consecutive);
+    final rest = restDays.map((d) => d.dateOnly).toSet();
+    // Mirror of the real implementation: complete-day shared walk
+    // (#2303) - a partial today never extends the low run.
+    final dayScores = meanScoreByDay(metrics
+        .where((m) => !rest.contains(m.date.dateOnly))
+        .map((m) => (date: m.date, score: m.adherenceScore)));
+    return Result.success(
+      lowAdherenceStreakDays(
+        dayScores,
+        DateTime.now(),
+        threshold: threshold,
+        restDays: rest,
+      ).length,
+    );
   }
 
   @override
@@ -293,7 +318,7 @@ void main() {
               PlanAdherenceModel(
                 id: 'adh_low_$i',
                 studentId: 'student-1',
-                date: DateTime.now().subtract(Duration(days: i)),
+                date: DateTime.now().subtract(Duration(days: i + 1)),
                 adherenceScore: 0.3,
               ),
             );
@@ -314,7 +339,7 @@ void main() {
             PlanAdherenceModel(
               id: 'adh_vlow_$i',
               studentId: 'student-1',
-              date: DateTime.now().subtract(Duration(days: i)),
+              date: DateTime.now().subtract(Duration(days: i + 1)),
               adherenceScore: 0.2,
             ),
           );
@@ -395,7 +420,7 @@ void main() {
               PlanAdherenceModel(
                 id: 'adh_partial_$i',
                 studentId: 'student-1',
-                date: DateTime.now().subtract(Duration(days: i)),
+                date: DateTime.now().subtract(Duration(days: i + 1)),
                 plannedMinutes: 60,
                 actualMinutes: 55,
                 adherenceScore: 0.3,
@@ -418,7 +443,7 @@ void main() {
             PlanAdherenceModel(
               id: 'adh_zero_$i',
               studentId: 'student-1',
-              date: DateTime.now().subtract(Duration(days: i)),
+              date: DateTime.now().subtract(Duration(days: i + 1)),
               plannedMinutes: 60,
               actualMinutes: 0,
               adherenceScore: 0.0,
@@ -464,7 +489,7 @@ void main() {
             PlanAdherenceModel(
               id: 'adh_varied_$i',
               studentId: 'student-1',
-              date: DateTime.now().subtract(Duration(days: i)),
+              date: DateTime.now().subtract(Duration(days: i + 1)),
               plannedMinutes: days[i].$1,
               actualMinutes: days[i].$2,
               adherenceScore: 0.3,
@@ -487,7 +512,7 @@ void main() {
             generatedAt: now,
             dailyPlans: [
               DailyPlan(
-                date: now.subtract(const Duration(days: 1)),
+                date: now.subtract(const Duration(days: 2)),
                 dayNumber: 2,
                 priorityTopics: [],
                 reviewQuestionIds: [],
@@ -507,9 +532,10 @@ void main() {
             ),
             recommendations: [],
           );
-          // Low today and two days ago; the rest day in between has no
-          // record, so without rest data the run stops at one day.
-          for (final offset in [0, 2]) {
+          // Low yesterday and three days ago; the rest day in between has
+          // no record, so without rest data the run stops at one day. Today
+          for (final offset in [1, 3]) {
+          // is still accumulating sessions and never counts (#2303).
             await adherenceRepo.create(
               PlanAdherenceModel(
                 id: 'adh_rest_bridge_$offset',
@@ -534,6 +560,72 @@ void main() {
         },
       );
 
+      test(
+        'a partial low today neither extends the low run nor regenerates '
+        '(#2303)',
+        () async {
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: now,
+            dailyPlans: const [],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 0,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0.0,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          // Two finished low days plus one partial low session today.
+          for (var offset = 1; offset <= 2; offset++) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_finished_$offset',
+                studentId: 'student-1',
+                date: today.subtract(Duration(days: offset)),
+                plannedMinutes: 60,
+                actualMinutes: 10,
+                adherenceScore: 0.2,
+              ),
+            );
+          }
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_partial_today',
+              studentId: 'student-1',
+              date: today,
+              plannedMinutes: 60,
+              actualMinutes: 5,
+              adherenceScore: 0.2,
+            ),
+          );
+
+          final result = await adapter.checkAdherence('student-1');
+
+          expect(result.isSuccess, true);
+          expect(
+            result.data!.consecutiveLowDays,
+            2,
+            reason: 'the partial today never extends the run',
+          );
+          expect(
+            result.data!.requiresRegeneration,
+            false,
+            reason: 'two finished low days stay below the 3-day threshold',
+          );
+          expect(
+            result.data!.missedMinutes,
+            100,
+            reason: 'both finished low days sum their own shortfall; the '
+                'partial today is outside the window',
+          );
+        },
+      );
+
       test('missedMinutes falls back to per-day plan targets when records '
           'carry no planned minutes', () async {
         final now = DateTime.now();
@@ -543,7 +635,7 @@ void main() {
           dailyPlans: [
             for (var i = 0; i < 3; i++)
               DailyPlan(
-                date: now.subtract(Duration(days: i)),
+                date: now.subtract(Duration(days: i + 1)),
                 dayNumber: i + 1,
                 priorityTopics: [],
                 reviewQuestionIds: [],
@@ -567,7 +659,7 @@ void main() {
             PlanAdherenceModel(
               id: 'adh_plan_$i',
               studentId: 'student-1',
-              date: now.subtract(Duration(days: i)),
+              date: now.subtract(Duration(days: i + 1)),
               plannedMinutes: 0,
               actualMinutes: 55,
               adherenceScore: 0.3,
@@ -579,6 +671,38 @@ void main() {
 
         expect(result.isSuccess, true);
         expect(result.data!.missedMinutes, 15);
+      });
+
+      test('missedMinutes counts only complete days, not a partial today '
+          '(#2303)', () async {
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_partial_today',
+            studentId: 'student-1',
+            date: DateTime.now(),
+            plannedMinutes: 60,
+            actualMinutes: 10,
+            adherenceScore: 0.2,
+          ),
+        );
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_partial_yesterday',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(const Duration(days: 1)),
+            plannedMinutes: 60,
+            actualMinutes: 50,
+            adherenceScore: 0.2,
+          ),
+        );
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        // The fake streak counter counts raw low rows (2), but the missed
+        // window must mirror the complete-day walk: only yesterday is over.
+        expect(result.data!.consecutiveLowDays, 2);
+        expect(result.data!.missedMinutes, 10);
       });
 
       test('returns failure when adherence repository init fails', () async {
@@ -640,7 +764,7 @@ void main() {
             PlanAdherenceModel(
               id: 'adh_aux_$i',
               studentId: 'student-1',
-              date: DateTime(now.year, now.month, now.day - i, 12),
+              date: DateTime(now.year, now.month, now.day - i - 1, 12),
               plannedMinutes: 60,
               actualMinutes: 55,
               adherenceScore: 0.3,
@@ -743,7 +867,7 @@ void main() {
               PlanAdherenceModel(
                 id: 'adh_es_low_$i',
                 studentId: 'student-1',
-                date: DateTime.now().subtract(Duration(days: i)),
+                date: DateTime.now().subtract(Duration(days: i + 1)),
                 adherenceScore: 0.3,
               ),
             );
@@ -772,7 +896,7 @@ void main() {
               PlanAdherenceModel(
                 id: 'adh_es_vlow_$i',
                 studentId: 'student-1',
-                date: DateTime.now().subtract(Duration(days: i)),
+                date: DateTime.now().subtract(Duration(days: i + 1)),
                 adherenceScore: 0.2,
               ),
             );
@@ -794,7 +918,7 @@ void main() {
               PlanAdherenceModel(
                 id: 'adh_switch_$i',
                 studentId: 'student-1',
-                date: DateTime.now().subtract(Duration(days: i)),
+                date: DateTime.now().subtract(Duration(days: i + 1)),
                 adherenceScore: 0.3,
               ),
             );
@@ -954,6 +1078,51 @@ void main() {
     });
 
     group('suggestRegeneration', () {
+      // Records [scores] on consecutive finished days and returns the
+      // daily target the plan service actually generated with, so the
+      // adjustment factor chosen from the average is observable.
+      Future<double?> adjustedMinutesForScores(List<double> scores) async {
+        final repo = _FakePlanAdherenceRepository();
+        for (var i = 0; i < scores.length; i++) {
+          await repo.create(
+            PlanAdherenceModel(
+              id: 'adj_$i',
+              studentId: 'student-1',
+              date: DateTime.now().subtract(Duration(days: i + 1)),
+              adherenceScore: scores[i],
+            ),
+          );
+        }
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 50,
+            totalMinutes: 300,
+            newTopics: 5,
+            reviewTopics: 3,
+            estimatedCoverage: 0.5,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          planDurationDays: 7,
+          targetMinutesPerDay: 60.0,
+          targetQuestionsPerDay: 15,
+        );
+        final recordingService = _RecordingPlanService();
+        final recordingAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: repo,
+          planRepository: planRepo,
+          planService: recordingService,
+        );
+        final result = await recordingAdapter.suggestRegeneration(
+          studentId: 'student-1',
+        );
+        expect(result.isSuccess, isTrue);
+        return recordingService.minutesAtGenerate;
+      }
+
       test(
         'returns failure when no mastery data exists for plan generation',
         () async {
@@ -1011,6 +1180,16 @@ void main() {
       test(
         'average adherence read failure keeps plan targets unchanged (#521)',
         () async {
+          // A record is required for the average read to be reached: with
+          // no records the factor is neutral (see #2395 tests below).
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_avg_fail',
+              studentId: 'student-1',
+              date: DateTime.now(),
+              adherenceScore: 0.4,
+            ),
+          );
           adherenceRepo.failOnGetAverage = true;
           planRepo.storedPlan = PersonalLearningPlan(
             studentId: 'student-1',
@@ -1048,6 +1227,43 @@ void main() {
           expect(recordingService.questionsAtGenerate, 15);
         },
       );
+
+      test('zero adherence gets the strongest cut, never a milder one '
+          'than near-zero adherence (#2395)', () async {
+        // (0.0 + 0.3) and (0.1 + 0.3) both clamp to the 0.5 floor:
+        // 0.5 * 60 = 30, not the old 0.7 outlier (42) for exactly 0.
+        expect(await adjustedMinutesForScores([0.0]), 30.0);
+        expect(await adjustedMinutesForScores([0.1]), 30.0);
+      });
+
+      test('no adherence data is neutral instead of a cut (#2395)', () async {
+        // No records is not zero adherence: keep the plan as-is.
+        expect(await adjustedMinutesForScores([]), 60.0);
+      });
+
+      test('adjustment factor stays monotonic across the score range '
+          '(#2395)', () async {
+        expect(await adjustedMinutesForScores([0.5]), 48.0); // 0.8 * 60
+        expect(await adjustedMinutesForScores([1.0]), 60.0); // clamped to 1.0
+      });
+
+      test('aborts when adherence records read fails (#2395)', () async {
+        adherenceRepo.failOnGetByStudent = true;
+        final recordingService = _RecordingPlanService();
+        final failingAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: recordingService,
+        );
+
+        final result = await failingAdapter.suggestRegeneration(
+          studentId: 'student-1',
+        );
+
+        expect(result.isFailure, true);
+        expect(result.error, 'adherence read failed');
+        expect(recordingService.generateCallCount, 0);
+      });
 
       test(
         'restores service config after successful generation (#1054)',
@@ -1129,6 +1345,55 @@ void main() {
         expect(result.isFailure, true);
         expect(recordingService.minutesAtGenerate, 30.0);
         expect(identical(recordingService.config, previousConfig), isTrue);
+      });
+
+      test('overlapping regenerations each use their own config (#2305)',
+          () async {
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
+            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: const [],
+          ),
+          recommendations: const [],
+          planDurationDays: 7,
+          targetMinutesPerDay: 60.0,
+          targetQuestionsPerDay: 15,
+        );
+        final gatedService = _GatedPlanService();
+        final originalConfig = gatedService.config;
+        final gatedAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: gatedService,
+        );
+
+        final first = gatedAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 0.5,
+        );
+        await _pumpUntil(() => gatedService.gates.length == 1);
+        final second = gatedAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 0.8,
+        );
+        await _pumpUntil(() => gatedService.gates.length >= 2);
+        expect(gatedService.gates.length, 1,
+            reason: 'the second regeneration must wait for the first, '
+                'because both share one service config');
+
+        gatedService.gates[0].complete();
+        await first;
+        await _pumpUntil(() => gatedService.gates.length == 2);
+        gatedService.gates[1].complete();
+        await second;
+
+        // Each run read its own adjusted target (60*0.5, then 60*0.8),
+        // never the other run's value.
+        expect(gatedService.minutesAtGate, [30.0, 48.0]);
+        expect(gatedService.config, same(originalConfig));
       });
     });
 
@@ -1855,6 +2120,48 @@ class _RecordingPlanService extends PersonalLearningPlanService {
         recommendations: const [],
       ),
     );
+  }
+}
+
+class _GatedPlanService extends PersonalLearningPlanService {
+  _GatedPlanService()
+      : super(adherenceRepository: _FakePlanAdherenceRepository());
+
+  final List<Completer<void>> gates = [];
+  final List<double> minutesAtGate = [];
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlan(
+    String studentId, {
+    String courseName = '',
+  }) async {
+    final gate = Completer<void>();
+    gates.add(gate);
+    await gate.future;
+    // Read the shared config only after the await, like _buildPlan does.
+    minutesAtGate.add(config.targetMinutesPerDay);
+    return Result.success(PersonalLearningPlan(
+      studentId: studentId,
+      generatedAt: DateTime.now(),
+      dailyPlans: const [],
+      summary: PlanSummary(
+        totalQuestions: 0,
+        totalMinutes: 0,
+        newTopics: 0,
+        reviewTopics: 0,
+        estimatedCoverage: 0.0,
+        focusAreas: const [],
+      ),
+      recommendations: const [],
+    ));
+  }
+}
+
+/// Yields to the event loop up to [turns] times, stopping early when
+/// [done] is true.
+Future<void> _pumpUntil(bool Function() done, {int turns = 20}) async {
+  for (var i = 0; i < turns && !done(); i++) {
+    await Future<void>.delayed(Duration.zero);
   }
 }
 

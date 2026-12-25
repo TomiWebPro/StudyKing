@@ -13,6 +13,8 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/errors/result.dart';
 
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -30,8 +32,6 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
-import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
@@ -40,9 +40,6 @@ import 'package:studyking/features/planner/data/repositories/plan_repository.dar
 import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
-import 'dart:io';
-import 'package:hive/hive.dart';
-import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -648,46 +645,6 @@ Widget _buildTestApp({
 }
 
 void main() {
-  late Directory tempDir;
-  setUpAll(() async {
-    tempDir = Directory.systemTemp.createTempSync('practice_screen_test_');
-    try { Hive.init(tempDir.path); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { HiveInitializer.registerAdapters(); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('sessions_typed'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('mastery_states'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('questions'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('attempts'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('topics'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('sources'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('subjects'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-  });
-  tearDownAll(() async {
-    try { await Hive.deleteFromDisk(); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { tempDir.deleteSync(recursive: true); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-  });
-
   group('PracticeScreen', () {
     testWidgets('shows loading indicator initially', (tester) async {
       final box = _FakeSubjectBox();
@@ -1201,12 +1158,14 @@ void main() {
         box.addSubject(_subject(id: '1', name: 'Math'));
         final repo = _FakeSubjectRepository(box);
         final questionRepo = _GatedQuestionRepository([_makeQuestion()]);
+        final topicRepo = _FakeTopicRepository();
         final observer = TestNavigatorObserver();
 
         await tester.pumpWidget(_buildTestApp(
           subjectRepo: repo,
           questionRepo: questionRepo,
           navigatorObserver: observer,
+          topicRepo: topicRepo,
         ));
         await tester.pumpAndSettle();
 
@@ -1225,6 +1184,9 @@ void main() {
         final sessionPushes = observer.pushedRoutes
             .where((route) => route.settings.name == '/practice-session');
         expect(sessionPushes, hasLength(1));
+        // The launch resolved topics through the injected provider, never a
+        // directly constructed Hive-backed TopicRepository.
+        expect(topicRepo.requestedSubjectIds, ['1']);
         expect(find.text('Practice Session'), findsOneWidget);
       });
 
@@ -2808,6 +2770,97 @@ void main() {
         }
         expect(tester.takeException(), isNull);
       });
+    });
+  });
+
+  // #228: phones keep the 2-up KPI layout; from sm up every three-tile KPI
+  // group is a single row of equal cards instead of stranding its third
+  // tile full-width.
+  group('KPI columns (#228)', () {
+    List<Rect> kpiRects(WidgetTester tester) {
+      final cards = find.byType(MetricCard);
+      return [
+        for (var i = 0; i < cards.evaluate().length; i++)
+          tester.getRect(cards.at(i)),
+      ];
+    }
+
+    Map<double, List<Rect>> rowsByTop(List<Rect> rects) {
+      final byTop = <double, List<Rect>>{};
+      for (final rect in rects) {
+        byTop.putIfAbsent(rect.top, () => []).add(rect);
+      }
+      return byTop;
+    }
+
+    testWidgets('2-up on phones, one equal row per KPI group from 600px',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Math'));
+      for (final (width, expectedRows) in [
+        (375.0, [2, 1, 2, 1]),
+        (600.0, [3, 3]),
+        (768.0, [3, 3]),
+        (1200.0, [3, 3]),
+        (1920.0, [3, 3]),
+      ]) {
+        tester.view.physicalSize = Size(width, 1200);
+        await tester.pumpWidget(
+          _buildTestApp(subjectRepo: _FakeSubjectRepository(box)),
+        );
+        await tester.pumpAndSettle();
+        final grouped = rowsByTop(kpiRects(tester));
+        expect(
+          grouped.values.map((row) => row.length).toList(),
+          expectedRows,
+          reason: 'KPI rows at ${width.toInt()}px',
+        );
+        for (final row in grouped.values) {
+          for (final rect in row) {
+            expect(
+              rect.width,
+              closeTo(row.first.width, 0.01),
+              reason: 'cards in one KPI row share the width at '
+                  '${width.toInt()}px',
+            );
+          }
+        }
+      }
+    });
+
+    testWidgets('phone KPI groups do not overflow at 1.0/1.5/2.0x en and es',
+        (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Math'));
+      for (final locale in [const Locale('en'), const Locale('es')]) {
+        for (final scale in [1.0, 1.5, 2.0]) {
+          await tester.pumpWidget(
+            _buildTestApp(
+              subjectRepo: _FakeSubjectRepository(box),
+              locale: locale,
+              textScaler: TextScaler.linear(scale),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'KPI overflow at 375px ${locale.languageCode} ${scale}x',
+          );
+          final grouped = rowsByTop(kpiRects(tester));
+          expect(
+            grouped.values.map((row) => row.length).toList(),
+            [2, 1, 2, 1],
+            reason: 'KPI rows stay 2-up at 375px '
+                '${locale.languageCode} ${scale}x',
+          );
+        }
+      }
     });
   });
 

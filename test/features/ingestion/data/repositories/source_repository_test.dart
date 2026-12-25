@@ -557,6 +557,37 @@ void main() {
         expect(excerpt, contains('…'));
       });
 
+      test('excerpt never ends with an unpaired surrogate (#2824)', () async {
+        // 'aldol ' (6 units) + 293 units puts the emoji's surrogate pair
+        // astride the 300-unit excerpt limit: units 299,300.
+        final text = 'aldol ${'a' * 293}😀${'b' * 50}';
+        expect(text.codeUnitAt(299), inInclusiveRange(0xD800, 0xDBFF));
+        await repo.create(Source(
+          id: 'astral-1',
+          title: 'Astral',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'pageStart': 1, 'pageEnd': 1, 'text': text},
+          ]),
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        final excerpt = result.data![0].excerpt;
+        expect(excerpt, endsWith('…'));
+        final units = excerpt.codeUnits;
+        for (var i = 0; i < units.length; i++) {
+          final unit = units[i];
+          if (unit >= 0xD800 && unit <= 0xDBFF) {
+            expect(i + 1, lessThan(units.length));
+            expect(units[i + 1], inInclusiveRange(0xDC00, 0xDFFF));
+          } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+            expect(i, greaterThan(0));
+            expect(units[i - 1], inInclusiveRange(0xD800, 0xDBFF));
+          }
+        }
+      });
+
       test('respects the limit parameter', () async {
         final buffer = StringBuffer();
         for (var i = 0; i < 5; i++) {
@@ -927,6 +958,162 @@ void main() {
       });
     });
 
+    group('reconcileInterruptedSources (#3739)', () {
+      test(
+        'marks a source left extracting by a killed process as failed',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          await repo.create(
+            Source(
+              id: 'stuck',
+              title: 'Stuck',
+              type: SourceType.pdf,
+              processingStatus: 'extracting',
+            ),
+          );
+
+          final result = await repo.reconcileInterruptedSources(
+            reason: 'Interrupted',
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, 1);
+          final stored = (await repo.get('stuck')).data!;
+          expect(stored.statusEnum, ProcessingStatus.failed);
+          expect(stored.errorMessage, 'Interrupted');
+        },
+      );
+
+      test(
+        'reconciles every non-terminal status, keeps terminal ones',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          for (final status in ProcessingStatus.values) {
+            await repo.create(
+              createTestSource(
+                id: 'src-${status.name}',
+                processingStatus: status.name,
+              ),
+            );
+          }
+
+          final result = await repo.reconcileInterruptedSources();
+
+          final nonTerminal = ProcessingStatus.values.where(
+            (s) =>
+                s != ProcessingStatus.completed && s != ProcessingStatus.failed,
+          );
+          expect(result.data, nonTerminal.length);
+          for (final status in ProcessingStatus.values) {
+            final stored = (await repo.get('src-${status.name}')).data!;
+            if (status == ProcessingStatus.completed ||
+                status == ProcessingStatus.failed) {
+              expect(
+                stored.statusEnum,
+                status,
+                reason: 'terminal ${status.name} must be untouched',
+              );
+            } else {
+              expect(
+                stored.statusEnum,
+                ProcessingStatus.failed,
+                reason: '${status.name} was stranded by the restart',
+              );
+            }
+          }
+        },
+      );
+
+      test('keeps sources referenced by queued work', () async {
+        final repo = SourceRepository();
+        await repo.init();
+        await repo.create(
+          Source(
+            id: 'kept',
+            title: 'Kept',
+            type: SourceType.pdf,
+            processingStatus: 'pending',
+          ),
+        );
+        await repo.create(
+          Source(
+            id: 'stuck',
+            title: 'Stuck',
+            type: SourceType.pdf,
+            processingStatus: 'summarizing',
+          ),
+        );
+
+        final result = await repo.reconcileInterruptedSources(
+          keepSourceIds: {'kept'},
+          reason: 'Interrupted',
+        );
+
+        expect(result.data, 1);
+        expect(
+          (await repo.get('kept')).data!.statusEnum,
+          ProcessingStatus.pending,
+        );
+        expect(
+          (await repo.get('stuck')).data!.statusEnum,
+          ProcessingStatus.failed,
+        );
+      });
+
+      test(
+        'returns 0 and writes nothing when everything is terminal',
+        () async {
+          final repo = SourceRepository();
+          await repo.init();
+          await repo.create(
+            Source(
+              id: 'done',
+              title: 'Done',
+              type: SourceType.pdf,
+              processingStatus: 'completed',
+            ),
+          );
+          await repo.create(
+            Source(
+              id: 'bad',
+              title: 'Bad',
+              type: SourceType.pdf,
+              processingStatus: 'failed',
+              errorMessage: 'earlier failure',
+            ),
+          );
+
+          final result = await repo.reconcileInterruptedSources();
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, 0);
+          expect((await repo.get('bad')).data!.errorMessage, 'earlier failure');
+        },
+      );
+
+      test('appends the reason to an earlier error note', () async {
+        final repo = SourceRepository();
+        await repo.init();
+        await repo.create(
+          Source(
+            id: 'partial',
+            title: 'Partial',
+            type: SourceType.pdf,
+            processingStatus: 'validating',
+            errorMessage: 'Partial text kept.',
+          ),
+        );
+
+        await repo.reconcileInterruptedSources(reason: 'Interrupted');
+
+        final stored = (await repo.get('partial')).data!;
+        expect(stored.statusEnum, ProcessingStatus.failed);
+        expect(stored.errorMessage, 'Partial text kept. Interrupted');
+      });
+    });
+
     group('Data integrity with Hive', () {
       test('round-trip preserves all fields', () async {
         final repo = SourceRepository();
@@ -1146,13 +1333,14 @@ class _TestSourceAdapter extends TypeAdapter<Source> {
       chunks: fields[15] as String? ?? '',
       extractionMeta: fields[16] as String? ?? '',
       createdAt: fields[17] as DateTime?,
+      errorMessage: fields[18] as String? ?? '',
       topicConfidence: fields[24] as String? ?? '',
     );
   }
 
   @override
   void write(BinaryWriter writer, Source obj) {
-    writer.writeByte(19);
+    writer.writeByte(20);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -1189,6 +1377,8 @@ class _TestSourceAdapter extends TypeAdapter<Source> {
     writer.write(obj.extractionMeta);
     writer.writeByte(17);
     writer.write(obj.createdAt);
+    writer.writeByte(18);
+    writer.write(obj.errorMessage);
     writer.writeByte(24);
     writer.write(obj.topicConfidence);
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,8 @@ import 'package:studyking/core/providers/app_providers.dart' show localeProvider
 import 'package:studyking/core/providers/llm_providers.dart' show backupApiKeyProvider, backupModelProvider, llmServiceProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential, SecureApiKeyService;
+import 'package:studyking/core/services/student_id_service.dart' show StudentIdService;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -56,6 +60,10 @@ class _FakeSettingsRepository extends SettingsRepository {
   bool _shouldReturnFailure = false;
   bool _shouldReturnNull = false;
 
+  /// When set, [saveProfileData] waits for it before completing, so tests
+  /// can keep a save in flight while the route changes (#1880).
+  Completer<void>? saveGate;
+
   void setThrowOnGet(bool val) => _shouldThrowOnGet = val;
   void setThrowOnSave(bool val) => _shouldThrowOnSave = val;
   void setThrowOnClear(bool val) => _shouldThrowOnClear = val;
@@ -85,6 +93,8 @@ class _FakeSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> saveProfileData(UserProfile profile) async {
+    final gate = saveGate;
+    if (gate != null) await gate.future;
     if (_shouldThrowOnSave) throw Exception('Simulated save error');
     if (_saveReturnsFailure) return Result.failure('Simulated save failure');
     _currentProfile = profile;
@@ -117,6 +127,12 @@ class _FakeSettingsRepository extends SettingsRepository {
 class _FakeDataBackupService extends DataBackupService {
   bool clearStudyDataCalled = false;
   bool shouldFail = false;
+  bool purgeBackupFilesCalled = false;
+  bool shouldFailPurge = false;
+
+  /// Names of the purge steps in the order delete-account ran them, to prove
+  /// the backup purge precedes the storage-key deletion (#3715).
+  final purgeOrder = <String>[];
 
   @override
   Future<Result<void>> clearStudyData() async {
@@ -125,11 +141,22 @@ class _FakeDataBackupService extends DataBackupService {
     return Result.success(null);
   }
 
+  @override
+  Future<Result<void>> purgeBackupFiles() async {
+    purgeBackupFilesCalled = true;
+    purgeOrder.add('backup files');
+    if (shouldFailPurge) {
+      return Result.failure('Simulated purge backup files error');
+    }
+    return Result.success(null);
+  }
+
   bool clearStorageKeyCalled = false;
 
   @override
   Future<Result<void>> clearStorageKey() async {
     clearStorageKeyCalled = true;
+    purgeOrder.add('storage key');
     return Result.success(null);
   }
 }
@@ -147,12 +174,28 @@ class _FakeSecureApiKeyService extends SecureApiKeyService {
   }
 }
 
+/// Hand-written fake for the student-identity purge step of delete-account
+/// (#1481).
+class _FakeStudentIdService extends StudentIdService {
+  bool resetCalled = false;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> reset() async {
+    resetCalled = true;
+    if (shouldFail) return Result.failure('Simulated reset student id error');
+    return Result.success(null);
+  }
+}
+
 late _FakeDataBackupService _fakeBackupService;
 late _FakeSecureApiKeyService _fakeSecureApiKeyService;
+late _FakeStudentIdService _fakeStudentIdService;
 
 Widget buildProfileScreen({
   TestNavigatorObserver? navigatorObserver,
   SettingsRepository? repo,
+  Widget home = const ProfileScreen(),
 }) {
   return ProviderScope(
     overrides: [
@@ -160,6 +203,7 @@ Widget buildProfileScreen({
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
       dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
       secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+      studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -167,7 +211,7 @@ Widget buildProfileScreen({
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       onGenerateRoute: (settings) => MaterialPageRoute(builder: (_) => const Scaffold(body: Text('dashboard'))),
-      home: const ProfileScreen(),
+      home: home,
     ),
   );
 }
@@ -175,6 +219,7 @@ Widget buildProfileScreen({
 Future<void> pumpProfileScreen(WidgetTester tester, {
   TestNavigatorObserver? navigatorObserver,
   SettingsRepository? repo,
+  Widget home = const ProfileScreen(),
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
@@ -182,6 +227,7 @@ Future<void> pumpProfileScreen(WidgetTester tester, {
   await tester.pumpWidget(buildProfileScreen(
     navigatorObserver: navigatorObserver,
     repo: repo,
+    home: home,
   ));
   await tester.pumpAndSettle();
 }
@@ -196,6 +242,7 @@ Widget buildLocaleAwareProfileScreen({SettingsRepository? repo}) {
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
       dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
       secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+      studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
     ],
     child: Consumer(
       builder: (context, ref, _) {
@@ -219,6 +266,34 @@ Future<void> pumpLocaleAwareProfileScreen(WidgetTester tester,
   await tester.pumpAndSettle();
 }
 
+/// Host route under test: proves that a save completing after its screen
+/// was left cannot pop the screen underneath (#1880).
+class _ProfileHostScreen extends StatelessWidget {
+  const _ProfileHostScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('HOST SCREEN'),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ProfileScreen(),
+                ),
+              ),
+              child: const Text('open profile'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 void main() {
   late _FakeSettingsRepository fakeRepo;
 
@@ -226,6 +301,7 @@ void main() {
     fakeRepo = _FakeSettingsRepository();
     _fakeBackupService = _FakeDataBackupService();
     _fakeSecureApiKeyService = _FakeSecureApiKeyService();
+    _fakeStudentIdService = _FakeStudentIdService();
   });
 
   group('ProfileScreen', () {
@@ -836,6 +912,18 @@ void main() {
 
         // Every promised purge step ran, not just the profile clear.
         expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+        expect(
+          _fakeBackupService.purgeBackupFilesCalled,
+          isTrue,
+          reason:
+              'the unencrypted auto-backup generations are deleted too (#3715)',
+        );
+        expect(
+          _fakeBackupService.purgeOrder,
+          equals(['backup files', 'storage key']),
+          reason:
+              'backups must be purged before the storage key makes them unreadable',
+        );
         expect(_fakeBackupService.clearStorageKeyCalled, isTrue,
             reason: 'the Hive data key is deleted with the account (#1184)');
         expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
@@ -913,6 +1001,55 @@ void main() {
         expect(container.read(llmServiceProvider).config.apiKey, isEmpty);
       });
 
+      testWidgets('confirming delete resets the student identity (#1481)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'identity-purge-test',
+          name: 'Identity Purge Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(_fakeStudentIdService.resetCalled, isTrue,
+            reason: 'a pre-deletion backup must not match the next account');
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('failed student-identity reset keeps the dialog open (#1481)', (tester) async {
+        _fakeStudentIdService.shouldFail = true;
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'identity-fail-test',
+          name: 'Identity Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Are you sure'), findsOneWidget,
+            reason: 'dialog stays open when the identity reset fails');
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.text('Profile deleted successfully'), findsNothing);
+      });
+
       testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {
         _fakeBackupService.shouldFail = true;
         await fakeRepo.saveProfileData(UserProfile(
@@ -942,6 +1079,55 @@ void main() {
         expect(profileResult.data!.name, equals('Purge Fail Test'),
             reason: 'profile is untouched when an earlier purge step fails');
       });
+
+      testWidgets(
+        'failed backup purge keeps the dialog open and skips the storage key (#3715)',
+        (tester) async {
+          _fakeBackupService.shouldFailPurge = true;
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'purge-backup-fail-test',
+              name: 'Purge Backup Fail Test',
+            ),
+          );
+
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
+
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
+
+          expect(
+            find.textContaining('Are you sure'),
+            findsOneWidget,
+            reason: 'dialog stays open on purge failure',
+          );
+          expect(find.text('Something went wrong'), findsOneWidget);
+          expect(
+            _fakeBackupService.clearStorageKeyCalled,
+            isFalse,
+            reason:
+                'the storage key is only deleted after the backups are gone',
+          );
+          final profileResult = await fakeRepo.getProfileData();
+          expect(
+            profileResult.data!.name,
+            equals('Purge Backup Fail Test'),
+            reason: 'profile is untouched when an earlier purge step fails',
+          );
+        },
+      );
 
       testWidgets('failing clearProfile shows localized error and keeps dialog open (#858)', (tester) async {
         fakeRepo.setThrowOnClear(true);
@@ -1228,6 +1414,49 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(navigatorObserver.poppedRoutes, isNotEmpty);
+      });
+
+      testWidgets('save completing after leaving does not pop the screen below (#1880)', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        final gate = Completer<void>();
+        fakeRepo.saveGate = gate;
+        addTearDown(() {
+          fakeRepo.saveGate = null;
+          if (!gate.isCompleted) gate.complete();
+        });
+
+        await tester.pumpWidget(buildProfileScreen(
+          repo: fakeRepo,
+          home: const _ProfileHostScreen(),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('open profile'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ProfileScreen), findsOneWidget);
+
+        await tester.enterText(find.byType(TextField).first, 'Mid Save User');
+        await tester.pump();
+
+        await tester.tap(find.byIcon(Icons.save));
+        await tester.pump();
+        expect(fakeRepo.saveGate, isNotNull);
+
+        // Leave while the save is in flight: the route animates out but
+        // the widget stays mounted during the animation.
+        await tester.tap(find.byType(BackButton));
+        await tester.pump();
+        expect(find.byType(ProfileScreen), findsOneWidget);
+
+        gate.complete();
+        await tester.pumpAndSettle();
+
+        // The completed save must not pop the host route underneath.
+        expect(find.text('HOST SCREEN'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       });
     });
   });
@@ -1636,6 +1865,8 @@ void main() {
           name: 'Delete Me',
         ));
 
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
@@ -1643,6 +1874,7 @@ void main() {
               settingsRepositoryProvider.overrideWithValue(fakeRepo),
               dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
               secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+              studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
             ],
             child: MaterialApp(
               localizationsDelegates: AppLocalizations.localizationsDelegates,

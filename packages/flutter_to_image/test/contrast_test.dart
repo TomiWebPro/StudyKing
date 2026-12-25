@@ -56,21 +56,21 @@ void main() {
     });
 
     test('WCAG example: grey (#767676) on light grey (#E4E4E4)', () {
-      // Expected ratio ≈ 3.98 (fails AA normal text)
+      // WCAG 2.1 spec ratio ≈ 3.57 (fails AA normal text)
       final ratio = calculateContrastRatio(const Color(0xFF767676), const Color(0xFFE4E4E4));
-      expect(ratio, closeTo(3.98, 0.1));
+      expect(ratio, closeTo(3.57, 0.01));
     });
 
     test('WCAG example: dark gray (#333333) on white (#FFFFFF)', () {
-      // Our calculation yields ~14.79 (verified independently); use generous tolerance.
+      // WCAG 2.1 spec ratio ≈ 12.63.
       final ratio = calculateContrastRatio(const Color(0xFF333333), const Color(0xFFFFFFFF));
-      expect(ratio, greaterThan(14.0));
+      expect(ratio, closeTo(12.63, 0.01));
     });
 
     test('WCAG example: medium gray (#888888) on white (#FFFFFF)', () {
-      // Expected ratio ≈ 3.95 (fails AA normal text but passes large text)
+      // WCAG 2.1 spec ratio ≈ 3.54 (fails AA normal text but passes large text)
       final ratio = calculateContrastRatio(const Color(0xFF888888), const Color(0xFFFFFFFF));
-      expect(ratio, closeTo(3.95, 0.1));
+      expect(ratio, closeTo(3.54, 0.01));
     });
   });
 
@@ -84,7 +84,7 @@ void main() {
     });
 
     test('returns false when ratio is below AA threshold', () {
-      // Grey (#999999) on white (#FFFFFF) ≈ 2.56 — fails AA
+      // Grey (#999999) on white (#FFFFFF) ≈ 2.85 — fails AA
       expect(isAccessibleAA(const Color(0xFF999999), const Color(0xFFFFFFFF)), isFalse);
     });
 
@@ -111,8 +111,7 @@ void main() {
     });
 
     test('returns false for ratio between AA (4.5) and AAA (7.0)', () {
-      // Dark blue-ish: #555555 on white ≈ 7.5 — actually passes, so use #666666
-      // #666666 on white ≈ 5.69 — passes AA but not AAA
+      // #666666 on white ≈ 5.74 — passes AA but not AAA
       expect(isAccessibleAAA(const Color(0xFF666666), const Color(0xFFFFFFFF)), isFalse);
     });
 
@@ -121,7 +120,7 @@ void main() {
     });
 
     test('grey (#767676) on light grey (#E4E4E4) fails AAA', () {
-      // Ratio ≈ 3.98, well below 7.0
+      // Ratio ≈ 3.57, well below 7.0
       expect(isAccessibleAAA(const Color(0xFF767676), const Color(0xFFE4E4E4)), isFalse);
     });
   });

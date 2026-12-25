@@ -8,6 +8,7 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/providers/day_boundary_providers.dart';
 import 'package:studyking/features/planner/providers/plan_providers.dart'
     show PlanProgressException;
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -77,6 +78,15 @@ class _FixedClock implements Clock {
 
   @override
   DateTime now() => _now;
+}
+
+/// Clock whose value the test can move, standing in for wall time passing.
+class _MutableClock implements Clock {
+  DateTime current;
+  _MutableClock(this.current);
+
+  @override
+  DateTime now() => current;
 }
 
 void main() {
@@ -167,6 +177,61 @@ void main() {
       expect(progress.completedDays, 0);
       expect(progress.cumulativeProgress, 0.0);
       expect(progress.weeklyProgress, isEmpty);
+    });
+
+    test('recomputes after a plan revision bump instead of serving the cached value',
+        () async {
+      final service = _FakePlannerService();
+      final now = DateTime(2026, 5, 10, 12);
+      PersonalLearningPlan planWithTarget(int minutes) => PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: DateTime(2026, 5, 10, 8),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 10,
+                targetMinutes: minutes,
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 10,
+              totalMinutes: minutes,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.5,
+              focusAreas: [],
+            ),
+            recommendations: [],
+            targetMinutesPerDay: minutes.toDouble(),
+          );
+      service.setPlan(planWithTarget(60));
+      service.setMetrics({'actualMinutesToday': 0, 'actualQuestionsToday': 0});
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider
+              .overrideWithValue(_FixedClock(now)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final first = await container.read(planProgressProvider.future);
+      expect(first.plannedMinutesToday, 60);
+
+      // The plan changes underneath, but nothing has told the provider.
+      service.setPlan(planWithTarget(90));
+      final cached = await container.read(planProgressProvider.future);
+      expect(cached.plannedMinutesToday, 60);
+
+      // A revision bump is the invalidation every plan writer performs.
+      container.read(planRevisionProvider.notifier).state++;
+      final refreshed = await container.read(planProgressProvider.future);
+      expect(refreshed.plannedMinutesToday, 90);
     });
 
     test('failed plan read surfaces AsyncError, not the empty card', () async {
@@ -527,6 +592,65 @@ void main() {
       expect(progress.completedDays, 2);
       expect(progress.totalPlanDays, 3);
       expect(progress.cumulativeProgress, closeTo(2 / 3, 0.001));
+    });
+
+    test('recomputes today after the clock crosses midnight (#1945)', () async {
+      final service = _FakePlannerService();
+      service.setPlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: DateTime(2026, 12, 16, 10),
+        dailyPlans: [
+          DailyPlan(
+            date: DateTime(2026, 12, 16),
+            dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+            focus: 'Study',
+          ),
+          DailyPlan(
+            date: DateTime(2026, 12, 17),
+            dayNumber: 2,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 15,
+            targetMinutes: 90,
+            focus: 'Study',
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 30,
+          totalMinutes: 150,
+          newTopics: 2,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: [],
+        ),
+        recommendations: [],
+      ));
+      service.setMetrics({'actualMinutesToday': 0, 'actualQuestionsToday': 0});
+      final clock = _MutableClock(DateTime(2026, 12, 16, 22));
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(clock),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final before = await container.read(planProgressProvider.future);
+      expect(before.plannedMinutesToday, 60);
+
+      // The process survives midnight: the day boundary moves on, so
+      // planProgress must recompute against the new day, not yesterday.
+      clock.current = DateTime(2026, 12, 17, 0, 5);
+      container.read(dayBoundaryProvider.notifier).refresh();
+
+      final after = await container.read(planProgressProvider.future);
+      expect(after.plannedMinutesToday, 90);
     });
 
     test('a failed metrics read surfaces an error state, not zero progress (#1342)',

@@ -33,7 +33,8 @@ class CalendarViewWidget extends StatefulWidget {
   State<CalendarViewWidget> createState() => _CalendarViewWidgetState();
 }
 
-class _CalendarViewWidgetState extends State<CalendarViewWidget> {
+class _CalendarViewWidgetState extends State<CalendarViewWidget>
+    with AutomaticKeepAliveClientMixin {
   late DateTime _currentMonth;
 
   @override
@@ -43,8 +44,14 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
     _currentMonth = DateTime(now.year, now.month);
   }
 
+  /// `_currentMonth` is seeded once in initState; without keep-alive the
+  /// offscreen TabBarView page is disposed and the browsed month resets.
+  @override
+  bool get wantKeepAlive => true;
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
@@ -275,8 +282,14 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
         dailyPlan != null &&
         dailyPlan.priorityTopics.isNotEmpty &&
         widget.onDayTap != null;
-    final dayLabel =
-        '${DateFormat.MMMMd(l10n.localeName).format(date)}${isToday ? ', ${l10n.today}' : ''}';
+    // Carry the state the pixels carry (today, rest day, milestone deadline)
+    // into the semantics label so screen readers announce it (#3536).
+    final dayLabel = <String>[
+      DateFormat.MMMMd(l10n.localeName).format(date),
+      if (isToday) l10n.today,
+      if (isRestDay) l10n.calendarRestDay,
+      if (hasMilestone) l10n.calendarMilestoneDeadline,
+    ].join(', ');
 
     return Semantics(
       button: isTappable,
@@ -345,13 +358,16 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                   ),
                 ),
               if (hasMilestone)
-                Container(
-                  margin: const EdgeInsets.only(top: 2),
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.tertiary,
-                    shape: BoxShape.circle,
+                // Decorative dot: the milestone state is in the day label.
+                ExcludeSemantics(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 2),
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.tertiary,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
             ],

@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/planner/data/models/plan_advisor_suggestion_model.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 class PlanAdvisorSuggestionAdapter extends TypeAdapter<PlanAdvisorSuggestionModel> {
   @override
@@ -19,9 +20,7 @@ class PlanAdvisorSuggestionAdapter extends TypeAdapter<PlanAdvisorSuggestionMode
       workloadEstimate: fields[4] as String?,
       pathwaySuggestion: fields[5] as String?,
       motivationalReasoning: fields[6] as String?,
-      metadata: fields[7] != null
-          ? Map<String, dynamic>.from(fields[7] as Map)
-          : const {},
+      metadata: AdapterDecodeUtils.safeStringMap(fields[7], context: 'PlanAdvisorSuggestion.metadata') ?? const {},
       applied: fields[8] as bool? ?? false,
     );
   }

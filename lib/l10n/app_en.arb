@@ -749,6 +749,38 @@
   "@colorBlueGrey": {
     "description": "Color label for blue grey"
   },
+  "colorBlack": "Black",
+  "@colorBlack": {
+    "description": "Color label for black"
+  },
+  "colorRed": "Red",
+  "@colorRed": {
+    "description": "Color label for red"
+  },
+  "colorBrown": "Brown",
+  "@colorBrown": {
+    "description": "Color label for brown"
+  },
+  "colorGrey": "Grey",
+  "@colorGrey": {
+    "description": "Color label for grey"
+  },
+  "colorDefaultInk": "Default ink",
+  "@colorDefaultInk": {
+    "description": "Color label for the default drawing ink (matches the canvas text colour)"
+  },
+  "strokeWidthThin": "Thin stroke",
+  "@strokeWidthThin": {
+    "description": "Stroke width option label for the thin drawing stroke"
+  },
+  "strokeWidthMedium": "Medium stroke",
+  "@strokeWidthMedium": {
+    "description": "Stroke width option label for the medium drawing stroke"
+  },
+  "strokeWidthThick": "Thick stroke",
+  "@strokeWidthThick": {
+    "description": "Stroke width option label for the thick drawing stroke"
+  },
   "profile": "Profile",
   "@profile": {
     "description": "Title for profile screen"
@@ -1092,6 +1124,10 @@
   "@retry": {
     "description": "Button label to retry an operation"
   },
+  "retryNotAllowed": "Cannot retry this task — only failed tasks can be retried",
+  "@retryNotAllowed": {
+    "description": "Message shown when a task retry is refused because the task did not fail"
+  },
   "signOutConfirmation": "Are you sure you want to sign out?",
   "@signOutConfirmation": {
     "description": "Confirmation text for sign out"
@@ -1217,6 +1253,15 @@
   "importNothingRestored": "Nothing was restored: every selected record was skipped.",
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "importSkippedBoxes": "Left untouched because records were skipped: {boxes}",
+  "@importSkippedBoxes": {
+    "description": "Lists the backup boxes a restore did not overwrite because some of their records were skipped",
+    "placeholders": {
+      "boxes": {
+        "type": "String"
+      }
+    }
   },
   "importRestoredWithMigrationError": "Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.",
   "@importRestoredWithMigrationError": {
@@ -1793,6 +1838,14 @@
   "quickGuideIsThinking": "Quick Guide is thinking...",
   "@quickGuideIsThinking": {
     "description": "Status indicator when AI is thinking"
+  },
+  "assistantResponding": "Assistant is responding",
+  "@assistantResponding": {
+    "description": "Screen-reader status while an AI reply streams into the chat"
+  },
+  "assistantResponseComplete": "Response complete",
+  "@assistantResponseComplete": {
+    "description": "Screen-reader announcement once an AI reply has finished streaming"
   },
   "suggestedPrompts": "Suggested prompts",
   "@suggestedPrompts": {
@@ -3133,7 +3186,7 @@
   "@aboutApplicationName": {
     "description": "Application name for About dialog"
   },
-  "aboutVersion": "v1.0.0",
+  "aboutVersion": "Version unavailable",
   "@aboutVersion": {
     "description": "Application version for About dialog"
   },
@@ -3361,6 +3414,24 @@
   "accuracyTrend": "Accuracy Trend",
   "@accuracyTrend": {
     "description": "Heading for accuracy trend chart"
+  },
+  "accuracyTrendSummary": "Accuracy trend over the last {count} attempts: {correct} correct ({percent} accuracy), latest {last}.",
+  "@accuracyTrendSummary": {
+    "description": "Screen-reader summary of the accuracy trend sparkline",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "correct": {
+        "type": "int"
+      },
+      "percent": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
   },
   "loadingSyllabusProgress": "Loading syllabus progress...",
   "@loadingSyllabusProgress": {
@@ -5254,6 +5325,10 @@
   "@failedToRedistributeWorkload": {
     "description": "Error message when workload redistribution fails"
   },
+  "nothingToRedistribute": "Nothing to redistribute",
+  "@nothingToRedistribute": {
+    "description": "Message when the redistribute action finds no missed minutes"
+  },
   "studyPace": "Study pace",
   "@studyPace": {"description": "Heading for the study pace adjustment controls"},
   "planAdjusted": "Study pace adjusted successfully",
@@ -5295,6 +5370,14 @@
   "calendar": "Calendar",
   "@calendar": {
     "description": "Tab label for calendar view"
+  },
+  "calendarRestDay": "Rest day",
+  "@calendarRestDay": {
+    "description": "Day-cell semantics suffix for a rest day in the planner calendar"
+  },
+  "calendarMilestoneDeadline": "Milestone deadline",
+  "@calendarMilestoneDeadline": {
+    "description": "Day-cell semantics suffix for a day with a roadmap milestone deadline"
   },
   "redistribute": "Redistribute",
   "@redistribute": {
@@ -6317,6 +6400,10 @@
   "@defaultLessonGoal": {
     "description": "Default lesson goal text"
   },
+  "lessonPlanDefaultNotice": "We couldn't tailor this lesson plan, so a standard plan for the topic is being used.",
+  "@lessonPlanDefaultNotice": {
+    "description": "Notice shown when the LLM lesson plan was discarded and the generic default plan is used"
+  },
   "sectionIntroduction": "Introduction",
   "@sectionIntroduction": {
     "description": "Default section title for introduction"
@@ -6461,6 +6548,15 @@
     "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
     "placeholders": {
       "records": {
+        "type": "String"
+      }
+    }
+  },
+  "backupCreatedShareFailed": "Backup saved, but it could not be shared. File: {path}",
+  "@backupCreatedShareFailed": {
+    "description": "Snackbar shown when the backup file was created successfully but sharing it failed",
+    "placeholders": {
+      "path": {
         "type": "String"
       }
     }
@@ -7132,6 +7228,10 @@
   "@reprocess": {
     "description": "Button label to reprocess a source"
   },
+  "sourceProcessingInterrupted": "Processing was interrupted by an app restart. Reprocess this source to continue.",
+  "@sourceProcessingInterrupted": {
+    "description": "Reason stored on a source whose processing was interrupted by a previous app process"
+  },
   "sourcesCount": "{count, plural, =1{1 source} other{{count} sources}}",
   "@sourcesCount": {
     "description": "Label showing number of sources with pluralization",
@@ -7753,6 +7853,13 @@
   "@answerOptions": {
     "description": "Label for answer options section"
   },
+  "markOptionCorrect": "Mark option {number} as correct",
+  "@markOptionCorrect": {
+    "description": "Accessible label for an answer key control in the question editor",
+    "placeholders": {
+      "number": { "type": "int" }
+    }
+  },
   "addOption": "Add Option",
   "@addOption": {
     "description": "Button to add an option"
@@ -7905,6 +8012,13 @@
   "importFailedWithError": "Import failed: {error}",
   "@importFailedWithError": {
     "description": "Error message for import failure with error detail",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "legacyApiKeysNotPreserved": "The backup was restored, but its legacy API keys could not be saved: {error}",
+  "@legacyApiKeysNotPreserved": {
+    "description": "Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage",
     "placeholders": {
       "error": { "type": "String" }
     }
@@ -9114,6 +9228,10 @@
   "uploadPhotoOfWork": "Upload a photo of your work",
   "@uploadPhotoOfWork": {
     "description": "Button label to upload a photo of handwritten or drawn student work for vision interpretation"
+  },
+  "describeYourGraphAnswer": "Describe your graph answer...",
+  "@describeYourGraphAnswer": {
+    "description": "Hint text for the typed alternative when answering a graph drawing question"
   },
   "interpretingImage": "Interpreting image…",
   "@interpretingImage": {

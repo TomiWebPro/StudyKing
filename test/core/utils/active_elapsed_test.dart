@@ -95,6 +95,16 @@ void main() {
       expect(active.elapsed, const Duration(minutes: 4));
     });
 
+    test('credit never subtracts a negative duration', () {
+      active.start();
+      active.credit(const Duration(minutes: 2));
+      // A negative reconcile gap must be ignored, not credited (#1450).
+      active.credit(const Duration(minutes: -1));
+      // stop() reads the accumulated total, not the monotonic high-water
+      // mark the service-facing elapsed getter returns.
+      expect(active.stop(), const Duration(minutes: 2));
+    });
+
     test('hasStarted survives pause and clears on reset', () {
       expect(active.hasStarted, isFalse);
       active.start();

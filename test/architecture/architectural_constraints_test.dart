@@ -44,6 +44,28 @@ String? importedFeatureOf(String importingFile, String importUri) {
   return RegExp(r'^lib/features/(\w+)/').firstMatch(target)?.group(1);
 }
 
+/// Counts discarded `init()` futures in [source] (#1156).
+///
+/// A discard is an `unawaited(x.init())` call or a bare `x.init();`
+/// statement: either way the returned future is dropped, so a failed init
+/// can only be noticed through the service's InitGate logging. `await
+/// x.init()`, `return x.init()` and `final f = x.init()` are not discards.
+///
+/// Line-based on purpose: a discard split across lines is not counted (the
+/// ratchet stops the common shape, not every possible one).
+int countDiscardedInitFutures(String source) {
+  final unawaitedInit =
+      RegExp(r'^unawaited\(\s*[\w.]+\.init\([^;]*\)\s*\);\s*$');
+  final bareInit = RegExp(r'^[\w.]+\.init\([^;]*\);\s*$');
+  var count = 0;
+  for (final rawLine in source.split('\n')) {
+    final line = rawLine.trim();
+    if (line.isEmpty || line.startsWith('//')) continue;
+    if (unawaitedInit.hasMatch(line) || bareInit.hasMatch(line)) count++;
+  }
+  return count;
+}
+
 /// Returns the `expect(x.hashCode, x.hashCode)` tautologies in [content].
 ///
 /// Comparing an expression's hashCode with itself can never fail, so it
@@ -94,6 +116,9 @@ void main() {
         'lib/features/teaching/services/lesson_plan_context_builder.dart',
         'lib/features/mentor/services/tools/add_subject_to_plan_tool.dart',
         'lib/features/mentor/services/tools/enqueue_question_variants_tool.dart',
+        // At-risk question scoping (#2062) needs the question bank to resolve
+        // each at-risk item's subject; wired in llm_agent_providers.
+        'lib/features/mentor/services/tools/get_weak_topics_tool.dart',
         'lib/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart',
         'lib/features/mentor/services/tools/pre_generate_lesson_tool.dart',
         'lib/features/mentor/services/tools/read_source_content_tool.dart',
@@ -101,6 +126,9 @@ void main() {
         'lib/features/mentor/services/tools/revisit_sources_tool.dart',
         'lib/features/mentor/services/tools/schedule_rest_day_tool.dart',
         'lib/features/mentor/services/tools/search_sources_tool.dart',
+        // Validates LLM-supplied subject ids against the student's plan
+        // before persisting a syllabus focus (#2506).
+        'lib/features/mentor/services/tools/switch_syllabus_focus_tool.dart',
         // Mentor screen needs access to planner, session, and teaching providers
         'lib/features/mentor/presentation/mentor_screen.dart',
         'lib/features/mentor/presentation/widgets/',
@@ -257,6 +285,9 @@ void main() {
         'lib/core/services/handwriting_recognition_service.dart',
         'lib/core/services/conversation_memory.dart',
         'lib/core/services/plan_adherence_orchestrator.dart',
+        // Consumes the planner's Hive adherence rows for the shared
+        // missed-minutes walk (same reason as the orchestrator above).
+        'lib/core/services/missed_minutes_calculator.dart',
         'lib/core/services/answer_validation_service.dart',
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
@@ -316,6 +347,18 @@ void main() {
     });
 
     group('Relative import normalization (#2729)', () {
+      // #3373: seeded fixtures are written to a temp directory, never into
+      // the real lib/ tree - a killed run can no longer leave a stray file
+      // behind that breaks the feature→feature guard on the next run (or the
+      // test-conventions mirror check).
+      late Directory fixtureDir;
+      setUp(() {
+        fixtureDir = Directory.systemTemp.createTempSync('arch_guard_fixture_');
+      });
+      tearDown(() {
+        if (fixtureDir.existsSync()) fixtureDir.deleteSync(recursive: true);
+      });
+
       test('relative cross-feature imports resolve to the target feature', () {
         expect(
           importedFeatureOf(
@@ -426,44 +469,41 @@ void main() {
         // cross-feature import must be flagged by the same detection the
         // feature→feature guard above runs; a same-feature relative import
         // in the same file must not be.
-        final fixture = File('$libDir/features/lessons/providers/arch_guard_fixture_2729.dart');
-        try {
-          fixture.writeAsStringSync(
+        final fixture = File('${fixtureDir.path}/arch_guard_fixture_2729.dart')
+          ..writeAsStringSync(
             "import '../../teaching/providers/teaching_providers.dart';\n"
             "import '../services/lesson_agent_service.dart';\n",
           );
-          final content = fixture.readAsStringSync();
-          final importingFile =
-              'lib/features/lessons/providers/arch_guard_fixture_2729.dart';
-          final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
-              .allMatches(content)
-              .map((m) => importedFeatureOf(importingFile, m.group(1)!))
-              .where((f) => f != null && f != 'lessons')
-              .toList();
-          expect(flagged, ['teaching']);
-        } finally {
-          if (fixture.existsSync()) fixture.deleteSync();
-        }
+        expect(
+          fixture.path.replaceAll(r'\', '/').startsWith('$projectRoot/lib/'),
+          isFalse,
+          reason: 'a killed run must never leave the fixture in lib/ (#3373)',
+        );
+        final content = fixture.readAsStringSync();
+        final importingFile =
+            'lib/features/lessons/providers/arch_guard_fixture_2729.dart';
+        final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
+            .allMatches(content)
+            .map((m) => importedFeatureOf(importingFile, m.group(1)!))
+            .where((f) => f != null && f != 'lessons')
+            .toList();
+        expect(flagged, ['teaching']);
       });
 
       test('seeded relative core-to-feature fixture fails detection', () {
-        final fixture = File('$libDir/core/services/arch_guard_fixture_2729.dart');
-        try {
-          fixture.writeAsStringSync(
+        final fixture = File('${fixtureDir.path}/arch_guard_fixture_2729.dart')
+          ..writeAsStringSync(
             "import '../../features/settings/data/models/settings_model.dart';\n"
             "import '../errors/result.dart';\n",
           );
-          final content = fixture.readAsStringSync();
-          final importingFile = 'lib/core/services/arch_guard_fixture_2729.dart';
-          final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
-              .allMatches(content)
-              .map((m) => importedFeatureOf(importingFile, m.group(1)!))
-              .where((f) => f != null)
-              .toList();
-          expect(flagged, ['settings']);
-        } finally {
-          if (fixture.existsSync()) fixture.deleteSync();
-        }
+        final content = fixture.readAsStringSync();
+        final importingFile = 'lib/core/services/arch_guard_fixture_2729.dart';
+        final flagged = RegExp(r"""import\s+['\"]([^'\"]+)['\"]""")
+            .allMatches(content)
+            .map((m) => importedFeatureOf(importingFile, m.group(1)!))
+            .where((f) => f != null)
+            .toList();
+        expect(flagged, ['settings']);
       });
     });
 
@@ -566,6 +606,11 @@ void main() {
         'lib/features/focus_mode/data/repositories/focus_session_repository.dart': 1,
         'lib/features/teaching/data/repositories/lesson_feedback_repository.dart': 0,
         'lib/features/practice/services/exam_session_service.dart': 0,
+        // Private element decoder for QuestionParser.parseWithOutcome: its
+        // only caller, decodeListElementWise, catches the FormatException and
+        // records it as a dropped-element error (#1637) - it never escapes as
+        // an unhandled throw.
+        'lib/features/ingestion/services/chunked_content_processor.dart': 1,
         // Private helpers whose every caller in this file converts the error
         // to Result.failure: _applyRestoreWrites throws _AtomicBatchException
         // (1) and _openBackupBox rethrows HiveError (1) into restore/collect
@@ -600,8 +645,6 @@ void main() {
         'lib/features/mentor/services/mentor_service.dart': 1,
         // Stream generators rethrow after cleanup/partial persistence.
         'lib/features/teaching/services/conversation_manager.dart': 2,
-        // Rethrow / Future.error after rolling back a failed lesson start.
-        'lib/features/teaching/services/tutor_service.dart': 2,
       };
 
       test('no raw throw in service and repository files', () {
@@ -832,6 +875,47 @@ void main() {
         );
         expect(counts.studentIds, 2);
         expect(counts.paths, 1);
+      });
+    });
+
+    group('Discarded init futures in provider files (#1156)', () {
+      // A provider that fires a box-backed service's init and drops the
+      // future leaves an init failure observable only in logs. Await it at
+      // an async boundary instead (llmCoreServicesReadyProvider is the
+      // #1156 pattern). These pre-existing sites are kept safe by the
+      // services' InitGate (#2282): pre-init use is safe and failures are
+      // recorded. Lower the counts when a file is cleaned up; never raise
+      // them.
+      const baseline = <String, int>{
+        'lib/core/providers/llm_providers.dart': 3,
+        'lib/core/providers/idle_executor_providers.dart': 1,
+        'lib/features/ingestion/providers/ingestion_providers.dart': 1,
+      };
+
+      test('no new discarded init futures in provider files', () {
+        final offenders = <String>[];
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          if (!relative.contains('/providers/')) continue;
+          final count = countDiscardedInitFutures(entity.readAsStringSync());
+          final allowed = baseline[relative] ?? 0;
+          if (count > allowed) offenders.add('$relative: $count > $allowed');
+        }
+        expect(offenders, isEmpty,
+            reason:
+                'Await init at a startup boundary instead of discarding the future');
+      });
+
+      test('seeded discarded-init fixture is detected', () {
+        expect(countDiscardedInitFutures('unawaited(manager.init());\n'), 1);
+        expect(countDiscardedInitFutures('  service.init();\n'), 1);
+        expect(countDiscardedInitFutures('await service.init();\n'), 0);
+        expect(countDiscardedInitFutures('final f = service.init();\n'), 0);
+        expect(countDiscardedInitFutures('return service.init();\n'), 0);
+        expect(countDiscardedInitFutures('// unawaited(old.init());\n'), 0);
       });
     });
   });

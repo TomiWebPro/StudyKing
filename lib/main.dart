@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
+import 'dart:io' show Directory;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
@@ -8,10 +9,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:path_provider/path_provider.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
 import 'core/utils/countdown.dart';
 import 'core/utils/logger.dart';
+import 'core/utils/log_file_sink.dart';
 import 'core/errors/result.dart';
 import 'core/utils/date_utils.dart';
 import 'core/utils/error_boundary.dart';
@@ -29,6 +32,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
+import 'core/services/llm/model_pricing_store.dart';
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/jev_document_service.dart';
@@ -40,6 +44,9 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart'
+    show BulkIngestionJob;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -301,9 +308,17 @@ Future<void> _performAutoBackupCheck({
       outputDir: BackupDirectory.persistent,
     );
     if (result.isSuccess) {
-      box.put('lastAutoBackupDate', current.toIso8601String());
-      box.put('lastAutoBackupPath', result.data);
-      _mainLogger.i('Auto-backup completed: ${result.data}');
+      // Await both stamp writes (#604): dropped futures hide write errors and
+      // the timestamp might not be persisted before shutdown. Path first:
+      // the date is the due-predicate, so a failed write must leave the next
+      // check due instead of skipping the missing path forever.
+      try {
+        await box.put('lastAutoBackupPath', result.data);
+        await box.put('lastAutoBackupDate', current.toIso8601String());
+        _mainLogger.i('Auto-backup completed: ${result.data}');
+      } catch (e) {
+        _mainLogger.w('Auto-backup timestamp write failed', e);
+      }
     } else {
       _mainLogger.w('Auto-backup export failed: ${result.error}');
     }
@@ -323,6 +338,19 @@ void main() async {
     _mainLogger.e('Unhandled platform error', error, stack);
     return true;
   };
+
+  // Persist warn/error logs for release builds (#2285) before anything
+  // else runs, so startup failures leave a trail too. A missing sink is
+  // not fatal: the app keeps running with console-only logging.
+  try {
+    final supportDir =
+        await getApplicationSupportDirectory().timeout(kPreRunAppTimeout);
+    Logger.configurePersistentSink(
+      LogFileSink(directory: Directory('${supportDir.path}/logs')),
+    );
+  } catch (e, stackTrace) {
+    _mainLogger.w('Persistent log sink unavailable', e, stackTrace);
+  }
 
   // Guard the pre-runApp setup (#2268): a failure here must still reach
   // runApp so the user sees the startup error state instead of a blank
@@ -396,18 +424,31 @@ Future<Result<void>> _runAppInitialization({
     }
     initSettingsRepository(initSettingsRepo);
 
+    // Restore the model prices learned from catalogs in earlier runs: the
+    // pricing table is process-local, so without this every launch forgot
+    // them and non-built-in models fell back to the meter's default price
+    // (#393). Best-effort: a missing or unreadable entry keeps the defaults.
+    final restoredModelPrices = ModelPricingStore.restore();
+    if (restoredModelPrices > 0) {
+      _mainLogger.d('Restored $restoredModelPrices learned model prices');
+    }
+
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
 
 
-    // Load saved locale
+    // Load saved locale. Resolved outside the profile read so the #3739
+    // source reconciliation below can still render its reason in the user's
+    // language when the profile cannot be loaded.
+    final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
+    var initialLanguage = AppLocale.fromLocale(deviceLocale)
+        .locale
+        .languageCode;
     try {
       final initProfileResult = await initSettingsRepo.getProfileData();
       if (initProfileResult.isSuccess) {
         final profile = initProfileResult.data;
-        final deviceLocale =
-            WidgetsBinding.instance.platformDispatcher.locale;
-        final initialLanguage = resolveInitialLanguageCode(
+        initialLanguage = resolveInitialLanguageCode(
           profile?.language,
           deviceLocale,
         );
@@ -434,6 +475,35 @@ Future<Result<void>> _runAppInitialization({
       }
     } catch (e, stackTrace) {
       _mainLogger.w('Error loading profile locale', e, stackTrace);
+    }
+
+    // #3739: a source left mid-processing by a killed process would show
+    // "in progress" forever - no finally path runs on process death and
+    // nothing reads those rows on the next launch. Nothing can still be
+    // processing them at startup, so reconcile them once, here, before the
+    // shell (and any restored prep job) can run: they become failed, which
+    // is exactly the retry affordance the library already renders.
+    final l10n = lookupAppLocalizations(
+      AppLocale.resolveSupportedLocale(initialLanguage),
+    );
+    final interruptedSources = await SourceRepository()
+        .reconcileInterruptedSources(
+          keepSourceIds: Hive.isBoxOpen(HiveBoxNames.bulkIngestionJobs)
+              ? BulkIngestionJob.queuedSourceIds(
+                  Hive.box(HiveBoxNames.bulkIngestionJobs).values,
+                )
+              : const {},
+          reason: l10n.sourceProcessingInterrupted,
+        );
+    if (interruptedSources.isFailure) {
+      _mainLogger.w(
+        'Failed to reconcile interrupted sources: '
+        '${interruptedSources.error}',
+      );
+    } else if ((interruptedSources.data ?? 0) > 0) {
+      _mainLogger.i(
+        'Marked ${interruptedSources.data} interrupted source(s) as failed',
+      );
     }
 
     // Initialize student ID service. Deliberately NOT recording
@@ -947,7 +1017,21 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final handle = StartupRunHandle();
     _startupHandle = handle;
     final startupFuture = runStartupWithTimeout(
-      initializer,
+      () async {
+        final result = await initializer();
+        if (result.isFailure) return result;
+        // #1156: the box-backed LLM core services init is fired by their
+        // synchronous providers; await it here so the shell only flips
+        // ready once it settled, and surface a failed init as a startup
+        // failure instead of running with services that cannot persist.
+        try {
+          await ref.read(llmCoreServicesReadyProvider.future);
+        } catch (error) {
+          final message = error is StateError ? error.message : '$error';
+          return Result<void>.failure(message);
+        }
+        return result;
+      },
       timeout: widget.startupTimeout,
       handle: handle,
     );
@@ -992,6 +1076,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     // startup down (#3975).
     if (_pendingStorageReset != null) return;
     _startupLaunched = false;
+    // #1156: a failed LLM core init must be re-attempted on retry; without
+    // invalidation the ready provider would replay the cached error.
+    ref.invalidate(llmCoreServicesReadyProvider);
     setState(() {
       _startupFailed = false;
       _initialized = false;
@@ -1081,7 +1168,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // Periodic in-use heartbeat: a long-running session must keep
       // lastActivityAt fresh so absence gates measure real days
       // since activity, not days since the app was launched.
-      unawaited(StudentIdService.shared.updateLastActivity());
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) {
+        unawaited(StudentIdService.shared.updateLastActivity());
+      }
     });
   }
 
@@ -1113,7 +1203,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // running re-arms the daily reminder in the new zone (#1576). The
       // applied-spec dedupe keeps this a no-op when nothing changed.
       final settings = ref.read(settingsProvider);
-      unawaited(_scheduler?.updateSettings(settings));
+      final scheduler = _scheduler;
+      if (scheduler != null) {
+        unawaited(scheduler.updateSettings(settings).then((result) {
+          if (result.isFailure) {
+            _mainLogger.w(
+              'Failed to sync engagement reminder settings: ${result.error}',
+            );
+          }
+        }));
+      }
     }
   }
 
@@ -1207,19 +1306,22 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final MentorService? liveMentorService = liveStudentId.isNotEmpty
         ? ref.watch(mentorServiceProvider(liveStudentId))
         : null;
-    // Only hand a mentor that can actually reach the LLM to the
-    // scheduler; without a usable key the proactive nudges must fall
-    // back to their non-LLM checks instead of failing every call.
-    final MentorService? schedulerMentor =
-        liveMentorService != null && liveMentorService.hasApiKey
-            ? liveMentorService
-            : null;
+    // The scheduler's only mentor use is the local wellbeing check, which
+    // needs no LLM. Hand it the live mentor even without a usable key so
+    // keyless students still get late-night/streak/inactivity nudges
+    // (#3343); LLM-backed mentor chat gates itself on `hasApiKey` at its
+    // own call sites.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // engagementSchedulerProvider owns the single EngagementScheduler:
       // apply settings before init() (init delivers the weekly digest and
       // runs the first lesson check, #474), then init once per instance.
       final scheduler = ref.read(engagementSchedulerProvider);
-      await scheduler.updateSettings(settings);
+      final settingsResult = await scheduler.updateSettings(settings);
+      if (settingsResult.isFailure) {
+        _mainLogger.w(
+          'Failed to sync engagement reminder settings: ${settingsResult.error}',
+        );
+      }
       if (!identical(_scheduler, scheduler)) {
         final initResult = await scheduler.init();
         if (initResult.isFailure) {
@@ -1231,7 +1333,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         }
       }
       if (liveStudentId.isNotEmpty) {
-        scheduler.updateMentorService(schedulerMentor);
+        scheduler.updateMentorService(liveMentorService);
       }
       // Arm the periodic proactive-trigger evaluation (streak/revision/
       // pre-lesson) so nudges fire while the app runs without opening chat.
@@ -1481,13 +1583,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       'apiKeyBannerPermanentlyDismissed';
 
   final _navigatorKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
-  late final List<Widget> _tabNavigators;
 
   @override
   void initState() {
     super.initState();
-    _tabNavigators = _buildTabNavigators();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       // First-launch work may open the onboarding dialog (a fresh install
       // after a reset has no profile); the restore prompt must come after
       // it, or its snackbar would expire behind the modal barrier.
@@ -1495,6 +1596,27 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (!mounted || !widget.restoreBackupPrompt) return;
       _showRestoreBackupPrompt();
       widget.onRestorePromptShown?.call();
+    });
+  }
+
+  /// Locale last seeded into [l10nProvider]. The seed is deferred to a
+  /// post-frame and only runs when the locale actually changed (#2201),
+  /// instead of registering a new callback on every build.
+  String? _seededLocaleName;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final l10n = AppLocalizations.of(context);
+    if (l10n == null) return;
+    final localeName = l10n.localeName;
+    if (_seededLocaleName == localeName) return;
+    _seededLocaleName = localeName;
+    // The engagement scheduler already listens to l10nProvider
+    // (app_providers.dart), so seeding the provider is enough.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(l10nProvider.notifier).state = l10n;
     });
   }
 
@@ -1525,6 +1647,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   }
 
   Future<void> _handleFirstLaunch() async {
+    if (!mounted) return;
     try {
       final result = await ref
           .read(onboardingServiceProvider)
@@ -1697,11 +1820,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final db = ref.read(databaseProvider);
       // Honor the fixed-id seam instead of always resolving the singleton:
       // tests pass fixedStudentId precisely so no Hive-backed service is
-      // touched (#1566).
-      final fixedStudentId = widget.fixedStudentId;
-      final studentId = fixedStudentId != null && fixedStudentId.isNotEmpty
-          ? fixedStudentId
-          : await ref.read(studentIdProvider.future);
+      // touched (#1566). Use the shell's student-id seam like the
+      // neighbouring checks: reading studentIdProvider here aborted the
+      // check on a closed settings box (#2272) and ignored
+      // MainScreen.fixedStudentId in widget tests (#2647).
+      final studentId = _resolveStudentId();
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
@@ -1836,42 +1959,47 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return top;
   }
 
-  List<Widget> _buildTabNavigators() {
+  List<Widget> _buildTabNavigators(int selectedIndex) {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
         rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
+        isActive: selectedIndex == 0,
       ),
       TabNavigator(
         key: const ValueKey('tab_subjects'),
         rootScreen: const SubjectListScreen(),
         navigatorKey: _navigatorKeys[1],
+        isActive: selectedIndex == 1,
       ),
       TabNavigator(
         key: const ValueKey('tab_practice'),
         rootScreen: const PracticeScreen(),
         navigatorKey: _navigatorKeys[2],
+        isActive: selectedIndex == 2,
       ),
       TabNavigator(
         key: const ValueKey('tab_mentor'),
         rootScreen: const MentorScreen(),
         navigatorKey: _navigatorKeys[3],
+        isActive: selectedIndex == 3,
       ),
       TabNavigator(
         key: const ValueKey('tab_study'),
         rootScreen: const FocusTimerScreen(),
         navigatorKey: _navigatorKeys[4],
+        isActive: selectedIndex == 4,
       ),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n =
-        AppLocalizations.of(context) ??
-        lookupAppLocalizations(const Locale('en'));
     final selectedIndex = ref.watch(shellTabProvider).index;
+    // Rebuilt per frame so each TabNavigator knows whether it is the active
+    // tab (#3366); the GlobalKeys keep every tab's NavigatorState alive.
+    final tabNavigators = _buildTabNavigators(selectedIndex);
     ref.listen(shellTabRequestProvider, (_, request) {
       if (request != null) _openFirstPage(request.tab);
     });
@@ -1888,12 +2016,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       baseUrl: ref.watch(apiBaseUrlProvider),
     );
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // engagementSchedulerProvider keeps its scheduler's localization in
-      // sync (it watches l10nProvider), so publishing the locale is enough.
-      ref.read(l10nProvider.notifier).state = l10n;
-    });
-
     // Keep every tab's Navigator mounted (#2635): replacing the child (the
     // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack
     // after the switch animation, so a route pushed in tab A was lost once
@@ -1909,7 +2031,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            for (var i = 0; i < _tabNavigators.length; i++)
+            for (var i = 0; i < tabNavigators.length; i++)
               Offstage(
                 offstage: i != shown,
                 child: TickerMode(
@@ -1924,7 +2046,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                         // inside a tab shows the retryable fallback in the
                         // tab body while the shell navigation keeps working.
                         child: ErrorBoundary(
-                          child: RepaintBoundary(child: _tabNavigators[i]),
+                          child: RepaintBoundary(child: tabNavigators[i]),
                         ),
                       ),
                     ),
@@ -2139,23 +2261,25 @@ class StudyKingShell extends StatelessWidget {
                 // Labels are capped, so they can all stay (#266).
                 child: MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.35,
-                  child: NavigationBar(
-                    selectedIndex: selectedIndex,
-                    onDestinationSelected: onSelected,
-                    labelBehavior:
-                        NavigationDestinationLabelBehavior.alwaysShow,
-                    destinations: [
-                      for (final (index, d) in destinations.indexed)
-                        NavigationDestination(
-                          icon: _withRemaining(index, Icon(d.icon)),
-                          selectedIcon: _withRemaining(
-                            index,
-                            Icon(d.selectedIcon),
+                  child: R99Touch(
+                    child: NavigationBar(
+                      selectedIndex: selectedIndex,
+                      onDestinationSelected: onSelected,
+                      labelBehavior:
+                          NavigationDestinationLabelBehavior.alwaysShow,
+                      destinations: [
+                        for (final (index, d) in destinations.indexed)
+                          NavigationDestination(
+                            icon: _withRemaining(index, Icon(d.icon)),
+                            selectedIcon: _withRemaining(
+                              index,
+                              Icon(d.selectedIcon),
+                            ),
+                            tooltip: d.tooltip,
+                            label: d.label,
                           ),
-                          tooltip: d.tooltip,
-                          label: d.label,
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

@@ -66,6 +66,23 @@ class LessonRecapModel extends HiveObject implements LegacyType30 {
   @HiveField(17)
   final String? providerName;
 
+  /// Identifiable sentinel for recaps decoded from frames written before
+  /// [generatedAt] was persisted (field 16 missing).
+  ///
+  /// Substituting `DateTime.now()` made a missing timestamp look real and the
+  /// one-shot rewrite then made it permanent (#2616). Epoch 0 in UTC can never
+  /// be a genuine recap time, so callers can tell the value is unknown via
+  /// [hasKnownGeneratedAt].
+  ///
+  /// Aliases the canonical [DateTimeCodec.unknown] sentinel so every model and
+  /// adapter agrees on one unknown value (#2416), while #2616's guarantee
+  /// holds: a missing field is never replaced by `DateTime.now()`.
+  static final DateTime unknownGeneratedAt = DateTimeCodec.unknown;
+
+  /// Whether [generatedAt] is a real timestamp rather than
+  /// [unknownGeneratedAt].
+  bool get hasKnownGeneratedAt => !DateTimeCodec.isUnknown(generatedAt);
+
   LessonRecapModel({
     required this.id,
     required this.sessionId,

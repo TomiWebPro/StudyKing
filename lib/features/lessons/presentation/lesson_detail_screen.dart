@@ -44,6 +44,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   Timer? _timer;
   bool _loadError = false;
 
+  /// Answer state per block id, owned here so submitted quiz/exercise
+  /// answers survive a block card being disposed while scrolled out of
+  /// the ListView and rebuilt when it scrolls back (#951).
+  final Map<String, LessonBlockAnswerState> _answerStates = {};
+
   /// Shared recorder captured up front: [dispose] cannot safely touch `ref`.
   LessonStudyRecorder? _studyRecorder;
   String _studentId = '';
@@ -444,7 +449,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
             if (needsReview) _buildReviewBanner(context, l10n),
             Expanded(
               child: ListView.builder(
-                padding: ResponsiveUtils.listPadding(context),
+                padding: ResponsiveUtils.centeredPadding(
+                  context,
+                  ResponsiveUtils.listPadding(context),
+                  ResponsiveUtils.flowMaxWidth,
+                ),
                 itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
                 itemBuilder: (context, i) {
                   if (i < lesson.blocks.length) {
@@ -455,7 +464,12 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                     return Semantics(
                       label: block.content,
                       child: LessonBlockCard(
+                        key: ValueKey(block.id),
                         block: block,
+                        answerState: _answerStates.putIfAbsent(
+                          block.id,
+                          LessonBlockAnswerState.new,
+                        ),
                         allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
                         blockIndex: slideIndex >= 0 ? slideIndex : null,
                         onStartTutor: _openTutorMode,

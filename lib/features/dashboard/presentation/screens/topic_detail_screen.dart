@@ -201,7 +201,7 @@ class _TopicDetailBody extends StatelessWidget {
               _accuracyColor(state.accuracy, context)),
           const SizedBox(height: 12),
           _statRow(context, [
-            _buildStatBox(context, l10n.totalQuestions, formatDecimal(state.totalAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+            _buildStatBox(context, l10n.totalAttempts, formatDecimal(state.totalAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                 _levelColor(state.masteryLevel, context)),
             _buildStatBox(context, l10n.correctAnswers, formatDecimal(state.correctAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                 cs.primary),
@@ -385,14 +385,23 @@ class _TopicDetailBody extends StatelessWidget {
 
   Widget _buildTrendChart(BuildContext context) {
     final data = state.recentAccuracy;
+    final l10n = AppLocalizations.of(context)!;
+    final correct = data.where((value) => value >= 0.5).length;
+    final percent = formatPercentWhole(correct / data.length * 100, l10n.localeName);
+    final last = formatPercentWhole(data.last * 100, l10n.localeName);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: SizedBox(
-          height: 120,
-          child: CustomPaint(
-            size: Size.infinite,
-            painter: _DetailSparklinePainter(data: data, color: AppTheme.progressColor(state.accuracy, context)),
+        child: Semantics(
+          label: l10n.accuracyTrendSummary(data.length, correct, percent, last),
+          child: ExcludeSemantics(
+            child: SizedBox(
+              height: 120,
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _DetailSparklinePainter(data: data, color: AppTheme.progressColor(state.accuracy, context)),
+              ),
+            ),
           ),
         ),
       ),

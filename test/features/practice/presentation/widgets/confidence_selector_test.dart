@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
@@ -124,6 +125,47 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(AnimatedContainer), findsNWidgets(5));
+      });
+
+      testWidgets('exposes a descriptive accessible name for every rating', (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(buildSelector());
+        await tester.pumpAndSettle();
+
+        expect(tester.getSemantics(find.text('1')).label, contains('Not confident at all'));
+        expect(tester.getSemantics(find.text('2')).label, contains('Slightly confident'));
+        expect(tester.getSemantics(find.text('3')).label, contains('Moderately confident'));
+        expect(tester.getSemantics(find.text('4')).label, contains('Quite confident'));
+        expect(tester.getSemantics(find.text('5')).label, contains('Very confident'));
+        handle.dispose();
+      });
+
+      testWidgets('marks only the selected rating as selected in semantics', (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(buildSelector(value: 3));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getSemantics(find.text('3')).getSemanticsData().flagsCollection.isSelected,
+          equals(Tristate.isTrue),
+        );
+        expect(
+          tester.getSemantics(find.text('2')).getSemanticsData().flagsCollection.isSelected,
+          equals(Tristate.isFalse),
+        );
+        handle.dispose();
+      });
+
+      testWidgets('keeps every rating at the minimum tap target on a narrow screen', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(240, 600);
+        addTearDown(tester.view.reset);
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(buildSelector());
+        await tester.pumpAndSettle();
+
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        handle.dispose();
       });
 
       testWidgets('calls onChanged with correct rating when tapping each button', (tester) async {
