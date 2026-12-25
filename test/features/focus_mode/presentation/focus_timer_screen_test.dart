@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -55,9 +55,13 @@ void _uninstallLogCapture() {
 class _FakeSubjectRepo extends SubjectRepository {
   final List<Subject> subjects;
   _FakeSubjectRepo({this.subjects = const []});
+  int loads = 0;
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(subjects);
+  Future<Result<List<Subject>>> getAll() async {
+    loads++;
+    return Result.success(subjects);
+  }
 }
 
 class _TestSubjectsNotifier extends SubjectsRepositoryNotifier {
@@ -624,13 +628,21 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
 
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box;
+  int reads = 0;
+  int visits = 0;
   _FakeSettingsRepository({SettingsBox? box}) : _box = box ?? SettingsBox(sessionDurationMinutes: 25);
 
   @override
-  Future<Result<SettingsBox>> getSettings() async => Result.success(_box);
+  Future<Result<SettingsBox>> getSettings() async {
+    reads++;
+    return Result.success(_box);
+  }
 
   @override
-  Future<Result<void>> updateSettings(SettingsUpdate update) async => Result.success(null);
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (update.firstFocusVisit == false) visits++;
+    return Result.success(null);
+  }
 }
 
 /// Settings repository whose writes always fail, either as a failed
@@ -1028,6 +1040,68 @@ void main() {
           ),
           findsOneWidget,
         );
+      }
+    });
+
+    testWidgets('start button grows with its 2x label instead of clipping it (#3459)',
+        (tester) async {
+      const expectations = {
+        'en': 'Focus for 25 minutes',
+        'es': 'Enfóquese por 25 minutos',
+      };
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      for (final entry in expectations.entries) {
+        // Reset the tree so the next locale starts from the study hub.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          _buildTestApp(
+            // The text scaler sits below MaterialApp: an outer
+            // MediaQuery override is shadowed by the app's own
+            // view-based one.
+            const MediaQuery(
+              data: MediaQueryData(
+                size: Size(360, 800),
+                textScaler: TextScaler.linear(2.0),
+              ),
+              child: FocusTimerScreen(),
+            ),
+            locale: Locale(entry.key),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await _scrollTap(tester, find.byType(Switch));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final label = find.text(entry.value);
+        expect(label, findsOneWidget, reason: 'locale ${entry.key}');
+        await tester.ensureVisible(label);
+        await tester.pump();
+        expect(tester.takeException(), isNull,
+            reason: 'start button overflowed for ${entry.key}');
+
+        // The Text's own render box is clamped to the available height,
+        // so containment of that rect cannot see the clipped lines. The
+        // paragraph's line boxes carry the real painted extent.
+        final paragraph = tester.renderObject<RenderParagraph>(label);
+        final plain = (paragraph.text as TextSpan).toPlainText();
+        final lineBoxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: plain.length),
+        );
+        expect(lineBoxes, isNotEmpty);
+        final labelTop = tester.getTopLeft(label).dy;
+        final paintedBottom = lineBoxes
+                .map((box) => box.bottom)
+                .reduce((a, b) => a > b ? a : b) +
+            labelTop;
+        final buttonRect = tester.getRect(
+          find.ancestor(of: label, matching: find.byType(FilledButton)),
+        );
+        expect(paintedBottom, lessThanOrEqualTo(buttonRect.bottom + 0.01),
+            reason: 'label paints below the button for ${entry.key}');
       }
     });
 
@@ -2298,6 +2372,38 @@ void main() {
   });
 
   group('FocusTimerScreen - first focus visit flag (#1571, #2020)', () {
+    testWidgets('hidden Focus tab waits for first activation (#3516)',
+        (tester) async {
+      final settings = _FakeSettingsRepository();
+      final subjects = _FakeSubjectRepo();
+      final visible = ValueNotifier(false);
+      addTearDown(visible.dispose);
+      await tester.pumpWidget(_buildTestApp(
+        ValueListenableBuilder<bool>(
+          valueListenable: visible,
+          builder: (_, enabled, child) => TickerMode(enabled: enabled, child: child!),
+          child: const FocusTimerScreen(),
+        ),
+        settingsRepo: settings,
+        subjectRepo: subjects,
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(settings.reads, 0);
+      expect(settings.visits, 0);
+      expect(subjects.loads, 0);
+
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(settings.reads, greaterThan(0));
+      expect(settings.visits, 1);
+      expect(find.text('Got it'), findsOneWidget);
+      visible.value = false;
+      await tester.pump();
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(settings.visits, 1);
+    });
+
     testWidgets('failed flag write is logged and the onboarding card stays',
         (tester) async {
       _installLogCapture();

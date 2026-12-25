@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -1147,6 +1144,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Blue Grey'**
   String get colorBlueGrey;
+
+  /// Color label for black
+  ///
+  /// In en, this message translates to:
+  /// **'Black'**
+  String get colorBlack;
+
+  /// Color label for red
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
+  String get colorRed;
+
+  /// Color label for brown
+  ///
+  /// In en, this message translates to:
+  /// **'Brown'**
+  String get colorBrown;
+
+  /// Color label for grey
+  ///
+  /// In en, this message translates to:
+  /// **'Grey'**
+  String get colorGrey;
+
+  /// Color label for the default drawing ink (matches the canvas text colour)
+  ///
+  /// In en, this message translates to:
+  /// **'Default ink'**
+  String get colorDefaultInk;
+
+  /// Stroke width option label for the thin drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Thin stroke'**
+  String get strokeWidthThin;
+
+  /// Stroke width option label for the medium drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Medium stroke'**
+  String get strokeWidthMedium;
+
+  /// Stroke width option label for the thick drawing stroke
+  ///
+  /// In en, this message translates to:
+  /// **'Thick stroke'**
+  String get strokeWidthThick;
 
   /// Title for profile screen
   ///
@@ -2517,6 +2562,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Quick Guide is thinking...'**
   String get quickGuideIsThinking;
+
+  /// Screen-reader status while an AI reply streams into the chat
+  ///
+  /// In en, this message translates to:
+  /// **'Assistant is responding'**
+  String get assistantResponding;
+
+  /// Screen-reader announcement once an AI reply has finished streaming
+  ///
+  /// In en, this message translates to:
+  /// **'Response complete'**
+  String get assistantResponseComplete;
 
   /// Label for suggested prompt chips
   ///
@@ -4563,6 +4620,17 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Accuracy Trend'**
   String get accuracyTrend;
+
+  /// Screen-reader summary of the accuracy trend sparkline
+  ///
+  /// In en, this message translates to:
+  /// **'Accuracy trend over the last {count} attempts: {correct} correct ({percent} accuracy), latest {last}.'**
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  );
 
   /// Loading text shown while syllabus progress is being fetched
   ///
@@ -9816,6 +9884,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Answer Options'**
   String get answerOptions;
+
+  /// Accessible label for an answer key control in the question editor
+  ///
+  /// In en, this message translates to:
+  /// **'Mark option {number} as correct'**
+  String markOptionCorrect(int number);
 
   /// Button to add an option
   ///

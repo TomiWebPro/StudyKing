@@ -758,6 +758,19 @@ class _FakeHttpClient implements HttpClient {
       onBadCertificate;
 }
 
+/// Installs [overrides] as the global HTTP override for the current test and
+/// restores the previous one on teardown.
+///
+/// Restoring (instead of setting `HttpOverrides.global = null`) keeps
+/// flutter_test's mock HTTP client active for later tests in the same file:
+/// clearing it lets a following test reach the real network, and a hanging
+/// request now leaves the model-catalog timeout timer pending at teardown.
+void useHttpOverrides(HttpOverrides overrides) {
+  final previous = HttpOverrides.current;
+  HttpOverrides.global = overrides;
+  addTearDown(() => HttpOverrides.global = previous);
+}
+
 class FakeSettingsHttpOverride extends HttpOverrides {
   final int responseStatusCode;
   final String responseBody;

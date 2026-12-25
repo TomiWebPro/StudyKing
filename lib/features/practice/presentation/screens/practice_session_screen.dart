@@ -185,7 +185,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     _studentIdService = ref.read(studentIdServiceProvider);
     _masteryRecorder = ref.read(masteryRecorderProvider);
     _mistakeReviewService = ref.read(mistakeReviewServiceProvider);
-    _difficultyAdapter = DifficultyController();
+    _difficultyAdapter = DifficultyController.practice();
     _topicRepo = ref.read(topicRepositoryProvider);
     _sourceRepo = ref.read(sourceRepositoryProvider);
     _clock = ref.read(practiceClockProvider);
@@ -978,16 +978,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   }
 
   void _reorderRemainingByDifficulty() {
-    final targetDifficulty = _difficultyAdapter.currentDifficulty;
     if (_currentIndex >= _questions.length - 1) return;
     final remaining = _questions.sublist(_currentIndex + 1);
-    remaining.sort((a, b) {
-      final aMatch = a.difficulty == targetDifficulty ? 0 : 1;
-      final bMatch = b.difficulty == targetDifficulty ? 0 : 1;
-      final diff = aMatch - bMatch;
-      if (diff != 0) return diff;
-      return a.difficulty.compareTo(b.difficulty);
-    });
+    remaining.sort(
+      (a, b) => _difficultyAdapter.compareDifficulty(a.difficulty, b.difficulty),
+    );
     _questions
       ..removeRange(_currentIndex + 1, _questions.length)
       ..addAll(remaining);
@@ -2269,7 +2264,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Row(
                                 children: [
-                                  Radio<int?>(value: i),
+                                  Semantics(
+                                    label: l10n.markOptionCorrect(i + 1),
+                                    child: Radio<int?>(value: i),
+                                  ),
                                   Expanded(child: TextField(controller: controller, onChanged: (_) => setInnerState(() {}), decoration: InputDecoration(hintText: '${l10n.addOption} ${i + 1}', border: const OutlineInputBorder(), isDense: true))),
                                   if (optionControllers.length > 2)
                                     IconButton(
@@ -2301,6 +2299,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                           child: Row(
                             children: [
                               Checkbox(
+                                semanticLabel: l10n.markOptionCorrect(i + 1),
                                 value: selectedCorrectOptions.contains(i),
                                 onChanged: (v) => setInnerState(() {
                                   if (v == true) { selectedCorrectOptions.add(i); } else { selectedCorrectOptions.remove(i); }

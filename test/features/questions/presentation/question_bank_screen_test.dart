@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -129,11 +131,17 @@ class _FakeQuestionRepo extends QuestionRepository {
   @override
   Future<Result<void>> setValidationStatus(
     String questionId,
-    ValidationStatus status,
-  ) async {
+    ValidationStatus status, {
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
+  }) async {
     final index = _questions.indexWhere((q) => q.id == questionId);
     if (index == -1) return Result.failure('Question_not_found');
-    _questions[index] = _questions[index].copyWith(validationStatus: status);
+    _questions[index] = _questions[index].copyWith(
+      validationStatus: status,
+      answerVerification: answerVerification,
+      verificationSource: verificationSource,
+    );
     return Result.success(null);
   }
 }
@@ -386,7 +394,19 @@ final sources = [
   ),
 ];
 
+void _expectSelectedKey(WidgetTester tester, int number) {
+  final label = find.bySemanticsLabel('Mark option $number as correct');
+  expect(label, findsOneWidget);
+  final data = tester.getSemantics(label).getSemanticsData();
+  expect(data.flagsCollection.isChecked, CheckedState.isTrue);
+}
+
 void main() {
+  test('Spanish answer key labels identify the option (#3424)', () {
+    final es = lookupAppLocalizations(const Locale('es'));
+    expect(es.markOptionCorrect(2), 'Marcar la opción 2 como correcta');
+  });
+
   group('QuestionBankScreen', () {
     testWidgets('renders question list with mock data', (tester) async {
       await tester.pumpWidget(
@@ -2572,6 +2592,9 @@ void main() {
         expect(find.text('Needs review'), findsNothing);
         final stored = await repo.get('ai-q');
         expect(stored.data!.validationStatus, ValidationStatus.approved);
+        // #3309: human approval is what verifies the key.
+        expect(stored.data!.answerVerification, AnswerVerification.verified);
+        expect(stored.data!.verificationSource, VerificationSource.humanReview);
       },
     );
 
@@ -2815,6 +2838,7 @@ void main() {
               .widgetList<Checkbox>(find.byType(Checkbox))
               .map((c) => c.value)
               .toList();
+          _expectSelectedKey(tester, 2);
           expect(checkboxes, [false, true, false, true]);
 
           await tapSave(tester);
@@ -3469,6 +3493,7 @@ void main() {
         await tester.tap(radios.at(1));
         await tester.pump();
 
+        _expectSelectedKey(tester, 2);
         await tapSave(tester);
 
         final markscheme = stored.single.markscheme!;
@@ -4059,6 +4084,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(radio);
         await tester.pump();
+        _expectSelectedKey(tester, 1);
         expect(errorText, findsNothing);
 
         await tapSave(tester);
@@ -4095,6 +4121,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(checkbox);
         await tester.pump();
+        _expectSelectedKey(tester, 1);
         expect(errorText, findsNothing);
 
         await tapSave(tester);

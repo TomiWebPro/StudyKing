@@ -749,6 +749,38 @@
   "@colorBlueGrey": {
     "description": "Color label for blue grey"
   },
+  "colorBlack": "Black",
+  "@colorBlack": {
+    "description": "Color label for black"
+  },
+  "colorRed": "Red",
+  "@colorRed": {
+    "description": "Color label for red"
+  },
+  "colorBrown": "Brown",
+  "@colorBrown": {
+    "description": "Color label for brown"
+  },
+  "colorGrey": "Grey",
+  "@colorGrey": {
+    "description": "Color label for grey"
+  },
+  "colorDefaultInk": "Default ink",
+  "@colorDefaultInk": {
+    "description": "Color label for the default drawing ink (matches the canvas text colour)"
+  },
+  "strokeWidthThin": "Thin stroke",
+  "@strokeWidthThin": {
+    "description": "Stroke width option label for the thin drawing stroke"
+  },
+  "strokeWidthMedium": "Medium stroke",
+  "@strokeWidthMedium": {
+    "description": "Stroke width option label for the medium drawing stroke"
+  },
+  "strokeWidthThick": "Thick stroke",
+  "@strokeWidthThick": {
+    "description": "Stroke width option label for the thick drawing stroke"
+  },
   "profile": "Profile",
   "@profile": {
     "description": "Title for profile screen"
@@ -1806,6 +1838,14 @@
   "quickGuideIsThinking": "Quick Guide is thinking...",
   "@quickGuideIsThinking": {
     "description": "Status indicator when AI is thinking"
+  },
+  "assistantResponding": "Assistant is responding",
+  "@assistantResponding": {
+    "description": "Screen-reader status while an AI reply streams into the chat"
+  },
+  "assistantResponseComplete": "Response complete",
+  "@assistantResponseComplete": {
+    "description": "Screen-reader announcement once an AI reply has finished streaming"
   },
   "suggestedPrompts": "Suggested prompts",
   "@suggestedPrompts": {
@@ -3374,6 +3414,24 @@
   "accuracyTrend": "Accuracy Trend",
   "@accuracyTrend": {
     "description": "Heading for accuracy trend chart"
+  },
+  "accuracyTrendSummary": "Accuracy trend over the last {count} attempts: {correct} correct ({percent} accuracy), latest {last}.",
+  "@accuracyTrendSummary": {
+    "description": "Screen-reader summary of the accuracy trend sparkline",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "correct": {
+        "type": "int"
+      },
+      "percent": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
   },
   "loadingSyllabusProgress": "Loading syllabus progress...",
   "@loadingSyllabusProgress": {
@@ -7782,6 +7840,13 @@
   "answerOptions": "Answer Options",
   "@answerOptions": {
     "description": "Label for answer options section"
+  },
+  "markOptionCorrect": "Mark option {number} as correct",
+  "@markOptionCorrect": {
+    "description": "Accessible label for an answer key control in the question editor",
+    "placeholders": {
+      "number": { "type": "int" }
+    }
   },
   "addOption": "Add Option",
   "@addOption": {

@@ -225,14 +225,18 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         ),
       );
       _streamIterator = iterator;
-      LlmProviderSetupIssue? setupIssue;
+      String? setupMessage;
       try {
         while (await iterator.moveNext()) {
           final event = iterator.current;
           if (event is LlmStreamSetupError) {
             // Typed setup failure: localize it at this UI boundary and
             // never persist the notice as an assistant answer (#1904).
-            setupIssue = event.issue;
+            setupMessage = event.issue.localizedMessage(l10n);
+            break;
+          }
+          if (event is LlmStreamLocaleError) {
+            setupMessage = l10n.somethingWentWrong;
             break;
           }
           if (event is! LlmStreamContent) continue;
@@ -261,14 +265,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         if (identical(_streamIterator, iterator)) _streamIterator = null;
         _cancelStreamIterator(iterator);
       }
-      final failedSetup = setupIssue;
+      final failedSetup = setupMessage;
       if (failedSetup != null) {
         if (mounted) {
           final idx = _indexOfMessage(tutorMessageId);
           if (idx >= 0) {
             setState(() {
               _messages[idx] = _messages[idx].copyWith(
-                content: failedSetup.localizedMessage(l10n),
+                content: failedSetup,
                 isStreaming: false,
               );
               _isStreaming = false;

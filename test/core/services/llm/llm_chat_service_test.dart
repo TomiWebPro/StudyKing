@@ -485,6 +485,42 @@ void main() {
       expect(client.callCount, 0);
     });
 
+    test('unsupported stream locale is terminal unless a prompt is supplied (#3439)',
+        () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'message': {'content': 'Hello'},
+        'done': true,
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.ollama, apiKey: ''),
+        httpClient: client,
+      );
+      final events = await service.chatStreamEvents(
+        message: 'Hi',
+        modelId: 'llama3',
+        localeName: 'zz',
+      ).toList();
+      expect(events.single, isA<LlmStreamLocaleError>());
+      expect((events.single as LlmStreamLocaleError).localeName, 'zz');
+      expect(await service.chatStream(
+        message: 'Hi',
+        modelId: 'llama3',
+        localeName: 'zz',
+      ).toList(), isEmpty);
+      expect(client.callCount, 0);
+
+      final explicit = await service.chatStreamEvents(
+        message: 'Hi',
+        modelId: 'llama3',
+        localeName: 'zz',
+        systemPrompt: 'Use the supplied prompt.',
+      ).toList();
+      expect((explicit.first as LlmStreamContent).text, 'Hello');
+      expect(explicit.last, isA<LlmStreamDone>());
+      expect(client.callCount, 1);
+    });
+
     test('chat with a boundary-resolved region variant locale succeeds',
         () async {
       // es-MX resolves to es at the locale boundary, so the value handed to
@@ -1840,9 +1876,10 @@ void main() {
         await service.chat(
           message: 'Hi',
           modelId: 'gpt-4',
-          feature: 'test',
+          feature: 'conversation_intent',
         );
         expect(usageMeter.getRecords().length, 1);
+        expect(usageMeter.getRecords().single.taskType, 'classification');
         expect(usageMeter.getRecords().first.inputTokens, 10);
         expect(usageMeter.getRecords().first.outputTokens, 20);
       });
@@ -5965,6 +6002,45 @@ void main() {
       );
       expect(client.callCount, 2);
     });
+
+    for (final invalid in ['not-json', '{"message":{"content":42}}']) {
+      test('Ollama rejects $invalid before a valid terminator (#3457)', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          '{"message":{"content":"A"},"done":false}\n'
+          '$invalid\n'
+          '{"done":true}\n',
+          200,
+        );
+        final cache = LlmResponseCache();
+        await cache.init();
+        final manager = LlmTaskManager();
+        await manager.init();
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+          taskManager: manager,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+        final before = cache.size;
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm-3457'),
+          emitsInOrder([
+            'A',
+            emitsError(predicate((Object e) =>
+                e.toString().contains('Ollama sent a malformed stream chunk'))),
+            emitsDone,
+          ]),
+        );
+        expect(cache.size, before);
+        expect(manager.tasks.first.status, LlmTaskStatus.failed);
+        expect(manager.activeTasks, isEmpty);
+      });
+    }
 
     test('Ollama stream without done:true fails and is not cached', () async {
       final client = _FakeHttpClient();

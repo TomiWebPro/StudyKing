@@ -973,7 +973,21 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final handle = StartupRunHandle();
     _startupHandle = handle;
     final startupFuture = runStartupWithTimeout(
-      initializer,
+      () async {
+        final result = await initializer();
+        if (result.isFailure) return result;
+        // #1156: the box-backed LLM core services init is fired by their
+        // synchronous providers; await it here so the shell only flips
+        // ready once it settled, and surface a failed init as a startup
+        // failure instead of running with services that cannot persist.
+        try {
+          await ref.read(llmCoreServicesReadyProvider.future);
+        } catch (error) {
+          final message = error is StateError ? error.message : '$error';
+          return Result<void>.failure(message);
+        }
+        return result;
+      },
       timeout: widget.startupTimeout,
       handle: handle,
     );
@@ -1018,6 +1032,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     // startup down (#3975).
     if (_pendingStorageReset != null) return;
     _startupLaunched = false;
+    // #1156: a failed LLM core init must be re-attempted on retry; without
+    // invalidation the ready provider would replay the cached error.
+    ref.invalidate(llmCoreServicesReadyProvider);
     setState(() {
       _startupFailed = false;
       _initialized = false;
@@ -1107,7 +1124,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // Periodic in-use heartbeat: a long-running session must keep
       // lastActivityAt fresh so absence gates measure real days
       // since activity, not days since the app was launched.
-      unawaited(StudentIdService.shared.updateLastActivity());
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) {
+        unawaited(StudentIdService.shared.updateLastActivity());
+      }
     });
   }
 
@@ -1242,13 +1262,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final MentorService? liveMentorService = liveStudentId.isNotEmpty
         ? ref.watch(mentorServiceProvider(liveStudentId))
         : null;
-    // Only hand a mentor that can actually reach the LLM to the
-    // scheduler; without a usable key the proactive nudges must fall
-    // back to their non-LLM checks instead of failing every call.
-    final MentorService? schedulerMentor =
-        liveMentorService != null && liveMentorService.hasApiKey
-            ? liveMentorService
-            : null;
+    // The scheduler's only mentor use is the local wellbeing check, which
+    // needs no LLM. Hand it the live mentor even without a usable key so
+    // keyless students still get late-night/streak/inactivity nudges
+    // (#3343); LLM-backed mentor chat gates itself on `hasApiKey` at its
+    // own call sites.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // engagementSchedulerProvider owns the single EngagementScheduler:
       // apply settings before init() (init delivers the weekly digest and
@@ -1271,7 +1289,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         }
       }
       if (liveStudentId.isNotEmpty) {
-        scheduler.updateMentorService(schedulerMentor);
+        scheduler.updateMentorService(liveMentorService);
       }
       // Arm the periodic proactive-trigger evaluation (streak/revision/
       // pre-lesson) so nudges fire while the app runs without opening chat.

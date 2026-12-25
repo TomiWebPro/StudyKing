@@ -7,7 +7,14 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
-    show llmServiceProvider, llmTaskManagerProvider, llmUsageMeterProvider;
+    show
+        llmServiceProvider,
+        llmTaskManagerProvider,
+        llmUsageMeterProvider,
+        modelRouterProvider,
+        taskModelConfigProvider;
+import 'package:studyking/core/services/llm/model_router.dart'
+    show LlmTaskType, TaskModelConfig;
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show prepBudgetServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -174,6 +181,43 @@ void main() {
       final a = container.read(teachingModelIdProvider);
       final b = container.read(teachingModelIdProvider);
       expect(a, same(b));
+    });
+  });
+
+  group('intentModelIdProvider', () {
+    test('resolves the router classification model, not the tutor model', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final router = container.read(modelRouterProvider);
+      expect(
+        container.read(intentModelIdProvider),
+        equals(router.resolve(LlmTaskType.classification)),
+      );
+      expect(
+        container.read(intentModelIdProvider),
+        isNot(equals(router.resolve(LlmTaskType.tutor))),
+      );
+    });
+
+    test('honors a configured classification model', () {
+      final container = ProviderContainer(
+        overrides: [
+          taskModelConfigProvider.overrideWith(
+            (ref) => const TaskModelConfig(classificationModelId: 'cheap-intent'),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      expect(container.read(intentModelIdProvider), 'cheap-intent');
+    });
+
+    test('is singleton', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      expect(
+        container.read(intentModelIdProvider),
+        same(container.read(intentModelIdProvider)),
+      );
     });
   });
 

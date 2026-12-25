@@ -8,6 +8,7 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
+import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/widgets/splash_screen.dart';
 import 'package:studyking/main.dart' as app;
 
@@ -172,6 +173,79 @@ void main() {
       // The normal app shell must not render over the uninitialized database.
       expect(app.startupState, app.AppStartupState.failed);
       expect(app.startupState, isNot(app.AppStartupState.ready));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('LLM core services startup gate (#1156)', () {
+    testWidgets('shell does not flip ready until the LLM services settle',
+        (tester) async {
+      final llmReady = Completer<void>();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localeProvider.overrideWith((ref) => const Locale('en')),
+            llmCoreServicesReadyProvider
+                .overrideWith((ref) => llmReady.future),
+          ],
+          child: app.StudyKingApp(
+            startupInitializer: () async => Result<void>.success(null),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Database startup succeeded, but the box-backed LLM init has not:
+      // the shell must stay behind the splash.
+      expect(find.byType(SplashScreen), findsOneWidget);
+      expect(app.startupState, app.AppStartupState.initializing);
+
+      llmReady.completeError(
+        StateError('LLM core services failed to initialize: LlmTaskManager'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.textContaining('LlmTaskManager'), findsOneWidget);
+      expect(app.startupState, app.AppStartupState.failed);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('retry invalidates a failed LLM readiness so it runs again',
+        (tester) async {
+      var attempts = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localeProvider.overrideWith((ref) => const Locale('en')),
+            llmCoreServicesReadyProvider.overrideWith((ref) {
+              attempts++;
+              return Future<void>.error(StateError(
+                'LLM core services failed to initialize: attempt $attempts',
+              ));
+            }),
+          ],
+          child: app.StudyKingApp(
+            startupInitializer: () async => Result<void>.success(null),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.textContaining('attempt 1'), findsOneWidget);
+      expect(attempts, 1);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Behavioural assertion: retry invalidated the ready provider, so it
+      // ran again instead of replaying the cached error.
+      expect(attempts, 2);
+      expect(find.textContaining('attempt 2'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

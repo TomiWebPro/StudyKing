@@ -22,6 +22,13 @@ final teachingModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.tutor);
 });
 
+/// Model for the per-turn conversation-intent decision (#3471): cheap
+/// structured classification, so it uses the classification model instead of
+/// spending a full tutor-model call on every turn.
+final intentModelIdProvider = Provider<String>((ref) {
+  return ref.watch(modelRouterProvider).resolve(LlmTaskType.classification);
+});
+
 /// Model selected for exercise/answer evaluation (balanced capability).
 final evaluationModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.evaluation);
@@ -72,6 +79,7 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     spacedRepetitionService: ref.watch(spacedRepetitionServiceProvider),
     modelId: ref.watch(teachingModelIdProvider),
+    intentModelId: ref.watch(intentModelIdProvider),
     exerciseEvaluator: ref.watch(exerciseEvaluatorProvider),
     conversationRepository: database.conversationRepository,
     voiceService: ref.watch(voiceServiceProvider),

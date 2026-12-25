@@ -403,6 +403,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     final result = await _questionRepo.setValidationStatus(
       question.id,
       ValidationStatus.approved,
+      // A human approving the question is what verifies its key (#3309).
+      answerVerification: AnswerVerification.verified,
+      verificationSource: VerificationSource.humanReview,
     );
     if (result.isFailure) {
       _logger.w('Failed to approve question ${question.id}', result.error);
@@ -419,6 +422,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       if (idx != -1) {
         _allQuestions[idx] = _allQuestions[idx].copyWith(
           validationStatus: ValidationStatus.approved,
+          answerVerification: AnswerVerification.verified,
+          verificationSource: VerificationSource.humanReview,
           updatedAt: DateTime.now(),
         );
       }
@@ -1171,7 +1176,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(
                                   children: [
-                                    Radio<int?>(value: i),
+                                    Semantics(
+                                      label: l10n.markOptionCorrect(i + 1),
+                                      child: Radio<int?>(value: i),
+                                    ),
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
@@ -1240,6 +1248,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                             child: Row(
                               children: [
                                 Checkbox(
+                                  semanticLabel: l10n.markOptionCorrect(i + 1),
                                   value: selectedCorrectOptions.contains(i),
                                   onChanged: (v) {
                                     setInnerState(() {
@@ -1753,6 +1762,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         updatedAt: DateTime.now(),
         // Manually created by the student — trusted immediately.
         validationStatus: ValidationStatus.approved,
+        answerVerification: AnswerVerification.verified,
+        verificationSource: VerificationSource.humanReview,
       );
 
       final saveResult = await _questionRepo.create(question);
@@ -1939,7 +1950,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(
                                   children: [
-                                    Radio<int?>(value: i),
+                                    Semantics(
+                                      label: l10n.markOptionCorrect(i + 1),
+                                      child: Radio<int?>(value: i),
+                                    ),
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
@@ -2008,6 +2022,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                             child: Row(
                               children: [
                                 Checkbox(
+                                  semanticLabel: l10n.markOptionCorrect(i + 1),
                                   value: selectedCorrectOptions.contains(i),
                                   onChanged: (v) {
                                     setInnerState(() {
