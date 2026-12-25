@@ -1,6 +1,6 @@
 import 'dart:async' show Completer, TimeoutException;
 import 'dart:convert' show utf8, jsonDecode, jsonEncode, base64Encode;
-import 'dart:io' show Directory, File;
+import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:typed_data' show Uint8List;
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -219,7 +219,7 @@ class FakeDocumentExtractor extends DocumentExtractor {
   final ExtractionResult resultToReturn;
   bool extractTextCalled = false;
 
-  FakeDocumentExtractor(this.resultToReturn)
+  FakeDocumentExtractor(this.resultToReturn, {super.maxInputBytes})
       : super(
           modelId: 'm',
           localeName: 'en',
@@ -993,6 +993,47 @@ class FakeWebScraper extends WebScraper {
   void dispose() {}
 }
 
+/// File-access fake for the content-hash seam (#3402): records the metadata
+/// stat and every chunk the pipeline pulls, so tests can prove the size
+/// ceiling is checked before any byte is read and that accepted files are
+/// hashed from a streamed read instead of a whole-file buffer.
+class CountingFileReader extends ContentHashFileReader {
+  CountingFileReader({
+    required this.fileLength,
+    this.chunks = const [],
+    this.lengthError,
+    this.readError,
+  });
+
+  final int fileLength;
+  final List<List<int>> chunks;
+  final Object? lengthError;
+  final Object? readError;
+
+  int lengthCalls = 0;
+  int openReadCalls = 0;
+  int bytesRead = 0;
+  final List<int> servedChunkSizes = <int>[];
+
+  @override
+  Future<int> length(String path) async {
+    lengthCalls++;
+    if (lengthError != null) throw lengthError!;
+    return fileLength;
+  }
+
+  @override
+  Stream<List<int>> openRead(String path) async* {
+    openReadCalls++;
+    for (final chunk in chunks) {
+      servedChunkSizes.add(chunk.length);
+      bytesRead += chunk.length;
+      yield chunk;
+    }
+    if (readError != null) throw readError!;
+  }
+}
+
 ContentPipeline buildPipeline({
   required DocumentExtractor docExtractor,
   required FakeChunkedContentProcessor chunked,
@@ -1005,6 +1046,7 @@ ContentPipeline buildPipeline({
   LessonAgentService? lessonAgentService,
   SlideDeckGenerator? slideDeckGenerator,
   FlashcardGenerator? flashcardGenerator,
+  ContentHashFileReader? contentHashFileReader,
   String localeName = 'en',
 }) {
   return ContentPipeline(
@@ -1019,6 +1061,7 @@ ContentPipeline buildPipeline({
     documentExtractor: docExtractor,
     webScraper: webScraper,
     chunkedProcessor: chunked,
+    contentHashFileReader: contentHashFileReader,
     transcriptionModelId: 'm',
     localeName: localeName,
   );
@@ -1314,6 +1357,244 @@ void main() {
       // Fail closed (#579 architect): an unreadable dedupe index must abort
       // the ingest, never persist a source as if "no duplicates".
       expect(sourceRepo.lastCreatedId, isNull);
+    });
+  });
+
+  group('ContentPipeline content hashing (#3402)', () {
+    ContentPipeline hashingPipeline({
+      required FakeSourceRepository sourceRepo,
+      required CountingFileReader reader,
+      int maxInputBytes = 1024,
+    }) =>
+        buildPipeline(
+          docExtractor: FakeDocumentExtractor(
+            ExtractionResult(text: '', extractionMethod: 'x'),
+            maxInputBytes: maxInputBytes,
+          ),
+          chunked: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          sourceRepo: sourceRepo,
+          topicRepo: FakeTopicRepository([]),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+          contentHashFileReader: reader,
+        );
+
+    test('an oversized file is not read for hashing; the URI hash is used',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final reader = CountingFileReader(fileLength: 4096);
+      final pipeline =
+          hashingPipeline(sourceRepo: sourceRepo, reader: reader);
+      const uri = 'file:///virtual/big-video.mp4';
+
+      final result = await pipeline.processUpload(
+        title: 'Big',
+        content: uri,
+        type: SourceType.externalResource,
+        studentId: 's1',
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(reader.lengthCalls, 1,
+          reason: 'the ceiling comes from a metadata stat');
+      expect(reader.openReadCalls, 0, reason: 'no bytes may be read');
+      expect(reader.bytesRead, 0);
+      expect(
+        sourceRepo.getStored(result.data!.id)!.contentHash,
+        sha256.convert(utf8.encode(uri)).toString(),
+      );
+    });
+
+    test('an accepted file is hashed from streamed chunk reads', () async {
+      final bytes = List<int>.generate(64 * 1024, (i) => i % 251);
+      final chunks = <List<int>>[
+        for (var start = 0; start < bytes.length; start += 4096)
+          bytes.sublist(
+            start,
+            start + 4096 > bytes.length ? bytes.length : start + 4096,
+          ),
+      ];
+      final sourceRepo = FakeSourceRepository();
+      final reader =
+          CountingFileReader(fileLength: bytes.length, chunks: chunks);
+      final pipeline = hashingPipeline(
+        sourceRepo: sourceRepo,
+        reader: reader,
+        maxInputBytes: 128 * 1024,
+      );
+
+      final result = await pipeline.processUpload(
+        title: 'Large',
+        content: 'file:///virtual/large.pdf',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(reader.openReadCalls, 1);
+      expect(reader.bytesRead, bytes.length);
+      expect(reader.servedChunkSizes, chunks.map((c) => c.length).toList(),
+          reason: 'the reader exposes only openRead, so a whole-file buffer '
+              'is impossible; every chunk is consumed individually');
+      expect(
+        sourceRepo.getStored(result.data!.id)!.contentHash,
+        sha256.convert(bytes).toString(),
+      );
+    });
+
+    test('a file exactly at the ceiling hashes by bytes and still dedupes',
+        () async {
+      final bytes = List<int>.generate(1024, (i) => i % 251);
+      final sourceRepo = FakeSourceRepository();
+      final reader = CountingFileReader(
+        fileLength: bytes.length,
+        chunks: [bytes.sublist(0, 512), bytes.sublist(512)],
+      );
+      final pipeline = hashingPipeline(
+        sourceRepo: sourceRepo,
+        reader: reader,
+        maxInputBytes: bytes.length,
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'At ceiling',
+        content: 'file:///virtual/a.bin',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+      expect(first.isSuccess, isTrue, reason: first.error);
+      expect(reader.openReadCalls, 1,
+          reason: 'exactly at the ceiling is accepted (<=)');
+      expect(
+        sourceRepo.getStored(first.data!.id)!.contentHash,
+        sha256.convert(bytes).toString(),
+      );
+
+      // A pending source is not a duplicate yet: only a completed source
+      // blocks re-upload (#343). Mark the first upload completed so the
+      // dedupe path is exercised.
+      final storedFirst = sourceRepo.getStored(first.data!.id)!;
+      await sourceRepo.save(
+        storedFirst.id,
+        storedFirst.copyWith(
+          processingStatus: ProcessingStatus.completed.name,
+        ),
+      );
+
+      // The same bytes under another path are still a duplicate (#1313).
+      final second = await pipeline.processUpload(
+        title: 'Again',
+        content: 'file:///virtual/b.bin',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+      expect(second.isFailure, isTrue);
+      expect(second.error, contains('DUPLICATE'));
+    });
+
+    test('an unreadable file falls back to the URI hash (#1313)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final reader = CountingFileReader(
+        fileLength: 10,
+        lengthError: const FileSystemException('missing file'),
+      );
+      final pipeline =
+          hashingPipeline(sourceRepo: sourceRepo, reader: reader);
+      const uri = 'file:///virtual/gone.pdf';
+
+      final result = await pipeline.processUpload(
+        title: 'Gone',
+        content: uri,
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(reader.openReadCalls, 0);
+      expect(
+        sourceRepo.getStored(result.data!.id)!.contentHash,
+        sha256.convert(utf8.encode(uri)).toString(),
+      );
+
+      // A read failure after a successful stat falls back the same way.
+      final readFailRepo = FakeSourceRepository();
+      final readFailReader = CountingFileReader(
+        fileLength: 10,
+        readError: const FileSystemException('broken read'),
+      );
+      final readFailPipeline =
+          hashingPipeline(sourceRepo: readFailRepo, reader: readFailReader);
+      final readFail = await readFailPipeline.processUpload(
+        title: 'Broken',
+        content: uri,
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(readFail.isSuccess, isTrue, reason: readFail.error);
+      expect(readFailReader.openReadCalls, 1);
+      expect(
+        readFailRepo.getStored(readFail.data!.id)!.contentHash,
+        sha256.convert(utf8.encode(uri)).toString(),
+      );
+    });
+
+    test('an oversized file is rejected by extraction without any hash read',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('cp_ceiling');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/big.txt')
+        ..writeAsStringSync('x' * 4096);
+      final sourceRepo = FakeSourceRepository();
+      final reader = CountingFileReader(fileLength: 4096);
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxInputBytes: 1024,
+      );
+      addTearDown(extractor.dispose);
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        contentHashFileReader: reader,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Big',
+        content: 'file://${file.path}',
+        type: SourceType.document,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('above the 1 KB limit'));
+      expect(reader.bytesRead, 0,
+          reason: 'the rejected file must never be read for hashing');
+      expect(
+        sourceRepo.getStored(sourceRepo.lastCreatedId!)!.processingStatus,
+        ProcessingStatus.failed.name,
+      );
     });
   });
 
