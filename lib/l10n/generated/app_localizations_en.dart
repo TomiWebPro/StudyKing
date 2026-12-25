@@ -6562,9 +6562,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Practice directly in focus mode — no timer during practice';
 
   @override
-  String get fullPracticeSubtitle => 'Navigate to full practice session screen';
-
-  @override
   String get timerOnlyDescription =>
       'Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.';
 
@@ -6635,9 +6632,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get fileAttached => 'File attached';
-
-  @override
-  String get recordAudio => 'Record audio';
 
   @override
   String get recordingComplete => 'Recording complete';
@@ -7009,17 +7003,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'API Key Required';
-
-  @override
-  String get apiKeyRequiredForUpload =>
-      'You\'ll need to configure an API key first to upload and process content. Would you like to configure it now?';
-
-  @override
   String get configureApiKey => 'Configure API Key';
-
-  @override
-  String get maybeLater => 'Maybe Later';
 
   @override
   String get recommended => 'Recommended';
@@ -8031,4 +8015,8 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get failedToLoadQuestions => 'Could not load questions.';
+
+  @override
+  String get secureEndpointRequired =>
+      'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
 }

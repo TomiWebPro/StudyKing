@@ -10576,12 +10576,6 @@ abstract class AppLocalizations {
   /// **'Practice directly in focus mode — no timer during practice'**
   String get inlinePracticeSubtitle;
 
-  /// Subtitle for full practice session option in focus mode
-  ///
-  /// In en, this message translates to:
-  /// **'Navigate to full practice session screen'**
-  String get fullPracticeSubtitle;
-
   /// Description shown in the mode toggle when timer mode is selected
   ///
   /// In en, this message translates to:
@@ -10707,12 +10701,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'File attached'**
   String get fileAttached;
-
-  /// Semantics label for audio recording button
-  ///
-  /// In en, this message translates to:
-  /// **'Record audio'**
-  String get recordAudio;
 
   /// Button label when recording is complete
   ///
@@ -11288,29 +11276,11 @@ abstract class AppLocalizations {
   /// **'{count} subtopics'**
   String topicSubtopicsCount(int count);
 
-  /// Dialog title when API key is needed for upload
-  ///
-  /// In en, this message translates to:
-  /// **'API Key Required'**
-  String get apiKeyRequiredForUploadTitle;
-
-  /// Dialog message when user tries to upload without API key
-  ///
-  /// In en, this message translates to:
-  /// **'You\'ll need to configure an API key first to upload and process content. Would you like to configure it now?'**
-  String get apiKeyRequiredForUpload;
-
   /// Button label to go to API configuration
   ///
   /// In en, this message translates to:
   /// **'Configure API Key'**
   String get configureApiKey;
-
-  /// Button label to postpone an action
-  ///
-  /// In en, this message translates to:
-  /// **'Maybe Later'**
-  String get maybeLater;
 
   /// Badge label for recommended option
   ///
@@ -12937,6 +12907,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not load questions.'**
   String get failedToLoadQuestions;
+
+  /// No description provided for @secureEndpointRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
+  String get secureEndpointRequired;
 }
 
 class _AppLocalizationsDelegate

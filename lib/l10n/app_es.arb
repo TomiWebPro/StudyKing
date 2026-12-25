@@ -8252,7 +8252,7 @@
    "@inlinePracticeSubtitle": {
      "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
-    "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
+    
     "@fullPracticeSubtitle": {
       "description": "Subtitle for full practice session option in focus mode"
     },
@@ -8349,7 +8349,7 @@
     "@fileAttached": {
       "description": "Button label when a file is attached"
     },
-    "recordAudio": "Grabar audio",
+    
     "@recordAudio": {
       "description": "Semantics label for audio recording button"
     },
@@ -8799,11 +8799,11 @@
         }
       }
     },
-    "apiKeyRequiredForUploadTitle": "Clave API requerida",
+    
     "@apiKeyRequiredForUploadTitle": {
       "description": "Dialog title when API key is needed for upload"
     },
-    "apiKeyRequiredForUpload": "Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?",
+    
     "@apiKeyRequiredForUpload": {
       "description": "Dialog message when user tries to upload without API key"
     },
@@ -8811,7 +8811,7 @@
     "@configureApiKey": {
       "description": "Button label to go to API configuration"
     },
-    "maybeLater": "Quizás después",
+    
     "@maybeLater": {
       "description": "Button label to postpone an action"
     },
@@ -9934,5 +9934,6 @@
   "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"
-  }
+  },
+  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada."
 }

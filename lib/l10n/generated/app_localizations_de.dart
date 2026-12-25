@@ -392,9 +392,6 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get comingSoon => 'Demnächst';
-
-  @override
   String get spacedRepetition => 'Verteiltes Lernen';
 
   @override
@@ -1586,12 +1583,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get gotIt => 'Verstanden';
 
   @override
-  String get addAnswerBeforeSubmitting => 'Gib zuerst eine Antwort ein.';
-
-  @override
-  String get nextQuestion => 'Nächste Frage';
-
-  @override
   String get type => 'Typ';
 
   @override
@@ -1628,9 +1619,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get typeYourAnswerHere => 'Gib hier deine Antwort ein …';
 
   @override
-  String get writeYourEssayAnswer => 'Schreibe deinen Aufsatz …';
-
-  @override
   String get questionTypeNotSupported =>
       'Dieser Fragetyp wird in dieser Ansicht noch nicht unterstützt.';
 
@@ -1651,9 +1639,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get diagram => 'Schaubild';
-
-  @override
-  String get graphQuestion => 'Diagramm';
 
   @override
   String get stepByStep => 'Schritt für Schritt';
@@ -2591,9 +2576,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String errorWithMessage(String error) {
     return 'Fehler: $error';
   }
-
-  @override
-  String get questionTypeDefault => 'Frage';
 
   @override
   String get durationSeparator => ' ';
@@ -4840,10 +4822,6 @@ class AppLocalizationsDe extends AppLocalizations {
       'Erinnerung konnte nicht gesetzt werden. Bitte versuche es erneut.';
 
   @override
-  String get toolGenerateBlocksFail =>
-      'Lektionsblöcke konnten nicht erstellt werden';
-
-  @override
   String toolCreatePlanResult(String course, int days) {
     return 'Plan für $course über $days Tage erstellt';
   }
@@ -5927,9 +5905,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get noExtractedText => 'Kein ausgelesener Text vorhanden';
 
   @override
-  String get sourceContentSection => 'Inhalt der Quelle';
-
-  @override
   String sourceContentCount(int count) {
     return 'Inhalt der Quelle ($count)';
   }
@@ -6621,9 +6596,6 @@ class AppLocalizationsDe extends AppLocalizations {
       'Direkt im Fokusmodus üben – beim Üben läuft kein Timer';
 
   @override
-  String get fullPracticeSubtitle => 'Zur eigenen Übungsseite wechseln';
-
-  @override
   String get timerOnlyDescription =>
       'Der Timer misst still deine Fokuszeit. Fragen und Übungen findest du im Tab „Üben“.';
 
@@ -6696,9 +6668,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get fileAttached => 'Datei angehängt';
-
-  @override
-  String get recordAudio => 'Audio aufnehmen';
 
   @override
   String get recordingComplete => 'Aufnahme fertig';
@@ -7072,17 +7041,7 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => 'API-Schlüssel nötig';
-
-  @override
-  String get apiKeyRequiredForUpload =>
-      'Zum Hochladen und Verarbeiten von Inhalten brauchst du zuerst einen API-Schlüssel. Möchtest du ihn jetzt einrichten?';
-
-  @override
   String get configureApiKey => 'API-Schlüssel einrichten';
-
-  @override
-  String get maybeLater => 'Vielleicht später';
 
   @override
   String get recommended => 'Empfohlen';
@@ -7796,12 +7755,6 @@ class AppLocalizationsDe extends AppLocalizations {
       'Hintergrundaufgaben können gerade nicht gespeichert werden. Wartende Aufgaben gehen bei einem Neustart verloren.';
 
   @override
-  String get noBackgroundJobs => 'Keine laufenden Hintergrundaufgaben';
-
-  @override
-  String get noFilesSelected => 'Keine Dateien gewählt';
-
-  @override
   String get removeFile => 'Entfernen';
 
   @override
@@ -7823,10 +7776,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get flashcardShowAnswer => 'Antwort zeigen';
-
-  @override
-  String get flashcardTapToReveal =>
-      'Tippe auf die Karte, um die Antwort zu sehen';
 
   @override
   String get flashcardAgain => 'Noch mal';
@@ -7934,21 +7883,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get enterModelId => 'Modell-ID eingeben';
-
-  @override
-  String get secureEndpointRequired =>
-      'Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.';
-
-  @override
-  String get confirmEndpoint => 'Eine Testanfrage an diese Adresse senden?';
-
-  @override
-  String get localHttpWarning =>
-      'HTTP sendet deine Lerndaten unverschlüsselt. Nutze es nur in einem vertrauenswürdigen lokalen Netz.';
-
-  @override
-  String get webSessionKeys =>
-      'Im Browser bleiben API-Schlüssel nur für diese Sitzung erhalten.';
 
   @override
   String get acceptableAnswersLabel =>
@@ -8129,4 +8063,8 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get failedToLoadQuestions => 'Fragen konnten nicht geladen werden.';
+
+  @override
+  String get secureEndpointRequired =>
+      'Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt.';
 }

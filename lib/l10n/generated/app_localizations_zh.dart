@@ -375,9 +375,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get comingSoon => '即将推出';
-
-  @override
   String get spacedRepetition => '间隔重复';
 
   @override
@@ -1521,12 +1518,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get gotIt => '知道了';
 
   @override
-  String get addAnswerBeforeSubmitting => '请先填写答案再提交。';
-
-  @override
-  String get nextQuestion => '下一题';
-
-  @override
   String get type => '类型';
 
   @override
@@ -1563,9 +1554,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get typeYourAnswerHere => '在这里输入你的答案…';
 
   @override
-  String get writeYourEssayAnswer => '写下你的论述…';
-
-  @override
   String get questionTypeNotSupported => '此视图暂不支持这种题型。';
 
   @override
@@ -1585,9 +1573,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get diagram => '图示题';
-
-  @override
-  String get graphQuestion => '图表题';
 
   @override
   String get stepByStep => '分步作答';
@@ -2497,9 +2482,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String errorWithMessage(String error) {
     return '错误：$error';
   }
-
-  @override
-  String get questionTypeDefault => '题目';
 
   @override
   String get durationSeparator => '';
@@ -4616,9 +4598,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get toolWellbeingReminderFail => '设置健康提醒失败，请重试。';
 
   @override
-  String get toolGenerateBlocksFail => '生成课程模块失败';
-
-  @override
   String toolCreatePlanResult(String course, int days) {
     return '已为 $course 创建 $days 天的计划';
   }
@@ -5641,9 +5620,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noExtractedText => '没有提取到文本';
 
   @override
-  String get sourceContentSection => '资料内容';
-
-  @override
   String sourceContentCount(int count) {
     return '资料内容（$count）';
   }
@@ -6311,9 +6287,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get inlinePracticeSubtitle => '直接在专注模式中练习，练习时不计时';
 
   @override
-  String get fullPracticeSubtitle => '前往完整的练习页面';
-
-  @override
   String get timerOnlyDescription => '计时器模式是安静的专注计时。题目和练习在“练习”标签页中。';
 
   @override
@@ -6381,9 +6354,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get fileAttached => '已附加文件';
-
-  @override
-  String get recordAudio => '录音';
 
   @override
   String get recordingComplete => '录音完成';
@@ -6738,16 +6708,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get apiKeyRequiredForUploadTitle => '需要 API 密钥';
-
-  @override
-  String get apiKeyRequiredForUpload => '上传和处理内容之前，需要先配置 API 密钥。现在就配置吗？';
-
-  @override
   String get configureApiKey => '配置 API 密钥';
-
-  @override
-  String get maybeLater => '以后再说';
 
   @override
   String get recommended => '推荐';
@@ -7402,12 +7363,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get bulkQueuePersistenceWarning => '目前无法保存后台任务。重新启动后，排队中的任务会丢失。';
 
   @override
-  String get noBackgroundJobs => '没有进行中的后台任务';
-
-  @override
-  String get noFilesSelected => '没有选择文件';
-
-  @override
   String get removeFile => '移除';
 
   @override
@@ -7428,9 +7383,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get flashcardShowAnswer => '显示答案';
-
-  @override
-  String get flashcardTapToReveal => '点按卡片查看答案';
 
   @override
   String get flashcardAgain => '重来';
@@ -7529,19 +7481,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get enterModelId => '输入模型 ID';
-
-  @override
-  String get secureEndpointRequired =>
-      '请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。';
-
-  @override
-  String get confirmEndpoint => '要向此接口发送测试请求吗？';
-
-  @override
-  String get localHttpWarning => 'HTTP 发送学习数据时不加密。请只在可信的本地网络中使用。';
-
-  @override
-  String get webSessionKeys => '在浏览器中，API 密钥只在本次会话中保留。';
 
   @override
   String get acceptableAnswersLabel => '可接受的答案（用逗号分隔，可选）';
@@ -7711,4 +7650,8 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get failedToLoadQuestions => '无法加载题目。';
+
+  @override
+  String get secureEndpointRequired =>
+      '请输入 HTTPS 接口。只有本机（localhost）或私有 IP 地址上的 Ollama 才允许使用 HTTP。';
 }

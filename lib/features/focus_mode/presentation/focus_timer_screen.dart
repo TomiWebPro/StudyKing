@@ -2488,35 +2488,61 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final l10n = AppLocalizations.of(context)!;
     final subjects = _subjects;
     if (subjects.isEmpty) {
+      // At large text scales the button no longer fits beside the hint;
+      // let the hint take the full row and the button stand below it.
+      final stacked = MediaQuery.textScalerOf(context).scale(13) > 20;
+      final hint = Text(
+        l10n.addSubjectsForFocusHint,
+        style: const TextStyle(fontSize: 13),
+      );
+      final addButton = TextButton(
+        onPressed: () async {
+          await Navigator.pushNamed(context, AppRoutes.subjectSelection);
+          if (!mounted) return;
+          await _loadSubjects();
+          await _loadDueCounts();
+        },
+        child: Text(l10n.addSubject),
+      );
+      final icon = Icon(
+        Icons.info_outline,
+        color: Theme.of(context).colorScheme.primary,
+        size: 20,
+      );
       return Semantics(
         label: l10n.addSubjectsForFocusHint,
         child: Card(
           color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.addSubjectsForFocusHint,
-                    style: const TextStyle(fontSize: 13),
+            child: stacked
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          icon,
+                          const SizedBox(width: 8),
+                          Expanded(child: hint),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: addButton,
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      icon,
+                      const SizedBox(width: 8),
+                      Expanded(child: hint),
+                      const SizedBox(width: 4),
+                      addButton,
+                    ],
                   ),
-                ),
-                const SizedBox(width: 4),
-                TextButton(
-                  onPressed: () async {
-                    await Navigator.pushNamed(
-                        context, AppRoutes.subjectSelection);
-                    if (!mounted) return;
-                    await _loadSubjects();
-                    await _loadDueCounts();
-                  },
-                  child: Text(l10n.addSubject),
-                ),
-              ],
-            ),
           ),
         ),
       );
