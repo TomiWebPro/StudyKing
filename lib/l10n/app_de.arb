@@ -2136,5 +2136,6 @@
   "dismiss": "Schließen",
   "maxDays": "Gib höchstens {max} Tage ein",
   "subjectSyllabus": "{subject}-Lehrplan",
+  "unknownLlmProvider": "Der gespeicherte KI-Anbieter wird nicht erkannt",
   "secureEndpointRequired": "Gib eine HTTPS-Adresse ein. HTTP ist nur für Ollama auf localhost oder einer privaten IP-Adresse erlaubt."
 }

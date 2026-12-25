@@ -7673,4 +7673,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get failedToLoadQuestions => '无法加载题目。';
+
+  @override
+  String get unknownLlmProvider => '无法识别已保存的 AI 提供商';
 }

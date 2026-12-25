@@ -8088,4 +8088,8 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get failedToLoadQuestions => 'Fragen konnten nicht geladen werden.';
+
+  @override
+  String get unknownLlmProvider =>
+      'Der gespeicherte KI-Anbieter wird nicht erkannt';
 }

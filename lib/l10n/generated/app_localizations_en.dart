@@ -8038,4 +8038,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get failedToLoadQuestions => 'Could not load questions.';
+
+  @override
+  String get unknownLlmProvider => 'Stored AI provider is not recognized';
 }

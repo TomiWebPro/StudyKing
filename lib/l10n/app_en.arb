@@ -10171,5 +10171,9 @@
   "failedToLoadQuestions": "Could not load questions.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"
+  },
+  "unknownLlmProvider": "Stored AI provider is not recognized",
+  "@unknownLlmProvider": {
+    "description": "Warning shown when the persisted LLM provider name cannot be decoded"
   }
 }

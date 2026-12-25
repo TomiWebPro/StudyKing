@@ -8131,4 +8131,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
+
+  @override
+  String get unknownLlmProvider => 'El proveedor de IA guardado no se reconoce';
 }

@@ -12943,6 +12943,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not load questions.'**
   String get failedToLoadQuestions;
+
+  /// Warning shown when the persisted LLM provider name cannot be decoded
+  ///
+  /// In en, this message translates to:
+  /// **'Stored AI provider is not recognized'**
+  String get unknownLlmProvider;
 }
 
 class _AppLocalizationsDelegate
