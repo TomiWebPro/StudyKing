@@ -425,7 +425,7 @@ void main() {
         final idService = FakeStudentIdService();
 
 
-        await await idService.setStudentId('adherence-student');
+        await idService.setStudentId('adherence-student');
 
         final fakeRepo = tool_fakes.FakePlanAdherenceRepository([]);
         final orchestrator =
@@ -483,7 +483,7 @@ void main() {
         final idService = FakeStudentIdService();
 
 
-        await await idService.setStudentId('history-student');
+        await idService.setStudentId('history-student');
 
         final lessonRepo = tool_fakes.FakeLessonRepository([lesson]);
         final tutorRepo = tool_fakes.FakeTutorSessionRepository([]);
@@ -529,7 +529,7 @@ void main() {
         final idService = FakeStudentIdService();
 
 
-        await await idService.setStudentId('practice-student');
+        await idService.setStudentId('practice-student');
 
         final questionRepo = FakeQuestionRepository();
         final masteryService = tool_fakes.FakeMasteryGraphService(weakTopics: []);
@@ -596,7 +596,7 @@ void main() {
         final idService = FakeStudentIdService();
 
 
-        await await idService.setStudentId('syllabus-student');
+        await idService.setStudentId('syllabus-student');
 
         final subjectRepo = tool_fakes.FakeSubjectRepository([subject]);
         final topicRepo = tool_fakes.FakeTopicRepository([topic]);
@@ -1413,7 +1413,7 @@ void main() {
         ]);
 
         final idService = FakeStudentIdService();
-        await await idService.setStudentId('search-student');
+        await idService.setStudentId('search-student');
 
         final tool = SearchSourcesTool(
           sourceRepo: FakeSourceRepository([
@@ -1487,7 +1487,7 @@ void main() {
         ]);
 
         final idService = FakeStudentIdService();
-        await await idService.setStudentId('read-student');
+        await idService.setStudentId('read-student');
 
         final tool = ReadSourceContentTool(
           sourceRepo: FakeSourceRepository([
@@ -1557,7 +1557,7 @@ void main() {
         ]);
 
         final idService = FakeStudentIdService();
-        await await idService.setStudentId('revisit-student');
+        await idService.setStudentId('revisit-student');
 
         final tool = RevisitSourcesTool(
           sourceRepo: FakeSourceRepository([
@@ -1630,7 +1630,7 @@ void main() {
         ]);
 
         final idService = FakeStudentIdService();
-        await await idService.setStudentId('multi-student');
+        await idService.setStudentId('multi-student');
 
         // Syllabus structure tool dependencies
         final subject = Subject(id: 'subj-math', name: 'Mathematics');

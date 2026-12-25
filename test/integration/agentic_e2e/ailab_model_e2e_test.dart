@@ -360,7 +360,7 @@ void main() {
           final fakeIdService = FakeStudentIdService();
 
 
-          await await fakeIdService.setStudentId('mentor-student');
+          await fakeIdService.setStudentId('mentor-student');
 
           // Weak topics tool with fakes.
           final weakTool = GetWeakTopicsTool(
@@ -639,7 +639,7 @@ void main() {
         final fakeIdService = FakeStudentIdService();
 
 
-        await await fakeIdService.setStudentId('transcript-mentor-student');
+        await fakeIdService.setStudentId('transcript-mentor-student');
 
         final weakTool = GetWeakTopicsTool(
           masteryService: MasteryGraphService(

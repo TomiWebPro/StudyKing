@@ -1027,7 +1027,7 @@ void main() {
       ]);
 
       final idService = FakeStudentIdService();
-      await await idService.setStudentId('practice-student');
+      await idService.setStudentId('practice-student');
 
       final tool = CreatePracticeSessionTool(
         questionRepo: FakeQuestionRepository(),
@@ -1076,7 +1076,7 @@ void main() {
         ],
       );
       final idService = FakeStudentIdService();
-      await await idService.setStudentId('adaptive-student');
+      await idService.setStudentId('adaptive-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: mastery,
@@ -1483,7 +1483,7 @@ void main() {
       ]);
 
       final idService = FakeStudentIdService();
-      await await idService.setStudentId('feedback-student');
+      await idService.setStudentId('feedback-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: tool_fakes.FakeMasteryGraphService(weakTopics: []),
@@ -1610,7 +1610,7 @@ void main() {
       ]);
 
       final idService = FakeStudentIdService();
-      await await idService.setStudentId('multi-student');
+      await idService.setStudentId('multi-student');
 
       final syllabusTool = GetSyllabusStructureTool(
         subjectRepo: tool_fakes.FakeSubjectRepository([
@@ -1793,7 +1793,7 @@ void main() {
     test('Step 1: get_student_stats is reachable through AgentLoop', () async {
       final fakeIdService = FakeStudentIdService();
 
-      await await fakeIdService.setStudentId('review-student');
+      await fakeIdService.setStudentId('review-student');
       final progressTracker = StudyProgressTracker(
         attemptRepo: FakeAttemptRepository(),
         sessionRepo: FakeSessionRepository(),
@@ -1847,7 +1847,7 @@ void main() {
       final fakeIdService = FakeStudentIdService();
 
 
-      await await fakeIdService.setStudentId('mistake-student');
+      await fakeIdService.setStudentId('mistake-student');
 
       final weakTool = GetWeakTopicsTool(
         masteryService: tool_fakes.FakeMasteryGraphService(weakTopics: []),
