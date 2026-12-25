@@ -671,6 +671,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               hint: _selectedProvider.profile.apiKeyHint(l10n),
               description: _selectedProvider.profile.keyDescription(l10n),
               obscureText: _obscureApiKey,
+              isSecret: true,
               onToggleVisibility: () => setState(() {
                 _obscureApiKey = !_obscureApiKey;
               }),
@@ -707,6 +708,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               hint: _selectedBackupProvider.profile.apiKeyHint(l10n),
               description: l10n.backupApiKeyDescription,
               obscureText: _obscureBackupApiKey,
+              isSecret: true,
               onToggleVisibility: () => setState(() {
                 _obscureBackupApiKey = !_obscureBackupApiKey;
               }),
@@ -778,6 +780,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     required String hint,
     required String description,
     bool obscureText = false,
+    bool isSecret = false,
     VoidCallback? onToggleVisibility,
   }) {
     final l10n = AppLocalizations.of(context)!;
@@ -806,6 +809,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           child: TextField(
             controller: controller,
             obscureText: obscureText,
+            // Secret fields must never feed the keyboard's suggestion strip
+            // or its personalized-learning model, whether the key is
+            // obscured or revealed (#1878).
+            keyboardType: isSecret ? TextInputType.visiblePassword : null,
+            autocorrect: !isSecret,
+            enableSuggestions: !isSecret,
+            enableIMEPersonalizedLearning: !isSecret,
             decoration: InputDecoration(
               hint: ExcludeSemantics(
                 child: Text(hint, style: hintStyle),
