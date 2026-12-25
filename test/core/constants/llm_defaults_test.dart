@@ -4,8 +4,10 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 
 void main() {
   group('defaultModelForProvider', () {
-    test('returns google/gemini-3.5-flash for OpenRouter', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('google/gemini-3.5-flash'));
+    test('returns a namespaced slug for OpenRouter', () {
+      expect(defaultModelForProvider(LlmProvider.openRouter), contains('/'));
+      expect(defaultModelForProvider(LlmProvider.openRouter),
+          equals(openRouterDefaultModel));
     });
 
     test('returns llama3 for Ollama', () {

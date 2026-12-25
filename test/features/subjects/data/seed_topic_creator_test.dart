@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/atomic_box_batch.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
 
@@ -18,6 +19,10 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   AtomicBoxTarget get atomicTarget => _FakeTopicBoxTarget(this);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async =>
+      Result.success(storage.values.toList());
 }
 
 class _FakeTopicBoxTarget implements AtomicBoxTarget {
@@ -95,6 +100,68 @@ void main() {
           .toList()
             ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
       expect(roots.map((t) => t.title), chemistry.topics.map((t) => t.title));
+    });
+
+    test('creates grandchildren and persists the parent chain at every level',
+        () async {
+      final repo = _FakeTopicRepository();
+      const entry = CurriculumSeedEntry(
+        curriculumName: 'Nested',
+        topics: [
+          SeedTopic(
+            title: 'Root',
+            subtopics: [
+              SeedTopic(
+                title: 'Child',
+                subtopics: [SeedTopic(title: 'Grandchild')],
+              ),
+            ],
+          ),
+        ],
+      );
+
+      final result =
+          await createSeedTopics(repo, 'subject-nested', entry);
+
+      expect(result.isSuccess, isTrue);
+      final ids = result.data!;
+      expect(ids, hasLength(3));
+      expect(repo.storage, hasLength(3));
+
+      final root = repo.storage.values.singleWhere((t) => t.title == 'Root');
+      final child = repo.storage.values.singleWhere((t) => t.title == 'Child');
+      final grandchild =
+          repo.storage.values.singleWhere((t) => t.title == 'Grandchild');
+
+      // All three levels are persisted with the correct parent chain.
+      expect(root.parentId, isNull);
+      expect(child.parentId, root.id);
+      expect(grandchild.parentId, child.id);
+
+      // The hierarchy has one persisted source of truth: seeding never
+      // writes the childTopicIds mirror (architect direction
+      // denormalized-topic-hierarchy). Children are read back by parentId.
+      expect(root.childTopicIds, isEmpty);
+      expect(child.childTopicIds, isEmpty);
+      expect(grandchild.childTopicIds, isEmpty);
+      expect(
+        repo.storage.values
+            .where((t) => t.parentId == root.id)
+            .map((t) => t.id),
+        [child.id],
+      );
+      expect(
+        repo.storage.values
+            .where((t) => t.parentId == child.id)
+            .map((t) => t.id),
+        [grandchild.id],
+      );
+
+      // Deterministic path ids, depth-first creation order from the root.
+      expect(ids, [root.id, child.id, grandchild.id]);
+      expect(root.id, 'topic_subject-nested_0');
+      expect(child.id, 'topic_subject-nested_0_0');
+      expect(grandchild.id, 'topic_subject-nested_0_0_0');
     });
 
     test('gives concurrently seeded subjects unique IDs', () async {

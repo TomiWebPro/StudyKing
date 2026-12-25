@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory, File, FileSystemException, gzip;
 import 'dart:typed_data';
@@ -197,6 +198,14 @@ class DataBackupService {
   /// database cannot destroy the last known-good copy (#1487).
   static const int backupRetentionCount = 3;
 
+  /// Matches the files [exportAllData] writes for the default backup slot:
+  /// `studyking_backup.skbak` plus the `studyking_backup.1.skbak` /
+  /// `studyking_backup.2.skbak` generations (and the `.json` form written
+  /// when compression is off).
+  static final RegExp _backupFilePattern = RegExp(
+    r'^studyking_backup(\.\d+)?\.(skbak|json)$',
+  );
+
   /// Boxes whose String records are JSON documents embedding the owning
   /// student id. A cross-student restore must rewrite the id inside the
   /// value too, not just the storage key (#1600).
@@ -204,6 +213,21 @@ class DataBackupService {
     HiveBoxNames.focusSessions,
     HiveBoxNames.sessions,
   };
+
+  /// Boxes that older backup files still contain but that are no longer part
+  /// of [HiveBoxNames.allBackupBoxes] since the identity split: restoring
+  /// them could overwrite the device student id or the schema version.
+  /// [applyRestore] skips them as no-ops so a pre-split backup restores
+  /// instead of aborting (#2358).
+  static const Set<String> legacyBackupBoxes = {
+    HiveBoxNames.studentId,
+    HiveBoxNames.dbVersion,
+  };
+
+  /// True while an [applyRestore] is running. Two overlapping restores
+  /// snapshot and delete each other's records, so the second call is
+  /// rejected instead (#2391).
+  bool _restoreInProgress = false;
 
   /// Collects data from all open Hive boxes.
   ///
@@ -421,11 +445,46 @@ class DataBackupService {
     required Object? Function(String, Map<String, dynamic>) deserialize,
     ({String previousId, String currentId})? studentIdRemap,
   }) async {
+    if (_restoreInProgress) {
+      _logger.w('Rejected overlapping restore: another one is still running');
+      return Result.failure('Restore already in progress');
+    }
+    _restoreInProgress = true;
+    try {
+      return await _applyRestoreUnlocked(
+        data,
+        merge: merge,
+        deserialize: deserialize,
+        studentIdRemap: studentIdRemap,
+      );
+    } finally {
+      _restoreInProgress = false;
+    }
+  }
+
+  Future<Result<RestoreOutcome>> _applyRestoreUnlocked(
+    Map<String, List<Map<String, dynamic>>> data, {
+    required bool merge,
+    required Object? Function(String, Map<String, dynamic>) deserialize,
+    ({String previousId, String currentId})? studentIdRemap,
+  }) async {
     final writes = <_RestoreWrite>[];
     var skippedRecords = 0;
     final skippedBoxes = <String>[];
     try {
       for (final entry in data.entries) {
+        if (legacyBackupBoxes.contains(entry.key)) {
+          // Pre-identity-split backups still carry these boxes. Restoring
+          // them could overwrite the device identity or schema version, so
+          // they are skipped as no-ops instead of aborting the whole restore
+          // (#2358).
+          _logger.i(
+            'Skipping legacy backup box ${entry.key}: '
+            'the device identity and schema version stay authoritative',
+          );
+          skippedRecords += entry.value.length;
+          continue;
+        }
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
             !Hive.isBoxOpen(entry.key)) {
           return Result.failure('Unsupported backup box: ${entry.key}');
@@ -830,6 +889,9 @@ class DataBackupService {
       'engagement_marker_student',
     ])
       key: _isString,
+    // Written by EngagementScheduler as the List<String> of lesson reminder
+    // dedupe keys already shown (#1579); read back filtered to String.
+    'notified_lesson_reminder_keys': _isStringList,
     // Remaining PrepBudgetRepository keys.
     'prepBudgetEnabled': _isBool,
     'prepBudgetQuietStart': _isInt,
@@ -1206,6 +1268,33 @@ class DataBackupService {
     return Result.failure('Could not clear study data: ${failure.message}');
   }
 
+  /// Deletes the auto-backup files and stale export staging directories from
+  /// the application documents directory.
+  ///
+  /// Account deletion calls this before [clearStorageKey]: automatic backups
+  /// are gzipped but unencrypted by default, so leaving them on disk would
+  /// keep the study data readable after the user asked to permanently delete
+  /// it (#3715).
+  Future<Result<void>> purgeBackupFiles() async {
+    // Auto-backup is not supported on web (see [exportAllData]), so there is
+    // nothing on disk to purge there.
+    if (kIsWeb) return Result.success(null);
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      await for (final entity in dir.list()) {
+        if (entity is File &&
+            _backupFilePattern.hasMatch(path.basename(entity.path))) {
+          await entity.delete();
+        }
+      }
+      await _sweepStaleStagingDirs(dir);
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Could not purge backup files', e, stackTrace);
+      return Result.failure('Could not purge backup files: $e');
+    }
+  }
+
   /// Deletes the Hive data key and encrypted box files after the study data
   /// was cleared, so the cleared data cannot be decrypted anymore.
   ///
@@ -1296,6 +1385,27 @@ class DataBackupService {
     }
   }
 
+  // Automatic and manual backups can use different service instances.
+  // Serialize the entire sweep, staging, rotation and cleanup per destination.
+  static final _exportTails = <String, Completer<void>>{};
+
+  static Future<T> _withExportLock<T>(
+    Directory directory,
+    Future<T> Function() export,
+  ) async {
+    final key = path.normalize(directory.absolute.path);
+    final previous = _exportTails[key];
+    final done = Completer<void>();
+    _exportTails[key] = done;
+    try {
+      if (previous != null) await previous.future;
+      return await export();
+    } finally {
+      if (identical(_exportTails[key], done)) _exportTails.remove(key);
+      done.complete();
+    }
+  }
+
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
@@ -1335,48 +1445,50 @@ class DataBackupService {
           await getApplicationDocumentsDirectory(),
         BackupDirectory.temporary => await getTemporaryDirectory(),
       };
-      // A killed export can leave a plaintext staging directory behind; sweep
-      // stale ones before creating the new one (#1610).
-      await _sweepStaleStagingDirs(dir);
-      final ext = compress ? '.skbak' : '.json';
-      final file = File(
-        path.join(dir.path, '${filename ?? 'studyking_backup'}$ext'),
-      );
+      return await _withExportLock(dir, () async {
+        // A killed export can leave a plaintext staging directory behind; sweep
+        // stale ones before creating the new one (#1610).
+        await _sweepStaleStagingDirs(dir);
+        final ext = compress ? '.skbak' : '.json';
+        final file = File(
+          path.join(dir.path, '${filename ?? 'studyking_backup'}$ext'),
+        );
 
-      // The completed file replaces the previous backup only after the new
-      // payload has been encoded and written.
-      final stagingDir = await dir.createTemp('.studyking-backup-');
-      final stagingFile = File(path.join(stagingDir.path, 'backup'));
-      try {
-        if (compress) {
-          var data = Uint8List.fromList(
-            GZipEncoder().encode(utf8.encode(json))!,
-          );
-          if (encrypted) {
-            data = await compute(_encryptData, (data, password));
+        // The completed file replaces the previous backup only after the new
+        // payload has been encoded and written.
+        final stagingDir = await dir.createTemp('.studyking-backup-');
+        final stagingFile = File(path.join(stagingDir.path, 'backup'));
+        try {
+          if (compress) {
+            var data = Uint8List.fromList(
+              GZipEncoder().encode(utf8.encode(json))!,
+            );
+            if (encrypted) {
+              data = await compute(_encryptData, (data, password));
+            }
+            await stagingFile.writeAsBytes(data, flush: true);
+          } else {
+            await stagingFile.writeAsString(json, flush: true);
           }
-          await stagingFile.writeAsBytes(data, flush: true);
-        } else {
-          await stagingFile.writeAsString(json, flush: true);
+          // The default slot is shared by every automatic backup: shift the
+          // existing file into a generation slot first so the new payload only
+          // ever replaces a copy that is still restorable alongside it (#1487).
+          if (filename == null) await _rotateBackupGenerations(file);
+          await stagingFile.rename(file.path);
+        } finally {
+          try {
+            if (await stagingFile.exists()) await stagingFile.delete();
+          } on FileSystemException catch (e) {
+            _logger.w('Could not remove backup staging file', e);
+          }
+          try {
+            await stagingDir.delete(recursive: true);
+          } on FileSystemException catch (e) {
+            _logger.w('Could not remove backup staging directory', e);
+          }
         }
-        // The default slot is shared by every automatic backup: shift the
-        // existing file into a generation slot first so the new payload only
-        // ever replaces a copy that is still restorable alongside it (#1487).
-        if (filename == null) await _rotateBackupGenerations(file);
-        await stagingFile.rename(file.path);
-      } finally {
-        try {
-          if (await stagingFile.exists()) await stagingFile.delete();
-        } on FileSystemException catch (e) {
-          _logger.w('Could not remove backup staging file', e);
-        }
-        try {
-          await stagingDir.delete(recursive: true);
-        } on FileSystemException catch (e) {
-          _logger.w('Could not remove backup staging directory', e);
-        }
-      }
-      return Result.success(file.path);
+        return Result.success(file.path);
+      });
     } catch (e) {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
@@ -2216,8 +2328,9 @@ class RestoreOutcome {
   /// Records actually written to storage.
   final int appliedRecords;
 
-  /// Records left untouched: merge mode already had their key, or the
-  /// record carried no restorable key (any mode).
+  /// Records left untouched: merge mode already had their key, the record
+  /// carried no restorable key (any mode), or it belonged to a legacy
+  /// identity box (#2358).
   final int skippedRecords;
 
   /// Boxes with at least one skipped record. In overwrite mode those boxes

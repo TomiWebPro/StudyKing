@@ -1,5 +1,5 @@
 import 'package:studyking/core/data/hive_initializer.dart';
-import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:flutter/foundation.dart' show ChangeNotifier, VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/enums.dart';
@@ -238,6 +238,32 @@ class BulkIngestionJob {
       orElse: () => BulkJobStatus.pending,
     );
   }
+
+  static final Logger _logger = const Logger('BulkIngestionJob');
+
+  /// Source ids still owned by a non-terminal persisted job entry (#3739).
+  ///
+  /// Startup source reconciliation must not mark these failed: the job is
+  /// restored and keeps working on them. Entries that cannot be decoded are
+  /// skipped (a single malformed record must not hide every other queued
+  /// job), so the returned keep-set errs on the side of keeping sources.
+  static Set<String> queuedSourceIds(Iterable<dynamic> persistedJobs) {
+    final ids = <String>{};
+    for (final entry in persistedJobs) {
+      if (entry is! Map) continue;
+      try {
+        final job = BulkIngestionJob.fromPersistJson(
+          Map<String, dynamic>.from(entry),
+        );
+        if (job.isCompleted || job.isFailed || job.isCancelled) continue;
+        final sourceId = job.sourceId;
+        if (sourceId != null && sourceId.isNotEmpty) ids.add(sourceId);
+      } catch (e) {
+        _logger.w('Skipping unreadable persisted bulk ingestion job', e);
+      }
+    }
+    return ids;
+  }
 }
 
 /// Manages bulk ingestion of study materials (PDFs, notes, etc.) through a
@@ -289,6 +315,12 @@ class BulkIngestionService extends ChangeNotifier {
   static const int estimatedIngestionOutputTokens = 2000;
 
   final List<BulkIngestionJob> _jobs = [];
+
+  /// Removes this service's [TaskReconstructor] from [_idleExecutor]. Replaced
+  /// on every [init] and released by [dispose] (issue #2214), so repeated
+  /// provider builds cannot grow the executor's registry and a disposed
+  /// service is never consulted again.
+  VoidCallback? _taskReconstructorDisposer;
 
   List<BulkIngestionJob> get jobs => List.unmodifiable(_jobs);
 
@@ -487,7 +519,12 @@ class BulkIngestionService extends ChangeNotifier {
   /// pending/deferred. This is what lets a deferred bulk upload resume after
   /// the process restarts (Vision Next-Term §4.2).
   void _registerTaskReconstructor() {
-    _idleExecutor.addTaskReconstructor((task) {
+    // init() runs on every provider build: release the previous registration
+    // and tag the new one with `owner: this` so the executor replaces it
+    // instead of accumulating closures for the process lifetime (issue #2214).
+    _taskReconstructorDisposer?.call();
+    _taskReconstructorDisposer =
+        _idleExecutor.addTaskReconstructor((task) {
       if (task.feature != PrepCategory.pdfIngestion.taskTypeKey) return null;
       final jobId = task.jobId;
       if (jobId == null) return null;
@@ -505,7 +542,7 @@ class BulkIngestionService extends ChangeNotifier {
       if (!job.isPending) return null;
       final jobToProcess = job;
       return () => IdleTask.runPrep(() => _processJob(jobToProcess));
-    });
+    }, owner: this);
   }
 
   /// Registers a cancellation handler that mirrors a portal cancel of a
@@ -871,6 +908,10 @@ class BulkIngestionService extends ChangeNotifier {
     // made just before dispose are captured.
     _saveChain = _saveChain.then((_) => _saveJobsToBox());
     _disposed = true;
+    // Release the executor registration: a disposed service must never be
+    // consulted to reconstruct idle tasks again (issue #2214).
+    _taskReconstructorDisposer?.call();
+    _taskReconstructorDisposer = null;
     // NOTE (#840): `_idleExecutor` is the shared executor owned by
     // `idleExecutorProvider`, which creates and disposes it. This service
     // is rebuilt whenever the pipeline it watches is rebuilt (e.g. on a

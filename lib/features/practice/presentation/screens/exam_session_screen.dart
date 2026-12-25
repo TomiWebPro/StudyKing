@@ -441,6 +441,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       final result = await _questionRepo.getBySubject(widget.subjectId);
       if (!mounted) return;
       if (result.isFailure) {
+        // A repository failure (e.g. a closed Hive box) is not an empty
+        // question bank: log it and offer a retry instead of pointing the
+        // student at "Upload Materials" (#869).
         _logger.w('Failed to load exam questions', result.error);
         // Leave the pool untouched (#1951): a failed refresh must not
         // discard the questions a previous read already produced.
@@ -598,6 +601,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         _pendingSubmit = null;
         _isFinishingExam = false;
         _isFeedbackVisible = false;
+        // A fresh attempt starts from the neutral confidence (#635).
+        _currentConfidence = 3;
         _questionStartTime = DateTime.now();
         // A fresh exam is a fresh draft: never overwrite the previous one.
         _draftId = null;
@@ -734,7 +739,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
 
-    if (recordResult.isFailure) await discardCheckpoint();
+    // Only a retryable failure persisted nothing. A partialNonRetryable
+    // result already committed mastery/SM-2, so the checkpoint must stay:
+    // discarding it would drop a committed answer from the draft and let the
+    // student answer it again (double-advancing mastery).
+    if (recordResult.masteryOutcome == MasteryRecordOutcome.retryableFailure) {
+      await discardCheckpoint();
+    }
 
     // The mastery write performs several sequential repository
     // writes, so the screen may be disposed (parent pop, routed
@@ -742,17 +753,24 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     // UI mutation like the other async paths do.
     if (!mounted) return;
 
-    if (recordResult.isFailure) {
-      // MasteryRecorder only reports failure when nothing was persisted
-      // (a later sub-write failure is compensated by deleting the
-      // attempt and restoring the question), so re-enabling Submit for
-      // a retry cannot store a second attempt or advance SM-2 twice.
+    if (recordResult.masteryOutcome == MasteryRecordOutcome.retryableFailure) {
+      // Nothing was persisted, so re-enabling Submit for a retry cannot
+      // store a second attempt or advance SM-2 twice.
       _logger.w('Failed to record mastery attempt', recordResult.error);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
       );
       setState(() => _isSubmitting = false);
       return;
+    }
+    if (recordResult.masteryOutcome ==
+        MasteryRecordOutcome.partialNonRetryable) {
+      // The mastery write committed but a follow-up write failed: the answer
+      // is recorded and a retry would advance SM-2 again. Warn and continue.
+      _logger.w('Attempt partially recorded; not retrying', recordResult.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
     }
 
     setState(() {
@@ -994,10 +1012,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  // The confidence must be chosen before submitting: the
-                  // mastery attempt is recorded with it at submit time, so
-                  // changing it afterwards could never reach the persisted
-                  // attempt (#2105).
+                  // Confidence is asked BEFORE the attempt is recorded: it
+                  // feeds the mastery grade, so collecting it after submit
+                  // always recorded the default 3 (#635). The mastery attempt
+                  // is recorded with it at submit time, so changing it
+                  // afterwards could never reach the persisted attempt
+                  // (#2105).
                   if (!_isSubmitted) ...[
                     _buildConfidenceSelector(),
                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),

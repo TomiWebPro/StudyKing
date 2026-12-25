@@ -253,6 +253,7 @@ class ModelListingService {
   final String _apiKey;
   final String _baseUrl;
   final http.Client _httpClient;
+  final Duration _requestTimeout;
   final LlmProvider? _provider;
   static final Logger _logger = const Logger('ModelListingService');
 
@@ -260,10 +261,12 @@ class ModelListingService {
     required String apiKey,
     String baseUrl = '',
     http.Client? httpClient,
+    Duration requestTimeout = Timeouts.apiCall,
     LlmProvider? provider,
   })  : _apiKey = apiKey,
         _baseUrl = baseUrl,
         _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
+        _requestTimeout = requestTimeout,
         _provider = provider;
 
   /// The single base URL used for both validation and the actual request
@@ -337,7 +340,7 @@ class ModelListingService {
   }) async {
     final request = http.Request('GET', Uri.parse(url));
     if (headers != null) request.headers.addAll(headers);
-    final response = await _httpClient.send(request);
+    final response = await _httpClient.send(request).timeout(_requestTimeout);
     // Bound the body (#3764): a hostile or broken provider must not be able
     // to buffer an unbounded response.
     final bodyResult = await readBoundedBody(

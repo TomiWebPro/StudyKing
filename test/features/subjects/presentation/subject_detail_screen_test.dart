@@ -537,7 +537,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      await tester.tap(find.text('Spaced Repetition'));
+      // The spaced-repetition button is labelled l10n.spacedRepetition
+      // (#952); 'Practice Mode' is now only the page title, so tap the
+      // actual button.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Spaced Repetition'));
       await tester.pumpAndSettle();
 
       expect(observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.practiceSession), isTrue);
