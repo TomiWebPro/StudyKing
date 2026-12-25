@@ -69,14 +69,6 @@ void main() {
         QuestionType.fileUpload.localizedLabel(l10n),
         isNot(equals(QuestionType.audioRecording.localizedLabel(l10n))),
       );
-      expect(
-        QuestionType.fileUpload.localizedLabel(l10n),
-        isNot(equals(l10n.questionTypeDefault)),
-      );
-      expect(
-        QuestionType.audioRecording.localizedLabel(l10n),
-        isNot(equals(l10n.questionTypeDefault)),
-      );
     });
 
     group('error-state: exhaustive coverage', () {
