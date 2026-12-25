@@ -263,8 +263,8 @@ class DocumentExtractor {
       errorMessage: result.errorMessage,
       chunks: cappedChunks,
       figures: cappedFigures,
-      truncated: true,
       warnings: result.warnings,
+      truncated: true,
       truncationNote: 'Content truncated to $maxCharsPerSource characters '
           '(source exceeds token ceiling). Some material may be missing.',
     );
@@ -1128,6 +1128,16 @@ class DocumentExtractor {
                     pageCount: data.pageCount,
                     chunks: chunks,
                     figures: figuresFromPdfImages(data.images),
+                    // #2226: CID/Type0 text with no /ToUnicode mapping is
+                    // dropped by the PDF extractor; carry the flag so the
+                    // student is warned instead of silently losing content.
+                    warnings: data.hasUnmappedCidText
+                        ? const [
+                            'Some text in this PDF could not be decoded '
+                                '(missing Unicode mapping) and was dropped. '
+                                'The extracted content may be incomplete.',
+                          ]
+                        : const [],
                   );
                 }
                 return null;
@@ -1755,6 +1765,28 @@ class DocumentExtractor {
     'nav',
   ];
 
+  /// Score multiplier for a candidate whose own or an ancestor's
+  /// class/id/role matches a boilerplate signature. A penalty, never a
+  /// pre-scoring delete: the keyword list must not be able to remove the
+  /// article before the structural scorer has seen it (#1855).
+  static const double _boilerplatePenalty = 0.1;
+
+  /// True when [element] or one of its ancestors carries a boilerplate
+  /// class/id/role signature (sidebar, comments, header, …).
+  static bool _hasBoilerplateSignature(Element element) {
+    for (Element? current = element;
+        current != null;
+        current =
+            current.parent is Element ? current.parent as Element : null) {
+      final signature =
+          '${current.className} ${current.id} ${current.attributes['role'] ?? ''}'
+              .normalized;
+      if (signature.isEmpty) continue;
+      if (_boilerplateKeywords.any(signature.contains)) return true;
+    }
+    return false;
+  }
+
   static const _terminalBlockTags = {
     'p',
     'li',
@@ -1799,14 +1831,6 @@ class DocumentExtractor {
         .querySelectorAll('figure img, figure svg, figure picture, figure video')
         .forEach((e) => e.remove());
 
-    doc.querySelectorAll('[class],[id],[role]').forEach((e) {
-      final signature =
-          '${e.className} ${e.id} ${e.attributes['role'] ?? ''}'.toLowerCase();
-      if (_boilerplateKeywords.any((k) => signature.contains(k))) {
-        e.remove();
-      }
-    });
-
     final root = doc.body ?? doc.documentElement;
     if (root == null) return [doc.documentElement!];
 
@@ -1828,6 +1852,12 @@ class DocumentExtractor {
           el.localName == 'main' ||
           el.localName == 'section') {
         score *= 1.5;
+      }
+      // Boilerplate signatures lower a candidate's rank instead of deleting
+      // it, so the scorer picks the main content and the winner is kept even
+      // when its own class/id looks boilerplate-y (#1855).
+      if (_hasBoilerplateSignature(el)) {
+        score *= _boilerplatePenalty;
       }
       candidates[el] = score;
     }
@@ -2201,6 +2231,40 @@ class DocumentExtractor {
     'customXml',
   };
 
+  /// The single `mc:AlternateContent` branch worth reading: `mc:Choice`
+  /// when present, else `mc:Fallback`. Both branches carry the same content
+  /// in different markup (DrawingML vs VML), so reading both duplicates it.
+  static XmlElement? _docxAlternateContentBranch(
+    XmlElement alternateContent,
+  ) {
+    XmlElement? fallback;
+    for (final child in alternateContent.childElements) {
+      if (child.name.local == 'Choice') return child;
+      if (child.name.local == 'Fallback') fallback = child;
+    }
+    return fallback;
+  }
+
+  /// True when [node] sits inside an `mc:AlternateContent` branch that
+  /// [_docxAlternateContentBranch] would not select: the duplicate markup
+  /// that text extraction never renders, so auxiliary scans (footnotes,
+  /// images) must not count it either.
+  static bool _isInUnselectedDocxBranch(XmlNode node) {
+    for (XmlNode? current = node.parent;
+        current != null;
+        current = current.parent) {
+      if (current is XmlElement && current.name.local == 'AlternateContent') {
+        final branch = _docxAlternateContentBranch(current);
+        XmlNode? top = node;
+        while (top != null && top.parent != current) {
+          top = top.parent;
+        }
+        if (!identical(top, branch)) return true;
+      }
+    }
+    return false;
+  }
+
   void _walkDocxBody(
     XmlElement parent,
     Archive archive,
@@ -2236,6 +2300,21 @@ class DocumentExtractor {
           figures,
           seenImagePaths,
         );
+      } else if (localName == 'AlternateContent') {
+        // A block-level mc:AlternateContent holds the same paragraphs in
+        // its Choice and Fallback branches: walk only the selected one so
+        // nothing is dropped (and nothing duplicated) (#1856).
+        final branch = _docxAlternateContentBranch(child);
+        if (branch != null) {
+          _walkDocxBody(
+            branch,
+            archive,
+            buffer,
+            footnoteBuffer,
+            figures,
+            seenImagePaths,
+          );
+        }
       } else if (localName == 'altChunk') {
         _extractDocxAltChunk(child, archive, buffer);
       }
@@ -2244,7 +2323,8 @@ class DocumentExtractor {
 
   /// Walks a DOCX paragraph in document order: `w:t` text verbatim,
   /// `w:tab` -> tab, `w:br`/`w:cr` -> newline, `w:noBreakHyphen` -> `-`.
-  /// Tracked deletions (`w:del`/`w:delText`) are skipped; insertions are
+  /// Tracked deletions (`w:del`/`w:delText`) and the source half of a
+  /// tracked move (`w:moveFrom`) are skipped; insertions and `w:moveTo` are
   /// kept because their runs are ordinary children of the walk.
   static String _docxParagraphText(XmlElement paragraph) {
     final buffer = StringBuffer();
@@ -2267,6 +2347,16 @@ class DocumentExtractor {
           return;
         case 'del':
         case 'delText':
+        case 'moveFrom':
+          // Deleted text, and the source half of a tracked move: `moveTo`
+          // holds the same runs at the destination, so reading both would
+          // duplicate the moved text (#1856).
+          return;
+        case 'AlternateContent':
+          // Choice (DrawingML) and Fallback (VML) carry the same content:
+          // read only the selected branch or it appears twice (#1856).
+          final branch = _docxAlternateContentBranch(node);
+          if (branch != null) writeNode(branch);
           return;
         case 'pPr':
           // Paragraph properties carry tab-stop definitions (`w:tabs/w:tab`)
@@ -2293,20 +2383,26 @@ class DocumentExtractor {
     List<SourceFigure> figures,
     Set<String> seenImagePaths,
   ) {
-    final hasFootnoteRef = paragraph.findAllElements('w:footnoteReference').isNotEmpty;
-    final hasEndnoteRef = paragraph.findAllElements('w:endnoteReference').isNotEmpty;
+    // mc:AlternateContent repeats footnote/endnote refs in both branches:
+    // count only the selected branch, matching the text walk (#1856).
+    final footnoteRefs = paragraph
+        .findAllElements('w:footnoteReference')
+        .where((ref) => !_isInUnselectedDocxBranch(ref))
+        .toList();
+    final endnoteRefs = paragraph
+        .findAllElements('w:endnoteReference')
+        .where((ref) => !_isInUnselectedDocxBranch(ref))
+        .toList();
 
     buffer.write(_docxParagraphText(paragraph));
 
-    if (hasFootnoteRef) {
-      for (final ref in paragraph.findAllElements('w:footnoteReference')) {
-        final id = ref.getAttribute('w:id') ?? '?';
-        buffer.write(' [$id]');
-      }
+    for (final ref in footnoteRefs) {
+      final id = ref.getAttribute('w:id') ?? '?';
+      buffer.write(' [$id]');
     }
 
-    if (hasEndnoteRef) {
-      for (final ref in paragraph.findAllElements('w:endnoteReference')) {
+    if (endnoteRefs.isNotEmpty) {
+      for (final ref in endnoteRefs) {
         final id = ref.getAttribute('w:id') ?? '?';
         buffer.write(' [$id]');
       }
@@ -2384,6 +2480,9 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     for (final blip in paragraph.findAllElements('a:blip')) {
+      // mc:AlternateContent repeats images in both branches: collect only
+      // from the selected branch, matching the text walk (#1856).
+      if (_isInUnselectedDocxBranch(blip)) continue;
       // Nothing more can be kept, so do not inflate more (#4026).
       if (figures.length >= maxFiguresPerSource) return;
       final rId = blip.getAttribute('r:embed') ?? '';
@@ -2755,6 +2854,8 @@ class DocumentExtractor {
           // stripper when markup is present (it decodes entities, drops
           // script/style and keeps block boundaries) and keep the raw text
           // otherwise instead of dropping it (#1906).
+          // One HTML main-content selection for every HTML ingestion path
+          // (#1855): EPUB chapters use the same stripper as .html sources.
           final stripped = content.contains('<')
               ? stripHtmlToText(content)
               : content.trim();
@@ -3139,6 +3240,40 @@ class DocumentExtractor {
       return images;
     }
 
+    /// Resolves the slide's speaker-notes part through its relationships
+    /// (`.../notesSlide` target, relative to `ppt/slides/`) and returns its
+    /// text (#2229). Empty when the slide has no notes part.
+    String extractNotesText(String slidePath) {
+      final fileName = slidePath.split('/').last;
+      final slideDir = slidePath.substring(0, slidePath.length - fileName.length);
+      final relsPath = '${slideDir}_rels/$fileName.rels';
+      final relsFile = archive.files.firstWhere(
+        (f) => f.name == relsPath,
+        orElse: () => ArchiveFile('', 0, 0),
+      );
+      if (relsFile.size == 0) return '';
+      try {
+        final rels = XmlDocument.parse(utf8.decode(relsFile.content));
+        for (final rel in rels.findAllElements('Relationship')) {
+          final type = rel.getAttribute('Type') ?? '';
+          if (!type.endsWith('/notesSlide')) continue;
+          final target = rel.getAttribute('Target') ?? '';
+          if (target.isEmpty) return '';
+          final notesPath = _normalizeZipPath('$slideDir$target');
+          final notesFile = archive.files.firstWhere(
+            (f) => f.name == notesPath,
+            orElse: () => ArchiveFile('', 0, 0),
+          );
+          if (notesFile.size == 0) return '';
+          return extractSlideText(utf8.decode(notesFile.content));
+        }
+      } catch (e, stackTrace) {
+        _logger.w('Failed to extract PPTX speaker notes for '
+            '${redactPath(slidePath)}', e, stackTrace);
+      }
+      return '';
+    }
+
     final buffer = StringBuffer();
     final figures = <SourceFigure>[];
     final slideFiles = archive.files
@@ -3168,6 +3303,11 @@ class DocumentExtractor {
       final text = extractSlideText(xmlContent);
       if (text.isNotEmpty) {
         buffer.writeln(text);
+      }
+
+      final notes = extractNotesText(slideFile.name);
+      if (notes.isNotEmpty) {
+        buffer.writeln(notes);
       }
 
       final slideImages = extractSlideImages(xmlContent);
@@ -3332,6 +3472,13 @@ class DocumentExtractor {
       void walkOdtBody(XmlElement element) {
         for (final child in element.childElements) {
           final qualified = child.name.qualified;
+          // #2228: tracked changes hold the *deleted* content (changed
+          // regions with text:deletion). Only the remaining body content is
+          // current text, matching the DOCX walker that skips w:del.
+          if (qualified == 'text:tracked-changes' ||
+              qualified == 'text:changed-region') {
+            continue;
+          }
           if (qualified == 'table:table') {
             for (final paragraph in child.findAllElements('text:p')) {
               _collectOdtParagraphFigures(archive, paragraph, figures);
@@ -3630,70 +3777,24 @@ class DocumentExtractor {
     0x9F: '\u0178',
   };
 
+  /// Extracts readable text from RTF (#2230) by walking its group tree
+  /// instead of stripping markup with regexes:
+  /// - destination groups (`\*`, fonttbl, colortbl, stylesheet, info, pict,
+  ///   object, headers/footers, …) are skipped entirely;
+  /// - control words are interpreted (paragraphs, tabs, line breaks, …);
+  /// - `\uN` escapes are normalized through their signed 16-bit
+  ///   representation (`code & 0xFFFF`), so `\u-3913` becomes the single code
+  ///   unit 0xF0B7 instead of leaking the literal `-3913`, and surrogate
+  ///   pairs assemble into astral characters;
+  /// - the `\ucN` fallback count is honored (the N characters following a
+  ///   `\uN` escape are consumed and discarded), scoped per group.
   String _extractRtf(String rawContent) {
-    var text = rawContent;
-    // `\'hh` escapes are bytes in the document code page declared by
-    // `\ansicpgN` (1252 when absent, the common Windows default).
-    final codePage = int.tryParse(
-          RegExp(r'\\ansicpg(\d+)').firstMatch(rawContent)?.group(1) ?? '',
-        ) ??
-        1252;
+    final buffer = StringBuffer();
+    _RtfGroupWalker(rawContent, buffer).walk();
 
-    text = text.replaceAllMapped(
-      RegExp(r'\\par[d]?[ ]?'),
-      (match) => '\n',
-    );
-
-    text = text.replaceAllMapped(
-      RegExp(r'\\tab[ ]?'),
-      (match) => '\t',
-    );
-
-    text = text.replaceAllMapped(
-      RegExp(r'\\line[ ]?'),
-      (match) => '\n',
-    );
-
-    text = text.replaceAllMapped(
-      RegExp(r"\\'([0-9a-fA-F]{2})"),
-      (match) {
-        final hex = match.group(1);
-        final code = hex != null ? int.tryParse(hex, radix: 16) : null;
-        if (code == null) return '';
-        // Drop non-printable C0 controls (keep tab/newline/CR).
-        if (code < 0x20 && code != 0x09 && code != 0x0A && code != 0x0D) {
-          return '';
-        }
-        if (codePage == 1252) {
-          final cp1252 = _cp1252Chars[code];
-          if (cp1252 != null) return cp1252;
-        }
-        // Keep every byte as a character instead of dropping accents that
-        // fall outside ASCII (#1910).
-        return String.fromCharCode(code);
-      },
-    );
-
-    text = text.replaceAllMapped(
-      RegExp(r'\\u(\d+)\??'),
-      (match) {
-        final code = int.tryParse(match.group(1) ?? '');
-        if (code != null) {
-          return String.fromCharCode(code > 32767 ? code - 65536 : code);
-        }
-        return '';
-      },
-    );
-
-    text = text.replaceAllMapped(
-      RegExp(r'\\[a-zA-Z]+\d*\s?'),
-      (match) => '',
-    );
-
-    text = text.replaceAll(RegExp(r'[{}]'), '');
-    text = text.replaceAll(RegExp(r'\\ '), ' ');
-
-    final lines = text.split('\n')
+    final lines = buffer
+        .toString()
+        .split('\n')
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty)
         .toList();
@@ -3824,4 +3925,277 @@ class DocumentExtractor {
     if (text.isEmpty) return 0;
     return (text.length / chunkSize).ceil();
   }
+}
+
+/// RTF destinations whose group content is metadata, binary payload or
+/// layout/style definitions rather than body text. Everything inside such a
+/// group (including nested groups) is discarded by [_RtfGroupWalker].
+const _rtfDestinationWords = <String>{
+  'fonttbl',
+  'filetbl',
+  'colortbl',
+  'stylesheet',
+  'info',
+  'pict',
+  'object',
+  'objdata',
+  'shppict',
+  'nonshppict',
+  'header',
+  'headerl',
+  'headerr',
+  'headerf',
+  'footer',
+  'footerl',
+  'footerr',
+  'footerf',
+  'annotation',
+  'fldinst',
+  'bkmkstart',
+  'bkmkend',
+  'xe',
+  'tc',
+  'txe',
+  'private',
+  'listtable',
+  'listoverridetable',
+  'rsidtbl',
+  'generator',
+  'theme',
+  'colorschememapping',
+  'latentstyles',
+  'datastore',
+  'themedata',
+  'xmlnstbl',
+  'pgptbl',
+  'shptxt',
+  'mmathPr',
+};
+
+/// Single-pass RTF group walker used by `DocumentExtractor._extractRtf`
+/// (#2230). The group stack scopes destination skipping, the active `\ucN`
+/// fallback length and the pending fallback-character count, so nested groups
+/// cannot leak state into their parent.
+class _RtfGroupWalker {
+  _RtfGroupWalker(this._source, this._output);
+
+  static const int _openBrace = 0x7B;
+  static const int _closeBrace = 0x7D;
+  static const int _backslash = 0x5C;
+
+  final String _source;
+  final StringBuffer _output;
+
+  int _index = 0;
+
+  /// Current `\ucN` fallback length (the RTF default is 1).
+  int _ucSkip = 1;
+
+  /// Fallback characters still to consume after a `\uN` escape.
+  int _fallbackChars = 0;
+
+  /// Current ANSI code page (`\ansicpgN`); 1252 is RTF's common default.
+  int _codePage = 1252;
+
+  /// True while inside a destination group whose content is discarded.
+  bool _skipping = false;
+
+  /// Saved (skipping, ucSkip) state per open group.
+  final List<(bool, int)> _groupStack = [];
+
+  void walk() {
+    while (_index < _source.length) {
+      final char = _source.codeUnitAt(_index);
+      switch (char) {
+        case _openBrace:
+          _groupStack.add((_skipping, _ucSkip));
+          _index++;
+        case _closeBrace:
+          if (_groupStack.isNotEmpty) {
+            final (skipping, ucSkip) = _groupStack.removeLast();
+            _skipping = skipping;
+            _ucSkip = ucSkip;
+          }
+          // A \u fallback never extends past its group.
+          _fallbackChars = 0;
+          _index++;
+        case _backslash:
+          _readControl();
+        default:
+          _emit(char);
+          _index++;
+      }
+    }
+  }
+
+  void _emit(int codeUnit) {
+    if (_fallbackChars > 0) {
+      _fallbackChars--;
+      return;
+    }
+    if (_skipping) return;
+    // Raw CR/LF in the file are insignificant whitespace.
+    if (codeUnit == 0x0A || codeUnit == 0x0D) return;
+    _output.writeCharCode(codeUnit);
+  }
+
+  /// Consumes one `\'hh` hex escape. The byte is interpreted through the
+  /// document's ANSI code page (Windows-1252 by default, which differs from
+  /// latin-1 only in 0x80-0x9F); control bytes are dropped instead of being
+  /// leaked into the extracted text.
+  void _readHexEscape() {
+    if (_index + 2 >= _source.length) {
+      _index++;
+      return;
+    }
+    final code = int.tryParse(
+      _source.substring(_index + 1, _index + 3),
+      radix: 16,
+    );
+    _index += 3;
+    if (code == null) return;
+    if (_fallbackChars > 0) {
+      _fallbackChars--;
+      return;
+    }
+    if (_skipping) return;
+    final mapped =
+        _codePage == 1252 ? DocumentExtractor._cp1252Chars[code] : null;
+    if (mapped != null) {
+      _output.write(mapped);
+      return;
+    }
+    if (code < 0x20 || (code >= 0x7F && code < 0xA0)) return;
+    _output.writeCharCode(code);
+  }
+
+  void _readControl() {
+    _index++; // past the backslash
+    if (_index >= _source.length) return;
+    final next = _source.codeUnitAt(_index);
+
+    // Escaped literal characters: \\ \{ \}
+    if (next == _backslash || next == _openBrace || next == _closeBrace) {
+      _emit(next);
+      _index++;
+      return;
+    }
+
+    // Hex escape: \'hh
+    if (next == 0x27) {
+      _readHexEscape();
+      return;
+    }
+
+    // Ignorable destination marker: \*
+    if (next == 0x2A) {
+      _skipping = true;
+      _index++;
+      return;
+    }
+
+    // Control symbols that produce text.
+    if (next == 0x7E) {
+      // \~ non-breaking space
+      _emit(0x20);
+      _index++;
+      return;
+    }
+    if (next == 0x2D || next == 0x5F) {
+      // \- optional hyphen, \_ non-breaking hyphen
+      _emit(0x2D);
+      _index++;
+      return;
+    }
+    if (next == 0x0A || next == 0x0D) {
+      // Backslash followed by a newline is a line continuation.
+      _index++;
+      return;
+    }
+
+    if (!_isAsciiLetter(next)) {
+      // Unknown control symbol: ignore it.
+      _index++;
+      return;
+    }
+
+    // Control word: letters, optional signed numeric parameter, optional
+    // single space delimiter.
+    final wordStart = _index;
+    while (_index < _source.length &&
+        _isAsciiLetter(_source.codeUnitAt(_index))) {
+      _index++;
+    }
+    final word = _source.substring(wordStart, _index);
+
+    final paramStart = _index;
+    if (_index < _source.length && _source.codeUnitAt(_index) == 0x2D) {
+      _index++;
+    }
+    while (_index < _source.length && _isDigit(_source.codeUnitAt(_index))) {
+      _index++;
+    }
+    final param = _index > paramStart
+        ? int.tryParse(_source.substring(paramStart, _index))
+        : null;
+    if (_index < _source.length && _source.codeUnitAt(_index) == 0x20) {
+      _index++; // the space delimits the control word, it is not text
+    }
+
+    // Binary payload: skip its bytes even inside a destination group,
+    // because arbitrary bytes could otherwise be mistaken for braces.
+    if (word == 'bin') {
+      _index = (_index + (param ?? 0)).clamp(0, _source.length);
+      return;
+    }
+
+    if (_skipping) return;
+
+    if (_rtfDestinationWords.contains(word)) {
+      // The rest of this group (and its nested groups) is destination
+      // content, never body text.
+      _skipping = true;
+      return;
+    }
+
+    switch (word) {
+      case 'ansicpg':
+        _codePage = param ?? 1252;
+      case 'uc':
+        _ucSkip = param ?? 1;
+      case 'u':
+        // RTF stores \u values as signed 16-bit code units: normalize to
+        // unsigned and let surrogate halves assemble into astral chars.
+        if (param != null) _output.writeCharCode(param & 0xFFFF);
+        _fallbackChars = _ucSkip;
+      case 'par':
+      case 'line':
+        _output.write('\n');
+      case 'tab':
+        _output.write('\t');
+      case 'emdash':
+        _output.write('\u2014');
+      case 'endash':
+        _output.write('\u2013');
+      case 'bullet':
+        _output.write('\u2022');
+      case 'lquote':
+        _output.write('\u2018');
+      case 'rquote':
+        _output.write('\u2019');
+      case 'ldblquote':
+        _output.write('\u201C');
+      case 'rdblquote':
+        _output.write('\u201D');
+      default:
+        // Formatting/property words carry no text.
+        break;
+    }
+  }
+
+  static bool _isAsciiLetter(int codeUnit) =>
+      (codeUnit >= 0x41 && codeUnit <= 0x5A) ||
+      (codeUnit >= 0x61 && codeUnit <= 0x7A);
+
+  static bool _isDigit(int codeUnit) => codeUnit >= 0x30 && codeUnit <= 0x39;
 }

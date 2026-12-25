@@ -8,6 +8,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 
 class InMemorySourceRepository extends SourceRepository {
   final Map<String, Source> _store = {};
@@ -479,7 +480,7 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        final matches = result.data!;
+        final matches = result.data!.matches;
         expect(matches.length, 1);
         expect(matches[0].sourceId, 's1');
         expect(matches[0].sourceTitle, 'Organic Chemistry');
@@ -507,8 +508,8 @@ void main() {
 
         final result = await repo.searchChunks('ALDOL CONDENSATION', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 's1');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's1');
       });
 
       test('filters by subjectId when provided', () async {
@@ -534,8 +535,8 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1', subjectId: 'bio');
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 's2');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's2');
       });
 
       test('returns empty list for non-matching query', () async {
@@ -551,7 +552,7 @@ void main() {
 
         final result = await repo.searchChunks('quantum mechanics', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('bounds the excerpt length to 300 chars + ellipsis', () async {
@@ -567,7 +568,7 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1');
-        final excerpt = result.data![0].excerpt;
+        final excerpt = result.data!.matches[0].excerpt;
         expect(excerpt.length, lessThanOrEqualTo(301));
         expect(excerpt, contains('…'));
       });
@@ -588,7 +589,7 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1');
-        final excerpt = result.data![0].excerpt;
+        final excerpt = result.data!.matches[0].excerpt;
         expect(excerpt, endsWith('…'));
         final units = excerpt.codeUnits;
         for (var i = 0; i < units.length; i++) {
@@ -620,7 +621,7 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1', limit: 2);
-        expect(result.data!.length, 2);
+        expect(result.data!.matches.length, 2);
       });
 
       test('returns success with empty list for empty query', () async {
@@ -634,7 +635,7 @@ void main() {
 
         final result = await repo.searchChunks('   ', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('skips sources with malformed chunks JSON', () async {
@@ -657,8 +658,8 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 'good');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 'good');
       });
 
       test('finds source with empty chunks via extractedText fallback (#827)',
@@ -675,10 +676,10 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 's1');
-        expect(result.data![0].chunkIndex, 0);
-        expect(result.data![0].excerpt, contains('aldol condensation'));
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's1');
+        expect(result.data!.matches[0].chunkIndex, 0);
+        expect(result.data!.matches[0].excerpt, contains('aldol condensation'));
       });
 
       test('empty chunks with no extractedText still miss (#827)', () async {
@@ -693,13 +694,13 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('returns success for student with no sources', () async {
         final result = await repo.searchChunks('aldol', 'nobody');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
     });
   });
@@ -707,7 +708,7 @@ void main() {
   group('SourceChunkIndex', () {
     String chunksJson(List<Map<String, dynamic>> chunks) => jsonEncode(chunks);
 
-    test('reuses parsed chunks across several queries', () {
+    test('reuses parsed chunks across several queries', () async {
       final index = SourceChunkIndex([
         Source(
           id: 's1',
@@ -724,12 +725,12 @@ void main() {
 
       // The same parsed source serves every query instead of being re-read and
       // re-parsed per query (#2309).
-      expect(index.search('aldol').single.chunkIndex, 0);
-      expect(index.search('sn2').single.chunkIndex, 1);
-      expect(index.search('missing'), isEmpty);
+      expect((await index.search('aldol')).matches.single.chunkIndex, 0);
+      expect((await index.search('sn2')).matches.single.chunkIndex, 1);
+      expect((await index.search('missing')).matches, isEmpty);
     });
 
-    test('honours subjectId and limit like searchChunks', () {
+    test('honours subjectId and limit like searchChunks', () async {
       final index = SourceChunkIndex([
         Source(
           id: 's1',
@@ -754,11 +755,14 @@ void main() {
         ),
       ]);
 
-      expect(index.search('aldol', subjectId: 'bio').single.sourceId, 's2');
-      expect(index.search('aldol', limit: 1).length, 1);
+      expect(
+        (await index.search('aldol', subjectId: 'bio')).matches.single.sourceId,
+        's2',
+      );
+      expect((await index.search('aldol', limit: 1)).matches.length, 1);
     });
 
-    test('keeps the extractedText fallback for legacy sources (#827)', () {
+    test('keeps the extractedText fallback for legacy sources (#827)', () async {
       final index = SourceChunkIndex([
         Source(
           id: 's1',
@@ -770,7 +774,10 @@ void main() {
         ),
       ]);
 
-      expect(index.search('aldol').single.excerpt, contains('aldol condensation'));
+      expect(
+        (await index.search('aldol')).matches.single.excerpt,
+        contains('aldol condensation'),
+      );
     });
   });
 
@@ -887,6 +894,25 @@ void main() {
         await repo.delete('s1');
         final result = await repo.get('s1');
         expect(result.data, isNull);
+      });
+
+      test('delete also removes the source chunk embeddings', () async {
+        final index = SemanticChunkIndex();
+        await index.putEmbedding('s1', 0, const [1.0, 0.0]);
+        await index.putEmbedding('s1', 1, const [0.0, 1.0]);
+        await index.putEmbedding('s2', 0, const [0.5, 0.5]);
+        final repo = SourceRepository(semanticIndex: index);
+        await repo.init();
+        await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
+        await repo.create(Source(id: 's2', title: 'Other', type: SourceType.pdf));
+
+        final result = await repo.delete('s1');
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('s1')).data, isNull);
+        // Deleted material must not keep vectors on disk (or in backups).
+        expect(index.embeddingFor('s1', 0), isNull);
+        expect(index.embeddingFor('s1', 1), isNull);
+        expect(index.embeddingFor('s2', 0), [0.5, 0.5]);
       });
 
       test('get returns null for non-existent', () async {

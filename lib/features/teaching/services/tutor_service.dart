@@ -779,8 +779,8 @@ class TutorService {
     }
     await _recordLessonActivity(session);
     await _recordLearningMethodEffectiveness(session);
-    await _saveAsSessionModel(session);
-    await _updateScheduledSession(session);
+    final bookedRowMerged = await _saveAsSessionModel(session);
+    await _updateScheduledSession(session, bookedRowMerged: bookedRowMerged);
     await _updateLessonRecord(session);
     _enqueueBackgroundTasks(session);
     await _generateAndStoreSessionSummary(session);
@@ -976,7 +976,13 @@ class TutorService {
     }
   }
 
-  Future<void> _saveAsSessionModel(TutorSession session) async {
+  /// Persists the lesson outcome as a Session record.
+  ///
+  /// Returns whether the booked planner row (when one was involved) was
+  /// merged with the outcome. `false` means the outcome was saved as a
+  /// standalone Session instead, so the booked row must not be completed as
+  /// if the lesson had been recorded there (#3358).
+  Future<bool> _saveAsSessionModel(TutorSession session) async {
     try {
       final now = _clock.now();
       final elapsedMs = _elapsedMinutes(session) * msPerMinute;
@@ -1014,20 +1020,22 @@ class TutorService {
           );
           final mergeResult = await _database.sessionRepository
               .save(merged.id, merged);
-          if (mergeResult.isFailure) {
-            _logger.w(
-              'Failed to merge tutor session ${session.id} into booked '
-              'session $scheduledSessionId',
-              mergeResult.error,
-            );
-          }
-          return;
+          if (mergeResult.isSuccess) return true;
+          _logger.w(
+            'Failed to merge tutor session ${session.id} into booked '
+            'session $scheduledSessionId; saving the tutor session as a '
+            'standalone Session instead',
+            mergeResult.error,
+          );
+          // Fall through to the standalone save below: a failed merge must
+          // never lose the lesson outcome (#3358).
+        } else {
+          _logger.w(
+            'Booked session $scheduledSessionId not found; saving tutor '
+            'session ${session.id} as a standalone Session',
+            existingResult.error,
+          );
         }
-        _logger.w(
-          'Booked session $scheduledSessionId not found; saving tutor '
-          'session ${session.id} as a standalone Session',
-          existingResult.error,
-        );
       }
 
       final sessionToSave = Session(
@@ -1053,13 +1061,29 @@ class TutorService {
           saveAsResult.error,
         );
       }
+      return false;
     } catch (e) {
       _logger.w('Failed to save tutor session as Session', e);
+      return false;
     }
   }
 
-  Future<void> _updateScheduledSession(TutorSession session) async {
+  Future<void> _updateScheduledSession(
+    TutorSession session, {
+    bool bookedRowMerged = true,
+  }) async {
     if (_scheduledSessionId == null) return;
+    if (!bookedRowMerged) {
+      // The lesson outcome was not merged into the booked row (it lives in
+      // the standalone Session saved by `_saveAsSessionModel`), so completing
+      // the row here would mark a lesson done that holds none of its data and
+      // disarm a reminder for a record that still needs reconciling (#3358).
+      _logger.w(
+        'Not completing booked session $_scheduledSessionId: the tutor '
+        'outcome could not be merged into it; its reminder stays armed',
+      );
+      return;
+    }
     try {
       final existingResult = await _database.sessionRepository.get(_scheduledSessionId!);
       if (existingResult.isSuccess && existingResult.data != null) {
@@ -1743,10 +1767,6 @@ class TutorService {
       return false;
     }
 
-    final elapsedMs = _elapsedMinutes(session).clamp(1, 480) * msPerMinute;
-    final perExerciseMs =
-        (elapsedMs ~/ gradable.length).clamp(msPerMinute ~/ 10, 60 * msPerMinute).toInt();
-
     var recorded = 0;
     var failed = 0;
     for (final exercise in gradable) {
@@ -1783,14 +1803,29 @@ class TutorService {
         continue;
       }
 
-      final confidence = (exercise.result.score * 5).round().clamp(1, 5).toInt();
+      // Time on the exercise itself, measured by the conversation manager
+      // (#3312), not an equal share of the class hour: a two-minute answer
+      // next to a ten-minute one must not both be recorded as six minutes.
+      // An unmeasured interval (question restored without a start time) is
+      // recorded as an explicit 0 - a missing observation, not a guess.
+      final activeMs = exercise.activeDurationMs;
+      final timeSpentMs = activeMs == null
+          ? 0
+          : activeMs.clamp(msPerMinute ~/ 60, 60 * msPerMinute).toInt();
+      // Confidence is self-reported, never derived from the correctness
+      // score: a confidently wrong answer must keep its high confidence and
+      // an unrated answer must be recorded as missing (0), not as a neutral
+      // 3 or as `score * 5` (#3312). Teaching collects no per-attempt
+      // self-report, so attempts carry 0; the lesson-level rating stays a
+      // separate observation on the session and its recap.
+      const confidence = 0;
       final attemptResult = await recorder.recordAttempt(
         studentId: session.studentId,
         questionId: question.id,
         subjectId: exerciseSubjectId,
         topicId: exerciseTopicId,
         isCorrect: exercise.isCorrect,
-        timeSpentMs: perExerciseMs,
+        timeSpentMs: timeSpentMs,
         confidence: confidence,
         userAnswer: exercise.studentAnswer,
         timestamp: exercise.evaluatedAt,

@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
 import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -181,6 +182,30 @@ final jevDocumentServiceProvider = Provider<JevDocumentService?>((ref) {
   );
 });
 
+/// Embeddings client shared by the semantic retrieval stack.
+///
+/// Null when the active provider needs an API key and none is configured:
+/// retrieval then stays on the lexical path (the documented fallback in
+/// `SourceChunkIndex.search`) instead of spending embedding tokens against
+/// an unusable endpoint. Keyless local providers (Ollama) still get a
+/// service. The service owns its HTTP client and is disposed with the
+/// provider (see [EmbeddingService.dispose]).
+final embeddingServiceProvider = Provider<EmbeddingService?>((ref) {
+  final apiKey = ref.watch(apiKeyProvider);
+  final provider = ref.watch(llmProviderProvider);
+  if (apiKey.isEmpty && !LlmConfiguration.isKeylessProvider(provider)) {
+    return null;
+  }
+  final service = EmbeddingService(
+    apiKey: apiKey.reveal(),
+    baseUrl: ref.watch(apiBaseUrlProvider),
+    provider: provider,
+    usageMeter: ref.watch(llmUsageMeterProvider),
+  );
+  ref.onDispose(service.dispose);
+  return service;
+});
+
 final llmServiceProvider = Provider<LlmService>((ref) {
   final apiKey = ref.watch(apiKeyProvider);
   final apiBaseUrl = ref.watch(apiBaseUrlProvider);
@@ -281,6 +306,10 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
     preferredModelId: evaluationModelId,
   );
   final asrEngine = ref.watch(whisperAsrEngineProvider);
+  // The student reads these verdicts. Localize them once the app locale is
+  // resolved; before the first frame `l10nProvider` is null and the English
+  // defaults keep the previous behavior (#3573).
+  final l10n = ref.watch(l10nProvider);
   return LlmAnswerEvaluator(
     llmClient: LlmGradingMultimodalClient(
       llmService: llmService,
@@ -296,6 +325,8 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
       asrEngine: asrEngine,
       language: ref.watch(localeProvider).languageCode,
     ),
-    messages: ValidationMessagesForEvaluator.english,
+    messages: l10n == null
+        ? ValidationMessagesForEvaluator.english
+        : ValidationMessagesForEvaluator.fromLocalizations(l10n),
   );
 });

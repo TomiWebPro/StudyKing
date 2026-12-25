@@ -11,6 +11,8 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show PreparationGate;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
+import 'package:studyking/core/services/llm_agent/agent_tool.dart'
+    show prepReservationKey;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
 import 'package:studyking/core/services/prep_budget.dart'
@@ -1269,7 +1271,13 @@ class IdleExecutor with InitGate {
       _logger.d('Executing idle task: ${next.description}');
       final work = runZoned(
         () => next.taskFn!(),
-        zoneValues: {prepAttributionKey: attributionId},
+        zoneValues: {
+          prepAttributionKey: attributionId,
+          // #3442: the lease taken above is the single reservation for this
+          // run - prep tools reuse it (reservePrepBudget) instead of
+          // reserving the same estimate again in their own category.
+          prepReservationKey: budgetReservation,
+        },
       );
       // Race the closure against a portal cancel so the cancel stops this run
       // at the next await. Dart cannot kill the closure, but aborting its
@@ -1308,9 +1316,16 @@ class IdleExecutor with InitGate {
             'Deferring idle task "${next.description}" (deferrable result)',
           );
           next.error = null;
-          if (taskId.isNotEmpty) {
-            manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
-          }
+          // Charge whatever this attempt spent before the deferral (#2211):
+          // otherwise repeated retries re-spend with nothing attributed and
+          // the category cap is silently bypassed.
+          _attributeRunSpend(
+            manager: manager,
+            taskId: taskId,
+            attributionId: attributionId,
+            task: next,
+            completeParent: true,
+          );
           unawaited(_persist());
           return;
         }
@@ -1319,6 +1334,16 @@ class IdleExecutor with InitGate {
         // poll (previously the task stayed queued with isCompleted=false and
         // every 30s poll re-ran it, re-spending tokens on a fresh LlmTask).
         next.isCompleted = true;
+        // Attribute the failed run's spend before marking it failed (#2211):
+        // the parent keeps its failed status but carries the children's
+        // totals, and the prep category sees the spend.
+        _attributeRunSpend(
+          manager: manager,
+          taskId: taskId,
+          attributionId: attributionId,
+          task: next,
+          completeParent: false,
+        );
         if (taskId.isNotEmpty) manager?.failTask(taskId, reason);
         _logger.w('Idle task failed: ${next.description}', reason);
         unawaited(_persist());
@@ -1326,51 +1351,36 @@ class IdleExecutor with InitGate {
       }
       next.error = null;
       next.isCompleted = true;
-      // Aggregate tokens from this run's OWN per-call LLM tasks — matched by
-      // the attribution sessionId above — onto the parent idle task, so the
+      // Aggregate tokens from this run's OWN per-call LLM tasks onto the
+      // parent idle task through the shared manager helper (#2211), so the
       // task-manager portal surfaces real per-task token spend (vision
       // Next-Term §4.2 token transparency) without sweeping in concurrent
       // foreground work that merely overlapped the run (issue #575).
-      var totalTokens = 0;
-      var totalCost = 0.0;
-      final childTaskIds = <String>[];
-      if (manager != null) {
-        for (final t in manager.tasks) {
-          if (t.id == taskId || t.sessionId != attributionId) continue;
-          // Nested prep parents summarize calls already counted here.
-          if (t.isAggregatedParent) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
-          childTaskIds.add(t.id);
-        }
-      }
-      if (taskId.isNotEmpty) {
-        // Flagged as aggregated (#889): the parent carries this run's summed
-        // spend for display, but portal totals count the per-call children
-        // (which remain on the manager) once instead of parent + children.
-        // Child ids are recorded as explicit lineage (#2003/#2004).
-        manager?.completeAggregatedTask(
-          taskId,
-          tokensUsed: totalTokens,
-          estimatedCost: totalCost,
-          childTaskIds: childTaskIds,
-        );
-        if (manager != null) {
-          _reattributeRunUsage(
-            manager,
-            attributionId: attributionId,
-            parentTaskId: taskId,
-            next: next,
-            recordUnmetered: true,
-          );
-        }
-      }
+      _attributeRunSpend(
+        manager: manager,
+        taskId: taskId,
+        attributionId: attributionId,
+        task: next,
+        completeParent: true,
+      );
       unawaited(_persist());
     } catch (e) {
       next.error = e.toString();
       // Terminal, like the Result.failure path above: an exception must not
       // leave the task queued for an endless 30s retry loop.
       next.isCompleted = true;
+      // Same attribution as the hard-failure path (#2211), before the task
+      // is marked failed.
+      _attributeRunSpend(
+        manager: manager,
+        taskId: taskId,
+        // attributionId is declared inside the try (master moved the
+        // declaration with createTask); recompute the same safe fallback so
+        // the catch path attributes to this run only.
+        attributionId: taskId.isNotEmpty ? taskId : 'idle_${next.id}',
+        task: next,
+        completeParent: false,
+      );
       if (taskId.isNotEmpty) manager?.failTask(taskId, e.toString());
       _logger.w('Idle task failed: ${next.description}', e);
       unawaited(_persist());
@@ -1382,6 +1392,67 @@ class IdleExecutor with InitGate {
       _isExecuting = false;
       _notify();
       unawaited(_persist());
+    }
+  }
+
+  /// Attributes this run's per-call child spend through the shared
+  /// [LlmTaskManager.attributeRunSpend] helper and bridges the totals into
+  /// the [LlmUsageMeter] - on every outcome: success, deferral, hard failure
+  /// and exception (#2211).
+  ///
+  /// [completeParent] is true for success and deferral (the run's parent task
+  /// is finished either way) and false for failure/exception, where the
+  /// parent must keep its outcome status while still carrying the totals.
+  void _attributeRunSpend({
+    required LlmTaskManager? manager,
+    required String taskId,
+    required String attributionId,
+    required IdleTask task,
+    required bool completeParent,
+  }) {
+    if (manager == null || taskId.isEmpty) return;
+    final usage = manager.attributeRunSpend(
+      taskId,
+      attributionSessionId: attributionId,
+      completeParent: completeParent,
+    );
+    final meter = _usageMeter;
+    if (meter == null || !usage.hasSpend) return;
+    final prepTaskType = task.taskType ?? LlmTaskType.background.name;
+    // Bridge the parent task's category onto the LlmUsageMeter so
+    // PrepBudgetService attributes the spend to the correct prep category
+    // (Vision Next-Term §4.2) by CORRECTING the already recorded physical
+    // entries - never by recording the same tokens a second time, which
+    // inflated totalPrepTokens() and burned per-category caps at 2x the real
+    // rate (#1289). Entries are matched by the id they share with their
+    // LlmTask (or by the run's attribution session); entries that already
+    // landed in a prep category keep their more specific attribution.
+    final meteredTokens = meter.reattributeUsageTaskType(
+      taskType: prepTaskType,
+      ids: usage.childTaskIds,
+      sessionId: attributionId,
+      keepTaskTypes: {
+        for (final category in PrepCategory.values) category.taskTypeKey,
+      },
+    );
+    final unmeteredTokens = usage.tokensUsed - meteredTokens;
+    if (unmeteredTokens > 0) {
+      // Tokens that never reached the meter at all are recorded exactly
+      // once, with the real input/output split summed from this run's
+      // per-call LlmTasks when they carry one - never the fabricated 50/50
+      // split (#1289).
+      final splitTotal = usage.inputTokens + usage.outputTokens;
+      final inputTokens = splitTotal > 0
+          ? (usage.inputTokens * unmeteredTokens / splitTotal).round()
+          : unmeteredTokens;
+      meter.recordUsage(
+        id: '${taskId}_aggregate_${DateTime.now().millisecondsSinceEpoch}',
+        feature: task.feature ?? 'idle_executor',
+        modelId: 'background',
+        inputTokens: inputTokens,
+        outputTokens: unmeteredTokens - inputTokens,
+        taskType: prepTaskType,
+      );
     }
   }
 

@@ -171,7 +171,9 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   final scoresByDay =
       PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
   final completedDays = plan.dailyPlans.where((d) {
-    if (d.isRestDay) return true;
+    // A rest day counts once it has arrived; a future rest day has not
+    // been "completed" yet (#670).
+    if (d.isRestDay) return !d.date.dateOnly.isAfter(todayStart);
     return PlanAdherenceRepository.isDayCompleted(scoresByDay[d.date.dateOnly]);
   }).length;
 

@@ -246,9 +246,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     const sessionFormats = {'csv', 'pdf', 'json'};
     if (sessions.isEmpty && sessionFormats.contains(format)) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.noSessionsYet)),
-        );
+        showAppSnackBar(context, l10n.noSessionsYet, kind: AppSnackBarKind.info);
       }
       return;
     }
@@ -260,15 +258,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
           final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (csvResult.isSuccess && csvResult.data == ShareOutcome.shared) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.sessionHistoryExportedCsv)),
-              );
+              showAppSnackBar(context, l10n.sessionHistoryExportedCsv, kind: AppSnackBarKind.success);
             } else if (csvResult.isSuccess) {
               _showShareOutcome(l10n, csvResult.data!);
             } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-              );
+              showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
             }
           }
         case 'pdf':
@@ -276,30 +270,22 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
           final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (pdfResult.isSuccess && pdfResult.data == ShareOutcome.shared) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.sessionHistoryExportedPdf)),
-              );
+              showAppSnackBar(context, l10n.sessionHistoryExportedPdf, kind: AppSnackBarKind.success);
             } else if (pdfResult.isSuccess) {
               _showShareOutcome(l10n, pdfResult.data!);
             } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-              );
+              showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
             }
           }
         case 'json':
           final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (jsonResult.isSuccess && jsonResult.data == ShareOutcome.shared) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.sessionHistoryExportedJson)),
-              );
+              showAppSnackBar(context, l10n.sessionHistoryExportedJson, kind: AppSnackBarKind.success);
             } else if (jsonResult.isSuccess) {
               _showShareOutcome(l10n, jsonResult.data!);
             } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-              );
+              showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
             }
           }
         case 'comprehensive':
@@ -371,15 +357,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
             };
             if (mounted) {
               if (compResult.isSuccess && compResult.data == ShareOutcome.shared) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(l10n.comprehensiveReportExported)),
-                );
+                showAppSnackBar(context, l10n.comprehensiveReportExported, kind: AppSnackBarKind.success);
               } else if (compResult.isSuccess) {
                 _showShareOutcome(l10n, compResult.data!);
               } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-                );
+                showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
               }
             }
           }
@@ -387,18 +369,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     } catch (e) {
       _logger.w('Export failed', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-        );
+        showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
       }
     }
   }
 
   void _showExportFailure(AppLocalizations l10n) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
-    );
+    showAppSnackBar(context, l10n.exportFailed(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
   }
 
   /// Feedback for a share that completed without a confirmed target: a
@@ -408,9 +386,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
     if (!mounted) return;
     final message = ShareHelper.outcomeMessage(l10n, outcome);
     if (message == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    showAppSnackBar(context, message, kind: AppSnackBarKind.info);
   }
 
   /// Anchor for the iPad share popover: the screen's global rect, or null
@@ -509,9 +485,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
   Future<bool> _deleteSession(Session session) async {
     final l10n = AppLocalizations.of(context)!;
     if (_isRunningLive(session)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.sessionRunningCannotDelete)),
-      );
+      showAppSnackBar(context, l10n.sessionRunningCannotDelete, kind: AppSnackBarKind.info);
       return false;
     }
     final confirmed = await showDialog<bool>(
@@ -539,9 +513,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
         if (deleteResult.isFailure) {
           _logger.w('Failed to delete session', deleteResult.error);
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.failedToDeleteSession(l10n.somethingWentWrong))),
-            );
+            showAppSnackBar(context, l10n.failedToDeleteSession(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
           }
           return false;
         }
@@ -550,12 +522,13 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
             _allSessions.remove(session);
             _filteredSessions.remove(session);
           });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.sessionDeleted),
-              action: SnackBarAction(
-                label: l10n.undo,
-                onPressed: () async {
+          showAppSnackBar(
+            context,
+            l10n.sessionDeleted,
+            kind: AppSnackBarKind.success,
+            action: SnackBarAction(
+              label: l10n.undo,
+              onPressed: () async {
                   try {
                     final saveResult =
                         await _sessionRepository.save(session.id, session);
@@ -563,11 +536,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                       _logger.w(
                           'Failed to restore session on undo', saveResult.error);
                       if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(l10n.failedToSaveSession(
-                                saveResult.error ?? l10n.somethingWentWrong)),
-                          ),
+                        showAppSnackBar(
+                          context,
+                          l10n.failedToSaveSession(
+                              saveResult.error ?? l10n.somethingWentWrong),
+                          kind: AppSnackBarKind.error,
                         );
                       }
                       return;
@@ -575,11 +548,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                   } catch (e) {
                     _logger.w('Failed to restore session on undo', e);
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(l10n.failedToSaveSession(
-                              l10n.somethingWentWrong)),
-                        ),
+                      showAppSnackBar(
+                        context,
+                        l10n.failedToSaveSession(l10n.somethingWentWrong),
+                        kind: AppSnackBarKind.error,
                       );
                     }
                     return;
@@ -587,7 +559,6 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                   if (!mounted) return;
                   await _loadSessions();
                 },
-              ),
             ),
           );
         }
@@ -595,9 +566,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
       } catch (e) {
         _logger.w('Failed to delete session', e);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.failedToDeleteSession(l10n.somethingWentWrong))),
-          );
+          showAppSnackBar(context, l10n.failedToDeleteSession(l10n.somethingWentWrong), kind: AppSnackBarKind.error);
         }
         return false;
       }
@@ -868,9 +837,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.somethingWentWrong)),
-          );
+          showAppSnackBar(context, l10n.somethingWentWrong, kind: AppSnackBarKind.error);
         }
         return;
       }

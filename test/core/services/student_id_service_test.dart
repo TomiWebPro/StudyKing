@@ -66,7 +66,7 @@ void main() {
     test('setStudentId persists the value', () async {
       final service = StudentIdService();
       await service.init();
-      service.setStudentId('custom-id-123');
+      await service.setStudentId('custom-id-123');
       expect(service.getStudentId().data ?? '', 'custom-id-123');
     });
 
@@ -74,7 +74,7 @@ void main() {
       final service = StudentIdService();
       await service.init();
       final generated = service.getStudentId().data ?? '';
-      service.setStudentId('overridden-id');
+      await service.setStudentId('overridden-id');
       expect(service.getStudentId().data ?? '', 'overridden-id');
       expect(service.getStudentId().data ?? '', isNot(generated));
     });
@@ -82,7 +82,7 @@ void main() {
     test('value persists across instances via Hive', () async {
       final service1 = StudentIdService();
       await service1.init();
-      service1.setStudentId('persistent-id');
+      await service1.setStudentId('persistent-id');
 
       final service2 = StudentIdService();
       await service2.init();
@@ -92,10 +92,10 @@ void main() {
     test('reads the persisted identity from a service that did not open the box', () async {
       final first = StudentIdService();
       await first.init();
-      first.setStudentId('persisted-student');
+      await first.setStudentId('persisted-student');
       final second = StudentIdService();
       expect(second.getStudentId().data, 'persisted-student');
-      first.setStudentId('updated-student');
+      await first.setStudentId('updated-student');
       expect(second.getStudentId().data, 'updated-student');
     });
 
@@ -310,9 +310,9 @@ void main() {
       expect(id.length, greaterThan(0));
     });
 
-    test('setStudentId works without prior init', () {
+    test('setStudentId works without prior init', () async {
       final service = StudentIdService();
-      service.setStudentId('no-init-id');
+      await service.setStudentId('no-init-id');
       expect(service.getStudentId().data ?? '', 'no-init-id');
     });
   });
