@@ -2001,7 +2001,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 60 %)';
+  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 70 %)';
 
   @override
   String get uploadContent => 'Subir contenido';
@@ -4697,6 +4697,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get dismissAllMissed => 'Descartar todas las perdidas';
+
+  @override
+  String get dismissAllMissedConfirm =>
+      '¿Descartar todas las lecciones perdidas? Se marcarán como canceladas y no se puede deshacer.';
 
   @override
   String get dismissSession => 'Descartar sesión';

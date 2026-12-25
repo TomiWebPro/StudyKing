@@ -371,6 +371,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     WellbeingAdjustScheduleTool(
       localeName: localeName,
+      confirmationGate: confirmationGate,
       onAdjust: ({
         required String reminderType,
         required String time,

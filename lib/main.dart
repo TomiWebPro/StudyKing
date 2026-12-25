@@ -1052,6 +1052,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
+            // Startup resolves the persisted locale through
+            // SettingsRepository.getProfileData() after the first frame has
+            // already read the device fallback; refresh the single locale
+            // source so the persisted language wins without visiting the
+            // Profile screen.
+            ref.invalidate(localeProvider);
             setState(() {
               _initialized = true;
               _startupKeyFailureKind = null;
