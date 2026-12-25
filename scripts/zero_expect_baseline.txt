@@ -1,0 +1,84 @@
+# Known zero-expect test blocks (issue #1462).
+# Format: <test file path>::<test label>. Burn this list down.
+test/architecture/architectural_constraints_test.dart::no core imports from feature modules
+test/architecture/architectural_constraints_test.dart::no feature imports from other features
+test/architecture/architectural_constraints_test.dart::no raw throw in service and repository files
+test/core/data/hive_schema_test.dart::validateHiveTypeIds is idempotent
+test/core/data/hive_type_ids_test.dart::all type IDs are non-negative
+test/core/data/hive_type_ids_test.dart::can be called repeatedly without side effects
+test/core/data/repositories/engagement_nudge_repository_test.dart::does nothing for non-existent nudge
+test/core/data/repositories/topic_repository_test.dart::delete from empty storage does not throw
+test/core/data/repositories/topic_repository_test.dart::delete non-existent does not throw
+test/core/data/repository_test.dart::delete is idempotent
+test/core/services/conversation_memory_test.dart::does not persist when repository is null
+test/core/services/engagement_scheduler_test.dart::updateSettings stores settings box reference
+test/core/services/voice_service_test.dart::multiple dispose calls do not throw
+test/core/utils/logger_test.dart::log methods do not throw
+test/core/utils/logger_test.dart::log methods do not throw when verbose
+test/core/widgets/practice_performance_card_test.dart::compact mode hides mastery changes
+test/core/widgets/practice_performance_card_test.dart::renders topic breakdown when present
+test/features/dashboard/data/repositories/badge_repository_test.dart::does nothing for non-existent id
+test/features/focus_mode/presentation/widgets/focus_timer_widget_test.dart::does not crash with null callbacks
+test/features/ingestion/data/repositories/source_repository_test.dart::delete on missing key does not throw
+test/features/ingestion/data/repositories/source_repository_test.dart::does nothing for non-existent
+test/features/llm_tasks/presentation/llm_task_manager_screen_test.dart::no crash when task changes after widget removed from tree
+test/features/llm_tasks/services/llm_task_service_test.dart::listeners can be added and removed
+test/features/mentor/presentation/mentor_screen_golden_test.dart::mentor retry colors in $label at ${size.width}px
+test/features/mentor/services/tools/create_practice_session_tool_test.dart::at_risk mastery read failure is not "no at-risk questions"
+test/features/mentor/services/tools/create_practice_session_tool_test.dart::at_risk question read failure is not "no matching questions"
+test/features/mentor/services/tools/create_practice_session_tool_test.dart::exam question read failure is not "no questions available"
+test/features/mentor/services/tools/create_practice_session_tool_test.dart::spaced_repetition read failure is not an empty success
+test/features/mentor/services/tools/create_practice_session_tool_test.dart::topic_focus question read failure is not "no questions"
+test/features/mentor/services/tools/create_practice_session_tool_test.dart::weak_areas mastery read failure is not "no weak areas"
+test/features/mentor/services/tools/create_practice_session_tool_test.dart::weak_areas question read failure is not "no questions"
+test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow EN collapsed
+test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow EN expanded
+test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow ES collapsed
+test/features/onboarding/presentation/onboarding_dialog_test.dart::no overflow ES expanded
+test/features/planner/data/repositories/pending_action_repository_test.dart::does nothing for non-existent action
+test/features/planner/data/repositories/roadmap_repository_test.dart::completes successfully
+test/features/planner/data/repositories/roadmap_repository_test.dart::does nothing for non-existent
+test/features/planner/services/personal_learning_plan_service_test.dart::skips already completed roadmaps
+test/features/planner/services/planner_service_plan_mgmt_test.dart::adjusts pace without error when plan exists
+test/features/practice/data/repositories/mastery_graph_repository_test.dart::test( masteryBox: masteryBox, questionMaster
+test/features/practice/presentation/screens/exam_session_screen_test.dart::duration selector changes duration
+test/features/practice/presentation/screens/exam_session_screen_test.dart::question count selector reloads questions
+test/features/practice/services/exam_session_service_test.dart::ExamSessionService.dispose is safe to call once
+test/features/practice/services/exam_session_service_test.dart::dispose cancels timer and disposes notifiers
+test/features/practice/services/practice_session_service_test.dart::autoSaveSession handles exception gracefully
+test/features/practice/services/practice_session_service_test.dart::cancelTimer cancels active timer
+test/features/practice/services/practice_session_service_test.dart::dispose with active timer and no timer is safe
+test/features/practice/services/practice_session_service_test.dart::updateNextReview handles exception gracefully
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::create
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::delete
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::get
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getAll
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getBySubject
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getBySubjectAndTopic
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getBySubjectAndType
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getByTopic
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getByType
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getByVariantGroupId
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::getQuestionsWithMarkschemes
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::linkVariant
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::setValidationStatus
+test/features/questions/data/repositories/question_repository_failure_paths_test.dart::updateMarkscheme
+test/features/sessions/services/study_timer_service_test.dart::removeOnTick unregisters callback
+test/features/settings/presentation/profile_screen_test.dart::all avatar options are selectable
+test/features/subjects/data/repositories/subject_repository_test.dart::delete from empty box does not throw
+test/features/subjects/data/repositories/subject_repository_test.dart::delete with empty string id is safe
+test/features/subjects/presentation/subject_detail_screen_test.dart::switches between all tabs
+test/features/subjects/presentation/subject_selection_screen_test.dart::color selection callback works
+test/features/teaching/data/repositories/conversation_repository_test.dart::init can be called multiple times without error
+test/features/teaching/data/repositories/conversation_repository_test.dart::init initializes successfully
+test/features/teaching/presentation/widgets/voice_bar_test.dart::stream subscription lifecycle - emit after dispose is safe
+test/helpers/visual_goldens_test.dart::a missing baseline is skipped (untracked golden fixtures)
+test/integration/agentic_e2e/prompt_regression_test.dart::matches golden transcript v1
+test/integration/agentic_e2e/prompt_regression_test.dart::matches golden transcript v2
+test/integration/agentic_e2e/scenario_validation_test.dart::Step 5: SystemMonitorService implemented — PASS (was FAIL in scenario)
+test/integration/agentic_e2e/scenario_validation_test.dart::Verdict trace: offline-stress scenario produces trace
+test/integration/agentic_e2e/scenario_validation_test.dart::Verdict trace: practice-mistake-review scenario produces trace
+test/l10n/app_localizations_coverage_test.dart::every app_en.arb key has a corresponding app_es.arb key
+test/l10n/app_localizations_coverage_test.dart::every app_es.arb key has a corresponding app_en.arb key
+test/l10n/app_localizations_final_coverage_widget_test.dart::all supported locales render without error
+test/l10n/app_localizations_widget_test.dart::localizations work in MaterialApp context
