@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -17,6 +18,30 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
+
+/// Read-only [List] of identical bytes that counts element reads, so a test
+/// can prove an archive entry was never inflated (#4026).
+class _CountingImageBytes extends ListBase<int> {
+  _CountingImageBytes(this.length, this.value);
+
+  @override
+  final int length;
+  final int value;
+  int reads = 0;
+
+  @override
+  set length(int newLength) => throw UnsupportedError('read-only');
+
+  @override
+  int operator [](int index) {
+    reads++;
+    return value;
+  }
+
+  @override
+  void operator []=(int index, int newValue) =>
+      throw UnsupportedError('read-only');
+}
 
 class FakeOcrEngine implements OcrEngine {
   @override
@@ -5185,6 +5210,159 @@ void main() {
         }
       },
     );
+  });
+
+  // --- #4026: DOCX figure collection goes through the per-source budget ---
+  group('DocumentExtractor DOCX figure budget (#4026)', () {
+    test('figures-only DOCX dedupes identical bytes from different media '
+        'paths', () async {
+      // No text paragraph on purpose: a figures-only DOCX returns an error
+      // result that still carries the figures, and that result bypasses the
+      // final _capFigures gate - so this assertion observes the collector
+      // itself, not the last-line dedupe of a successful result.
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D]);
+      const documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+          '<w:body>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId2"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '</w:body></w:document>';
+      const relsXml =
+          '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+          '<Relationship Id="rId2" Type="image" Target="media/image2.png"/>'
+          '</Relationships>';
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile(
+            'word/document.xml',
+            utf8.encode(documentXml).length,
+            utf8.encode(documentXml),
+          ),
+        )
+        ..addFile(
+          ArchiveFile(
+            'word/_rels/document.xml.rels',
+            utf8.encode(relsXml).length,
+            utf8.encode(relsXml),
+          ),
+        )
+        ..addFile(
+          ArchiveFile('word/media/image1.png', pngBytes.length, pngBytes),
+        )
+        ..addFile(
+          ArchiveFile('word/media/image2.png', pngBytes.length, pngBytes),
+        );
+
+      final dir = await Directory.systemTemp.createTemp('sk_docx_budget_4026');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/test.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final resultOutcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
+
+        expect(result.isError, isTrue);
+        expect(
+          result.figures.length,
+          1,
+          reason: 'the budget gate dedupes identical bytes even when they '
+              'are referenced through different media paths',
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('archive figure reads stop before the total-byte budget is '
+        'exceeded', () {
+      const entryBytes = 1024 * 1024;
+      final counters = List.generate(
+        30,
+        (i) => _CountingImageBytes(entryBytes, i),
+      );
+      final archive = Archive();
+      for (var i = 0; i < counters.length; i++) {
+        archive.addFile(
+          ArchiveFile(
+            'word/media/image$i.png',
+            counters[i].length,
+            counters[i],
+          ),
+        );
+      }
+
+      final figures = <SourceFigure>[];
+      for (var i = 0; i < counters.length; i++) {
+        DocumentExtractor.addArchiveFigureWithinBudget(
+          archive,
+          'word/media/image$i.png',
+          figures,
+        );
+      }
+
+      final retainedBytes = figures.fold<int>(
+        0,
+        (sum, f) => sum + f.bytes.length,
+      );
+      final inflatedEntries = counters.where((c) => c.reads > 0).length;
+      expect(
+        counters.first.reads,
+        entryBytes,
+        reason: 'the counting list measures a full inflation',
+      );
+      expect(
+        figures.length,
+        lessThanOrEqualTo(DocumentExtractor.maxFiguresPerSource),
+      );
+      expect(
+        retainedBytes,
+        lessThanOrEqualTo(DocumentExtractor.maxTotalFigureBytes),
+      );
+      expect(
+        inflatedEntries,
+        lessThanOrEqualTo(DocumentExtractor.maxTotalFigureBytes ~/ entryBytes),
+        reason: 'entries beyond the total-byte budget must be skipped before '
+            'their content is inflated',
+      );
+    });
+
+    test('count cap is checked before an archive entry is inflated', () {
+      final counting = _CountingImageBytes(1024, 1);
+      final archive = Archive()
+        ..addFile(ArchiveFile('word/media/a.png', counting.length, counting));
+      final figures = <SourceFigure>[
+        for (var i = 0; i < DocumentExtractor.maxFiguresPerSource; i++)
+          SourceFigure(
+            pageNumber: 0,
+            bytes: Uint8List.fromList([i]),
+            source: 'office',
+          ),
+      ];
+
+      expect(
+        DocumentExtractor.addArchiveFigureWithinBudget(
+          archive,
+          'word/media/a.png',
+          figures,
+        ),
+        isFalse,
+      );
+      expect(counting.reads, 0);
+    });
   });
 
   // --- #941: declared-size ceiling before inflation ---

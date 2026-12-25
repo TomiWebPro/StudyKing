@@ -647,6 +647,62 @@ class DocumentExtractor {
     return true;
   }
 
+  /// Reads the archive entry [resolvedPath] only if it can still fit the
+  /// per-source figure budget, then applies the same budget gate as every
+  /// other extractor (#4026, #937). The count cap and the entry's declared
+  /// size against the remaining total-byte budget are checked *before*
+  /// `content` inflates the entry, so a document referencing many
+  /// over-budget images is never inflated one by one.
+  ///
+  /// This is the production gate of the DOCX collector; it is
+  /// `@visibleForTesting` only so the pre-read bound can be asserted with a
+  /// counting byte list.
+  @visibleForTesting
+  static bool addArchiveFigureWithinBudget(
+    Archive archive,
+    String resolvedPath,
+    List<SourceFigure> figures, {
+    int pageNumber = 0,
+    String caption = '',
+    String mimeType = '',
+    String source = 'office',
+  }) {
+    if (resolvedPath.isEmpty) return false;
+    if (figures.length >= maxFiguresPerSource) {
+      _logger.w(
+        'Skipping archive figure ${redactPath(resolvedPath)}: per-source '
+        'figure count budget $maxFiguresPerSource reached',
+      );
+      return false;
+    }
+    var totalBytes = 0;
+    for (final kept in figures) {
+      totalBytes += kept.bytes.length;
+    }
+    final remainingBytes = maxTotalFigureBytes - totalBytes;
+    for (final file in archive.files) {
+      if (file.name != resolvedPath) continue;
+      if (file.size > remainingBytes) {
+        _logger.w(
+          'Skipping archive figure ${redactPath(resolvedPath)}: declared '
+          '${file.size} bytes exceeds remaining total figure budget '
+          '$remainingBytes',
+        );
+        return false;
+      }
+      break;
+    }
+    final figure = _readArchiveFigureSafely(
+      archive,
+      resolvedPath,
+      pageNumber: pageNumber,
+      caption: caption,
+      mimeType: mimeType,
+      source: source,
+    );
+    return _addFigureWithinBudget(figures, figure);
+  }
+
   /// Applies [_addFigureWithinBudget] to an existing figure list,
   /// preserving order. Used as the final gate in [_truncateIfExceeds]
   /// so no extraction path can persist figures over budget.
@@ -2251,12 +2307,12 @@ class DocumentExtractor {
       final imagePath = _resolveDocxImagePath(archive, rId);
       if (imagePath.isEmpty) continue;
       if (!seenImagePaths.add(imagePath)) continue;
-      final figure = _readArchiveFigureSafely(
+      addArchiveFigureWithinBudget(
         archive,
         imagePath,
+        figures,
         caption: 'Figure (DOCX)',
       );
-      _addFigureWithinBudget(figures, figure);
     }
   }
 
