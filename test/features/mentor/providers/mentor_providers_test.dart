@@ -13,9 +13,12 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../../helpers/fakes.dart' show FakeSessionRepository;
 
 class _FakeAttemptRepo extends AttemptRepository {
   final List<StudentAttempt> _attempts;
@@ -90,6 +93,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(fakeRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);
@@ -108,6 +112,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(emptyRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);
@@ -249,6 +254,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(fakeRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);
@@ -273,6 +279,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           attemptRepositoryProvider.overrideWithValue(fakeRepo),
+          sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
         ],
       );
       addTearDown(container.dispose);

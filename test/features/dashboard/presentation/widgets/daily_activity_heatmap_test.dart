@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart' show DateFormat;
@@ -20,6 +21,50 @@ Widget _buildTestApp(Widget child) {
 
 void main() {
   group('DailyActivityHeatmap', () {
+    for (final (name, theme) in [
+      ('light', AppTheme.lightTheme()),
+      ('dark', AppTheme.darkTheme()),
+    ]) {
+      testWidgets('steps can be told apart in $name', (tester) async {
+        final levels = DailyActivityHeatmap.levelsOf(theme);
+        expect(levels, hasLength(5));
+        for (var i = 1; i < levels.length; i++) {
+          expect(
+            ColorUtils.contrastRatio(levels[i - 1], levels[i]),
+            greaterThanOrEqualTo(3),
+            reason: '$name ${i - 1} to $i',
+          );
+        }
+      });
+    }
+    for (final (name, theme) in [
+      ('paper', AppTheme.archive1999Theme(brightness: Brightness.light)),
+      ('night', AppTheme.archive1999Theme(brightness: Brightness.dark)),
+    ]) {
+      testWidgets('1999: one ink gets stronger in $name', (tester) async {
+        final levels = DailyActivityHeatmap.levelsOf(theme);
+        expect(levels, hasLength(5));
+        final light = [for (final c in levels) c.computeLuminance()];
+        final up = light.last > light.first;
+        for (var i = 1; i < levels.length; i++) {
+          expect(light[i] > light[i - 1], up, reason: '${i - 1} to $i');
+          expect(
+            ColorUtils.contrastRatio(levels[i - 1], levels[i]),
+            greaterThanOrEqualTo(1.6),
+            reason: '${i - 1} to $i',
+          );
+          // The steps are closer together, so the bar has to be clear.
+          expect(
+            ColorUtils.contrastRatio(
+              levels[i],
+              ColorUtils.contrastingTextColor(levels[i]),
+            ),
+            greaterThanOrEqualTo(3),
+            reason: 'bar $i',
+          );
+        }
+      });
+    }
     for (final (width, locale, rtl) in [
       (375, 'en', false),
       (375, 'es', true),
@@ -244,6 +289,68 @@ void main() {
         }
       },
     );
+    testWidgets(
+      'trailing year is reachable by scrolling at 800px in 1x and 2x',
+      (tester) async {
+        // At 1200px a full year fits (fit >= 20 -> weekPitch = fit), so the
+        // extent is zero by design (covered above). At 800px fit < 20, so the
+        // 53-week grid must keep its full pitch and overflow instead of
+        // squeezing weeks below the row pitch; the trailing year is then only
+        // reachable by scrolling the strip.
+        final anchor = DateTime(2026, 10, 23);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        for (final scale in [1.0, 2.0]) {
+          tester.view.physicalSize = const Size(800, 800);
+          await tester.pumpWidget(
+            _buildTestApp(
+              MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: DailyActivityHeatmap(
+                  key: ValueKey(scale),
+                  now: anchor,
+                  dailyTrend: const [],
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final viewport = find.byType(SingleChildScrollView);
+          final strip = tester.getRect(viewport);
+          final scroll = tester
+              .widget<SingleChildScrollView>(viewport)
+              .controller!;
+          expect(
+            scroll.position.maxScrollExtent,
+            greaterThan(0),
+            reason: 'the 53-week grid must overflow at 800px (${scale}x)',
+          );
+          expect(
+            tester
+                .widgetList<Scrollbar>(find.byType(Scrollbar))
+                .any((bar) => bar.thumbVisibility == true),
+            isTrue,
+          );
+
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          expect(find.text('Oct 2025'), findsOneWidget);
+          for (final label
+              in find
+                  .textContaining(RegExp(r'^[A-Z][a-z]{2}( \d{4})?$'))
+                  .evaluate()) {
+            final rect = tester.getRect(find.byWidget(label.widget));
+            expect(rect.left, greaterThanOrEqualTo(strip.left));
+            expect(rect.right, lessThanOrEqualTo(strip.right));
+          }
+
+          scroll.jumpTo(0);
+          await tester.pumpAndSettle();
+          expect(find.text('Oct 2026'), findsOneWidget);
+        }
+      },
+    );
+
     for (final brightness in Brightness.values) {
       testWidgets(
         'scroll thumb contrasts with dashboard and scaffold in $brightness',

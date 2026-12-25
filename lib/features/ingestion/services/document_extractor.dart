@@ -142,6 +142,7 @@ class DocumentExtractor {
   final OcrExtractor _ocrExtractor;
   final TranscriptionExtractor _transcriptionExtractor;
   final TranscriptionPipeline? _transcriptionPipeline;
+  final AsrEngine? _asrEngine;
   final String modelId;
 
   /// Byte ceiling applied to local files before they are read; see
@@ -175,7 +176,8 @@ class DocumentExtractor {
             ),
         _transcriptionExtractor = transcriptionExtractor ??
             TranscriptionExtractor(llmService: llmService, modelId: modelId, localeName: localeName, asrEngine: asrEngine),
-        _transcriptionPipeline = transcriptionPipeline;
+        _transcriptionPipeline = transcriptionPipeline,
+        _asrEngine = asrEngine;
 
   Future<Result<ExtractionResult>> extractText({
     required String rawContent,
@@ -262,6 +264,7 @@ class DocumentExtractor {
       chunks: cappedChunks,
       figures: cappedFigures,
       truncated: true,
+      warnings: result.warnings,
       truncationNote: 'Content truncated to $maxCharsPerSource characters '
           '(source exceeds token ceiling). Some material may be missing.',
     );
@@ -327,25 +330,33 @@ class DocumentExtractor {
   /// the URI path as `extractedText`.
   static bool _isFileUri(String value) => value.startsWith('file://');
 
-  /// Rejects a local file above [maxInputBytes] before any of its bytes are
-  /// buffered (#494, #3355). Returns null when the file is within the ceiling.
+  /// Rejects a local file above the effective ceiling before any of its
+  /// bytes are buffered (#494, #3355, #4140). The effective ceiling is the
+  /// smaller of [maxInputBytes] and the optional [formatCeiling]: a parser
+  /// limit (e.g. [PdfExtractor.maxFileBytes]) must never be widened by the
+  /// generic ingestion ceiling, and a stricter configured ceiling keeps
+  /// winning. Returns null when the file is within the ceiling.
   /// The caller must have checked that [file] exists; a stat failure
   /// propagates to the caller's error handling.
   Future<ExtractionResult?> _rejectOversizedFile(
     File file,
-    String filePath,
-  ) async {
+    String filePath, {
+    int? formatCeiling,
+  }) async {
     final fileLength = await file.length();
-    if (fileLength <= maxInputBytes) return null;
+    final limit = formatCeiling != null && formatCeiling < maxInputBytes
+        ? formatCeiling
+        : maxInputBytes;
+    if (fileLength <= limit) return null;
     _logger.w(
       'Rejecting "$filePath": $fileLength bytes exceeds the '
-      '$maxInputBytes-byte ingestion ceiling',
+      '$limit-byte ingestion ceiling',
     );
     return ExtractionResult(
       text: '',
       extractionMethod: 'file_too_large',
       errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
-          'the ${_formatBytes(maxInputBytes)} limit for a single '
+          'the ${_formatBytes(limit)} limit for a single '
           'source. Split or compress it and try again.',
     );
   }
@@ -637,6 +648,62 @@ class DocumentExtractor {
     return true;
   }
 
+  /// Reads the archive entry [resolvedPath] only if it can still fit the
+  /// per-source figure budget, then applies the same budget gate as every
+  /// other extractor (#4026, #937). The count cap and the entry's declared
+  /// size against the remaining total-byte budget are checked *before*
+  /// `content` inflates the entry, so a document referencing many
+  /// over-budget images is never inflated one by one.
+  ///
+  /// This is the production gate of the DOCX collector; it is
+  /// `@visibleForTesting` only so the pre-read bound can be asserted with a
+  /// counting byte list.
+  @visibleForTesting
+  static bool addArchiveFigureWithinBudget(
+    Archive archive,
+    String resolvedPath,
+    List<SourceFigure> figures, {
+    int pageNumber = 0,
+    String caption = '',
+    String mimeType = '',
+    String source = 'office',
+  }) {
+    if (resolvedPath.isEmpty) return false;
+    if (figures.length >= maxFiguresPerSource) {
+      _logger.w(
+        'Skipping archive figure ${redactPath(resolvedPath)}: per-source '
+        'figure count budget $maxFiguresPerSource reached',
+      );
+      return false;
+    }
+    var totalBytes = 0;
+    for (final kept in figures) {
+      totalBytes += kept.bytes.length;
+    }
+    final remainingBytes = maxTotalFigureBytes - totalBytes;
+    for (final file in archive.files) {
+      if (file.name != resolvedPath) continue;
+      if (file.size > remainingBytes) {
+        _logger.w(
+          'Skipping archive figure ${redactPath(resolvedPath)}: declared '
+          '${file.size} bytes exceeds remaining total figure budget '
+          '$remainingBytes',
+        );
+        return false;
+      }
+      break;
+    }
+    final figure = _readArchiveFigureSafely(
+      archive,
+      resolvedPath,
+      pageNumber: pageNumber,
+      caption: caption,
+      mimeType: mimeType,
+      source: source,
+    );
+    return _addFigureWithinBudget(figures, figure);
+  }
+
   /// Applies [_addFigureWithinBudget] to an existing figure list,
   /// preserving order. Used as the final gate in [_truncateIfExceeds]
   /// so no extraction path can persist figures over budget.
@@ -904,8 +971,16 @@ class DocumentExtractor {
       if (await file.exists()) {
         try {
           // #494: reject oversized inputs before buffering the whole file
-          // (and before the PDF parser makes its second full copy).
-          final oversized = await _rejectOversizedFile(file, filePath);
+          // (and before the PDF parser makes its second full copy). A .pdf
+          // also honors the parser's stricter ceiling (#4140): a 50-100 MB
+          // PDF used to be buffered here only to be rejected as unreadable.
+          final oversized = await _rejectOversizedFile(
+            file,
+            filePath,
+            formatCeiling: _extensionOf(filePath) == 'pdf'
+                ? PdfExtractor.maxFileBytes
+                : null,
+          );
           if (oversized != null) return oversized;
           final bytes = await file.readAsBytes();
           final isZip = bytes.length >= 4 &&
@@ -927,9 +1002,14 @@ class DocumentExtractor {
               }
               final (text, figures) = extracted.data!;
               if (text.isNotEmpty) {
-                final chunks = _chunkContent(text);
+                // #4155: chunks feed chunk classification and question
+                // generation, so strip image placeholders before chunking --
+                // not only on the text field -- to keep the no-leak invariant
+                // for every downstream field. Figures stay as collected.
+                final cleanText = stripImagePlaceholders(text);
+                final chunks = _chunkContent(cleanText);
                 return ExtractionResult(
-                  text: stripImagePlaceholders(text),
+                  text: cleanText,
                   extractionMethod: '${extension}_parsed',
                   pageCount: chunks.isNotEmpty ? chunks.length : null,
                   chunks: chunks,
@@ -1071,6 +1151,27 @@ class DocumentExtractor {
                 errorKind: pdfErrorKind,
                 errorMessage: pdfResult.error ??
                     'The PDF is password-protected and cannot be read.',
+              );
+            }
+            // A known PDF that could not be read (over the parser ceiling,
+            // corrupt, or unreadable bytes) must surface the typed failure
+            // instead of the binary-container gate's "scanned or image-only"
+            // advice, which can never help (#4140). Scoped to .pdf: the
+            // probe above also runs for non-ZIP unknown extensions, which
+            // legitimately fall back to plain text below.
+            if (pdfErrorKind == ResultErrorKind.unreadableFile &&
+                extension == 'pdf') {
+              _logger.w(
+                'PDF extraction reported an unreadable document; '
+                'not falling back to raw file text',
+              );
+              return ExtractionResult(
+                text: '',
+                extractionMethod: 'pdf',
+                errorKind: pdfErrorKind,
+                errorMessage: pdfResult.error ??
+                    'The PDF could not be read. It may be corrupt, '
+                        'password-protected, or too large.',
               );
             }
             if (pdfErrorKind == ResultErrorKind.noTextFound) {
@@ -1252,6 +1353,7 @@ class DocumentExtractor {
         extractionMethod: 'web_no_content',
         errorMessage: 'This web URL could not be scraped for readable content. '
             'Fetch the page text first or paste the material directly.',
+        errorKind: ResultErrorKind.noTextFound,
       );
     }
     return ExtractionResult(text: rawContent, extractionMethod: 'web_direct');
@@ -1342,6 +1444,21 @@ class DocumentExtractor {
     }
 
     if (result.isError) {
+      // The pipeline marks a caption-less YouTube video as
+      // `youtube_captions_required` when an ASR engine is configured: the
+      // engine cannot fetch the YouTube audio stream here, so explain that
+      // instead of the generic no-captions failure (#1101).
+      if (result.extractionMethod == 'youtube_captions_required') {
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'youtube_captions_required',
+          errorMessage: 'No YouTube transcript was available. An ASR engine '
+              'is configured, but the YouTube audio stream cannot be fetched '
+              'for ASR transcription. Upload captions, a transcript, or the '
+              'audio file.',
+          durationSeconds: result.durationSeconds,
+        );
+      }
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
@@ -1353,12 +1470,32 @@ class DocumentExtractor {
     final effectiveUrl =
         (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
     if (isYouTubeUrl(effectiveUrl)) {
+      if (result.extractionMethod == 'youtube_invalid_url') {
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'youtube_invalid_url',
+          errorMessage: 'Invalid YouTube URL. Paste a valid '
+              'youtube.com/watch?v=... or youtu.be/... link.',
+          durationSeconds: null,
+        );
+      }
+      // Only claim no ASR engine is configured when that is actually true
+      // (#1101). Caption-less videos with a configured engine arrive as the
+      // typed `youtube_captions_required` failure handled above; a non-error
+      // empty result here must still not claim ASR is missing when it is
+      // available.
+      final asrAvailable = _asrEngine?.isAvailable ?? false;
       return ExtractionResult(
         text: '',
         extractionMethod: 'youtube_transcript_missing',
-        errorMessage: 'No YouTube transcript was available and no offline ASR '
-            'engine is configured. Add an ASR key, upload captions, or paste '
-            'the transcript.',
+        errorMessage: asrAvailable
+            ? 'No YouTube transcript was available. An ASR engine is '
+                'configured, but the video audio stream could not be '
+                'obtained for ASR transcription. Upload captions, a '
+                'transcript, or the audio file.'
+            : 'No YouTube transcript was available and no offline ASR '
+                'engine is configured. Add an ASR key, upload captions, or paste '
+                'the transcript.',
         durationSeconds: null,
       );
     }
@@ -1405,11 +1542,18 @@ class DocumentExtractor {
     }
 
     if (result.text.isNotEmpty) {
+      // #2147: a chunked run can return text AND an error (some chunks failed
+      // ASR). Keeping only the text would record the source as a clean success
+      // and silently drop the failed-chunk information, so carry it as a
+      // warning while keeping the partial transcript.
       return ExtractionResult(
         text: result.text,
         extractionMethod: result.extractionMethod,
         durationSeconds: result.durationSeconds,
         transcriptionConfidence: result.confidence,
+        warnings: result.isError
+            ? [_transcriptionFailureMessage(result.failure!)]
+            : const [],
       );
     }
 
@@ -2032,6 +2176,16 @@ class DocumentExtractor {
       }
     }
 
+    // Endnotes mirror footnotes (#1783): `word/endnotes.xml` must be
+    // read and appended, otherwise endnote text is silently dropped.
+    final endnotes = _extractDocxEndnotes(archive);
+    if (endnotes.isNotEmpty) {
+      buffer.writeln('\n---\n**Endnotes:**');
+      for (final entry in endnotes.entries) {
+        buffer.writeln('[${entry.key}] ${entry.value}');
+      }
+    }
+
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
   }
 
@@ -2140,6 +2294,7 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     final hasFootnoteRef = paragraph.findAllElements('w:footnoteReference').isNotEmpty;
+    final hasEndnoteRef = paragraph.findAllElements('w:endnoteReference').isNotEmpty;
 
     buffer.write(_docxParagraphText(paragraph));
 
@@ -2150,9 +2305,73 @@ class DocumentExtractor {
       }
     }
 
+    if (hasEndnoteRef) {
+      for (final ref in paragraph.findAllElements('w:endnoteReference')) {
+        final id = ref.getAttribute('w:id') ?? '?';
+        buffer.write(' [$id]');
+      }
+    }
+
     _collectDocxParagraphFigures(archive, paragraph, figures, seenImagePaths);
 
     buffer.writeln();
+  }
+
+  /// Whether [ancestor] is the nearest ancestor of [element] with local
+  /// name [localName] (#1773). Used to keep rows/cells of a nested table
+  /// from also being counted as rows/cells of the outer table (recursive
+  /// `findAllElements` would otherwise match them at every level and
+  /// emit nested text up to three times).
+  static bool _nearestAncestorIs(
+    XmlElement element,
+    String localName,
+    XmlElement ancestor,
+  ) {
+    for (final node in element.ancestorElements) {
+      if (node.name.local == localName) {
+        return identical(node, ancestor);
+      }
+    }
+    return false;
+  }
+
+  /// Cell text for one DOCX cell (#1773): paragraphs in document order,
+  /// with a nested `w:tbl` rendered exactly once via [_extractDocxTable]
+  /// instead of also being picked up by the outer row/cell searches.
+  String _docxCellText(
+    XmlElement cell,
+    Archive archive,
+    List<SourceFigure> figures,
+    Set<String> seenImagePaths,
+  ) {
+    final cellText = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 'tbl':
+          cellText.write(
+            _extractDocxTable(node, archive, figures, seenImagePaths),
+          );
+        case 'p':
+          cellText.write(_docxParagraphText(node));
+          _collectDocxParagraphFigures(
+            archive,
+            node,
+            figures,
+            seenImagePaths,
+          );
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final child in cell.nodes) {
+      writeNode(child);
+    }
+    return cellText.toString();
   }
 
   /// Collects every `a:blip` image embedded in [paragraph] (body or
@@ -2172,14 +2391,20 @@ class DocumentExtractor {
       final imagePath = _resolveDocxImagePath(archive, rId);
       if (imagePath.isEmpty) continue;
       if (!seenImagePaths.add(imagePath)) continue;
-      final figure = _readArchiveFigureSafely(
+      addArchiveFigureWithinBudget(
         archive,
         imagePath,
+        figures,
         caption: 'Figure (DOCX)',
       );
-      _addFigureWithinBudget(figures, figure);
     }
   }
+
+  /// Per-row ceiling on DOCX table padding columns (#3954). `w:gridSpan`
+  /// is a file-supplied count used directly as a loop bound; a crafted
+  /// document could otherwise demand billions of empty cells from a few
+  /// bytes. Real tables stay far below this.
+  static const int _maxDocxPaddingColumns = 1024;
 
   String _extractDocxTable(
     XmlElement table,
@@ -2188,28 +2413,44 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     final rows = <List<String>>[];
-    for (final row in table.findAllElements('w:tr')) {
+    for (final row in table.findAllElements('w:tr').where(
+          (row) => _nearestAncestorIs(row, 'tbl', table),
+        )) {
       final cells = <String>[];
-      for (final cell in row.findAllElements('w:tc')) {
-        final cellText = StringBuffer();
-        for (final paragraph in cell.findAllElements('w:p')) {
-          cellText.write(_docxParagraphText(paragraph));
-          // Images inside table cells are figures too (#1100).
-          _collectDocxParagraphFigures(
-            archive,
-            paragraph,
-            figures,
-            seenImagePaths,
-          );
-        }
+      var paddingColumns = 0;
+      var warnedSpan = false;
+      for (final cell in row.findAllElements('w:tc').where(
+            (cell) => _nearestAncestorIs(cell, 'tr', row),
+          )) {
+        cells.add(
+          _docxCellText(cell, archive, figures, seenImagePaths),
+        );
         final gridSpan = int.tryParse(
               cell.findAllElements('w:gridSpan').firstOrNull?.getAttribute('w:val') ??
                   '',
             ) ??
             1;
-        cells.add(cellText.toString());
-        for (var i = 1; i < (gridSpan > 0 ? gridSpan : 1); i++) {
-          cells.add('');
+        // #3954: `w:gridSpan` is a file-supplied loop bound. Real tables
+        // stay far below the budget; a crafted span is capped (logged
+        // once per row) instead of allocating its empty cells.
+        final wanted = gridSpan > 1 ? gridSpan - 1 : 0;
+        if (wanted > 0) {
+          final remaining = _maxDocxPaddingColumns - paddingColumns;
+          final allowed = wanted <= remaining
+              ? wanted
+              : (remaining > 0 ? remaining : 0);
+          if (allowed < wanted && !warnedSpan) {
+            warnedSpan = true;
+            _logger.w(
+              'DOCX w:gridSpan="$gridSpan" exceeds the '
+              '$_maxDocxPaddingColumns-column per-row padding budget; '
+              'extra empty cells dropped',
+            );
+          }
+          for (var i = 0; i < allowed; i++) {
+            cells.add('');
+          }
+          paddingColumns += allowed;
         }
       }
       rows.add(cells);
@@ -2308,16 +2549,43 @@ class DocumentExtractor {
   }
 
   Map<int, String> _extractDocxFootnotes(Archive archive) {
-    final footnotes = <int, String>{};
-    final footnotesFile = archive.files.firstWhere(
-      (f) => f.name == 'word/footnotes.xml',
+    return _extractDocxNotes(
+      archive,
+      'word/footnotes.xml',
+      'w:footnote',
+      'footnotes',
+    );
+  }
+
+  Map<int, String> _extractDocxEndnotes(Archive archive) {
+    return _extractDocxNotes(
+      archive,
+      'word/endnotes.xml',
+      'w:endnote',
+      'endnotes',
+    );
+  }
+
+  /// Shared footnotes/endnotes reader (#1783): both parts store one
+  /// element per note (`w:footnote` / `w:endnote`) keyed by `w:id` with
+  /// `w:p` paragraphs, so endnotes are handled exactly like footnotes
+  /// instead of being dropped.
+  Map<int, String> _extractDocxNotes(
+    Archive archive,
+    String path,
+    String elementName,
+    String label,
+  ) {
+    final notes = <int, String>{};
+    final notesFile = archive.files.firstWhere(
+      (f) => f.name == path,
       orElse: () => ArchiveFile('', 0, 0),
     );
-    if (footnotesFile.size == 0) return footnotes;
+    if (notesFile.size == 0) return notes;
 
     try {
-      final doc = XmlDocument.parse(utf8.decode(footnotesFile.content));
-      for (final fn in doc.findAllElements('w:footnote')) {
+      final doc = XmlDocument.parse(utf8.decode(notesFile.content));
+      for (final fn in doc.findAllElements(elementName)) {
         final idStr = fn.getAttribute('w:id');
         if (idStr == null) continue;
         final id = int.tryParse(idStr);
@@ -2333,13 +2601,13 @@ class DocumentExtractor {
           }
         }
         if (text.isNotEmpty) {
-          footnotes[id] = text.toString();
+          notes[id] = text.toString();
         }
       }
     } catch (e) {
-      _logger.w('Failed to extract DOCX footnotes: $e');
+      _logger.w('Failed to extract DOCX $label: $e');
     }
-    return footnotes;
+    return notes;
   }
 
   /// Normalizes a ZIP entry path: drops empty and `.` segments and
@@ -2406,7 +2674,11 @@ class DocumentExtractor {
       if (containerXml.isEmpty) return ('', const []);
 
       final container = XmlDocument.parse(containerXml);
-      final rootfile = container.findAllElements('rootfile').firstOrNull;
+      // Match by local name (#1772): a prefixed rootfile must not yield
+      // an empty lookup.
+      final rootfile = container
+          .findAllElements('rootfile', namespace: '*')
+          .firstOrNull;
       if (rootfile == null) return ('', const []);
 
       final opfPathRaw = rootfile.getAttribute('full-path') ?? '';
@@ -2426,14 +2698,17 @@ class DocumentExtractor {
           ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1)
           : '';
 
-      final spineItemRefs = opf.findAllElements('itemref')
+      // Match by local name (#1772): valid OPFs may prefix every element
+      // (`<opf:package><opf:spine><opf:itemref .../>`); a qualified-name
+      // search finds nothing and the EPUB falls back to raw ZIP bytes.
+      final spineItemRefs = opf.findAllElements('itemref', namespace: '*')
           .map((e) => e.getAttribute('idref'))
           .whereType<String>()
           .toList();
 
       final manifestItems = <String, String>{};
       final manifestMediaTypes = <String, String>{};
-      for (final item in opf.findAllElements('item')) {
+      for (final item in opf.findAllElements('item', namespace: '*')) {
         final id = item.getAttribute('id');
         final href = item.getAttribute('href');
         if (id != null && href != null) {
@@ -2605,11 +2880,21 @@ class DocumentExtractor {
     return a.name.compareTo(b.name);
   }
 
+  /// The XLSX format's column ceiling: XFD (16384 columns) is the last
+  /// addressable column (#3954). References past it are malformed and are
+  /// rejected before they can size a row allocation.
+  static const int _xlsxMaxColumns = 16384;
+
   /// Converts the column letters of an XLSX cell reference (`A1`, `Z3`,
-  /// `AA7`) to a 0-based column index (#2329). Returns null when the
-  /// reference carries no leading column letters.
-  static int? _xlsxColumnIndex(String? cellRef) {
-    if (cellRef == null) return null;
+  /// `AA7`) to a 0-based column index (#2329).
+  ///
+  /// Returns `(null, false)` when the reference carries no leading column
+  /// letters, and `(null, true)` when it names a column beyond the XLSX
+  /// format maximum (#3954): the caller places the cell in sequence and
+  /// logs the malformed reference once per row instead of sizing a row
+  /// allocation from it.
+  static (int?, bool) _xlsxColumnIndex(String? cellRef) {
+    if (cellRef == null) return (null, false);
     var column = 0;
     var seenLetter = false;
     for (var i = 0; i < cellRef.length; i++) {
@@ -2620,8 +2905,9 @@ class DocumentExtractor {
       seenLetter = true;
       final letter = (isUpper ? code - 0x41 : code - 0x61) + 1;
       column = column * 26 + letter;
+      if (column > _xlsxMaxColumns) return (null, true);
     }
-    return seenLetter ? column - 1 : null;
+    return (seenLetter ? column - 1 : null, false);
   }
 
   /// The number at the end of an OOXML part name
@@ -2653,8 +2939,29 @@ class DocumentExtractor {
           final ssDoc = XmlDocument.parse(sharedStringsXml);
           var index = 0;
           for (final si in ssDoc.findAllElements('si')) {
-            final textParts = si.findAllElements('t').map((t) => t.innerText).join();
-            sharedStrings[index++] = textParts;
+            // Join only base `t` runs (#1784): `<t>` inside `<rPh>`
+            // (phonetic/furigana reading) or `<phoneticPr>` is not part of
+            // the cell value, e.g.
+            // `<si><t>漢字</t><rPh><t>かんじ</t></rPh></si>` must round-trip
+            // as `漢字`, not `漢字かんじ`.
+            final textParts = StringBuffer();
+            void writeSharedStringNode(XmlNode node) {
+              if (node is! XmlElement) return;
+              final local = node.name.local;
+              if (local == 'rPh' || local == 'phoneticPr') return;
+              if (local == 't') {
+                textParts.write(node.innerText);
+                return;
+              }
+              for (final child in node.nodes) {
+                writeSharedStringNode(child);
+              }
+            }
+
+            for (final child in si.nodes) {
+              writeSharedStringNode(child);
+            }
+            sharedStrings[index++] = textParts.toString();
           }
         } catch (e) {
           _logger.w('Skipping unreadable XLSX shared strings: $e');
@@ -2743,8 +3050,19 @@ class DocumentExtractor {
           final cellsByColumn = <int, String>{};
           var maxColumn = -1;
           var nextColumn = 0;
+          var warnedOutOfRangeRef = false;
           for (final cell in row.findAllElements('c')) {
-            final column = _xlsxColumnIndex(cell.getAttribute('r')) ?? nextColumn;
+            final ref = cell.getAttribute('r');
+            final (refColumn, refOutOfRange) = _xlsxColumnIndex(ref);
+            if (refOutOfRange && !warnedOutOfRangeRef) {
+              warnedOutOfRangeRef = true;
+              _logger.w(
+                'XLSX cell reference "$ref" is beyond the '
+                '$_xlsxMaxColumns-column format limit; placing this cell in '
+                'sequence',
+              );
+            }
+            final column = refColumn ?? nextColumn;
             nextColumn = column + 1;
             if (column > maxColumn) maxColumn = column;
 
@@ -2827,11 +3145,13 @@ class DocumentExtractor {
         .where((f) => f.name.startsWith('ppt/slides/slide') && f.name.endsWith('.xml'))
         .toList()
       ..sort(_comparePartNames);
+    // #4119: part names are creation order; iterate presentation order.
+    final orderedSlideFiles = _orderPptxSlides(archive, slideFiles);
 
     var slideNumber = 0;
     var slideCount = 0;
     var failedSlides = 0;
-    for (final slideFile in slideFiles) {
+    for (final slideFile in orderedSlideFiles) {
       slideNumber++;
       slideCount++;
       final String xmlContent;
@@ -2875,6 +3195,65 @@ class DocumentExtractor {
     return Result.success(
       (stripImagePlaceholders(buffer.toString().trim()), figures),
     );
+  }
+
+  /// Orders PPTX slide parts the way the deck presents them (#4119).
+  ///
+  /// PowerPoint keeps part names stable when slides are moved, so
+  /// `ppt/slides/slideN.xml` order is creation order, not the order the
+  /// student sees. The visible order lives in `ppt/presentation.xml`
+  /// `<p:sldIdLst>`, whose `r:id` entries resolve through
+  /// `ppt/_rels/presentation.xml.rels` to the slide parts (the XLSX path
+  /// resolves workbook order the same way, :2590). Slides that metadata
+  /// does not cover keep their part-name order after the resolved ones;
+  /// missing or invalid metadata returns [slideFiles] unchanged.
+  List<ArchiveFile> _orderPptxSlides(
+    Archive archive,
+    List<ArchiveFile> slideFiles,
+  ) {
+    if (slideFiles.length < 2) return slideFiles;
+    final presentationFile = archive.files.firstWhere(
+      (f) => f.name == 'ppt/presentation.xml',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    final relsFile = archive.files.firstWhere(
+      (f) => f.name == 'ppt/_rels/presentation.xml.rels',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    if (presentationFile.size == 0 || relsFile.size == 0) return slideFiles;
+    try {
+      final targets = <String, String>{};
+      for (final rel in XmlDocument.parse(
+        utf8.decode(relsFile.content),
+      ).findAllElements('Relationship')) {
+        final id = rel.getAttribute('Id');
+        final target = rel.getAttribute('Target');
+        if (id == null || target == null) continue;
+        targets[id] = target.startsWith('/')
+            ? _normalizeZipPath(target)
+            : _normalizeZipPath('ppt/$target');
+      }
+      final slidesByName = {for (final file in slideFiles) file.name: file};
+      final ordered = <ArchiveFile>[];
+      final seen = <String>{};
+      // Match the `r:id` (not the numeric `id`) of each listed slide.
+      for (final slideId in XmlDocument.parse(
+        utf8.decode(presentationFile.content),
+      ).findAllElements('sldId', namespace: '*')) {
+        final rId = slideId.getAttribute('r:id');
+        final part = rId != null ? targets[rId] : null;
+        final file = part != null ? slidesByName[part] : null;
+        if (file != null && seen.add(file.name)) ordered.add(file);
+      }
+      if (ordered.isEmpty) return slideFiles;
+      for (final file in slideFiles) {
+        if (seen.add(file.name)) ordered.add(file);
+      }
+      return ordered;
+    } catch (e) {
+      _logger.w('Failed to read PPTX presentation order: $e');
+      return slideFiles;
+    }
   }
 
   /// Resolves [rId] from the relationship part of the slide [slidePath]
@@ -3111,6 +3490,33 @@ class DocumentExtractor {
     }
   }
 
+  /// Cell text for one ODT cell (#1773): paragraphs in document order,
+  /// with a nested `table:table` rendered exactly once via
+  /// [_extractOdtTable] instead of also being picked up by the outer
+  /// row/cell searches.
+  String _odtCellText(XmlElement cell, _OdtExpansionBudget budget) {
+    final cellText = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 'table':
+          cellText.write(_extractOdtTable(node, budget));
+        case 'p':
+          cellText.write(_odtParagraphText(node, budget));
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final child in cell.nodes) {
+      writeNode(child);
+    }
+    return cellText.toString();
+  }
+
   String _extractOdtTable(XmlElement table, _OdtExpansionBudget budget) {
     // Rows are kept compact as (text, copies) pairs: expanding the repeats
     // into one list entry per copy up front would allocate exactly the
@@ -3122,7 +3528,9 @@ class DocumentExtractor {
     // the separator line built from it.
     final rows = <List<({String text, int copies})>>[];
     var maxCols = 0;
-    for (final row in table.findAllElements('table:table-row')) {
+    for (final row in table.findAllElements('table:table-row').where(
+          (row) => _nearestAncestorIs(row, 'table', table),
+        )) {
       final cells = <({String text, int copies})>[];
       var cols = 0;
       for (final cell in row.childElements) {
@@ -3145,11 +3553,7 @@ class DocumentExtractor {
           }
           continue;
         }
-        final cellText = StringBuffer();
-        for (final paragraph in cell.findAllElements('text:p')) {
-          cellText.write(_odtParagraphText(paragraph, budget));
-        }
-        final text = cellText.toString();
+        final text = _odtCellText(cell, budget);
         final copies = budget.takeCopies(
           repeat > 0 ? repeat : 0,
           text.length + 3,
@@ -3390,7 +3794,11 @@ class DocumentExtractor {
   void dispose() {
     _ocrExtractor.dispose();
     _transcriptionExtractor.dispose();
-    _transcriptionPipeline?.dispose();
+    // The transcription pipeline is injected and owned by
+    // transcriptionPipelineProvider, which registers its own onDispose.
+    // Disposing it here would close the shared http client and leave the
+    // provider handing the same dead instance to the replacement extractor
+    // on the next rebuild (#2537).
   }
 
   String _detectMimeType(String filePath) {

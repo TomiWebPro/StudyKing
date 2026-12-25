@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -34,6 +36,7 @@ class LoadingIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final archive = R99Style.maybeOf(context);
     return Semantics(
       liveRegion: announce,
       excludeSemantics: true,
@@ -50,10 +53,17 @@ class LoadingIndicator extends StatelessWidget {
                     (strokeWidth <= 2
                         ? 12
                         : ResponsiveUtils.loadingSize(context)),
-                child: CircularProgressIndicator(
-                  strokeWidth: strokeWidth,
-                  color: color,
-                ),
+                child: archive != null
+                    ? Center(
+                        child: R99Pulse(
+                          color: color ?? archive.accentText,
+                          size: strokeWidth <= 2 ? 14 : 30,
+                        ),
+                      )
+                    : CircularProgressIndicator(
+                        strokeWidth: strokeWidth,
+                        color: color,
+                      ),
               ),
             ),
             if (message != null) ...[
