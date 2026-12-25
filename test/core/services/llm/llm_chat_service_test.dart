@@ -6152,18 +6152,18 @@ void main() {
       final client = _FakeHttpClient();
       final service = customService(client);
 
-      final events = await service
-          .chatStream(message: 'Hello', modelId: 'my-model')
-          .toList();
-
-      // Master's plain-text view localizes the typed setup error; the
-      // missing custom host is reported without any HTTP request.
-      expect(
-        events,
-        [
-          lookupAppLocalizations(const Locale('en'))
-              .llmSetupMissingCustomBaseUrl,
-        ],
+      // #1824: the plain-text view surfaces setup failures as a typed
+      // error, never as answer text; the missing custom host is reported
+      // without any HTTP request.
+      await expectLater(
+        service.chatStream(message: 'Hello', modelId: 'my-model'),
+        emitsError(
+          isA<LlmSetupException>().having(
+            (e) => e.reason,
+            'reason',
+            LlmSetupReason.customBaseUrlMissing,
+          ),
+        ),
       );
       expect(client.callCount, 0);
       expect(client.lastUrl, isNull);

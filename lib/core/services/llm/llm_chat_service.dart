@@ -1943,17 +1943,25 @@ class LlmService {
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
       cacheable: cacheable,
-    ).map((event) => switch (event) {
-          LlmStreamContent(:final text) => text,
-          // This view has no typed channel (#1824): a setup failure must
-          // surface as a typed error, never as text an existing caller would
-          // persist or speak as the assistant's answer. Typed consumers
-          // handle [LlmStreamSetupError] themselves (#1904); UI callers
-          // localize [LlmSetupException] at the boundary.
-          LlmStreamSetupError(:final issue) =>
-            throw LlmSetupException.fromIssue(issue),
-          LlmStreamDone() => null,
-        }).where((text) => text != null).cast<String>();
+    ).transform(
+      StreamTransformer<LlmStreamEvent, String>.fromHandlers(
+        handleData: (event, sink) {
+          switch (event) {
+            case LlmStreamContent(:final text):
+              sink.add(text);
+            // This view has no typed channel (#1824): a setup failure must
+            // surface as a typed error, never as text an existing caller
+            // would persist or speak as the assistant's answer. Typed
+            // consumers handle [LlmStreamSetupError] themselves (#1904); UI
+            // callers localize [LlmSetupException] at the boundary.
+            case LlmStreamSetupError(:final issue):
+              sink.addError(LlmSetupException.fromIssue(issue));
+            case LlmStreamDone():
+              break;
+          }
+        },
+      ),
+    );
   }
 
   String _cacheInput(
