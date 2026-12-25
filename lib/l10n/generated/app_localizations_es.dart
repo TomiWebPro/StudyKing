@@ -4680,6 +4680,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dismissAllMissed => 'Descartar todas las perdidas';
 
   @override
+  String get dismissAllMissedConfirm =>
+      '¿Descartar todas las lecciones perdidas? Se marcarán como canceladas y no se puede deshacer.';
+
+  @override
   String get dismissSession => 'Descartar sesión';
 
   @override
