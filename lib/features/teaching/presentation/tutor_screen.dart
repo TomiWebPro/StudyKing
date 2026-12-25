@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -14,6 +15,9 @@ import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/errors/handlers.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart'
+    show LlmSetupException;
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart'
@@ -576,23 +580,35 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       if (!mounted) return;
       // ignore: use_build_context_synchronously
       final l10n = AppLocalizations.of(context)!;
-      final errorStr = e.toString();
-      final providerName = manager.providerName;
-      String userMessage;
-      if (errorStr.contains('timed out')) {
-        userMessage = l10n.providerTimedOut(providerName);
-      } else if (errorStr.contains('Connection refused') ||
-          errorStr.contains('SocketException')) {
-        userMessage = l10n.providerConnectionFailed(providerName);
+      if (e is LlmSetupException) {
+        // Setup failures are not answers (#1824): show the localized setup
+        // prompt as transient UI feedback, never persist it into
+        // conversation memory and never speak it. The manager persisted the
+        // student message; the empty streaming placeholder is dropped by
+        // rebuilding from its history.
+        _finishStreamingExchange();
+        setState(() {});
+        AppErrorHandler.showError(context, e.localizedMessage(l10n));
+        _scrollToBottom();
       } else {
-        userMessage = l10n.responseInterrupted;
+        final errorStr = e.toString();
+        final providerName = manager.providerName;
+        String userMessage;
+        if (errorStr.contains('timed out')) {
+          userMessage = l10n.providerTimedOut(providerName);
+        } else if (errorStr.contains('Connection refused') ||
+            errorStr.contains('SocketException')) {
+          userMessage = l10n.providerConnectionFailed(providerName);
+        } else {
+          userMessage = l10n.responseInterrupted;
+        }
+        await manager.addAssistantMessage(userMessage);
+        if (!mounted) return;
+        _finishStreamingExchange();
+        _retryMessage = text;
+        setState(() {});
+        _scrollToBottom();
       }
-      await manager.addAssistantMessage(userMessage);
-      if (!mounted) return;
-      _finishStreamingExchange();
-      _retryMessage = text;
-      setState(() {});
-      _scrollToBottom();
     }
 
     if (mounted) {
@@ -1347,7 +1363,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         appBar: ScreenAppBar(
           toolbarHeight: ScreenAppBar.heightFor(context),
           maxWidth: ResponsiveUtils.formMaxWidth,
-          title: Text(widget.topicTitle),
+          title: N77Head(widget.topicTitle),
           commands: [
             if (_isInitialized && _manager != null) ...[
               if (_lessonBlocks.isNotEmpty)

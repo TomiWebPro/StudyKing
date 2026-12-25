@@ -1102,7 +1102,7 @@ class PlannerService {
       final roadmap = result.data;
       if (roadmap == null) return Result.success(null);
 
-      final now = DateTime.now();
+      final now = _clock.now();
       final plannedVsActual = Map<String, double>.from(roadmap.plannedVsActual ?? {});
 
       final updatedMilestones = roadmap.milestones.map((m) {
@@ -1564,7 +1564,7 @@ class PlannerService {
       // stale one instead.
       return Result.success(false);
     }
-    if (!session.startTime.isAfter(DateTime.now())) return Result.success(false);
+    if (!session.startTime.isAfter(_clock.now())) return Result.success(false);
     final result = await ns.scheduleLessonReminder(
       sessionId: session.id,
       lessonTitle:
@@ -2585,7 +2585,7 @@ class PlannerService {
         );
       }
       final records = recordsResult.data ?? [];
-      final now = DateTime.now();
+      final now = _clock.now();
       final todayStart = now.dateOnly;
 
       int actualMinutesToday = 0;

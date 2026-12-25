@@ -201,28 +201,34 @@ class _FakeMasteryGraphService extends MasteryGraphService {
     return Result.success(List.from(_weakTopics));
   }
 
+  // Baseline/delta snapshots read all topics (#1619); serve the same
+  // fixture list so existing delta tests keep their before/after values.
   @override
   Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
     return Result.success(List.from(_weakTopics));
   }
 }
 
-/// Weak topics fail to load (baseline capture failure); all-topic states
-/// are still available so a test can prove the delta is skipped anyway.
-class _FailingWeakTopicsMasteryGraphService extends MasteryGraphService {
+/// The pre-practice baseline capture fails (first all-topic read); later
+/// all-topic reads still serve [allTopics] so a test can prove the delta is
+/// skipped and the after-state never read without a baseline (#2645).
+class _FailingBaselineMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> allTopics;
   int allTopicReads = 0;
 
-  _FailingWeakTopicsMasteryGraphService(this.allTopics);
+  _FailingBaselineMasteryGraphService(this.allTopics);
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
-    return Result.failure('mastery unavailable');
+    return Result.success(const <MasteryState>[]);
   }
 
   @override
   Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
     allTopicReads++;
+    if (allTopicReads == 1) {
+      return Result.failure('mastery unavailable');
+    }
     return Result.success(List.from(allTopics));
   }
 }
@@ -286,6 +292,28 @@ class _MutableMasteryGraphService extends MasteryGraphService {
       Result.success(List.from(allTopics ?? weakTopics));
 }
 
+/// Throws on the first [getAllTopicMastery] call (the pre-practice
+/// baseline capture) and serves [topics] afterwards, simulating a
+/// transient capture failure (#1619).
+class _FailFirstCaptureMasteryGraphService extends MasteryGraphService {
+  final List<MasteryState> topics;
+  bool _failedOnce = false;
+  _FailFirstCaptureMasteryGraphService(this.topics);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async =>
+      Result.success(const <MasteryState>[]);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+    if (!_failedOnce) {
+      _failedOnce = true;
+      throw Exception('Mastery capture unavailable');
+    }
+    return Result.success(List.from(topics));
+  }
+}
+
 /// Keeps `getWeakTopics` pending until [gate] completes, so a test can
 /// double-tap Weak Areas while the read is in flight (#2386).
 class _GatedMasteryGraphService extends MasteryGraphService {
@@ -307,9 +335,10 @@ class _GatedMasteryGraphService extends MasteryGraphService {
       Result.success(List.from(weakTopics));
 }
 
-/// Returns immediately on the first call (the pre-practice snapshot)
-/// and blocks every later call until [gate] completes, so a test can pop
-/// the screen while inline-practice completion is in flight (#1620).
+/// Returns immediately on the first mastery read (the pre-practice
+/// snapshot) and blocks every later read until [gate] completes, so a
+/// test can pop the screen while inline-practice completion is in
+/// flight (#1620). The screen snapshots via [getAllTopicMastery].
 class _SecondCallGatedMasteryGraphService extends MasteryGraphService {
   final Completer<void> gate = Completer<void>();
   final List<MasteryState> weakTopics;
@@ -343,6 +372,13 @@ class _ScriptedMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+    final index = callCount < _responses.length ? callCount : _responses.length - 1;
+    callCount++;
+    return _responses[index];
+  }
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
     final index = callCount < _responses.length ? callCount : _responses.length - 1;
     callCount++;
     return _responses[index];
@@ -631,13 +667,16 @@ class _FakeFocusSessionRepository extends FocusSessionRepository {
   }
 }
 
-// Delayed-save fake for the #2700 double-tap test: save() blocks on
-// [saveGate] so the completion flow stays in flight while a second
-// Close tap is issued.
+// Delayed-save fake for the #2700/#1153 double-tap tests: save() blocks on
+// [saveGate] (optionally supplied as `gate`) so the completion flow stays
+// in flight while a second Close tap is issued.
 class _DelayedFocusSessionRepository extends FocusSessionRepository {
+  _DelayedFocusSessionRepository({Completer<void>? gate})
+      : saveGate = gate ?? Completer<void>();
+
   int saveAttempts = 0;
   final List<FocusSession> saved = [];
-  final Completer<void> saveGate = Completer<void>();
+  final Completer<void> saveGate;
   FocusSession? _latest;
 
   @override
@@ -1878,6 +1917,159 @@ void main() {
       expect(find.text('t1: +80.0%'), findsNothing);
     });
 
+    testWidgets('mastery deltas cover improved, regressed and newly weak topics (#1619)',
+        (tester) async {
+      MasteryState stateFor(String topicId, double accuracy) => MasteryState(
+            studentId: 'test-student',
+            topicId: topicId,
+            accuracy: accuracy,
+            lastAttempt: _now,
+            lastUpdated: _now,
+          );
+      // Before practice: t1 weak (0.5), t2 strong (0.85).
+      final topics = [stateFor('t1', 0.5), stateFor('t2', 0.85)];
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _MutableMasteryGraphService(topics),
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      await tester.tap(find.text('Four'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // After practice: t1 improved past the weak threshold (0.5 -> 0.8),
+      // t2 regressed into weak territory (0.85 -> 0.6), and t3 became
+      // weak with no pre-practice baseline (0.4, newly present).
+      topics
+        ..clear()
+        ..addAll([stateFor('t1', 0.8), stateFor('t2', 0.6), stateFor('t3', 0.4)]);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data, isNotNull);
+      final changes = latest.data!.data!.masteryChanges;
+      // Improved past 0.7: positive delta is kept, not lost.
+      expect(changes['t1'], closeTo(0.3, 1e-9));
+      // Regressed from above the weak threshold: negative delta.
+      expect(changes['t2'], closeTo(-0.25, 1e-9));
+      // Newly weak with no baseline: no fabricated +0.4 "improvement".
+      expect(changes.containsKey('t3'), isFalse);
+    });
+
+    testWidgets('failed mastery capture emits no deltas from stale baselines (#1619)',
+        (tester) async {
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FailFirstCaptureMasteryGraphService([halfAccuracyTopic()]),
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      await answerAndCompleteInlinePractice(tester);
+
+      // Non-silent unknown state (#1152): a failed capture is surfaced to
+      // the student, not turned into an empty success.
+      expect(find.text('Mastery changes unavailable for this session'),
+          findsOneWidget);
+      // The pre-practice capture failed, so there is no baseline: the
+      // saved session must not report t1's absolute 0.5 accuracy (or a
+      // delta against a previous session's snapshot) as a change.
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data, isNotNull);
+      expect(latest.data!.data!.masteryChanges.containsKey('t1'), isFalse);
+    });
+
+    testWidgets('double tap on Close persists exactly one focus session (#1153)',
+        (tester) async {
+      final gate = Completer<void>();
+      final focusSessionRepo = _DelayedFocusSessionRepository(gate: gate);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([halfAccuracyTopic()]),
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      await tester.tap(find.text('Four'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final closeButton = find.widgetWithText(FilledButton, 'Close');
+      expect(closeButton, findsOneWidget);
+      await tester.tap(closeButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      // First save is now in flight behind the gate.
+      expect(focusSessionRepo.saveAttempts, 1);
+
+      // Second tap while the save is in flight must not save again.
+      await tester.tap(closeButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(focusSessionRepo.saveAttempts, 1);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(focusSessionRepo.saveAttempts, 1);
+      expect(focusSessionRepo.saved, isNotNull);
+    });
+
     testWidgets('a topic that only appears after practice produces no mastery delta (#619)',
         (tester) async {
       final weakTopics = <MasteryState>[];
@@ -2189,7 +2381,7 @@ void main() {
         focusSessionRepo: focusSessionRepo,
       ));
 
-      // Start inline practice: the first getWeakTopics call (baseline
+      // Start inline practice: the first getAllTopicMastery call (baseline
       // snapshot) resolves immediately.
       await tester.tap(find.text('Math'));
       await tester.pump();
@@ -2212,7 +2404,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       // Close starts the completion, which blocks on the second
-      // getWeakTopics call.
+      // getAllTopicMastery call.
       await tester.tap(find.widgetWithText(FilledButton, 'Close'));
       await tester.pump();
       expect(mastery.callCount, 2);
@@ -2268,7 +2460,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       // Close starts the completion, which blocks on the second
-      // getWeakTopics call.
+      // getAllTopicMastery call.
       await tester.tap(find.widgetWithText(FilledButton, 'Close'));
       await tester.pump();
       expect(mastery.callCount, 2);
@@ -2433,7 +2625,7 @@ void main() {
     testWidgets('failed baseline capture leaves masteryChanges empty (#2645)',
         (tester) async {
       final masteryGraph =
-          _FailingWeakTopicsMasteryGraphService([stateFor('t1', 0.8)]);
+          _FailingBaselineMasteryGraphService([stateFor('t1', 0.8)]);
       final focusSessionRepo = _FakeFocusSessionRepository();
       await pumpScreen(tester, _buildApp(
         child: const FocusTimerScreen(),
@@ -2454,8 +2646,9 @@ void main() {
       final latest = await focusSessionRepo.getLatest('test-student');
       expect(latest.data, isNotNull);
       expect(latest.data!.data!.masteryChanges, isEmpty);
-      // Without a baseline the after-state is never even read.
-      expect(masteryGraph.allTopicReads, 0);
+      // Without a baseline the after-state is never even read: only the
+      // failed baseline capture hit the all-topic read.
+      expect(masteryGraph.allTopicReads, 1);
       expect(find.text('Mastery Change'), findsNothing);
     });
   });

@@ -7,7 +7,10 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_agent_providers.dart'
     show ProviderSwitchController;
@@ -37,6 +40,13 @@ class FakeSettingsRepository implements SettingsRepository {
   /// first (mirroring the real repository), so secure-storage failures
   /// propagate as `Result.failure` instead of thrown exceptions.
   SecureApiKeyService? keysService;
+
+  @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async =>
+      Result.success(null);
 
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
@@ -252,6 +262,7 @@ Widget buildApiConfigScreen({
   bool pushApiConfig = false,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
+  http.Client Function()? httpClientFactory,
   LlmUsageMeter? usageMeter,
   LlmTaskManager? taskManager,
   Locale locale = const Locale('en'),
@@ -272,6 +283,8 @@ Widget buildApiConfigScreen({
       backupModelProvider.overrideWith((ref) => initialBackupModel),
       secureApiKeyServiceProvider
           .overrideWith((ref) => secureApiKeyService ?? FakeSecureApiKeyService()),
+      if (httpClientFactory != null)
+        llmHttpClientFactoryProvider.overrideWithValue(httpClientFactory),
       llmUsageMeterProvider
           .overrideWith((ref) => usageMeter ?? FakeRecordingUsageMeter()),
       llmTaskManagerProvider.overrideWith((ref) => taskManager ?? LlmTaskManager()),
@@ -317,6 +330,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  http.Client Function()? httpClientFactory,
   bool pushApiConfig = false,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
@@ -337,6 +351,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    httpClientFactory: httpClientFactory,
     pushApiConfig: pushApiConfig,
     settingsRepository: settingsRepository,
     secureApiKeyService: secureApiKeyService,
@@ -1374,6 +1389,63 @@ void main() {
       final textField = find.byType(TextField).first;
       final widget = tester.widget<TextField>(textField);
       expect(widget.obscureText, isTrue);
+    });
+
+    group('Secret Field Hardening (#1878)', () {
+      List<TextField> secretFields(WidgetTester tester) => tester
+          .widgetList<TextField>(find.byType(TextField))
+          .where((f) => f.keyboardType == TextInputType.visiblePassword)
+          .toList();
+
+      testWidgets('primary and backup key fields are secret fields', (tester) async {
+        await tester.pumpWidget(buildApiConfigScreen());
+        await tester.pumpAndSettle();
+
+        expect(secretFields(tester), hasLength(2));
+      });
+
+      testWidgets('key fields disable suggestions, autocorrect and IME learning',
+          (tester) async {
+        await tester.pumpWidget(buildApiConfigScreen());
+        await tester.pumpAndSettle();
+
+        for (final field in secretFields(tester)) {
+          expect(field.autocorrect, isFalse);
+          expect(field.enableSuggestions, isFalse);
+          expect(field.enableIMEPersonalizedLearning, isFalse);
+        }
+      });
+
+      testWidgets('revealed key keeps suggestions and IME learning disabled',
+          (tester) async {
+        await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-visible'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.visibility).first);
+        await tester.pumpAndSettle();
+
+        final revealed = secretFields(tester).first;
+        expect(revealed.obscureText, isFalse);
+        expect(revealed.autocorrect, isFalse);
+        expect(revealed.enableSuggestions, isFalse);
+        expect(revealed.enableIMEPersonalizedLearning, isFalse);
+      });
+
+      testWidgets('non-secret fields keep normal keyboard behaviour', (tester) async {
+        await tester.pumpWidget(buildApiConfigScreen());
+        await tester.pumpAndSettle();
+
+        final nonSecret = tester
+            .widgetList<TextField>(find.byType(TextField))
+            .where((f) => f.keyboardType != TextInputType.visiblePassword)
+            .toList();
+        expect(nonSecret, isNotEmpty);
+        for (final field in nonSecret) {
+          expect(field.autocorrect, isTrue);
+          expect(field.enableSuggestions, isTrue);
+          expect(field.enableIMEPersonalizedLearning, isTrue);
+        }
+      });
     });
 
     testWidgets('loadCurrentValues sets initial API key', (tester) async {
@@ -3291,6 +3363,206 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.textContaining('Connection failed'), findsOneWidget);
+      });
+    });
+
+    group('ApiConfigScreen - OpenCode Go Provider', () {
+      testWidgets('provider dropdown shows OpenCode Go', (tester) async {
+        await pumpApiConfigScreen(tester);
+
+        await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+        await tester.pumpAndSettle();
+
+        expect(find.text('OpenCode Go'), findsOneWidget);
+      });
+
+      testWidgets(
+          'selecting OpenCode Go auto-fills URL, updates key hint/label, and offers Go models to select and save',
+          (tester) async {
+        final navigatorObserver = TestNavigatorObserver();
+        await pumpApiConfigScreen(
+          tester,
+          initialBaseUrl: '',
+          initialSelectedModel: '',
+          navigatorObserver: navigatorObserver,
+          httpClientFactory: () => http_testing.MockClient(
+            (_) async => http.Response(
+              jsonEncode({
+                'object': 'list',
+                'data': [
+                  {'id': 'kimi-k3', 'name': 'Kimi K3', 'type': 'chat'},
+                  {'id': 'glm-5.3', 'name': 'GLM-5.3', 'type': 'chat'},
+                  {'id': 'text-embedding-3-small', 'name': 'text-embedding-3-small', 'type': 'embedding'},
+                ],
+              }),
+              200,
+            ),
+          ),
+        );
+
+        await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OpenCode Go').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('OpenCode Go API Key'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+          'https://opencode.ai/inference/go/openai/v1',
+        );
+
+        // User enters API key and selects a Go model without touching Base URL.
+        await tester.enterText(find.byType(TextField).at(0), 'oc_sk_test_123');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        expect(find.text('kimi-k3'), findsWidgets);
+        expect(find.text('glm-5.3'), findsWidgets);
+        expect(find.text('text-embedding-3-small'), findsNothing);
+        await tester.tap(find.text('kimi-k3').last);
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(fakeApiRepo.settings.apiBaseUrl, 'https://opencode.ai/inference/go/openai/v1');
+        expect(fakeApiRepo.settings.selectedModel, 'kimi-k3');
+        expect(navigatorObserver.poppedRoutes, isNotEmpty);
+      });
+
+      testWidgets('test connection with OpenCode Go succeeds when endpoint returns 200',
+          (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.openCodeGo,
+          initialBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          initialApiKey: 'oc_sk_test_123',
+          initialSelectedModel: 'kimi-k3',
+          httpClientFactory: () => http_testing.MockClient(
+            (_) async => http.Response(
+              jsonEncode({'data': [{'id': 'kimi-k3', 'type': 'chat'}]}),
+              200,
+            ),
+          ),
+        );
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        expect(counting.requestCount, greaterThanOrEqualTo(1));
+        expect(find.textContaining('Connection successful'), findsOneWidget);
+      });
+    });
+
+    group('ApiConfigScreen - Custom provider without base URL', () {
+      testWidgets(
+          'test connection fails closed without sending the custom key anywhere',
+          (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.custom,
+          initialBaseUrl: '',
+          initialApiKey: 'sk-custom-secret',
+          initialSelectedModel: 'gpt-4o-mini',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Base URL is required for a custom provider.'),
+            findsOneWidget);
+        expect(counting.requestCount, 0,
+            reason: 'no request may be sent, so the custom key can never '
+                'reach another provider host');
+        expect(fakeApiRepo.settings.lastLlmError,
+            'Base URL required for custom provider');
+      });
+    });
+
+    group('ApiConfigScreen - Model refresh', () {
+      testWidgets('refresh reloads models and a failing reload shows the error',
+          (tester) async {
+        var calls = 0;
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.openCodeGo,
+          initialBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          initialApiKey: 'oc_sk_test_123',
+          initialSelectedModel: 'kimi-k3',
+          httpClientFactory: () => http_testing.MockClient((_) async {
+            calls++;
+            if (calls == 1) {
+              return http.Response(
+                jsonEncode({
+                  'data': [
+                    {'id': 'kimi-k3', 'type': 'chat'},
+                  ],
+                }),
+                200,
+              );
+            }
+            throw Exception('boom');
+          }),
+        );
+
+        await scrollToWidget(tester, find.byIcon(Icons.refresh));
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pumpAndSettle();
+
+        expect(calls, greaterThanOrEqualTo(2));
+        expect(find.text('Something went wrong'), findsAtLeastNWidgets(1));
+      });
+
+      testWidgets('a hanging reload times out and shows the error state',
+          (tester) async {
+        var calls = 0;
+        final pending = Completer<http.Response>();
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.openCodeGo,
+          initialBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          initialApiKey: 'oc_sk_test_123',
+          initialSelectedModel: 'kimi-k3',
+          httpClientFactory: () => http_testing.MockClient((_) {
+            calls++;
+            if (calls == 1) {
+              return Future.value(http.Response(
+                jsonEncode({
+                  'data': [
+                    {'id': 'kimi-k3', 'type': 'chat'},
+                  ],
+                }),
+                200,
+              ));
+            }
+            // Second (manual refresh) request never completes: the screen's
+            // timeout is the only thing that can end it.
+            return pending.future;
+          }),
+        );
+
+        await scrollToWidget(tester, find.byIcon(Icons.refresh));
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pump();
+        await tester.pump(Timeouts.apiCall + const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Something went wrong'), findsAtLeastNWidgets(1));
       });
     });
   });

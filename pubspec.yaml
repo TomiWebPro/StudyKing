@@ -108,10 +108,12 @@ flutter:
     - assets/r99/behind/
     - assets/r99/lamp/
     - assets/r99/morph/
+    - assets/n77/
 
   shaders:
     - shaders/r99_outside.frag
     - shaders/r99_lamp.frag
+    - shaders/n77_scene.frag
 
   fonts:
     # Display and text face of the experimental 1999 interface.
@@ -121,6 +123,13 @@ flutter:
           weight: 400
         - asset: assets/fonts/BodoniModa-600.ttf
           weight: 600
+    # Display face of the experimental 2077 interface, see tool/n77_type.
+    - family: N77Cut
+      fonts:
+        - asset: assets/fonts/N77Cut-500.ttf
+          weight: 500
+        - asset: assets/fonts/N77Cut-700.ttf
+          weight: 700
     # Its running text: a Latin cut of Noto Serif SC with a weight axis.
     - family: NotoSerifText
       fonts:

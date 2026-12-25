@@ -674,6 +674,33 @@ void main() {
       expect(b['actualQuestionsToday'], 5);
     });
 
+    test('attributes today to the injected clock (#365)', () async {
+      final fixed = DateTime(2026, 5, 4, 12);
+      final fakeRepo = FakeAdherenceRepo();
+      await fakeRepo.create(PlanAdherenceModel(
+        id: 'clock-metric', studentId: 'student-a', date: fixed,
+        plannedMinutes: 60, actualMinutes: 45,
+        plannedQuestions: 15, actualQuestions: 10,
+        adherenceScore: 0.75,
+      ));
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        adherenceRepo: fakeRepo,
+        clock: _FixedClock(fixed),
+      );
+
+      final metrics = (await svc.getAdherenceMetricsFor('student-a')).data!;
+
+      expect(metrics['actualMinutesToday'], 45);
+      expect(metrics['actualQuestionsToday'], 10);
+    });
+
     test('returns zero when no records exist for student', () async {
       final mockAdherenceRepo = FakeAdherenceRepo();
       final freshService = createPlannerService(

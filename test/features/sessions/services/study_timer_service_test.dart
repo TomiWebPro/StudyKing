@@ -689,6 +689,37 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
+      test('background gap never credits beyond the planned duration (#1601)',
+          () async {
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        );
+        final sessionId = service.currentSession!.id;
+        // 20 of 25 minutes elapsed before backgrounding.
+        service.reconcileElapsedMs(20 * 60 * 1000);
+        // Credited time is never lost; the running segment can add sub-ms
+        // clock drift on top.
+        expect(
+          service.elapsedMs,
+          inInclusiveRange(20 * 60 * 1000, 20 * 60 * 1000 + 5000),
+        );
+        // 30 more minutes pass in the background: only the remaining
+        // 5 minutes may be credited, never the full 30 on top.
+        service.reconcileElapsedMs(30 * 60 * 1000);
+        expect(
+          service.elapsedMs,
+          inInclusiveRange(25 * 60 * 1000, 25 * 60 * 1000 + 5000),
+        );
+        await Future<void>.delayed(Duration.zero);
+        final storedResult = await repository.get(sessionId);
+        expect(storedResult.data!.completed, isTrue);
+        expect(
+          storedResult.data!.actualDurationMs,
+          inInclusiveRange(25 * 60 * 1000, 25 * 60 * 1000 + 5000),
+        );
+      });
+
       test('records the full 30 s stall instead of clamping it to 5 s', () {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = StudyTimerService(repository: repository, clock: clock);
@@ -2072,10 +2103,14 @@ void main() {
         expect(failingSaveService.hasActiveSession, isTrue);
         expect(failingSaveService.currentSession!.id, started.id);
         expect(failingSaveService.currentSession!.completed, isFalse);
-        // At least the credited 120 s: the canonical measurement also folds
-        // the real running segment, so the total can exceed it by sub-ms
-        // clock drift but never lose credited time.
-        expect(failingSaveService.elapsedMs, greaterThanOrEqualTo(120000));
+        // Elapsed is clamped to the 1-minute plan (#1601): the failed
+        // completion restores the clamped value, never 120000. The
+        // canonical measurement folds the real running segment, so the
+        // total can exceed the credit by sub-ms clock drift.
+        expect(
+          failingSaveService.elapsedMs,
+          inInclusiveRange(60000, 61000),
+        );
 
         failingSaveRepo.failOnSave = false;
         final retry = await failingSaveService.completeSession();
@@ -2158,13 +2193,16 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         await Future<void>.delayed(Duration.zero);
         expect(svc.hasActiveSession, isTrue);
-        expect(svc.elapsedMs, 120000);
+        // The running segment already covered the 1-minute plan, so the
+        // reconcile credits nothing beyond it (#1601 clamp): elapsed stays
+        // at the boundary instead of doubling to 120000.
+        expect(svc.elapsedMs, 60000);
 
         // While the retry waits no tick timer runs and no time is studied:
         // the restored segment must stay frozen. At the buggy head it kept
-        // running and elapsed grew to 720000 without any tick.
+        // running and elapsed grew without any tick.
         clock.advance(const Duration(minutes: 10));
-        expect(svc.elapsedMs, 120000);
+        expect(svc.elapsedMs, 60000);
       });
 
       test('retry exhaustion pauses and freezes the measurement', () {

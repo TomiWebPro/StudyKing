@@ -2,7 +2,7 @@ import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_theme.dart';
-import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
@@ -33,9 +33,9 @@ class SummaryRow extends StatelessWidget {
     final dailyActivity = stats.dailyActivity;
     final topicsStudied = stats.topicsStudied;
     // The plain word reads as if there were none.
-    final topicsLabel = R99Style.maybeOf(context) == null
-        ? l10n.topics
-        : l10n.topicsStudied;
+    final topicsLabel = hasRoomBehind(context)
+        ? l10n.topicsStudied
+        : l10n.topics;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

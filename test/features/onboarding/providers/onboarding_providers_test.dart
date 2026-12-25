@@ -5,18 +5,6 @@ import 'package:studyking/features/onboarding/providers/onboarding_providers.dar
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 
-class _FailingOnboardingStorage extends OnboardingStorage {
-  @override
-  Future<Result<bool>> getBool(String key, {bool defaultValue = false}) async {
-    return Result.failure('Storage failure');
-  }
-
-  @override
-  Future<Result<void>> setBool(String key, bool value) async {
-    return Result.failure('Storage failure');
-  }
-}
-
 /// Service that reports a failure from its read methods. Master's
 /// OnboardingService already fails safe on storage read errors (returns
 /// success(true)), so the providers' `?? false` guard is tested at the

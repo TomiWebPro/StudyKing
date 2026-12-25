@@ -1623,6 +1623,42 @@ void main() {
       expect(find.text('Daily Cap Warning'), findsNothing);
     });
 
+    testWidgets('double tap on End cancels exactly once while in flight (#1151)',
+        (tester) async {
+      final cancelCompleter = Completer<Result<Session>>();
+      final service =
+          _DelayedCancelService(cancelCompleter: cancelCompleter);
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final endButton = find.widgetWithText(OutlinedButton, 'End');
+      expect(endButton, findsOneWidget);
+      await tester.ensureVisible(endButton);
+      await tester.pump();
+
+      await tester.tap(endButton);
+      await tester.pump();
+      expect(service.cancelCallCount, 1);
+
+      // Second tap while the cancel is in flight must not re-enter.
+      await tester.tap(endButton);
+      await tester.pump();
+      expect(service.cancelCallCount, 1);
+
+      cancelCompleter.complete(Result.success(service.currentSession!));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.cancelCallCount, 1);
+      expect(tester.takeException(), isNull);
+    });
+
     // #1548: per-student stats and exports key off Session.studentId; a
     // focus session persisted with '' is silently excluded from them.
     testWidgets('start persists the resolved student id (#1548)', (tester) async {
@@ -2367,10 +2403,21 @@ void main() {
       final observer = TestNavigatorObserver();
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(), navigatorObserver: observer);
 
+      // The FocusTimerScreen itself is the root route and can never pop, so
+      // a bare handlePopRoute() proves nothing. Push a real route on top and
+      // assert the system back gesture actually pops it.
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+      navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('pushed route')),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('pushed route'), findsOneWidget);
+
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
-      expect(observer.poppedRoutes, isEmpty);
+      expect(observer.poppedRoutes, hasLength(1));
+      expect(find.text('pushed route'), findsNothing);
     });
   });
 

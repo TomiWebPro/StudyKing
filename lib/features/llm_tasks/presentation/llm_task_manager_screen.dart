@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -14,7 +16,6 @@ import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/features/llm_tasks/services/prep_queue_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/theme/app_theme.dart';
-import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -148,7 +149,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.llmTaskManager),
+        title: N77Head(l10n.llmTaskManager),
       ),
       body: Column(
         children: [
@@ -275,7 +276,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
       width: double.infinity,
       color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 12 : 16,
+        horizontal: N77Style.maybeOf(context) != null
+            ? ResponsiveUtils.screenPadding(context).left
+            : compact
+            ? 12
+            : 16,
         vertical: 12,
       ),
       child: Wrap(
@@ -1233,10 +1238,10 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
   }
 }
 
-/// The 1999 type is wider: there the name of the filter needs the room.
-Widget? _filterIcon(BuildContext context) => R99Style.maybeOf(context) == null
-    ? const Icon(Icons.filter_alt, size: 20)
-    : null;
+/// A little smaller, so that all of the words can be read. The label says that
+/// they filter: the choice needs the space an icon would take.
+TextStyle? _filterText(BuildContext context) =>
+    Theme.of(context).textTheme.bodyMedium;
 
 /// Dropdown to filter the task list by [LlmTask.taskType].
 /// Shows "All types" plus one entry per distinct taskType present in [allTasks].
@@ -1282,7 +1287,7 @@ class _TaskTypeFilterDropdown extends StatelessWidget {
       initialSelection: taskType ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: _filterIcon(context),
+      textStyle: _filterText(context),
     );
   }
 }
@@ -1346,7 +1351,7 @@ class _SessionFilterDropdown extends StatelessWidget {
       initialSelection: sessionId ?? 'all',
       onSelected: (String? newValue) => onChanged(newValue == 'all' ? null : newValue),
       dropdownMenuEntries: items,
-      leadingIcon: _filterIcon(context),
+      textStyle: _filterText(context),
     );
   }
 }
