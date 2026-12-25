@@ -341,6 +341,8 @@ class _FakeDashboardSpacedRepetitionEngine extends SpacedRepetitionEngine {
     required int grade,
     QuestionSRData? currentData,
     DateTime? now,
+    Duration? minInterval,
+    Duration? maxInterval,
   }) {
     return SM2Result(
       nextReview: DateTime.now(),
@@ -1176,7 +1178,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsNothing);
         expect(
           find.text('No topic data yet. Start studying to see your progress!'),
           findsNothing,
@@ -1210,7 +1212,7 @@ void main() {
     });
 
     group('weak areas', () {
-      testWidgets('shows weak topics when accuracy < 60%', (tester) async {
+      testWidgets('shows weak topics below the canonical 70% threshold', (tester) async {
         final masteryService = FakeMasteryGraphService(allMastery: [
           _masteryState(topicId: 'topic-weak-1', accuracy: 0.3, totalAttempts: 5),
           _masteryState(topicId: 'topic-weak-2', accuracy: 0.45, totalAttempts: 3),
@@ -1235,7 +1237,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsOneWidget);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsOneWidget);
         expect(find.text('30%'), findsAtLeast(1));
         expect(find.text('45%'), findsAtLeast(1));
       });
@@ -1257,14 +1259,14 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsNothing);
       });
 
-      testWidgets('topic at exactly 60% is NOT weak', (tester) async {
+      testWidgets('topic at exactly 70% is NOT weak', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
           masteryService: FakeMasteryGraphService(allMastery: [
-            _masteryState(topicId: 'boundary', accuracy: 0.6, totalAttempts: 5),
+            _masteryState(topicId: 'boundary', accuracy: 0.7, totalAttempts: 5),
           ]),
           tracker: FakeStudyProgressTracker(),
           instrumentation: FakeInstrumentationService(),
@@ -1272,14 +1274,14 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsNothing);
       });
 
-      testWidgets('topic slightly below 60% IS weak', (tester) async {
+      testWidgets('topic slightly below 70% IS weak', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
           masteryService: FakeMasteryGraphService(allMastery: [
-            _masteryState(topicId: 'almost', accuracy: 0.59, totalAttempts: 5),
+            _masteryState(topicId: 'almost', accuracy: 0.69, totalAttempts: 5),
           ]),
           tracker: FakeStudyProgressTracker(),
           instrumentation: FakeInstrumentationService(),
@@ -1287,8 +1289,8 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsOneWidget);
-        expect(find.text('59%'), findsAtLeast(1));
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsOneWidget);
+        expect(find.text('69%'), findsAtLeast(1));
       });
 
       testWidgets('limits to 5 weak topics', (tester) async {
@@ -1313,7 +1315,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsOneWidget);
+        expect(find.text('Weak Areas (Accuracy < 70%)'), findsOneWidget);
         expect(find.text('Practice All Weak Areas'), findsOneWidget);
       });
 

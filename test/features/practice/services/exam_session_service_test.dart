@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -11,6 +12,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import '../../../helpers/fakes.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -21,6 +23,7 @@ Question _q({
   QuestionType type = QuestionType.singleChoice,
   String markschemeText = 'A',
   String topicId = 'topic-a',
+  String? topic,
   List<String> options = const [],
   String? explanation,
   int difficulty = 1,
@@ -33,6 +36,7 @@ Question _q({
     difficulty: difficulty,
     subjectId: 'subject-a',
     topicId: topicId,
+    topic: topic,
     markscheme: Markscheme(
       questionId: id,
       correctAnswer: markschemeText,
@@ -48,6 +52,8 @@ Question _q({
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   EvaluationResult? nextResult;
   bool shouldFail = false;
+  int graphCallCount = 0;
+  int textCallCount = 0;
 
   _FakeLlmAnswerEvaluator()
       : super(
@@ -57,10 +63,25 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
         );
 
   @override
+  Future<Result<EvaluationResult>> evaluateTextAnswer({
+    required String question,
+    required String answer,
+    required Markscheme markscheme,
+    List<String> options = const [],
+    String kind = 'written answer',
+  }) async {
+    textCallCount++;
+    if (shouldFail) return Result.failure('eval failed');
+    return Result.success(nextResult ??
+        const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
+  }
+
+  @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
     Markscheme? markscheme,
   ) async {
+    graphCallCount++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -220,6 +241,51 @@ void main() {
         );
         expect(result.topicBreakdown, isEmpty);
       });
+
+      test('uses the human-readable topic name when available', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q', topicId: 't1', topic: 'Algebra'),
+              isCorrect: true,
+              timeSpentMs: 100,
+            ),
+            ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q', topicId: 't2', topic: 'Geometry'),
+              isCorrect: false,
+              timeSpentMs: 100,
+            ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.topicBreakdown.keys, containsAll(['Algebra', 'Geometry']));
+        expect(result.topicBreakdown.containsKey('t1'), isFalse);
+        expect(result.topicBreakdown['Algebra'], 1.0);
+        expect(result.topicBreakdown['Geometry'], 0.0);
+      });
+
+      test('falls back to the topic id when the name is missing or blank', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q', topicId: 't1'),
+              isCorrect: true,
+              timeSpentMs: 100,
+            ),
+            ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q', topicId: 't2', topic: '   '),
+              isCorrect: false,
+              timeSpentMs: 100,
+            ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.topicBreakdown.keys, containsAll(['t1', 't2']));
+      });
     });
 
     group('averageTimePerQuestionMs', () {
@@ -241,6 +307,41 @@ void main() {
         final result = ExamResult(
           config: const ExamConfig(durationMinutes: 30, questionCount: 0, subjectId: 's'),
           questionResults: [],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.averageTimePerQuestionMs, 0.0);
+      });
+
+      test('skipped questions do not lower the average', () {
+        // 8 of 10 auto-submitted as skipped with 0 ms: the average must
+        // still be the mean of the answered questions (15 s), not 3 s.
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 10, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(question: _q(id: 'q1', text: 'Q'), isCorrect: true, timeSpentMs: 10000),
+            ExamQuestionResult(question: _q(id: 'q2', text: 'Q'), isCorrect: true, timeSpentMs: 20000),
+            for (var i = 3; i <= 10; i++)
+              ExamQuestionResult(
+                question: _q(id: 'q$i', text: 'Q'),
+                isCorrect: false,
+                timeSpentMs: 0,
+                wasSkipped: true,
+              ),
+          ],
+          startTime: DateTime.now(),
+          endTime: DateTime.now(),
+        );
+        expect(result.averageTimePerQuestionMs, 15000.0);
+      });
+
+      test('returns 0.0 when every question was skipped', () {
+        final result = ExamResult(
+          config: const ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 's'),
+          questionResults: [
+            ExamQuestionResult(question: _q(id: 'q1', text: 'Q'), isCorrect: false, timeSpentMs: 0, wasSkipped: true),
+            ExamQuestionResult(question: _q(id: 'q2', text: 'Q'), isCorrect: false, timeSpentMs: 0, wasSkipped: true),
+          ],
           startTime: DateTime.now(),
           endTime: DateTime.now(),
         );
@@ -706,6 +807,47 @@ void main() {
       service.dispose();
     });
 
+    test('finishExam excludes skipped questions from questionsAnswered', () async {
+      final repo = _FakeSessionRepo();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+
+      final config = ExamConfig(
+        durationMinutes: 30,
+        questionCount: 2,
+        subjectId: 'sub1',
+      );
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+          ExamQuestionResult(
+            question: _q(id: 'q2', text: 'Q'),
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+        ],
+      );
+      expect(result.isSuccess, isTrue);
+      expect(
+        repo.sessions.single.questionsAnswered,
+        1,
+        reason: 'a skipped question was never answered and must not '
+            'inflate the average-score denominator',
+      );
+      service.dispose();
+    });
+
     test('isTimeUp returns true for fresh exam (initial Duration.zero)', () {
       final failingRepo = _FailingSessionRepository();
       final studentIdService = FakeStudentIdService();
@@ -931,6 +1073,45 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+    });
+
+    test('evaluateRichAnswer routes graph text answers to the text evaluator (#3738)', () async {
+      final evaluator = _FakeLlmAnswerEvaluator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        evaluator: evaluator,
+      );
+
+      final result = await service.evaluateRichAnswer(
+        QuestionType.graphDrawing,
+        'a line rising to the right',
+        Markscheme(questionId: 'q1', correctAnswer: 'y=x'),
+        questionText: 'Sketch y = x',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(evaluator.textCallCount, 1);
+      expect(evaluator.graphCallCount, 0);
+    });
+
+    test('evaluateRichAnswer keeps graph image answers on the graph evaluator (#3738)', () async {
+      final evaluator = _FakeLlmAnswerEvaluator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        evaluator: evaluator,
+      );
+
+      final result = await service.evaluateRichAnswer(
+        QuestionType.graphDrawing,
+        base64Encode([137, 80, 78, 71, 13, 10, 26, 10]),
+        Markscheme(questionId: 'q1', correctAnswer: 'y=x'),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(evaluator.graphCallCount, 1);
+      expect(evaluator.textCallCount, 0);
     });
   });
 
@@ -1208,6 +1389,197 @@ void main() {
     });
   });
 
+  group('ExamSessionService plan adherence', () {
+    test('records exactly one adherence row after a successful finish',
+        () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final clock = _MutableClock(DateTime(2024, 6, 15, 12, 0));
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: clock,
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 'sub1');
+      service.startExam(config);
+      clock.advance(const Duration(minutes: 7));
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+          // Skipped questions are not answered work: never counted.
+          ExamQuestionResult(
+            question: _q(id: 'q2', text: 'Q'),
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(orchestrator.calls, hasLength(1));
+      expect(orchestrator.calls.single.studentId, 'test-student');
+      expect(orchestrator.calls.single.actualQuestions, 1);
+      expect(orchestrator.calls.single.actualMinutes, 7);
+      service.dispose();
+    });
+
+    test('clamps elapsed minutes to 1..480', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final clock = _MutableClock(DateTime(2024, 6, 15, 12, 0));
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: clock,
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+
+      // Under a minute -> 1, never 0.
+      service.startExam(config);
+      clock.advance(const Duration(seconds: 20));
+      await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+      expect(orchestrator.calls.single.actualMinutes, 1);
+
+      // Ten hours -> 480.
+      service.startExam(config);
+      clock.advance(const Duration(hours: 10));
+      await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+      expect(orchestrator.calls[1].actualMinutes, 480);
+      service.dispose();
+    });
+
+    test('does not record adherence when the session save fails', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FailingSessionRepository(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(orchestrator.calls, isEmpty);
+      service.dispose();
+    });
+
+    test('a retried finish does not write a second adherence row', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+      final results = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      await service.finishExam(config: config, questionResults: results);
+      await service.finishExam(config: config, questionResults: results);
+
+      expect(orchestrator.calls, hasLength(1),
+          reason: 'the same exam must never be counted twice');
+      service.dispose();
+    });
+
+    test('the next exam records again (guard resets in startExam)', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      final results = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      service.startExam(config);
+      await service.finishExam(config: config, questionResults: results);
+      service.startExam(config);
+      await service.finishExam(config: config, questionResults: results);
+
+      expect(orchestrator.calls, hasLength(2));
+      service.dispose();
+    });
+
+    test('an adherence failure does not fail the exam finish', () async {
+      final orchestrator = _RecordingPlanOrchestrator(fail: true);
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(orchestrator.calls, hasLength(1));
+      service.dispose();
+    });
+  });
+
   group('resumed exam start cap (#3707)', () {
     test('a draft older than the exam duration is capped to that duration',
         () async {
@@ -1269,6 +1641,54 @@ void main() {
 class _UnavailableStudentIdService extends FakeStudentIdService {
   @override
   Result<String> getStudentId() => Result.failure('no student id');
+}
+
+class _MutableClock implements Clock {
+  DateTime current;
+  _MutableClock(this.current);
+  void advance(Duration duration) => current = current.add(duration);
+  @override
+  DateTime now() => current;
+}
+
+class _RecordedActivity {
+  final String studentId;
+  final int actualMinutes;
+  final int actualQuestions;
+  const _RecordedActivity({
+    required this.studentId,
+    required this.actualMinutes,
+    required this.actualQuestions,
+  });
+}
+
+class _RecordingPlanOrchestrator extends PlanAdherenceOrchestrator {
+  _RecordingPlanOrchestrator({this.fail = false})
+      : super(
+          adherenceRepository: null,
+          planRepository: null,
+          planService: null,
+          masteryService: null,
+          l10n: null,
+        );
+
+  final bool fail;
+  final List<_RecordedActivity> calls = [];
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async {
+    calls.add(_RecordedActivity(
+      studentId: studentId,
+      actualMinutes: actualMinutes,
+      actualQuestions: actualQuestions,
+    ));
+    return fail ? Result.failure('adherence failed') : Result.success(null);
+  }
 }
 
 class _FailingSessionRepository extends SessionRepository {
