@@ -2,6 +2,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
@@ -72,6 +73,7 @@ class ReadinessScorer {
 
   final MasteryGraphService? _masteryService;
   final StudentIdService? _studentIdService;
+  final AttemptRepository? _attemptRepo;
 
   static const double urgencyWeight = 0.4;
   static const double readinessInverseWeight = 0.3;
@@ -90,19 +92,24 @@ class ReadinessScorer {
   /// less urgent re-testing than an unmastered one.
   static const double conceptMasteredPenalty = 0.2;
 
-  /// Ids of questions the student recently answered incorrectly. When provided,
-  /// the scorer prefers showing a variant of any related concept so the student
-  /// re-demonstrates understanding with different values.
-  final Set<String>? wrongQuestionIds;
+  /// Ids of questions the student recently answered incorrectly. When
+  /// [AttemptRepository] is wired they are refreshed from the student's
+  /// attempts on every load; they can also be supplied directly through the
+  /// constructor. The scorer prefers showing a variant of any related concept
+  /// so the student re-demonstrates understanding with different values.
+  Set<String> _wrongQuestionIds;
 
   ReadinessScorer({
     Map<String, MasteryState>? topicMasteryMap,
     Map<String, QuestionMasteryState>? questionMasteryMap,
     MasteryGraphService? masteryService,
     StudentIdService? studentIdService,
-    this.wrongQuestionIds,
+    AttemptRepository? attemptRepo,
+    Set<String>? wrongQuestionIds,
   })  : _masteryService = masteryService,
-        _studentIdService = studentIdService {
+        _studentIdService = studentIdService,
+        _attemptRepo = attemptRepo,
+        _wrongQuestionIds = wrongQuestionIds ?? const {} {
     if (topicMasteryMap != null) {
       _topicMasteryMap = topicMasteryMap;
       _mapsInjected = true;
@@ -118,19 +125,26 @@ class ReadinessScorer {
   /// (architect CONVERGE `single-flight-serialization`).
   final InFlightGuard _loadGuard = InFlightGuard();
 
-  /// Loads the current mastery snapshot from the service. Called on every
+  /// Loads the current mastery snapshot (and, when [AttemptRepository] is
+  /// wired, the student's wrong-question ids). Called on every
   /// [scoreQuestions] invocation so that mastery updates recorded during the
   /// app run (via MasteryGraphService.recordAttempt) are reflected without
-  /// requiring an app restart. Constructor-injected maps skip this entirely.
+  /// requiring an app restart. Constructor-injected maps skip the mastery read.
   ///
   /// Returns a failure when the snapshot could not be read (student id,
   /// mastery init or either mastery read) so callers can distinguish "no
   /// mastery data" from "could not load". The previously loaded maps are kept
   /// on failure - a later successful reload replaces them.
   Future<Result<void>> _ensureDataLoaded() {
-    if (_mapsInjected ||
-        _masteryService == null ||
-        _studentIdService == null) {
+    if (_studentIdService == null) {
+      return Future.value(Result<void>.success(null));
+    }
+    // Injected maps are authoritative for mastery, but a wired
+    // [AttemptRepository] may still refresh the wrong-question set.
+    if (_mapsInjected && _attemptRepo == null) {
+      return Future.value(Result<void>.success(null));
+    }
+    if (_masteryService == null && _attemptRepo == null) {
       return Future.value(Result<void>.success(null));
     }
     // Concurrent callers share one in-flight load instead of being told
@@ -140,17 +154,9 @@ class ReadinessScorer {
   }
 
   Future<Result<void>> _loadMasteryData() async {
-    final masteryService = _masteryService!;
+    final masteryService = _masteryService;
     final studentIdService = _studentIdService!;
     try {
-      final initResult = await masteryService.init();
-      if (initResult.isFailure) {
-        return Result.failure(
-          initResult.error ?? 'Failed to initialize mastery service',
-          errorKind: initResult.errorKind,
-        );
-      }
-
       final studentIdResult = studentIdService.getStudentId();
       final studentId = studentIdResult.data;
       if (studentIdResult.isFailure || studentId == null || studentId.isEmpty) {
@@ -160,31 +166,57 @@ class ReadinessScorer {
         );
       }
 
-      final topicResult = await masteryService.getAllTopicMastery(studentId);
-      if (topicResult.isFailure) {
-        return Result.failure(
-          topicResult.error ?? 'Failed to load topic mastery',
-          errorKind: topicResult.errorKind,
-        );
-      }
-      if (topicResult.data != null) {
-        _topicMasteryMap = {
-          for (final state in topicResult.data!) state.topicId: state,
-        };
+      if (masteryService != null) {
+        final initResult = await masteryService.init();
+        if (initResult.isFailure) {
+          return Result.failure(
+            initResult.error ?? 'Failed to initialize mastery service',
+            errorKind: initResult.errorKind,
+          );
+        }
+
+        final topicResult = await masteryService.getAllTopicMastery(studentId);
+        if (topicResult.isFailure) {
+          return Result.failure(
+            topicResult.error ?? 'Failed to load topic mastery',
+            errorKind: topicResult.errorKind,
+          );
+        }
+        if (topicResult.data != null) {
+          _topicMasteryMap = {
+            for (final state in topicResult.data!) state.topicId: state,
+          };
+        }
+
+        final questionResult =
+            await masteryService.getAllQuestionMastery(studentId);
+        if (questionResult.isFailure) {
+          return Result.failure(
+            questionResult.error ?? 'Failed to load question mastery',
+            errorKind: questionResult.errorKind,
+          );
+        }
+        if (questionResult.data != null) {
+          _questionMasteryMap = {
+            for (final state in questionResult.data!) state.questionId: state,
+          };
+        }
       }
 
-      final questionResult =
-          await masteryService.getAllQuestionMastery(studentId);
-      if (questionResult.isFailure) {
-        return Result.failure(
-          questionResult.error ?? 'Failed to load question mastery',
-          errorKind: questionResult.errorKind,
-        );
-      }
-      if (questionResult.data != null) {
-        _questionMasteryMap = {
-          for (final state in questionResult.data!) state.questionId: state,
-        };
+      final attemptRepo = _attemptRepo;
+      if (attemptRepo != null) {
+        final attemptsResult = await attemptRepo.getByStudent(studentId);
+        if (attemptsResult.isSuccess && attemptsResult.data != null) {
+          _wrongQuestionIds = {
+            for (final attempt in attemptsResult.data!)
+              if (!attempt.isCorrect) attempt.questionId,
+          };
+        } else {
+          _logger.w(
+            'Could not load attempts; keeping the last wrong-question set',
+            attemptsResult.error,
+          );
+        }
       }
 
       return Result<void>.success(null);
@@ -208,7 +240,7 @@ class ReadinessScorer {
     if (questions.isEmpty) return Result.success([]);
 
     final idToQuestion = {for (final q in questions) q.id: q};
-    final wrongSet = wrongQuestionIds ?? const <String>{};
+    final wrongSet = _wrongQuestionIds;
 
     final byGroupId = <String, List<Question>>{};
     for (final q in questions) {

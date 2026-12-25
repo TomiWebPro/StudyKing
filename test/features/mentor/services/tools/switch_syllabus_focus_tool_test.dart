@@ -401,6 +401,8 @@ void main() {
       final result = await tool.execute({'subjectId': 'subj2'});
 
       expect(result['success'], isTrue);
+      // The named behavior: the tool delegates to the focus-service callback.
+      // This fails if SwitchSyllabusFocusTool stops invoking onFocusChanged.
       expect(focusService.hasFocus, isTrue);
       expect(focusService.subjectId, 'subj2');
     });

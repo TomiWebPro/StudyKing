@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -112,7 +113,9 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
-    if (shouldThrow) return Result.failure('repo_error');
+    if (shouldThrow) {
+      return Result.failure('repo_error', errorKind: ResultErrorKind.unreadableFile);
+    }
     return Result.success(
         _sessions.where((s) => s.studentId == studentId).toList());
   }
@@ -255,6 +258,18 @@ List<String> _parseCsvRow(String line) {
   }
   fields.add(buffer.toString());
   return fields;
+}
+
+List<String> _capturedLogs = [];
+void _installLogCapture() {
+  _capturedLogs = [];
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) _capturedLogs.add(message);
+  };
+}
+
+void _uninstallLogCapture() {
+  debugPrint = debugPrintThrottled;
 }
 
 void main() {
@@ -483,6 +498,27 @@ void main() {
         expect(stats.data!['sessionCount'], equals(2));
         expect(stats.data!['focusSessionCount'], equals(1));
         expect(stats.data!['tutorSessionCount'], equals(1));
+      });
+
+      test('a failed session read is logged and propagated (#1495)',
+          () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        mockRepo.setAttempts([]);
+        mockSessionRepo.shouldThrow = true;
+
+        final stats = await tracker.getOverallStats('student1');
+
+        expect(stats.isFailure, isTrue);
+        expect(stats.error, 'repo_error');
+        expect(stats.errorKind, ResultErrorKind.unreadableFile);
+        expect(
+          _capturedLogs.any((l) =>
+              l.contains('[W]') &&
+              l.contains('getByStudent sessions failed') &&
+              l.contains('repo_error')),
+          isTrue,
+        );
       });
 
       test('counts a practice session and its attempts once (#530)', () async {

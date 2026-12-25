@@ -1500,6 +1500,110 @@ void main() {
       expect(pageController(tester).page, 1.0);
     });
   });
+
+  group('short viewport reachability (#615)', () {
+    Widget buildApp({
+      double textScale = 1.0,
+      OnboardingService? service,
+    }) {
+      return ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith((ref) => _FakeSettingsController()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: child!,
+          ),
+          // The dialog is a pushed route over a home screen: the exit
+          // actions pop it (master contract), they do not push Dashboard.
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => showDialog<bool>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => OnboardingDialog(service: service),
+                  ),
+                  child: const Text('Show onboarding'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<void> pumpAtSize(
+      WidgetTester tester,
+      Size size, {
+      double textScale = 1.0,
+      OnboardingService? service,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        buildApp(textScale: textScale, service: service),
+      );
+      await tester.tap(find.text('Show onboarding'));
+      await tester.pumpAndSettle();
+    }
+
+    OnboardingService workingService() =>
+        OnboardingService(storage: InMemoryOnboardingStorage());
+
+    testWidgets(
+      '480x360 landscape at 2.0x text scale: Get Started is reachable',
+      (tester) async {
+        await pumpAtSize(
+          tester,
+          const Size(480, 360),
+          textScale: 2.0,
+          service: workingService(),
+        );
+        expect(tester.takeException(), isNull);
+
+        await navigateToLastPage(tester);
+
+        // The page body must stay scrollable rather than overflow.
+        expect(tester.takeException(), isNull);
+        expect(find.text('Get Started').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Get Started'));
+        await tester.pumpAndSettle();
+        expect(find.byType(OnboardingDialog), findsNothing);
+        expect(find.text('Show onboarding'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      '320x480 at 2.0x text scale: Skip is reachable',
+      (tester) async {
+        await pumpAtSize(
+          tester,
+          const Size(320, 480),
+          textScale: 2.0,
+          service: workingService(),
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(SingleChildScrollView), findsOneWidget);
+        expect(find.text('Skip').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Skip'));
+        await tester.pumpAndSettle();
+        expect(find.byType(OnboardingDialog), findsNothing);
+        expect(find.text('Show onboarding'), findsOneWidget);
+      },
+    );
+  });
 }
 
 class _SlowInMemoryStorage extends InMemoryOnboardingStorage {
