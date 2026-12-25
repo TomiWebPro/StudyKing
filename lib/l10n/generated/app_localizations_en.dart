@@ -7975,5 +7975,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mathSymbolNotEqual => 'not equal';
 
   @override
+  String get unknownLlmProvider => 'Stored AI provider is not recognized';
+
+  @override
   String get failedToLoadQuestions => 'Could not load questions.';
 }

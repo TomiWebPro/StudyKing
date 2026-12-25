@@ -6628,6 +6628,20 @@ void main() {
     });
   });
 
+  group('LlmProvider.tryParse', () {
+    test('decodes every LlmProvider enum name', () {
+      for (final provider in LlmProvider.values) {
+        expect(LlmProvider.tryParse(provider.name), provider);
+      }
+    });
+
+    test('returns null for unknown, empty or case-mismatched names', () {
+      expect(LlmProvider.tryParse('notAProvider'), isNull);
+      expect(LlmProvider.tryParse(''), isNull);
+      expect(LlmProvider.tryParse('OpenRouter'), isNull);
+    });
+  });
+
   group('SSE framing per spec (#2115)', () {
     test('OpenRouter parses data: frames without the space and does not retry',
         () async {

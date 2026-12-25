@@ -12832,6 +12832,12 @@ abstract class AppLocalizations {
   /// **'not equal'**
   String get mathSymbolNotEqual;
 
+  /// Warning shown when the persisted LLM provider name cannot be decoded
+  ///
+  /// In en, this message translates to:
+  /// **'Stored AI provider is not recognized'**
+  String get unknownLlmProvider;
+
   /// Error shown when reading the question bank fails, with a retry action
   ///
   /// In en, this message translates to:

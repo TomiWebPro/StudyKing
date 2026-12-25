@@ -45,7 +45,7 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, llmProviderNameErrorProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart' show StudyTotals, studyTotalsProvider;
@@ -347,6 +347,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               ),
             ]),
             _section(l10n.aiConfiguration, [
+              if (ref.watch(llmProviderNameErrorProvider) case final unknownProvider?)
+                ListTile(
+                  leading: Icon(
+                    Icons.warning_amber_rounded,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  title: Text(l10n.unknownLlmProvider),
+                  subtitle: Text(unknownProvider),
+                ),
               _tile(l10n.apiKeys, apiKey.isNotEmpty ? l10n.configured : l10n.notConfigured,
                   Icons.key, () => Navigator.pushNamed(context, AppRoutes.apiConfig)),
               _tile(l10n.aiModel, _getAiModelLabel(settings.selectedModel), Icons.chat,

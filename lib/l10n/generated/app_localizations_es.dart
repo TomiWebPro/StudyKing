@@ -8068,5 +8068,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mathSymbolNotEqual => 'distinto de';
 
   @override
+  String get unknownLlmProvider =>
+      'El proveedor de IA guardado no se reconoce';
+
+  @override
   String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
 }

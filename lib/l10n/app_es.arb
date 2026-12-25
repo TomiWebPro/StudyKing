@@ -9879,5 +9879,6 @@
   "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"
-  }
+  },
+  "unknownLlmProvider": "El proveedor de IA guardado no se reconoce"
 }

@@ -39,6 +39,13 @@ class FakeSettingsRepository implements SettingsRepository {
   SecureApiKeyService? keysService;
 
   @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async =>
+      Result.success(null);
+
+  @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
   /// When set, [updateSettings] waits for it before completing, so tests
