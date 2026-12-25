@@ -11,6 +11,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import '../../../helpers/fakes.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -1331,6 +1332,197 @@ void main() {
     });
   });
 
+  group('ExamSessionService plan adherence', () {
+    test('records exactly one adherence row after a successful finish',
+        () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final clock = _MutableClock(DateTime(2024, 6, 15, 12, 0));
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: clock,
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 2, subjectId: 'sub1');
+      service.startExam(config);
+      clock.advance(const Duration(minutes: 7));
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+          // Skipped questions are not answered work: never counted.
+          ExamQuestionResult(
+            question: _q(id: 'q2', text: 'Q'),
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(orchestrator.calls, hasLength(1));
+      expect(orchestrator.calls.single.studentId, 'test-student');
+      expect(orchestrator.calls.single.actualQuestions, 1);
+      expect(orchestrator.calls.single.actualMinutes, 7);
+      service.dispose();
+    });
+
+    test('clamps elapsed minutes to 1..480', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final clock = _MutableClock(DateTime(2024, 6, 15, 12, 0));
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: clock,
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+
+      // Under a minute -> 1, never 0.
+      service.startExam(config);
+      clock.advance(const Duration(seconds: 20));
+      await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+      expect(orchestrator.calls.single.actualMinutes, 1);
+
+      // Ten hours -> 480.
+      service.startExam(config);
+      clock.advance(const Duration(hours: 10));
+      await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q2', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+      expect(orchestrator.calls[1].actualMinutes, 480);
+      service.dispose();
+    });
+
+    test('does not record adherence when the session save fails', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FailingSessionRepository(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(orchestrator.calls, isEmpty);
+      service.dispose();
+    });
+
+    test('a retried finish does not write a second adherence row', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+      final results = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      await service.finishExam(config: config, questionResults: results);
+      await service.finishExam(config: config, questionResults: results);
+
+      expect(orchestrator.calls, hasLength(1),
+          reason: 'the same exam must never be counted twice');
+      service.dispose();
+    });
+
+    test('the next exam records again (guard resets in startExam)', () async {
+      final orchestrator = _RecordingPlanOrchestrator();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      final results = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      service.startExam(config);
+      await service.finishExam(config: config, questionResults: results);
+      service.startExam(config);
+      await service.finishExam(config: config, questionResults: results);
+
+      expect(orchestrator.calls, hasLength(2));
+      service.dispose();
+    });
+
+    test('an adherence failure does not fail the exam finish', () async {
+      final orchestrator = _RecordingPlanOrchestrator(fail: true);
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+        planOrchestrator: orchestrator,
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(orchestrator.calls, hasLength(1));
+      service.dispose();
+    });
+  });
+
   group('resumed exam start cap (#3707)', () {
     test('a draft older than the exam duration is capped to that duration',
         () async {
@@ -1392,6 +1584,54 @@ void main() {
 class _UnavailableStudentIdService extends FakeStudentIdService {
   @override
   Result<String> getStudentId() => Result.failure('no student id');
+}
+
+class _MutableClock implements Clock {
+  DateTime current;
+  _MutableClock(this.current);
+  void advance(Duration duration) => current = current.add(duration);
+  @override
+  DateTime now() => current;
+}
+
+class _RecordedActivity {
+  final String studentId;
+  final int actualMinutes;
+  final int actualQuestions;
+  const _RecordedActivity({
+    required this.studentId,
+    required this.actualMinutes,
+    required this.actualQuestions,
+  });
+}
+
+class _RecordingPlanOrchestrator extends PlanAdherenceOrchestrator {
+  _RecordingPlanOrchestrator({this.fail = false})
+      : super(
+          adherenceRepository: null,
+          planRepository: null,
+          planService: null,
+          masteryService: null,
+          l10n: null,
+        );
+
+  final bool fail;
+  final List<_RecordedActivity> calls = [];
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async {
+    calls.add(_RecordedActivity(
+      studentId: studentId,
+      actualMinutes: actualMinutes,
+      actualQuestions: actualQuestions,
+    ));
+    return fail ? Result.failure('adherence failed') : Result.success(null);
+  }
 }
 
 class _FailingSessionRepository extends SessionRepository {
