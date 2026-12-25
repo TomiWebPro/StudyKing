@@ -4,6 +4,7 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
@@ -12,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/no_redirect_http_client.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -273,14 +275,22 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Snapshot what this save persists *before* the first await (#1880):
+    // completion must not treat edits made while the save was in flight as
+    // saved, and must not read `ref` after the route may be gone.
+    final apiKey = _apiKeyController.text.trim();
+    final baseUrl = _baseUrlController.text.trim();
+    final backupApiKey = _backupApiKeyController.text.trim();
+    final backupBaseUrl = _backupBaseUrlController.text.trim();
+    final backupModel = _backupModelController.text.trim();
+    final provider = _selectedProvider;
+    final backupProvider = _selectedBackupProvider;
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    final secureService = ref.read(secureApiKeyServiceProvider);
+
     setState(() => _isSaving = true);
     try {
-      final apiKey = _apiKeyController.text.trim();
-      final baseUrl = _baseUrlController.text.trim();
       final jevApiKey = _jevApiKeyController.text.trim();
-      final backupApiKey = _backupApiKeyController.text.trim();
-      final backupBaseUrl = _backupBaseUrlController.text.trim();
-      final backupModel = _backupModelController.text.trim();
 
       void showSaveError() {
         if (!mounted) return;
@@ -299,13 +309,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       // after every write succeeds, so a persistence failure never leaves
       // providers showing unsaved values.
       final settingsSaved =
-          await ref.read(settingsProvider.notifier).updateSettings(
+          await settingsNotifier.updateSettings(
                 SettingsUpdate(
                   apiKey: apiKey,
                   apiBaseUrl: baseUrl,
                   selectedModel: model,
-                  llmProviderName: _selectedProvider.name,
-                  backupLlmProviderName: _selectedBackupProvider.name,
+                  llmProviderName: provider.name,
+                  backupLlmProviderName: backupProvider.name,
                   backupApiKey: backupApiKey,
                   backupBaseUrl: backupBaseUrl,
                   backupModel: backupModel,
@@ -322,10 +332,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       // service-scoped keys are written by the switch controller, and the
       // Jev classifier key lives outside the repository, so both are saved
       // here - still before any in-memory provider is mutated.
-      final secureService = ref.read(secureApiKeyServiceProvider);
       final switchController = ref.read(providerSwitchControllerProvider);
       final apiKeySaved = await switchController.persistKey(
-        provider: _selectedProvider,
+        provider: provider,
         backup: false,
         key: apiKey,
       );
@@ -335,7 +344,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
       final backupKeySaved = await switchController.persistKey(
-        provider: _selectedBackupProvider,
+        provider: backupProvider,
         backup: true,
         key: backupApiKey,
       );
@@ -361,14 +370,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       // were never persisted.
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
-      ref.read(llmProviderProvider.notifier).state = _selectedProvider;
+      ref.read(llmProviderProvider.notifier).state = provider;
       ref.read(selectedModelProvider.notifier).state = model;
-      ref.read(backupLlmProviderProvider.notifier).state = _selectedBackupProvider;
+      ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
 
-      if (!mounted) return;
+      // The save outlived its route (#1880): `mounted` stays true during
+      // the pop animation, so also require this route to still be current
+      // before any ref use, state reset or pop - otherwise the pop below
+      // closes the screen underneath.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeysSavedSuccessfully),
@@ -376,23 +390,35 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
       );
 
-      if (!mounted) return;
+      final savedSnapshotStillCurrent =
+          _apiKeyController.text.trim() == apiKey &&
+          _baseUrlController.text.trim() == baseUrl &&
+          _selectedProvider == provider &&
+          _selectedModel == model &&
+          _backupApiKeyController.text.trim() == backupApiKey &&
+          _backupBaseUrlController.text.trim() == backupBaseUrl &&
+          _backupModelController.text.trim() == backupModel &&
+          _selectedBackupProvider == backupProvider;
+
       setState(() {
         _initialApiKey = apiKey;
         _initialBaseUrl = baseUrl;
-        _initialProvider = _selectedProvider;
+        _initialProvider = provider;
         _initialSelectedModel = model;
         _initialJevApiKey = jevApiKey;
         _initialBackupApiKey = backupApiKey;
         _initialBackupBaseUrl = backupBaseUrl;
         _initialBackupModel = backupModel;
-        _initialBackupProvider = _selectedBackupProvider;
-        _hasUnsavedChanges = false;
+        _initialBackupProvider = backupProvider;
+        // Edits typed during the save stay flagged as unsaved (#1880).
+        _hasUnsavedChanges = !savedSnapshotStillCurrent;
       });
-      Navigator.pop(context);
+      if (savedSnapshotStillCurrent) {
+        Navigator.pop(context);
+      }
     } catch (e) {
       _logger.w('Failed to save API config', e);
-      if (!mounted) return;
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.unableToSaveApiConfig),
@@ -451,54 +477,62 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Fail closed (#1543): never send the key to an unvalidated endpoint.
+    // A custom provider with no base URL has no safe default host, so it
+    // must not fall back to another provider's endpoint.
+    final endpoint = (baseUrl.isEmpty ? _defaultUrlFor(provider) : baseUrl)
+        .replaceFirst(RegExp(r'/+$'), '');
+    if (endpoint.isEmpty ||
+        !isAllowedEndpoint(endpoint,
+            ollama: isOllama, localService: provider == LlmProvider.custom)) {
+      _logger.w('Connection test blocked: disallowed endpoint', endpoint);
+      await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(l10n.secureEndpointRequired),
+            backgroundColor: errorColor),
+      );
+      return;
+    }
+
     setState(() => _isTesting = true);
 
     try {
       final stopwatch = Stopwatch()..start();
-      final defaultUrl = switch (provider) {
-        LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
-        LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
-        LlmProvider.openAI => ApiConfig.openAIDefaultUrl,
-        // Custom has no default host; the empty-baseUrl guard above runs
-        // before this point, so a custom endpoint is always explicit.
-        LlmProvider.custom => '',
-      };
-      final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
-          .replaceFirst(RegExp(r'/+$'), '');
-      // Never send the API key to an endpoint that fails the shared guard.
-      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
-      if (!isAllowedEndpoint(endpoint, ollama: isOllama, localService: provider == LlmProvider.custom)) {
-        _logger.w('Connection test blocked: disallowed endpoint', endpoint);
-        await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
-            backgroundColor: errorColor,
-          ),
-        );
-        return;
-      }
       final model = _selectedModel;
-      final response = await http.post(
-        Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
-        headers: {
-          'Content-Type': 'application/json',
-          if (!isOllama && apiKey.isNotEmpty)
-            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-        },
-        body: jsonEncode({
-          'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
-          'messages': [
-            {'role': 'user', 'content': 'Reply with exactly: OK'},
-          ],
-          if (isOllama) ...{
-            'stream': false,
-            'options': {'num_predict': 10},
-          } else
-            'max_tokens': 10,
-        }),
-      ).timeout(Timeouts.apiCall);
+      // Single-hop client: a validated provider URL must never redirect the
+      // request to an unvalidated host (#3692). A 3xx is surfaced below as a
+      // failed connection instead of being followed.
+      final client = NoRedirectHttpClient(http.Client());
+      final http.Response response;
+      try {
+        final request = http.Request(
+          'POST',
+          Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
+        )
+          ..headers.addAll({
+            'Content-Type': 'application/json',
+            if (!isOllama && apiKey.isNotEmpty)
+              'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          })
+          ..body = jsonEncode({
+            'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
+            'messages': [
+              {'role': 'user', 'content': 'Reply with exactly: OK'},
+            ],
+            if (isOllama) ...{
+              'stream': false,
+              'options': {'num_predict': 10},
+            } else
+              'max_tokens': 10,
+          });
+        final streamed = await client.send(request).timeout(Timeouts.apiCall);
+        response = await http.Response.fromStream(streamed)
+            .timeout(Timeouts.apiCall);
+      } finally {
+        client.close();
+      }
       stopwatch.stop();
 
       if (!mounted) return;
@@ -571,8 +605,16 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
       }
-      final models = List<AiModel>.from(result.data ?? [])
+      final models = List<AiModel>.from(
+        (result.data ?? const <AiModel>[]).where((m) => m.isChatCapable),
+      )
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      // Teach the single pricing table the catalog prices of the listing we
+      // just fetched (and remember them for the next launch), so usage of a
+      // configured model is recorded at its real rate instead of the meter's
+      // default fallback (#393).
+      await learnCatalogPricing(models);
+      if (!mounted || !isCurrentRequest()) return;
       setState(() => _availableModels = models);
     } catch (e) {
       _logger.w('Failed to load models', e);
@@ -637,9 +679,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
           FilledButton(
             onPressed: () {
+              ref.read(apiKeyProvider.notifier).state =
+                  ApiCredential(_initialApiKey);
               ref.read(llmProviderProvider.notifier).state = _initialProvider;
               ref.read(selectedModelProvider.notifier).state = _initialSelectedModel;
               ref.read(apiBaseUrlProvider.notifier).state = _initialBaseUrl;
+              ref.read(backupLlmProviderProvider.notifier).state =
+                  _initialBackupProvider;
+              ref.read(backupApiKeyProvider.notifier).state =
+                  ApiCredential(_initialBackupApiKey);
+              ref.read(backupBaseUrlProvider.notifier).state =
+                  _initialBackupBaseUrl;
+              ref.read(backupModelProvider.notifier).state =
+                  _initialBackupModel;
               Navigator.pop(ctx, true);
             },
             child: Text(l10n.discard),
@@ -871,7 +923,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: AppRadius.circularXs,
                   ),
                   child: Text(
                     l10n.recommended,
@@ -908,7 +960,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
                 color: theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 l10n.recommended,
@@ -922,70 +974,73 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        DropdownButtonFormField<LlmProvider>(
-          initialValue: providerDropdown.value,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-          ),
-          items: providerDropdown.items,
-          onChanged: (value) async {
-            if (value == null || value == _selectedProvider) return;
+        Semantics(
+          label: l10n.aiProvider,
+          child: DropdownButtonFormField<LlmProvider>(
+            initialValue: providerDropdown.value,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+            ),
+            items: providerDropdown.items,
+            onChanged: (value) async {
+              if (value == null || value == _selectedProvider) return;
 
-            // One controller owns the provider-scoped state (#417): the
-            // outgoing provider's key is remembered, the incoming provider's
-            // key is restored, and the model/endpoint reset with the switch.
-            final previousProvider = _selectedProvider;
-            final hadModelOrKey =
-                _selectedModel.isNotEmpty || _apiKeyController.text.trim().isNotEmpty;
-            final switched = await ref
-                .read(providerSwitchControllerProvider)
-                .switchProvider(
-                  from: previousProvider,
-                  to: value,
-                  backup: false,
-                  currentKey: _apiKeyController.text,
-                  currentBaseUrl: _baseUrlController.text,
-                  currentModel: _selectedModel,
+              // One controller owns the provider-scoped state (#417): the
+              // outgoing provider's key is remembered, the incoming provider's
+              // key is restored, and the model/endpoint reset with the switch.
+              final previousProvider = _selectedProvider;
+              final hadModelOrKey =
+                  _selectedModel.isNotEmpty || _apiKeyController.text.trim().isNotEmpty;
+              final switched = await ref
+                  .read(providerSwitchControllerProvider)
+                  .switchProvider(
+                    from: previousProvider,
+                    to: value,
+                    backup: false,
+                    currentKey: _apiKeyController.text,
+                    currentBaseUrl: _baseUrlController.text,
+                    currentModel: _selectedModel,
+                  );
+              if (!mounted) return;
+              if (switched.isFailure) {
+                _logger.w('Failed to rotate the provider key', switched.error);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(AppLocalizations.of(context)!
+                        .unableToSaveApiConfig),
+                    backgroundColor: Theme.of(context).colorScheme.error,
+                  ),
                 );
-            if (!mounted) return;
-            if (switched.isFailure) {
-              _logger.w('Failed to rotate the provider key', switched.error);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(AppLocalizations.of(context)!
-                      .unableToSaveApiConfig),
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                ),
-              );
-              return;
-            }
-            final resolved = switched.data!;
+                return;
+              }
+              final resolved = switched.data!;
 
-            setState(() {
-              _selectedProvider = value;
-              _selectedModel = resolved.model;
-              _apiKeyController.text = resolved.apiKey;
-              _baseUrlController.text = resolved.baseUrl;
-              _availableModels = const [];
-            });
-            _updateUnsavedChanges();
+              setState(() {
+                _selectedProvider = value;
+                _selectedModel = resolved.model;
+                _apiKeyController.text = resolved.apiKey;
+                _baseUrlController.text = resolved.baseUrl;
+                _availableModels = const [];
+              });
+              _updateUnsavedChanges();
 
-            if (hadModelOrKey) {
-              showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text(l10n.providerChangedTitle),
-                  content: Text(l10n.providerChangedBody),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text(l10n.ok),
-                    ),
-                  ],
-                ),
-              );
-            }
-          },
+              if (hadModelOrKey) {
+                showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(l10n.providerChangedTitle),
+                    content: Text(l10n.providerChangedBody),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(l10n.ok),
+                      ),
+                    ],
+                  ),
+                );
+              }
+            },
+          ),
         ),
         const SizedBox(height: 8),
         _buildProviderSetupGuide(l10n, theme),
@@ -1004,7 +1059,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
@@ -1092,23 +1147,26 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
-          initialValue: modelDropdown.value,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
+        Semantics(
+          label: l10n.aiModel,
+          child: DropdownButtonFormField<String>(
+            initialValue: modelDropdown.value,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+            ),
+            hint: Text(l10n.enterModelId),
+            items: modelDropdown.items,
+            onChanged: (value) {
+              if (value == null) return;
+              if (value == '__custom__') {
+                _showCustomModelDialog();
+                return;
+              }
+              setState(() => _selectedModel = value);
+              _updateUnsavedChanges();
+            },
           ),
-          hint: Text(l10n.enterModelId),
-          items: modelDropdown.items,
-          onChanged: (value) {
-            if (value == null) return;
-            if (value == '__custom__') {
-              _showCustomModelDialog();
-              return;
-            }
-            setState(() => _selectedModel = value);
-            _updateUnsavedChanges();
-          },
         ),
         if (_modelLoadError != null)
           Padding(
@@ -1150,73 +1208,76 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        DropdownButtonFormField<LlmProvider>(
-          initialValue: backupProviderDropdown.value,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-          ),
-          items: backupProviderDropdown.items,
-          onChanged: (value) async {
-            if (value == null || value == _selectedBackupProvider) return;
+        Semantics(
+          label: l10n.backupProvider,
+          child: DropdownButtonFormField<LlmProvider>(
+            initialValue: backupProviderDropdown.value,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+            ),
+            items: backupProviderDropdown.items,
+            onChanged: (value) async {
+              if (value == null || value == _selectedBackupProvider) return;
 
-            // One controller owns the provider-scoped state (#417): the
-            // outgoing provider's key is remembered and the incoming one is
-            // restored; the model and endpoint reset with the switch.
-            final hadModelOrKey = _backupModelController.text.isNotEmpty ||
-                _backupApiKeyController.text.trim().isNotEmpty;
-            final switched = await ref
-                .read(providerSwitchControllerProvider)
-                .switchProvider(
-                  from: _selectedBackupProvider,
-                  to: value,
-                  backup: true,
-                  currentKey: _backupApiKeyController.text,
-                  currentBaseUrl: _backupBaseUrlController.text,
-                  currentModel: _backupModelController.text,
+              // One controller owns the provider-scoped state (#417): the
+              // outgoing provider's key is remembered and the incoming one is
+              // restored; the model and endpoint reset with the switch.
+              final hadModelOrKey = _backupModelController.text.isNotEmpty ||
+                  _backupApiKeyController.text.trim().isNotEmpty;
+              final switched = await ref
+                  .read(providerSwitchControllerProvider)
+                  .switchProvider(
+                    from: _selectedBackupProvider,
+                    to: value,
+                    backup: true,
+                    currentKey: _backupApiKeyController.text,
+                    currentBaseUrl: _backupBaseUrlController.text,
+                    currentModel: _backupModelController.text,
+                  );
+              if (!mounted) return;
+              if (switched.isFailure) {
+                _logger.w('Failed to rotate the backup provider key',
+                    switched.error);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(AppLocalizations.of(context)!
+                        .unableToSaveApiConfig),
+                    backgroundColor: Theme.of(context).colorScheme.error,
+                  ),
                 );
-            if (!mounted) return;
-            if (switched.isFailure) {
-              _logger.w('Failed to rotate the backup provider key',
-                  switched.error);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(AppLocalizations.of(context)!
-                      .unableToSaveApiConfig),
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                ),
-              );
-              return;
-            }
-            final resolved = switched.data!;
-            setState(() {
-              _selectedBackupProvider = value;
-              // Backup provider switch owns the whole backup slot (#439,
-              // #417): the previous provider's key is remembered and the
-              // model resets with the key instead of reusing incompatible ids.
-              _backupModelController.text = resolved.model;
-              _backupApiKeyController.text = resolved.apiKey;
-              _backupBaseUrlController.text = resolved.baseUrl;
-            });
-            _updateUnsavedChanges();
+                return;
+              }
+              final resolved = switched.data!;
+              setState(() {
+                _selectedBackupProvider = value;
+                // Backup provider switch owns the whole backup slot (#439,
+                // #417): the previous provider's key is remembered and the
+                // model resets with the key instead of reusing incompatible ids.
+                _backupModelController.text = resolved.model;
+                _backupApiKeyController.text = resolved.apiKey;
+                _backupBaseUrlController.text = resolved.baseUrl;
+              });
+              _updateUnsavedChanges();
 
-            // Mirror the primary section (#439): warn when a previously
-            // entered model or key was replaced by the switch.
-            if (hadModelOrKey) {
-              unawaited(showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text(l10n.providerChangedTitle),
-                  content: Text(l10n.providerChangedBody),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text(l10n.ok),
-                    ),
-                  ],
-                ),
-              ));
-            }
-          },
+              // Mirror the primary section (#439): warn when a previously
+              // entered model or key was replaced by the switch.
+              if (hadModelOrKey) {
+                unawaited(showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(l10n.providerChangedTitle),
+                    content: Text(l10n.providerChangedBody),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(l10n.ok),
+                      ),
+                    ],
+                  ),
+                ));
+              }
+            },
+          ),
         ),
         const SizedBox(height: 8),
         _buildBackupSetupGuide(l10n, theme),
@@ -1235,7 +1296,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(

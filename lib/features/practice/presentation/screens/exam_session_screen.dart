@@ -79,6 +79,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   // _autoSubmitExam and appends the remaining questions as skipped a
   // second time.
   bool _isFinishingExam = false;
+  // Synchronous re-entry guard for _nextQuestion: the Next button stays
+  // hit-testable until the next frame rebuilds, so a second tap in the
+  // same frame must not advance twice and drop a question from the
+  // persisted results. Cleared in a post-frame callback.
+  bool _isAdvancing = false;
   bool _isFeedbackVisible = false;
   bool _isCorrect = false;
   bool _examFinished = false;
@@ -436,6 +441,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       final result = await _questionRepo.getBySubject(widget.subjectId);
       if (!mounted) return;
       if (result.isFailure) {
+        // A repository failure (e.g. a closed Hive box) is not an empty
+        // question bank: log it and offer a retry instead of pointing the
+        // student at "Upload Materials" (#869).
         _logger.w('Failed to load exam questions', result.error);
         // Leave the pool untouched (#1951): a failed refresh must not
         // discard the questions a previous read already produced.
@@ -519,22 +527,23 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
 
   void _showNoQuestionsDialog() {
     final l10n = AppLocalizations.of(context)!;
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(l10n.noQuestionsAvailable),
         content: Text(l10n.noQuestionsForSelectedSubject),
         actions: [
           TextButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
+              if (!mounted) return;
               Navigator.pushNamed(context, AppRoutes.upload,
                   arguments: widget.subjectId);
             },
             child: Text(l10n.uploadMaterials),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(l10n.ok),
           ),
         ],
@@ -578,6 +587,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       if (_questions.isEmpty) return;
       _examService.startExam(_config!);
       setState(() {
+        // A restart from the results screen must not inherit the previous
+        // run: stale results would be persisted again on the next finish and
+        // the finished flags would keep the results screen on top (#750).
+        _results.clear();
+        _examResult = null;
+        _examFinished = false;
         _isExamActive = true;
         _currentIndex = 0;
         _currentAnswer = null;
@@ -586,6 +601,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         _pendingSubmit = null;
         _isFinishingExam = false;
         _isFeedbackVisible = false;
+        // A fresh attempt starts from the neutral confidence (#635).
+        _currentConfidence = 3;
         _questionStartTime = DateTime.now();
         // A fresh exam is a fresh draft: never overwrite the previous one.
         _draftId = null;
@@ -613,7 +630,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       await inFlight;
       return;
     }
-    if (_currentAnswer == null ||
+    // '' / whitespace is not an answer: never record it as an attempt.
+    if (_currentAnswer?.trim().isNotEmpty != true ||
         _questions.isEmpty ||
         _isSubmitting ||
         _isSubmitted) {
@@ -721,7 +739,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
 
-    if (recordResult.isFailure) await discardCheckpoint();
+    // Only a retryable failure persisted nothing. A partialNonRetryable
+    // result already committed mastery/SM-2, so the checkpoint must stay:
+    // discarding it would drop a committed answer from the draft and let the
+    // student answer it again (double-advancing mastery).
+    if (recordResult.masteryOutcome == MasteryRecordOutcome.retryableFailure) {
+      await discardCheckpoint();
+    }
 
     // The mastery write performs several sequential repository
     // writes, so the screen may be disposed (parent pop, routed
@@ -729,17 +753,24 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     // UI mutation like the other async paths do.
     if (!mounted) return;
 
-    if (recordResult.isFailure) {
-      // MasteryRecorder only reports failure when nothing was persisted
-      // (a later sub-write failure is compensated by deleting the
-      // attempt and restoring the question), so re-enabling Submit for
-      // a retry cannot store a second attempt or advance SM-2 twice.
+    if (recordResult.masteryOutcome == MasteryRecordOutcome.retryableFailure) {
+      // Nothing was persisted, so re-enabling Submit for a retry cannot
+      // store a second attempt or advance SM-2 twice.
       _logger.w('Failed to record mastery attempt', recordResult.error);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
       );
       setState(() => _isSubmitting = false);
       return;
+    }
+    if (recordResult.masteryOutcome ==
+        MasteryRecordOutcome.partialNonRetryable) {
+      // The mastery write committed but a follow-up write failed: the answer
+      // is recorded and a retry would advance SM-2 again. Warn and continue.
+      _logger.w('Attempt partially recorded; not retrying', recordResult.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
     }
 
     setState(() {
@@ -752,6 +783,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   }
 
   void _nextQuestion() {
+    // One tap, one navigation. The first call clears _isSubmitted
+    // synchronously (setState runs immediately) and sets _isAdvancing,
+    // so a second tap dispatched before the rebuild — while the old
+    // Next button is still hit-testable — is ignored instead of
+    // skipping a question out of _results. _isAdvancing is cleared
+    // post-frame, once the new question's buttons are on screen.
+    if (_isAdvancing || !_isSubmitted) return;
+    _isAdvancing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _isAdvancing = false;
+    });
     if (_currentIndex < _questions.length - 1) {
       setState(() {
         _currentIndex++;
@@ -838,7 +880,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     await _saveExam(autoSubmitted: true);
   }
 
-  void _showMistakeReview() {
+  /// Results-screen "Practice Again": restart the exam in place when there
+  /// is nothing to review, otherwise open the mistake sheet whose Redo
+  /// restarts it. The button must always do what its label says (#750).
+  void _practiceAgain() {
     final mistakes = _results
         .where((r) => !r.isCorrect && !r.wasSkipped)
         .map((r) => MistakeEntry(
@@ -847,10 +892,21 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
               explanation: r.question.explanation,
             ))
         .toList();
-    if (mistakes.isEmpty) return;
+    if (mistakes.isEmpty) {
+      if (_pool.isEmpty) {
+        unawaited(_loadQuestions());
+      } else {
+        unawaited(_startExam());
+      }
+      return;
+    }
     MistakeReviewWidget.show(
       context,
       mistakes: mistakes,
+      onRedo: () {
+        Navigator.pop(context);
+        unawaited(_startExam());
+      },
       onDismiss: () => Navigator.pop(context),
     );
   }
@@ -956,15 +1012,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  // The confidence must be chosen before submitting: the
-                  // mastery attempt is recorded with it at submit time, so
-                  // changing it afterwards could never reach the persisted
-                  // attempt (#2105).
+                  // Confidence is asked BEFORE the attempt is recorded: it
+                  // feeds the mastery grade, so collecting it after submit
+                  // always recorded the default 3 (#635). The mastery attempt
+                  // is recorded with it at submit time, so changing it
+                  // afterwards could never reach the persisted attempt
+                  // (#2105).
                   if (!_isSubmitted) ...[
                     _buildConfidenceSelector(),
                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                     FilledButton(
-                      onPressed: _currentAnswer != null && !_isSubmitting
+                      onPressed: _currentAnswer?.trim().isNotEmpty == true && !_isSubmitting
                           ? _submitAnswer
                           : null,
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
@@ -1039,7 +1097,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     );
     if (!mounted || _isFinishingExam || !_isExamActive) return false;
     if (result == true) {
-      if (_currentAnswer != null && !_isSubmitted && !_gradingUnavailable) {
+      if (_currentAnswer?.trim().isNotEmpty == true &&
+          !_isSubmitted &&
+          !_gradingUnavailable) {
         // Await the in-flight submit (or start one now) before deciding
         // the current question's outcome. Previously this returned
         // immediately while a submit was pending, or after a failed
@@ -1421,7 +1481,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                 const SizedBox(width: 12),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _showMistakeReview,
+                    onPressed: _practiceAgain,
                     icon: const Icon(Icons.refresh),
                     label: Text(l10n.practiceAgain),
                   ),

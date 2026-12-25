@@ -3,6 +3,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/study_streak.dart';
@@ -247,41 +248,20 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       if (metrics.isEmpty) return Result.success(0);
       final rest = restDays.map((d) => d.dateOnly).toSet();
 
-      // Adherence records are written per finished session (several per
-      // day), so collapse to one mean score per calendar day first:
-      // three bad sessions on one day must count as a single low day.
+      // Complete-day semantics live in the shared walk
+      // (core/utils/study_streak.dart): today is still accumulating
+      // sessions, so a low score today never extends the streak; a
+      // today already at/above the threshold ends it. Collapsing
+      // per-session rows to one mean score per day first keeps three
+      // bad sessions on one day counting as a single low day.
       // Rest-day records are dropped for the same reason a rest day is
       // neutral in the streak walk (#520/#3372).
-      final dayTotals = <DateTime, double>{};
-      final dayCounts = <DateTime, int>{};
-      for (final metric in metrics) {
-        final day = metric.date.dateOnly;
-        if (rest.contains(day)) continue;
-        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
-        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
-      }
-      final dayScores = <DateTime, double>{
-        for (final day in dayTotals.keys)
-          day: dayTotals[day]! / dayCounts[day]!,
-      };
-
-      // Canonical streak semantics (#351): a low day qualifies when
-      // its mean score is below [threshold]; the today-or-yesterday
-      // anchor and calendar-day stepping come from study_streak.dart.
-      // Every recorded day is an evaluated day, so a good record
-      // today breaks the low streak instead of falling back to
-      // yesterday. A missing day breaks the chain, so stale records
-      // from weeks ago never surface as a current streak.
-      final lowDays = dayScores.entries
-          .where((e) => e.value < threshold)
-          .map((e) => e.key)
-          .toSet();
-      return Result.success(currentStreakLength(
-        lowDays,
-        _clock.now(),
-        evaluatedDays: dayScores.keys.toSet(),
-        restDays: rest,
-      ));
+      final dayScores = meanScoreByDay(metrics
+          .where((m) => !rest.contains(m.date.dateOnly))
+          .map((m) => (date: m.date, score: m.adherenceScore)));
+      final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),
+          threshold: threshold, restDays: rest);
+      return Result.success(streakDays.length);
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
@@ -312,22 +292,21 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
             metricsResult.error ?? 'Failed to read adherence records');
       }
       final rest = restDays.map((d) => d.dateOnly).toSet();
-      final dayScores = meanAdherenceByDay((metricsResult.data ?? [])
-          .where((m) => !rest.contains(m.date.dateOnly)));
-      if (dayScores.isEmpty) return Result.success(0);
-      final lowDays = dayScores.entries
-          .where((e) => e.value < threshold)
-          .map((e) => e.key)
-          .toSet();
-      // Same canonical streak semantics as the student-wide method above
-      // (#351): every recorded day is an evaluated day, so a good record
-      // breaks the low streak and a missing day ends it.
-      return Result.success(currentStreakLength(
-        lowDays,
-        _clock.now(),
-        evaluatedDays: dayScores.keys.toSet(),
-        restDays: rest,
-      ));
+      // Complete-day semantics live in the shared walk
+      // (core/utils/study_streak.dart), exactly as in the student-wide
+      // method above (#2303): today is still accumulating sessions, so
+      // a partial low today never extends the streak while a today
+      // already at/above the threshold ends it. Collapsing per-session
+      // rows to one mean score per day first keeps several bad sessions
+      // on one day counting as a single low day, and rest-day records
+      // are dropped because a rest day is neutral in the walk
+      // (#520/#3372).
+      final dayScores = meanScoreByDay((metricsResult.data ?? [])
+          .where((m) => !rest.contains(m.date.dateOnly))
+          .map((m) => (date: m.date, score: m.adherenceScore)));
+      final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),
+          threshold: threshold, restDays: rest);
+      return Result.success(streakDays.length);
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDaysForPlan failed for ${redactIdentifier(studentId)}', e);
@@ -335,6 +314,12 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     }
   }
 
+  /// Returns the latest adherence row for today, or null when the
+  /// student has no row today. Several rows are written per day (one
+  /// per finished session, #2823), so "today" is defined as the row
+  /// with the greatest [PlanAdherenceModel.date] - never the first row
+  /// in box (insertion) order, which would resurface the morning row
+  /// after later sessions. [newestBy] is the one shared rule for that.
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
     return Result.capture(() async {
       final today = _clock.now();
@@ -344,7 +329,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       final endOfDay = DateTime(startOfDay.year, startOfDay.month, startOfDay.day + 1);
       final todayMetrics = filterBy((m) => m.studentId, studentId).where(
           (m) => !m.date.isBefore(startOfDay) && m.date.isBefore(endOfDay));
-      return todayMetrics.isNotEmpty ? todayMetrics.first : null;
+      return newestBy(todayMetrics, at: (m) => m.date);
     }, context: 'getToday');
   }
 

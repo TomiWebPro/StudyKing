@@ -39,12 +39,13 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'dart:async';
-import 'dart:io';
 
 import 'package:hive/hive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/main.dart' show MainScreen, StudyKingShell, StudyKingApp;
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
@@ -76,6 +77,8 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
+import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
@@ -376,7 +379,9 @@ Widget _buildTestApp({
   SettingsRepository? settingsRepository,
   StudentIdService? studentIdService,
   PlannerService? plannerService,
+  Locale? locale = const Locale('en'),
   String? fixedStudentId = 'test-student',
+  void Function()? onStudentIdProviderRead,
 }) {
   return ProviderScope(
     overrides: [
@@ -386,9 +391,10 @@ Widget _buildTestApp({
         studentIdServiceProvider.overrideWithValue(studentIdService),
         // Resolve the id without the Hive-backed init: real box IO does not
         // complete under the widget-test fake async zone.
-        studentIdProvider.overrideWith(
-          (ref) async => studentIdService.getStudentId().data ?? '',
-        ),
+        studentIdProvider.overrideWith((ref) async {
+          onStudentIdProviderRead?.call();
+          return studentIdService.getStudentId().data ?? '';
+        }),
       ],
       if (plannerService != null)
         plannerServiceProvider.overrideWithValue(plannerService),
@@ -407,19 +413,98 @@ Widget _buildTestApp({
         _FakeStudyProgressTracker(),
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
+      // Resolve due reviews immediately: the real provider awaits
+      // dashboardInitProvider, whose Hive box opens never complete under
+      // FakeAsync in this harness. NextUpCard now shows a spinner while
+      // loading (previously static "All caught up"), which would block
+      // pumpAndSettle in the settings navigation tests below.
+      dashboardDueReviewsProvider.overrideWith(
+        (ref, id) async =>
+            const DueReviewsData(totalDue: 0, subjectBreakdown: []),
+      ),
       settingsProvider.overrideWith(
         (ref) =>
             SettingsController(settingsRepository ?? _FakeSettingsRepository()),
       ),
     ],
-    child: MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
-      routes: {AppRoutes.settings: (_) => const SettingsScreen()},
-      home: MainScreen(fixedStudentId: fixedStudentId),
+    child: Consumer(
+      builder: (context, ref, _) => MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: locale ?? ref.watch(localeProvider),
+        routes: {AppRoutes.settings: (_) => const SettingsScreen()},
+        home: MainScreen(fixedStudentId: fixedStudentId),
+      ),
     ),
   );
+}
+
+Future<void> pumpAndSettleSafe(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
+/// Pumps the root app past a successful startup, with [settings] loaded.
+Future<void> _pumpRootApp(WidgetTester tester, {SettingsBox? settings}) async {
+  final mentor = MentorService(
+    database: DatabaseService(
+      topicRepository: TopicRepository(),
+      questionRepository: QuestionRepository(),
+      attemptRepository: AttemptRepository(),
+      lessonRepository: LessonRepository(),
+      sessionRepository: SessionRepository(),
+      subjectRepository: SubjectRepository(),
+      conversationRepository: ConversationRepository(),
+      tutorSessionRepository: TutorSessionRepository(),
+    ),
+    llmService: _FakeLlmService(apiKey: 'test-key'),
+    masteryService: _FakeMasteryGraphService(),
+    progressTracker: _FakeStudyProgressTracker(),
+    modelId: 'test-model',
+    studentId: 'test-student',
+    plannerService: PlannerService(),
+    localeName: 'en',
+  );
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        // The live mentor source the root app watches.
+        studentIdValueProvider.overrideWithValue('test-student'),
+        mentorServiceProvider('test-student')
+            .overrideWithValue(mentor),
+        // Shell dependencies (same stubs as _buildTestApp).
+        subjectsRepositoryProvider.overrideWith(
+          () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+        ),
+        spacedRepetitionServiceProvider.overrideWithValue(
+          _FakeSpacedRepetitionService(),
+        ),
+        questionRepositoryProvider
+            .overrideWithValue(_FakeQuestionRepository()),
+        masteryGraphServiceProvider
+            .overrideWithValue(_FakeMasteryGraphService()),
+        llmServiceProvider.overrideWithValue(_FakeLlmService()),
+        mentorProgressTrackerProvider
+            .overrideWithValue(_FakeStudyProgressTracker()),
+        mentorModelIdProvider.overrideWithValue('test-model'),
+        settingsProvider.overrideWith(
+          (ref) => SettingsController(
+            _FakeSettingsRepository(),
+            initialSettings: settings,
+          ),
+        ),
+      ],
+      child: StudyKingApp(
+        startupInitializer: () async => Result<void>.success(null),
+      ),
+    ),
+  );
+  // Splash frame, then the successful startup callback, then the
+  // initialized shell (which schedules the live-mentor sync).
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
+  await pumpAndSettleSafe(tester);
 }
 
 void main() {
@@ -639,11 +724,6 @@ void main() {
 
   group('MainScreen', () {
     setUpAll(() async {
-      try {
-        Hive.init(Directory.systemTemp.createTempSync('main_screen_').path);
-      } catch (e) {
-        debugPrint('Ignored test fixture error: $e');
-      }
       HiveInitializer.registerAdapters();
       await SubjectRepository().init();
       await TopicRepository().init();
@@ -671,10 +751,6 @@ void main() {
       await StudyGuideRepository().init();
     });
 
-    Future<void> pumpAndSettleSafe(WidgetTester tester) async {
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-    }
 
     testWidgets('renders NavigationBar with 5 destinations', (tester) async {
       await tester.pumpWidget(_buildTestApp());
@@ -682,6 +758,23 @@ void main() {
 
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.byType(NavigationDestination), findsNWidgets(5));
+    });
+
+    testWidgets('seeds l10nProvider when the locale changes (#2201)', (tester) async {
+      // No explicit MaterialApp locale, so the app's localeProvider is
+      // observed the way it is at runtime.
+      await tester.pumpWidget(_buildTestApp(locale: null));
+      await pumpAndSettleSafe(tester);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(MainScreen)),
+      );
+      expect(container.read(l10nProvider)?.localeName, 'en');
+
+      container.read(localeProvider.notifier).state = const Locale('es');
+      await pumpAndSettleSafe(tester);
+
+      expect(container.read(l10nProvider)?.localeName, 'es');
     });
 
     testWidgets('starts with home (dashboard) tab selected', (tester) async {
@@ -1088,67 +1181,36 @@ void main() {
     testWidgets(
       'initialized root app builds the shell and resolves the live mentor (#1127)',
       (tester) async {
-        final mentor = MentorService(
-          database: DatabaseService(
-            topicRepository: TopicRepository(),
-            questionRepository: QuestionRepository(),
-            attemptRepository: AttemptRepository(),
-            lessonRepository: LessonRepository(),
-            sessionRepository: SessionRepository(),
-            subjectRepository: SubjectRepository(),
-            conversationRepository: ConversationRepository(),
-            tutorSessionRepository: TutorSessionRepository(),
-          ),
-          llmService: _FakeLlmService(apiKey: 'test-key'),
-          masteryService: _FakeMasteryGraphService(),
-          progressTracker: _FakeStudyProgressTracker(),
-          modelId: 'test-model',
-          studentId: 'test-student',
-          plannerService: PlannerService(),
-          localeName: 'en',
-        );
-
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              // The live mentor source the root app watches.
-              studentIdValueProvider.overrideWithValue('test-student'),
-              mentorServiceProvider('test-student')
-                  .overrideWithValue(mentor),
-              // Shell dependencies (same stubs as _buildTestApp).
-              subjectsRepositoryProvider.overrideWith(
-                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
-              ),
-              spacedRepetitionServiceProvider.overrideWithValue(
-                _FakeSpacedRepetitionService(),
-              ),
-              questionRepositoryProvider
-                  .overrideWithValue(_FakeQuestionRepository()),
-              masteryGraphServiceProvider
-                  .overrideWithValue(_FakeMasteryGraphService()),
-              llmServiceProvider.overrideWithValue(_FakeLlmService()),
-              mentorProgressTrackerProvider
-                  .overrideWithValue(_FakeStudyProgressTracker()),
-              mentorModelIdProvider.overrideWithValue('test-model'),
-              settingsProvider.overrideWith(
-                (ref) => SettingsController(_FakeSettingsRepository()),
-              ),
-            ],
-            child: StudyKingApp(
-              startupInitializer: () async => Result<void>.success(null),
-            ),
-          ),
-        );
-        // Splash frame, then the successful startup callback, then the
-        // initialized shell (which schedules the live-mentor sync).
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-        await pumpAndSettleSafe(tester);
+        await _pumpRootApp(tester);
 
         expect(find.byType(MainScreen), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
+
+    for (final (name, highContrast, experimental, expected) in [
+      ('a stored 1999 style dresses the whole app', false, true, true),
+      ('1999 waits for experimental mode', false, false, false),
+      ('high contrast wins over 1999', true, true, false),
+    ]) {
+      testWidgets(name, (tester) async {
+        addTearDown(() => AppRadius.squareCorners = false);
+        await _pumpRootApp(
+          tester,
+          settings: SettingsBox(
+            experimentalModeEnabled: experimental,
+            uiStyle: '1999',
+            highContrastEnabled: highContrast,
+            reduceMotion: true,
+          ),
+        );
+
+        final context = tester.element(find.byType(MainScreen));
+        expect(R99Style.maybeOf(context) != null, expected);
+        expect(AppRadius.squareCorners, expected);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets(
       'a reset-initiated startup offers the backup restore entry (#3403)',
@@ -1502,9 +1564,21 @@ void main() {
       'fixedStudentId is used instead of the student id service (#2647)',
       (tester) async {
         final studentIdService = _StubStudentIdService();
+        final recordingTutorRepo = _RecordingTutorSessionRepository();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: recordingTutorRepo,
+        );
         await tester.pumpWidget(
           _buildTestApp(
             studentIdService: studentIdService,
+            databaseService: databaseService,
             onboardingService: OnboardingService(
               storage: InMemoryOnboardingStorage({
                 OnboardingService.onboardingKey: true,
@@ -1513,6 +1587,7 @@ void main() {
           ),
         );
         await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
 
         final dashboard = tester.widget<DashboardScreen>(
           find.byType(DashboardScreen),
@@ -1521,6 +1596,57 @@ void main() {
         // receive the widget's fixed seam value instead.
         expect(dashboard.studentId, 'test-student');
         expect(dashboard.studentId, isNot('service-student'));
+
+        // The first-launch orphaned-session check is a shell consumer too:
+        // it must resolve the same seam instead of the singleton (#599).
+        expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        expect(recordingTutorRepo.lastActiveSessionsStudentId, 'test-student');
+      },
+    );
+
+    testWidgets(
+      'the orphaned-session check never reads the Hive-backed student id '
+      'provider (#599)',
+      (tester) async {
+        var studentIdProviderReads = 0;
+        final recordingTutorRepo = _RecordingTutorSessionRepository();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: recordingTutorRepo,
+        );
+        await tester.pumpWidget(
+          _buildTestApp(
+            // No fixed seam: the check must resolve through the sync service
+            // instead of the Hive-backed async provider (#2272, #599).
+            fixedStudentId: null,
+            studentIdService: _StubStudentIdService(),
+            databaseService: databaseService,
+            onStudentIdProviderRead: () => studentIdProviderReads++,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // The orphaned-session check ran and used the service's id...
+        expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        expect(
+          recordingTutorRepo.lastActiveSessionsStudentId,
+          'service-student',
+        );
+        // ...without ever touching the Hive-backed provider: reading it
+        // aborted the check on a closed settings box (#2272).
+        expect(studentIdProviderReads, 0);
       },
     );
 

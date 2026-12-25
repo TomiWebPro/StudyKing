@@ -1,9 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
@@ -509,12 +506,6 @@ void main() {
     });
 
     test('examSessionServiceProvider finishExam saves session to repository', () async {
-      final tempDir = Directory.systemTemp.createTempSync('provider_exam_test_');
-      try {
-        Hive.init(tempDir.path);
-      } catch (e) {
-        debugPrint('Ignored test fixture error: $e');
-      }
       final fakeSessionRepo = FakeSessionRepository();
       final fakeStudentId = FakeStudentIdService();
       await fakeStudentId.setStudentId('test-student');
@@ -549,12 +540,6 @@ void main() {
       expect(allSessionsResult.data!.length, 1);
       expect(allSessionsResult.data!.first.subjectId, 'sub-1');
       expect(allSessionsResult.data!.first.completed, isTrue);
-      await Hive.deleteFromDisk();
-      try {
-        tempDir.deleteSync(recursive: true);
-      } catch (e) {
-        debugPrint('Ignored test fixture error: $e');
-      }
     });
 
     test('readinessScorerProvider scoreQuestions uses seeded mastery data', () async {

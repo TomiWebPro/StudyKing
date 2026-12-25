@@ -19,6 +19,9 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -27,6 +30,8 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/onboarding/services/onboarding_service.dart';
+import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -82,37 +87,7 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (failUpdateSettings) return Result.failure('Simulated update failure');
-    settings = SettingsBox(
-      apiKey: update.apiKey ?? settings.apiKey,
-      apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,
-      selectedModel: update.selectedModel ?? settings.selectedModel,
-      themeMode: update.themeMode?.index ?? settings.themeMode,
-      fontSize: update.fontSize ?? settings.fontSize,
-      totalSessionCount: settings.totalSessionCount,
-      totalStudyTimeMs: settings.totalStudyTimeMs,
-      totalQuestions: settings.totalQuestions,
-      studyRemindersEnabled: update.studyRemindersEnabled ?? settings.studyRemindersEnabled,
-      requestTimeoutSeconds: update.requestTimeoutSeconds ?? settings.requestTimeoutSeconds,
-      sessionDurationMinutes: update.sessionDurationMinutes ?? settings.sessionDurationMinutes,
-      highContrastEnabled: update.highContrastEnabled ?? settings.highContrastEnabled,
-      largeTouchTargets: update.largeTouchTargets ?? settings.largeTouchTargets,
-      reduceMotion: update.reduceMotion ?? settings.reduceMotion,
-      boldText: update.boldText ?? settings.boldText,
-      revisionRemindersEnabled: update.revisionRemindersEnabled ?? settings.revisionRemindersEnabled,
-      lessonNotificationsEnabled: update.lessonNotificationsEnabled ?? settings.lessonNotificationsEnabled,
-      overworkAlertsEnabled: update.overworkAlertsEnabled ?? settings.overworkAlertsEnabled,
-      planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled ?? settings.planAdjustmentNotificationsEnabled,
-      weeklyDigestEnabled: update.weeklyDigestEnabled ?? settings.weeklyDigestEnabled,
-      breakDurationSeconds: update.breakDurationSeconds ?? settings.breakDurationSeconds,
-      dailyReminderHour: update.dailyReminderHour ?? settings.dailyReminderHour,
-      dailyReminderMinute: update.dailyReminderMinute ?? settings.dailyReminderMinute,
-      firstFocusVisit: update.firstFocusVisit ?? settings.firstFocusVisit,
-      dailyReminderEnabled: update.dailyReminderEnabled ?? settings.dailyReminderEnabled,
-      llmProviderName: update.llmProviderName ?? settings.llmProviderName,
-      lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
-      lastLlmError: update.lastLlmError ?? settings.lastLlmError,
-      ocrMode: update.ocrMode ?? settings.ocrMode,
-    );
+    settings = update.applyTo(settings);
     return Result.success(null);
   }
 
@@ -285,7 +260,8 @@ class FakeDataBackupService extends DataBackupService {
   List<String> skippedBoxes = const [];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+  Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
+      Result.success(
         BackupSnapshot(boxData: {}, skippedBoxes: skippedBoxes),
       );
 
@@ -382,6 +358,7 @@ Widget buildSettingsScreen({
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -390,6 +367,7 @@ Widget buildSettingsScreen({
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  OnboardingService? onboardingService,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -427,8 +405,12 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (studentIdService != null)
+        studentIdServiceProvider.overrideWithValue(studentIdService),
       if (engagementScheduler != null)
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
+      if (onboardingService != null)
+        onboardingServiceProvider.overrideWithValue(onboardingService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -453,6 +435,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -461,6 +444,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  OnboardingService? onboardingService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3700);
@@ -474,6 +458,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     usageMeter: usageMeter,
     secureApiKeyService: secureApiKeyService,
     backupService: backupService,
+    studentIdService: studentIdService,
     useThrowingNotifier: useThrowingNotifier,
     navigatorObserver: navigatorObserver,
     locale: locale,
@@ -482,6 +467,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     subjects: subjects,
     engagementScheduler: engagementScheduler,
     openBackupImport: openBackupImport,
+    onboardingService: onboardingService,
   ));
   await tester.pumpAndSettle();
 }

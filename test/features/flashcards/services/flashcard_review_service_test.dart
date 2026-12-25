@@ -458,5 +458,45 @@ void main() {
         expect(result.data, 0);
       });
     });
+
+    group('getDueFlashcards daily limit', () {
+      Future<void> seedDue(int count) async {
+        for (var i = 0; i < count; i++) {
+          await repo.create(_createFlashcard(
+            id: 'fc_$i',
+            nextReview: DateTime(2020, 1, i + 1),
+          ));
+        }
+      }
+
+      FlashcardReviewService serviceWithLimit(int limit) =>
+          FlashcardReviewService(
+            flashcardRepository: repo,
+            dailyReviewLimit: () => limit,
+          );
+
+      test('caps the due queue at the injected daily review limit',
+          () async {
+        await seedDue(8);
+
+        final result = await serviceWithLimit(5).getDueFlashcards();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, hasLength(5));
+        // Most-overdue first: the cap keeps the most urgent cards.
+        expect(result.data!.first.id, 'fc_0');
+        expect(result.data!.last.id, 'fc_4');
+      });
+
+      test('returns the whole queue when the limit is 0 (unlimited)',
+          () async {
+        await seedDue(8);
+
+        final result = await serviceWithLimit(0).getDueFlashcards();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, hasLength(8));
+      });
+    });
   });
 }

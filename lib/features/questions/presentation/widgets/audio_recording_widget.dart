@@ -143,6 +143,15 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
               setState(() {});
             },
           );
+        } else {
+          // A denied microphone grant must never be a silent no-op: the
+          // student would face an unanswerable question with no explanation
+          // (#4116). Mirror the teaching voice bar's denial dialog.
+          _logger.w(
+            'Microphone permission denied; recording not started',
+          );
+          if (!mounted) return;
+          _showPermissionDeniedDialog();
         }
       } catch (e) {
         _logger.w('Failed to start audio recording', e);
@@ -164,58 +173,98 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
     }
   }
 
+  /// Explains a denied microphone grant and offers a retry, mirroring
+  /// `voice_bar.dart` so both voice entry points behave the same (#4116).
+  void _showPermissionDeniedDialog() {
+    final l10n = AppLocalizations.of(context)!;
+    unawaited(showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.microphonePermissionRequired),
+        content: Text(l10n.micPermissionDenied),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              unawaited(_toggleRecording());
+            },
+            child: Text(l10n.retry),
+          ),
+        ],
+      ),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final hasRecording = _localAnswer != null && _localAnswer!.isNotEmpty;
-    return Semantics(
-      button: true,
-      label: _isRecording ? l10n.recordingInProgress : l10n.recordAudio,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          OutlinedButton.icon(
-            onPressed: widget.isSubmitted || isInFlight(_toggleKey)
-                ? null
-                : _toggleRecording,
-            icon: _isRecording
-                ? const Icon(Icons.stop)
-                : Icon(hasRecording ? Icons.mic : Icons.mic_none),
-            label: Text(
-              _isRecording
-                  ? l10n.stopRecording
-                  : hasRecording
-                      ? l10n.recordingComplete
-                      : l10n.startRecording,
+    // Announced by the live region below when the recorder state changes.
+    final statusLabel = _isRecording
+        ? l10n.recordingInProgress
+        : hasRecording
+            ? l10n.recordingComplete
+            : '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          onPressed: widget.isSubmitted || isInFlight(_toggleKey)
+              ? null
+              : _toggleRecording,
+          icon: _isRecording
+              ? const Icon(Icons.stop)
+              : Icon(hasRecording ? Icons.mic : Icons.mic_none),
+          label: Text(
+            _isRecording
+                ? l10n.stopRecording
+                : hasRecording
+                    ? l10n.recordingComplete
+                    : l10n.startRecording,
+          ),
+        ),
+        // The button already exposes its own label and tap action; a second
+        // button annotation here would only duplicate it with a conflicting
+        // name. This separate, always-mounted live region instead announces
+        // the recorder state transitions (start, stop/complete) (#3784).
+        // It is a 1px strip: a zero-size node is pruned from the semantics
+        // tree, while this node stays mounted so every label change is a
+        // live-region update. It renders nothing visible.
+        Semantics(
+          liveRegion: true,
+          label: statusLabel,
+          child: const SizedBox(width: double.infinity, height: 1),
+        ),
+        if (_isRecording)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                Icon(Icons.waves, size: 16, color: Theme.of(context).colorScheme.error),
+                const SizedBox(width: 8),
+                Text(
+                  l10n.recordingInProgress,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ],
             ),
           ),
-          if (_isRecording)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  Icon(Icons.waves, size: 16, color: Theme.of(context).colorScheme.error),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n.recordingInProgress,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-              ),
+        if (hasRecording)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _localAnswer!.split('/').last,
+              style: Theme.of(context).textTheme.bodySmall,
+              overflow: TextOverflow.ellipsis,
             ),
-          if (hasRecording)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                _localAnswer!.split('/').last,
-                style: Theme.of(context).textTheme.bodySmall,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

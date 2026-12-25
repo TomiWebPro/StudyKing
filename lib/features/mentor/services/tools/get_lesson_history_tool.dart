@@ -146,10 +146,18 @@ class GetLessonHistoryTool extends AgentTool {
     if (sessionsError != null) return sessionsError;
 
     final allSessions = sessions ?? const <TutorSession>[];
-    final sessionMap = <String, dynamic>{};
+    // Keep the newest session per lesson: a retaken lesson must report
+    // its latest attempt, not whichever session the loop visited last.
+    // Pick by max startTime explicitly so this does not depend on the
+    // repository's sort order (#962).
+    final sessionMap = <String, TutorSession>{};
     for (final session in allSessions) {
-      if (session.lessonId != null) {
-        sessionMap[session.lessonId!] = session;
+      final lessonId = session.lessonId;
+      if (lessonId == null) continue;
+      final existing = sessionMap[lessonId];
+      if (existing == null ||
+          session.startTime.isAfter(existing.startTime)) {
+        sessionMap[lessonId] = session;
       }
     }
 

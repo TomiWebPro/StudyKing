@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
@@ -149,6 +150,31 @@ class _SlowDripHttpClient extends http.BaseClient {
       200,
       headers: {'Content-Type': 'image/png'},
     );
+  }
+}
+
+/// Fake client whose body streams past any sane byte ceiling and records
+/// whether the reader cancelled it (#3764).
+class _OversizeBodyHttpClient extends http.BaseClient {
+  static const int chunkSize = 1024 * 1024;
+  static const int chunkCount = 20;
+  bool cancelled = false;
+  int deliveredChunks = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Stream<List<int>> body() async* {
+      try {
+        for (var i = 0; i < chunkCount; i++) {
+          deliveredChunks++;
+          yield List<int>.filled(chunkSize, 0x20);
+        }
+      } finally {
+        cancelled = true;
+      }
+    }
+
+    return http.StreamedResponse(body(), 200);
   }
 }
 
@@ -380,6 +406,45 @@ void main() {
       expect(client.closeCount, 1);
     });
 
+    // #3692: the endpoint guard validates only the first URL, so a redirect
+    // from the provider must never be followed to an unvalidated host.
+    test('a provider redirect is surfaced, not followed (#3692)', () async {
+      final client = _FakeHttpClient();
+      final attempted = <http.Request>[];
+      client.handler = (request) async {
+        attempted.add(request);
+        if (request.followRedirects) {
+          // Emulate package:http/IOClient following the 302.
+          attempted.add(
+            http.Request('GET', Uri.parse('http://127.0.0.1:8080/admin')),
+          );
+        }
+        return http.Response(
+          '',
+          302,
+          headers: {'location': 'http://127.0.0.1:8080/admin'},
+        );
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'test',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chat(message: 'hello', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        attempted,
+        hasLength(1),
+        reason: 'exactly one request, to the validated provider host',
+      );
+      expect(attempted.single.url.host, isNot('127.0.0.1'));
+    });
+
     test('chat with empty API key returns failure', () async {
       final config = const LlmConfiguration(
         provider: LlmProvider.openRouter,
@@ -528,6 +593,25 @@ void main() {
       expect(client.callCount, 1);
       expect(client.lastUrl, contains('/chat/completions'));
       expect(client.lastHeaders, containsPair('Authorization', 'Bearer test-key'));
+    });
+
+    test('chat rejects a provider body past the byte ceiling', () async {
+      final client = _OversizeBodyHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'test-key',
+        ),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+
+      final result = await service.chat(message: 'Hi', modelId: 'test-model');
+
+      expect(result.isFailure, isTrue);
+      expect(result.errorKind, ResultErrorKind.responseTooLarge);
+      expect(client.deliveredChunks, lessThan(_OversizeBodyHttpClient.chunkCount));
+      expect(client.cancelled, isTrue);
     });
 
     test('chat returns failure on non-200 status code', () async {
@@ -2545,6 +2629,80 @@ void main() {
       });
     });
 
+    group('retry backoff cancellation (#1922)', () {
+      test('cancelling during backoff does not start another attempt',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('Server Error', 500);
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 3,
+            initialDelay: Duration(milliseconds: 400),
+          ),
+        );
+
+        final sub = service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'retry-cancel')
+            .listen((_) {}, onError: (_) {});
+
+        // Wait until the first (failing) attempt has hit the network; the
+        // generator is now in the retry backoff.
+        for (var i = 0; i < 200 && client.callCount == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(client.callCount, 1);
+
+        await sub.cancel();
+
+        // Well past the backoff delay (and the 500ms call throttle): the
+        // cancelled retry must not have created a second billable request.
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        expect(client.callCount, 1);
+      });
+
+      test('normal retry after a transient error still works', () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls == 1) {
+            return http.Response('Server Error', 500);
+          }
+          return http.Response(
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "Recovered"}}]})}\n'
+            'data: [DONE]\n',
+            200,
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 2,
+            initialDelay: Duration(milliseconds: 10),
+          ),
+        );
+
+        final chunks = await service
+            .chatStream(message: 'Hi', modelId: 'm', feature: 'retry-ok')
+            .toList();
+        expect(chunks.join(), 'Recovered');
+        expect(client.callCount, 2);
+      });
+    });
+
     group('streaming usage payload parsing', () {
       test('OpenRouter stream parses usage and records nonzero tokens and cost', () async {
         final client = _FakeHttpClient();
@@ -3038,6 +3196,61 @@ void main() {
         );
         expect(config.hasBackup, isFalse);
       });
+
+      // #4092: the backup decision must apply the same keyless-endpoint
+      // rule as the primary path (#1030) instead of only exempting Ollama.
+      test('returns true for a keyless loopback custom backup provider', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://localhost:1234/v1',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns true for a keyless LAN custom backup provider', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://192.168.1.50:8080/v1',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns false for a custom backup provider at a public '
+          'endpoint without a key', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'https://api.openai.com/v1',
+        );
+        expect(config.hasBackup, isFalse);
+      });
+
+      test('returns true for a custom backup provider with a key at a '
+          'public endpoint', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'https://api.openai.com/v1',
+          backupApiKey: 'backup-key',
+        );
+        expect(config.hasBackup, isTrue);
+      });
+
+      test('returns false for a custom backup provider without a base '
+          'URL and without a key', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.custom,
+        );
+        expect(config.hasBackup, isFalse);
+      });
     });
 
     group('provider capability gate', () {
@@ -3288,12 +3501,22 @@ void main() {
           apiKey: 'primary-key',
           backupProvider: LlmProvider.openAI,
           backupApiKey: 'backup-key',
+          backupBaseUrl: 'https://backup.example.com/v1',
           backupModel: 'gpt-4',
         );
-        final service = LlmService(config: config, httpClient: client);
+        // maxAttempts: 0 disables primary retries, so a second HTTP call can
+        // only come from the backup failover branch.
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
         final result = await service.chat(message: 'Hi', modelId: 'primary-model');
         expect(result.data, 'Backup response');
         expect(callCount, 2);
+        expect(client.lastUrl, 'https://backup.example.com/v1/chat/completions');
+        expect(client.lastHeaders?['Authorization'], 'Bearer backup-key');
+        expect(client.lastBody, contains('"model":"gpt-4"'));
       });
 
       test(
@@ -3378,6 +3601,49 @@ void main() {
         final service = LlmService(config: config, httpClient: client);
         final result = await service.chat(message: 'Hi', modelId: 'm');
         expect(result.isFailure, isTrue);
+      });
+
+      // #4092: a keyless loopback backup (LM Studio, llama.cpp, vLLM) is a
+      // real backup even without an API key, so failover must reach it.
+      test('uses a keyless loopback custom backup on server error', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          if (client.callCount == 1) {
+            return http.Response('Server Error', 500);
+          }
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'Backup response'},
+                },
+              ],
+              'usage': {'prompt_tokens': 5, 'completion_tokens': 10},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'primary-key',
+          backupProvider: LlmProvider.custom,
+          backupBaseUrl: 'http://localhost:1234/v1',
+          backupModel: 'local-model',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'primary-model',
+        );
+        expect(result.data, 'Backup response');
+        expect(client.callCount, 2);
+        expect(client.lastUrl, contains('localhost:1234'));
       });
     });
 
@@ -5802,6 +6068,94 @@ void main() {
     });
   });
 
+  group('custom provider without base URL fails closed (#1893)', () {
+    LlmService customService(_FakeHttpClient client, {String baseUrl = ''}) {
+      return LlmService(
+        config: LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'custom-secret-key',
+          baseUrl: baseUrl,
+        ),
+        httpClient: client,
+      );
+    }
+
+    test('chat performs no HTTP request and returns an explanatory failure',
+        () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0,
+          reason: 'the custom key must never be sent to a default host');
+      expect(client.lastUrl, isNull);
+    });
+
+    test('chatWithImage performs no HTTP request without a base URL',
+        () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final result = await service.chatWithImage(
+        message: 'Describe this',
+        modelId: 'my-model',
+        imageDataUrl: 'data:image/png;base64,AAAA',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0);
+    });
+
+    test('chatStream performs no HTTP request without a base URL', () async {
+      final client = _FakeHttpClient();
+      final service = customService(client);
+
+      final events = await service
+          .chatStream(message: 'Hello', modelId: 'my-model')
+          .toList();
+
+      // Master's plain-text view localizes the typed setup error; the
+      // missing custom host is reported without any HTTP request.
+      expect(
+        events,
+        [
+          lookupAppLocalizations(const Locale('en'))
+              .llmSetupMissingCustomBaseUrl,
+        ],
+      );
+      expect(client.callCount, 0);
+      expect(client.lastUrl, isNull);
+    });
+
+    test('whitespace-only base URL also fails closed', () async {
+      final client = _FakeHttpClient();
+      final service = customService(client, baseUrl: '   ');
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Base URL required for custom provider'));
+      expect(client.callCount, 0);
+    });
+
+    test('custom provider with a base URL uses only that endpoint', () async {
+      final client = _FakeHttpClient();
+      final service =
+          customService(client, baseUrl: 'https://custom.example.com/v1');
+
+      final result = await service.chat(message: 'Hello', modelId: 'my-model');
+
+      expect(result.isSuccess, isTrue);
+      expect(client.callCount, 1);
+      expect(client.lastUrl, contains('custom.example.com'));
+      expect(client.lastUrl, isNot(contains('api.openai.com')));
+    });
+  });
+
   group('malformed SSE chunks fail the stream (#1679)', () {
     test('OpenRouter non-text content chunk fails, is not cached', () async {
       final client = _FakeHttpClient();
@@ -5992,6 +6346,7 @@ void main() {
           ),
         ),
       );
+
     });
   });
 

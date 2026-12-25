@@ -26,6 +26,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 import 'package:studyking/features/planner/services/redistribution_window.dart';
 
@@ -563,6 +564,10 @@ class PersonalLearningPlanService {
       }
     }
 
+    // Rotation advances only on teaching days (#3308): indexing by
+    // calendar day let each rest day consume a topic slot, so with
+    // enough rest days some topics were never taught.
+    var teachingDayIndex = 0;
     for (var day = 1; day <= totalDays; day++) {
       final isRestDay = config.includeRestDays && day % config.restDayFrequency == 0;
 
@@ -581,7 +586,8 @@ class PersonalLearningPlanService {
         continue;
       }
 
-      final topicIndex = (day - 1) % topicNames.length;
+      final topicIndex = teachingDayIndex % topicNames.length;
+      teachingDayIndex++;
       // Every branch pre-fills topicIds in the same order as topicNames,
       // so a cycled topic keeps its id across repetitions.
       final topicId = topicIds[topicIndex];
@@ -741,27 +747,44 @@ class PersonalLearningPlanService {
         return dailyPlans;
       }
       final allQuestions = await _questionRepository.getAll();
-      final now = DateTime.now();
+      final allQuestionsList = allQuestions.data ?? [];
+      final now = _clock.now();
+      // Each due question belongs to at most one day: the first study day
+      // whose window end passes its due date. Due dates in the future land
+      // on their own day instead of no day, a question due today no longer
+      // repeats on every later day, and already-overdue questions land on
+      // the first study day that schedules their topic.
+      final attachedQuestionIds = <String>{};
 
       return dailyPlans.map((plan) {
         if (plan.isRestDay) return plan;
+
+        final dayStart = plan.date.dateOnly;
+        final dayEnd = addCalendarDays(dayStart, 1);
 
         final reviewIds = <String>[];
         final stretchIds = <String>[];
 
         for (final topic in plan.priorityTopics) {
-          final allQuestionsList = allQuestions.data ?? [];
-        final topicQuestions = allQuestionsList
+          final topicQuestions = allQuestionsList
               .where((q) => q.topicId == topic.topicId)
               .toList();
 
           if (topic.reviewUrgency > 0.6) {
             final dueQuestions = topicQuestions
-                .where((q) =>
-                    q.nextReview != null && q.nextReview!.isBefore(now))
+                .where((q) {
+                  final due = q.nextReview;
+                  if (due == null) return false;
+                  if (attachedQuestionIds.contains(q.id)) return false;
+                  final inDayWindow =
+                      !due.isBefore(dayStart) && due.isBefore(dayEnd);
+                  final overdue = due.isBefore(now);
+                  return inDayWindow || overdue;
+                })
                 .take(3)
                 .map((q) => q.id)
                 .toList();
+            attachedQuestionIds.addAll(dueQuestions);
             reviewIds.addAll(dueQuestions);
           }
 
@@ -818,6 +841,15 @@ class PersonalLearningPlanService {
   }) async {
     try {
       await _adherenceRepository.init();
+      final planInitResult = await _planRepository.init();
+      if (planInitResult.isFailure) {
+        _logger.w(
+            'Failed to init plan repository for adherence record for '
+            '${redactIdentifier(studentId)}',
+            planInitResult.error);
+        return Result.failure(
+            planInitResult.error ?? 'Failed to init plan repository');
+      }
       final planResult = await _planRepository.loadPlan(studentId);
       if (planResult.isFailure) {
         _logger.w('Failed to load plan for adherence record for $studentId',
@@ -1078,12 +1110,38 @@ class PersonalLearningPlanService {
         bool changed = false;
         final updatedMilestones = roadmap.milestones.map((m) {
           if (m.isCompleted) return m;
-          final hasAny = completedTopicIds.any((id) => m.topicsCovered.contains(id));
-          if (hasAny) {
-            changed = true;
-            return m.copyWith(isCompleted: true);
+          if (m.topicsCovered.isEmpty) return m;
+          // A milestone usually spans many study days, but each call only
+          // knows the topics studied today. Keep the evidence on the
+          // milestone and grow it, otherwise progress can never pass one
+          // day's share and the milestone never completes (#1251).
+          final done = <String>{...m.completedTopicIds, ...completedTopicIds};
+          final coveredTopics = m.topicsCovered.where(done.contains).toList();
+          final covered = coveredTopics.length;
+          if (covered == 0) return m;
+          final progress = covered / m.topicsCovered.length;
+          final isCompleted = covered == m.topicsCovered.length;
+          // Legacy records store progress without the topic set; never
+          // regress what they already show, but still record new evidence.
+          final nextProgress =
+              m.completedTopicIds.isEmpty && m.progress > progress
+                  ? m.progress
+                  : progress;
+          final stored = m.completedTopicIds.toSet();
+          final idsChanged = coveredTopics.any((t) => !stored.contains(t));
+          // One covered topic used to complete the whole milestone; only
+          // record forward progress, and complete it when every covered
+          // topic is done. The set is persisted even when progress does not
+          // move, or the next day would start from zero again.
+          if (!isCompleted && nextProgress <= m.progress && !idsChanged) {
+            return m;
           }
-          return m;
+          changed = true;
+          return m.copyWith(
+            progress: nextProgress,
+            isCompleted: isCompleted,
+            completedTopicIds: coveredTopics,
+          );
         }).toList();
         if (changed) {
           final completedCount = updatedMilestones.where((m) => m.isCompleted).length;
@@ -1281,16 +1339,39 @@ class PersonalLearningPlanService {
             'PersonalLearningPlanService.extendPlan: no daily plans to extend');
       }
 
-      final lastDay = plan.dailyPlans.last.date;
+      final today = _clock.now().dateOnly;
+      final lastDay = plan.dailyPlans.last.date.dateOnly;
+      // Anchor at the later of today and the plan's last day (#1473): when the
+      // plan already ended, extending by the missed-day count must add usable
+      // days from today on instead of more days in the past.
+      final anchor = lastDay.isAfter(today) ? lastDay : today;
+
+      // Topics on past, unfinished days are still owed. Carrying them into
+      // the new days gives the extension something to study instead of only
+      // appending empty days that inflate the plan without recovering time.
+      final unresolvedTopics = <PlannedTopic>[];
+      final seenTopicIds = <String>{};
+      for (final day in plan.dailyPlans) {
+        if (day.isCompleted || !day.date.dateOnly.isBefore(today)) continue;
+        for (final topic in day.priorityTopics) {
+          if (seenTopicIds.add(topic.topicId)) unresolvedTopics.add(topic);
+        }
+      }
+
       final newPlans = <DailyPlan>[];
       var nextDayNumber = plan.dailyPlans.length + 1;
 
       for (var i = 1; i <= extraDays; i++) {
-        final date = addCalendarDays(lastDay, i);
+        final date = addCalendarDays(anchor, i);
+        // Round-robin so every new day gets a share of the owed topics.
+        final carried = <PlannedTopic>[
+          for (var j = i - 1; j < unresolvedTopics.length; j += extraDays)
+            unresolvedTopics[j],
+        ];
         newPlans.add(DailyPlan(
           date: date,
           dayNumber: nextDayNumber++,
-          priorityTopics: [],
+          priorityTopics: carried,
           reviewQuestionIds: [],
           stretchGoalQuestionIds: [],
           targetQuestions: plan.targetQuestionsPerDay,
@@ -1343,7 +1424,7 @@ class PersonalLearningPlanService {
 
     final results = await Future.wait(
       topicIds.map((topicId) async {
-        final data = await _fetchTopicData(topicId);
+        final data = await _fetchTopicData(topicId, studentId);
         return MapEntry(topicId, data);
       }),
     );
@@ -1351,10 +1432,14 @@ class PersonalLearningPlanService {
   }
 
   /// Fetches all four data points for a single topic in one batched call.
-  Future<_TopicData> _fetchTopicData(String topicId) async {
-    final readiness = _getReadinessScore(topicId);
+  ///
+  /// [studentId] is the student the plan is being generated for; readiness
+  /// and review urgency must be read for that student, not for whoever the
+  /// [StudentIdService] singleton happens to point at (#2043).
+  Future<_TopicData> _fetchTopicData(String topicId, String studentId) async {
+    final readiness = _getReadinessScore(topicId, studentId);
     final title = _getTopicTitle(topicId);
-    final urgency = _getReviewUrgency(topicId);
+    final urgency = _getReviewUrgency(topicId, studentId);
     final subject = _getSubjectId(topicId);
 
     final resolved = await Future.wait<double>([
@@ -1586,9 +1671,8 @@ class PersonalLearningPlanService {
     }
   }
 
-  Future<double> _getReadinessScore(String topicId) async {
+  Future<double> _getReadinessScore(String topicId, String studentId) async {
     try {
-      final studentId = _getStudentId();
       final result = await _masteryService.getReadinessScore(studentId, topicId);
       return result.isSuccess ? result.data! : 0.5;
     } catch (e) {
@@ -1597,9 +1681,8 @@ class PersonalLearningPlanService {
     }
   }
 
-  Future<double> _getReviewUrgency(String topicId) async {
+  Future<double> _getReviewUrgency(String topicId, String studentId) async {
     try {
-      final studentId = _getStudentId();
       final result = await _masteryService.getReviewUrgency(studentId, topicId);
       return result.isSuccess ? result.data! : 0.3;
     } catch (e) {
@@ -1617,8 +1700,6 @@ class PersonalLearningPlanService {
       return '';
     }
   }
-
-  String _getStudentId() => StudentIdService.shared.getStudentId().data ?? '';
 
   String _generateFocus(List<PlannedTopic> topics, {String courseName = ''}) {
     final l10n = _l10n;

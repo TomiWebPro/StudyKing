@@ -189,6 +189,13 @@ class ConversationManager {
   int _adaptiveReviewExchanges = 0;
   double adaptivePace = 1.0;
   LessonPlan? lessonPlan;
+
+  /// Why the last [generateLessonPlan] substituted the generic default plan
+  /// (LLM failure or an unparseable reply), or null when the tailored plan was
+  /// used. The tutor screen surfaces this to the student instead of silently
+  /// replacing their plan (#2618).
+  String? lessonPlanFallbackReason;
+
   EvaluationResult? lastEvaluationResult;
   String _lastExerciseQuestion = '';
 
@@ -431,7 +438,15 @@ class ConversationManager {
       sessionId: sessionId,
     );
 
-    Future<Result<LessonPlan>> buildDefaultPlan() async {
+    Future<Result<LessonPlan>> buildDefaultPlan(
+      String reason, {
+      String? rawResponse,
+    }) async {
+      lessonPlanFallbackReason = reason;
+      _logger.w(
+        'Substituting the default lesson plan: $reason'
+        '${rawResponse == null ? '' : '. Raw LLM reply: $rawResponse'}',
+      );
       final l10n = lookupAppLocalizations(Locale(localeName));
       final plan = LessonPlan.defaultPlan(
         durationMinutes,
@@ -448,16 +463,20 @@ class ConversationManager {
     }
 
     if (result.isFailure) {
-      return buildDefaultPlan();
+      return buildDefaultPlan('the LLM call failed (${result.error})');
     }
     final response = result.data!;
 
     final plan = LessonPlan.fromJson(response);
     if (plan != null) {
+      lessonPlanFallbackReason = null;
       lessonPlan = plan;
       return Result.success(plan);
     }
-    return buildDefaultPlan();
+    return buildDefaultPlan(
+      'the tailored plan could not be parsed',
+      rawResponse: response,
+    );
   }
 
   /// Ends the tutor turn currently streaming, keeping whatever text has
@@ -1256,6 +1275,7 @@ class ConversationManager {
         phase: phase,
         pendingExerciseQuestion:
             _lastExerciseQuestion.isEmpty ? null : _lastExerciseQuestion,
+        currentSyllabusTitle: _currentSyllabusTitle,
         localeName: localeName,
       );
       if (result.isFailure) {

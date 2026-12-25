@@ -1,20 +1,27 @@
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 
 void main() {
   group('StudentIdService singleton', () {
-    test('creates distinct instances (singleton via provider)', () {
-      final a = StudentIdService();
-      final b = StudentIdService();
-      expect(a, isA<StudentIdService>());
-      expect(b, isA<StudentIdService>());
-      expect(identical(a, b), isFalse);
+    test('provider exposes the shared singleton', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(
+        identical(
+          container.read(studentIdServiceProvider),
+          StudentIdService.shared,
+        ),
+        isTrue,
+      );
     });
   });
 
@@ -230,6 +237,71 @@ void main() {
     });
   });
 
+  group('StudentIdService.reset (#1481)', () {
+    late String hivePath;
+
+    setUp(() async {
+      hivePath = (await Directory.systemTemp.createTemp('student_id_reset_')).path;
+      Hive.init(hivePath);
+    });
+
+    tearDown(() async {
+      await Hive.close();
+      if (hivePath.isNotEmpty) {
+        await Directory(hivePath).delete(recursive: true);
+      }
+    });
+
+    test('clears the id and last-activity timestamp and mints a new UUID',
+        () async {
+      final service = StudentIdService(
+          clock: _FixedClock(DateTime(2026, 3, 30, 1)));
+      await service.init();
+      final first = service.getStudentId().data ?? '';
+      await service.updateLastActivity();
+      expect(service.getLastActivityAt(), isNotNull);
+
+      final result = await service.reset();
+
+      expect(result.isSuccess, isTrue);
+      expect(service.getLastActivityAt(), isNull);
+      expect(service.getDaysSinceLastActivity(), -1,
+          reason: 'captured days are dropped with the timestamp');
+      final second = service.getStudentId().data ?? '';
+      expect(second, isNotEmpty);
+      expect(second, isNot(first), reason: 'a fresh UUID is minted');
+    });
+
+    test('persists the reset: a fresh instance mints a new UUID', () async {
+      final service = StudentIdService();
+      await service.init();
+      final first = service.getStudentId().data ?? '';
+
+      await service.reset();
+
+      final fresh = StudentIdService();
+      await fresh.init();
+      final second = fresh.getStudentId().data ?? '';
+      expect(second, isNot(first));
+      expect(fresh.getLastActivityAt(), isNull);
+    });
+
+    test('works without prior init by opening the box itself', () async {
+      final box = await Hive.openBox(HiveBoxNames.studentId);
+      await box.put('id', 'persisted-id');
+      await box.put('lastActivityAt', DateTime(2026, 1, 1).toIso8601String());
+      await box.close();
+
+      final service = StudentIdService();
+      final result = await service.reset();
+
+      expect(result.isSuccess, isTrue);
+      final reopened = await Hive.openBox(HiveBoxNames.studentId);
+      expect(reopened.get('id'), isNull);
+      expect(reopened.get('lastActivityAt'), isNull);
+    });
+  });
+
   group('StudentIdService without init (no Hive)', () {
     test('getStudentId generates UUID without prior init', () {
       final service = StudentIdService();
@@ -246,21 +318,57 @@ void main() {
   });
 
   group('Providers', () {
-    test('studentIdServiceProvider creates a singleton', () {
-      final service = StudentIdService();
-      expect(service, isNotNull);
+    test('studentIdServiceProvider keeps returning the shared instance', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final first = container.read(studentIdServiceProvider);
+      final second = container.read(studentIdServiceProvider);
+
+      expect(identical(first, second), isTrue);
+      expect(identical(first, StudentIdService.shared), isTrue);
     });
 
-    test('studentIdValueProvider is not null', () {
-      final provider = studentIdValueProvider;
-      expect(provider, isNotNull);
+    test('studentIdProvider inits the service and resolves its id', () async {
+      final service = _FakeStudentIdService('student-42');
+      final container = ProviderContainer(
+        overrides: [studentIdServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      expect(await container.read(studentIdProvider.future), 'student-42');
+      expect(service.initCalls, 1,
+          reason: 'the provider must init the service before reading the id');
     });
 
-    test('studentIdProvider is not null', () {
-      final provider = studentIdProvider;
-      expect(provider, isNotNull);
+    test('studentIdValueProvider is empty until the id future resolves',
+        () async {
+      final service = _FakeStudentIdService('student-7');
+      final container = ProviderContainer(
+        overrides: [studentIdServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(studentIdValueProvider), '');
+      await container.read(studentIdProvider.future);
+      expect(container.read(studentIdValueProvider), 'student-7');
     });
   });
+}
+
+class _FakeStudentIdService extends StudentIdService {
+  _FakeStudentIdService(this._id);
+
+  final String _id;
+  int initCalls = 0;
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+  }
+
+  @override
+  Result<String> getStudentId() => Result.success(_id);
 }
 
 class _FixedClock implements Clock {

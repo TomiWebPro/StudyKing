@@ -5,8 +5,25 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'settings_screen_test_helpers.dart';
+
+/// Returns one backup record for the (open) settings box so the import flow
+/// reaches the selective-restore dialog.
+class _SelectiveRestoreBackupService extends FakeDataBackupService {
+  @override
+  Future<Result<Map<String, List<Map<String, dynamic>>>>> restoreData(
+    String filePath, {
+    String? encryptionPassword,
+  }) async =>
+      Result.success({
+        HiveBoxNames.settings: [
+          {'themeMode': 2},
+        ],
+      });
+}
 
 void main() {
   setUp(() {
@@ -234,10 +251,10 @@ void main() {
       await tester.tap(find.text('Min interval'));
       await tester.pumpAndSettle();
 
-      expect(find.text('1 Days'), findsWidgets);
-      expect(find.text('2 Days'), findsOneWidget);
-      expect(find.text('3 Days'), findsOneWidget);
-      expect(find.text('5 Days'), findsOneWidget);
+      expect(find.text('1 day'), findsWidgets);
+      expect(find.text('2 days'), findsOneWidget);
+      expect(find.text('3 days'), findsOneWidget);
+      expect(find.text('5 days'), findsOneWidget);
     });
 
     testWidgets('selecting min interval option closes dialog', (tester) async {
@@ -247,7 +264,7 @@ void main() {
       await tester.tap(find.text('Min interval'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('3 Days').last);
+      await tester.tap(find.text('3 days').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Min interval'), findsOneWidget);
@@ -260,11 +277,11 @@ void main() {
       await tester.tap(find.text('Max interval'));
       await tester.pumpAndSettle();
 
-      expect(find.text('30 Days'), findsOneWidget);
-      expect(find.text('60 Days'), findsOneWidget);
-      expect(find.text('90 Days'), findsOneWidget);
-      expect(find.text('180 Days'), findsOneWidget);
-      expect(find.text('365 Days'), findsWidgets);
+      expect(find.text('30 days'), findsOneWidget);
+      expect(find.text('60 days'), findsOneWidget);
+      expect(find.text('90 days'), findsOneWidget);
+      expect(find.text('180 days'), findsOneWidget);
+      expect(find.text('365 days'), findsWidgets);
     });
 
     testWidgets('selecting max interval option closes dialog', (tester) async {
@@ -274,7 +291,7 @@ void main() {
       await tester.tap(find.text('Max interval'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('90 Days').last);
+      await tester.tap(find.text('90 days').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Max interval'), findsOneWidget);
@@ -395,8 +412,19 @@ void main() {
       await tester.tap(find.widgetWithText(ListTile, 'About StudyKing'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(AboutDialog), findsOneWidget);
+      final aboutDialog = find.byType(AboutDialog);
+      expect(aboutDialog, findsOneWidget);
       expect(find.text('StudyKing'), findsWidgets);
+      // #1877: package info is unavailable in tests, so the dialog must
+      // show the neutral label instead of the fabricated hardcoded version.
+      expect(
+        find.descendant(of: aboutDialog, matching: find.text('Version unavailable')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: aboutDialog, matching: find.text('v1.0.0')),
+        findsNothing,
+      );
     });
 
     testWidgets('Export Backup (full) button shows sensitive data warning dialog', (tester) async {
@@ -426,6 +454,137 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('API Key Required'), findsNothing);
+    });
+
+    testWidgets('font size dialog clamps a restored size above the slider range', (tester) async {
+      await pumpWithSettings(tester, initialSettings: SettingsBox(fontSize: 32.0));
+
+      await tester.tap(find.text('Font Size'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final slider = tester.widget<Slider>(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      ));
+      expect(slider.value, 30.0);
+      expect(slider.min, 10.0);
+      expect(slider.max, 30.0);
+    });
+
+    testWidgets('failed accessibility switch write surfaces an error and keeps the old value', (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+      await pumpWithSettings(tester, initialSettings: SettingsBox(boldText: false));
+
+      final switchTile = find.widgetWithText(SwitchListTile, 'Bold Text');
+      await tester.tap(switchTile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(fakeRepo.settings.boldText, isFalse);
+      expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
+    });
+
+    testWidgets('failed theme write surfaces an error and keeps the theme sheet open', (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+      await pumpWithSettings(tester, initialSettings: SettingsBox(themeMode: 0));
+
+      await tester.tap(find.text('Theme'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dark').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Light'), findsOneWidget);
+      expect(fakeRepo.settings.themeMode, 0);
+    });
+
+    testWidgets('sign-out does not report success when clearing settings fails', (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+      final secureApiKeyService = FakeSecureApiKeyService();
+      await pumpWithSettings(
+        tester,
+        initialSettings: SettingsBox(apiKey: 'test-key', selectedModel: 'test-model'),
+        secureApiKeyService: secureApiKeyService,
+      );
+
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(secureApiKeyService.clearAllCalled, isTrue);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Sign out – Done'), findsNothing);
+      expect(fakeRepo.settings.selectedModel, 'test-model');
+    });
+
+    testWidgets('sign-out dialog scrolls without overflow at 2x text on a narrow viewport', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(buildSettingsScreen(initialSettings: SettingsBox(fontSize: 16.0)));
+      await tester.pumpAndSettle();
+
+      await tester.dragUntilVisible(
+        find.text('Sign Out'),
+        find.byType(Scrollable).first,
+        const Offset(0, -1000),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final dialogs = find.byType(AlertDialog);
+      expect(dialogs, findsOneWidget);
+      expect(tester.widget<AlertDialog>(dialogs).scrollable, isTrue);
+
+      await tester.ensureVisible(find.text('Clear all study data'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear all study data'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('export backup dialog scrolls and keeps actions in landscape at 2x text', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(640, 360);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(buildSettingsScreen(initialSettings: SettingsBox(fontSize: 16.0)));
+      await tester.pumpAndSettle();
+
+      await tester.dragUntilVisible(
+        find.widgetWithText(ListTile, 'Export Backup'),
+        find.byType(Scrollable).first,
+        // Less than the window shows, or the row is jumped over.
+        const Offset(0, -300),
+        maxIteration: 200,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final dialogs = find.byType(AlertDialog);
+      expect(dialogs, findsOneWidget);
+      expect(tester.widget<AlertDialog>(dialogs).scrollable, isTrue);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect(find.text('Exclude sensitive data'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Export Backup'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     // Real Hive/file IO inside testWidgets must go through
@@ -598,6 +757,79 @@ void main() {
         Hive.box(HiveBoxNames.settings).get('mentorCheckinFrequencyDays'),
         7,
       );
+    });
+  });
+
+  group('SettingsScreen - selective restore dialog (#3511)', () {
+    const pickerChannel = MethodChannel(
+      'miguelruivo.flutter.plugins.filepicker',
+      StandardMethodCodec(),
+    );
+
+    setUpAll(() async {
+      // The #317 group above normally opens this box already; guard anyway so
+      // the group also works when run alone.
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+        Hive.init(
+          Directory.systemTemp.createTempSync('sk_selective_restore_').path,
+        );
+        await Hive.openBox(HiveBoxNames.settings);
+      }
+    });
+
+    Future<void> pumpRestoreDialog(
+      WidgetTester tester, {
+      required Locale locale,
+      double textScale = 1.0,
+    }) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(375, 800);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        pickerChannel,
+        (call) async => call.method == 'custom'
+            ? <Map>[
+                {'name': 'backup.skbak', 'path': '/tmp/backup.skbak', 'size': 1},
+              ]
+            : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, null),
+      );
+
+      await tester.pumpWidget(buildSettingsScreen(
+        backupService: _SelectiveRestoreBackupService(),
+        locale: locale,
+        openBackupImport: true,
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('es at 1.0x on a 375dp phone renders both bulk actions '
+        'without overflow', (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+      await pumpRestoreDialog(tester, locale: const Locale('es'));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(l10n.selectAll), findsOneWidget);
+      expect(find.text(l10n.deselectAll), findsOneWidget);
+    });
+
+    testWidgets('en at 2.0x on a 375dp phone renders both bulk actions '
+        'without overflow', (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      await pumpRestoreDialog(
+        tester,
+        locale: const Locale('en'),
+        textScale: 2.0,
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(l10n.selectAll), findsOneWidget);
+      expect(find.text(l10n.deselectAll), findsOneWidget);
     });
   });
 }

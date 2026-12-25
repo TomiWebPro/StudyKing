@@ -291,7 +291,11 @@ class MentorService {
         _logger.w('Failed to build mentor context: ${contextResult.error}');
       }
       final context = contextResult.data ?? '';
-      final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
+      // #2559: the localized scheduling suffix promises a system
+      // confirmation dialog after the reply. Agent mode has no such dialog
+      // (tool proposals are confirmed in-chat), so appending both would
+      // contradict the agent rules below.
+      final systemPrompt = '${_mentorSystemPrompt(includeSchedulingConfirmation: false)}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
       // Canonical converter: student→user, tutor/mentor→assistant,
       // system→system (tool results, reschedule notices, compression
       // summaries), and streaming placeholders are skipped (#1744).
@@ -423,11 +427,16 @@ class MentorService {
       'student agrees, call the same tool again with the same arguments plus '
       'the confirmationToken.';
 
-  String _mentorSystemPrompt() {
+  /// Base mentor system prompt. [includeSchedulingConfirmation] appends the
+  /// localized scheduling suffix that promises a system confirmation dialog
+  /// after the reply; that promise only holds on the non-agent path, where
+  /// the dialog really appears. Agent mode passes `false` and relies on
+  /// [_agentSchedulingRule]/[_agentPlanMutationRule] instead (#2559).
+  String _mentorSystemPrompt({bool includeSchedulingConfirmation = true}) {
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final base = l10n.mentorSystemPrompt;
-    final l10nSuffix = lookupAppLocalizations(Locale(_localeName)).mentorSystemPromptScheduling;
-    return '$base\n\n$l10nSuffix';
+    if (!includeSchedulingConfirmation) return base;
+    return '$base\n\n${l10n.mentorSystemPromptScheduling}';
   }
 
   /// LLM-facing guidance injected into the system prompt for first-time students
@@ -615,14 +624,21 @@ class MentorService {
     return buffer.toString();
   }
 
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
-    final result = await _wellbeingService.checkWellbeingAndGenerateNudges();
-    if (result.isSuccess && result.data != null) {
-      for (final msg in result.data!) {
-        await _memory.addAssistantMessage(msg);
-      }
-    }
-    return result;
+  /// Generates proactive wellbeing nudges. [isNudgeEnabled] is
+  /// forwarded to the wellbeing service so disabled categories are
+  /// dropped before persisting (#2800).
+  ///
+  /// Messages are deliberately NOT written into conversation memory
+  /// (#2801): the nudge box is the store of record and the mentor
+  /// screen renders nudges from it (the "While you were away" block,
+  /// plus the in-chat append after a chat turn). Persisting them in
+  /// memory as well made every proactive nudge render twice.
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
+  }) async {
+    return _wellbeingService.checkWellbeingAndGenerateNudges(
+      isNudgeEnabled: isNudgeEnabled,
+    );
   }
 
   Future<Result<String>> confirmSchedule(ScheduleProposal proposal) async {
@@ -791,8 +807,20 @@ class MentorService {
     final result = await _nudgeRepo.getRecentByStudent(_studentId, limit: limit);
     if (result.isFailure) {
       _logger.w('Failed to load recent nudges', result.error);
+      return result;
     }
-    return result;
+    // One copy only (#2801): nudges written into conversation memory
+    // by older builds already render as chat history, so nudge-box
+    // records whose text is already in memory must not render again
+    // in the while-away block.
+    final data = result.data;
+    if (data == null) return result;
+    final memoryContents =
+        _memory.getHistory().map((m) => m.content).toSet();
+    if (memoryContents.isEmpty) return result;
+    return Result.success(
+      data.where((n) => !memoryContents.contains(n.message)).toList(),
+    );
   }
 
   /// Nudges the student has not acted upon yet, newest first. The Mentor

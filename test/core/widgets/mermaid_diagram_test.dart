@@ -132,4 +132,44 @@ void main() {
       expect(find.text('Alice calls Bob to explain fractions'), findsNothing);
     });
   });
+
+  group('text-scale overflow (#4167)', () {
+    void usePhoneViewportAt2x(WidgetTester tester) {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    }
+
+    testWidgets('long diagram title does not overflow at 2x on 375dp',
+        (tester) async {
+      usePhoneViewportAt2x(tester);
+
+      const title =
+          'Distribution of Study Time Across Every Subject This Term';
+      await tester.pumpWidget(buildApp(MermaidDiagram(
+        spec: 'pie title $title\n"Dogs" : 50\n"Cats" : 50',
+      )));
+      await tester.pumpAndSettle();
+
+      expect(find.text(title), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('long pie legend label does not overflow at 2x on 375dp',
+        (tester) async {
+      usePhoneViewportAt2x(tester);
+
+      const label = 'A Very Long Legend Label That Keeps Going And Going';
+      await tester.pumpWidget(buildApp(MermaidDiagram(
+        spec: 'pie title Pets\n"$label" : 50\n"Cats" : 50',
+      )));
+      await tester.pumpAndSettle();
+
+      expect(find.text('$label (50%)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

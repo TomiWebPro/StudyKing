@@ -21,14 +21,30 @@ const landscape = Size(800, 375);
 const desktop = Size(1200, 800);
 const visualLocales = [Locale('en'), Locale('es')];
 
+typedef GoldenTheme = ThemeData Function(
+  ThemeMode mode, {
+  bool largeTouchTargets,
+});
+
+ThemeData regularGoldenTheme(
+  ThemeMode mode, {
+  bool largeTouchTargets = false,
+}) => mode == ThemeMode.dark
+    ? AppTheme.darkTheme(largeTouchTargets: largeTouchTargets)
+    : AppTheme.lightTheme(largeTouchTargets: largeTouchTargets);
+
+/// The theme every golden builder uses. A test of another interface style may
+/// replace it for its own run and must put it back.
+GoldenTheme goldenTheme = regularGoldenTheme;
+
 Widget visualApp(Widget child, Locale locale, ThemeMode mode, double scale) {
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
-    theme: AppTheme.lightTheme(),
-    darkTheme: AppTheme.darkTheme(),
+    theme: goldenTheme(ThemeMode.light),
+    darkTheme: goldenTheme(ThemeMode.dark),
     themeMode: mode,
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(
@@ -64,9 +80,7 @@ Widget screenGoldenApp(
   Map<String, WidgetBuilder> routes = const <String, WidgetBuilder>{},
   String? initialRoute,
 }) {
-  final resolvedTheme =
-      themeData ??
-      (theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme());
+  final resolvedTheme = themeData ?? goldenTheme(theme);
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     locale: locale,
@@ -165,46 +179,78 @@ void visualMatrix(
   for (final locale in visualLocales) {
     for (final size in sizes) {
       testWidgets('$name ${locale.languageCode} ${size.width}', (tester) async {
-        for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-          final png = await renderWidgetToPng(
-            build(locale, mode, 1),
-            size: size,
-            pixelRatio: 2,
-          );
-
-          await expectVisualGolden(
-            png,
-            buildGoldenPath(name, locale, size, mode),
-          );
-          if (!sweep.contains(size)) continue;
-          for (final scale in scales) {
-            final scaled = await renderWidgetToPng(
-              build(locale, mode, scale),
-              size: size,
-              pixelRatio: 2,
-            );
-
-            if (scale == 1) {
-              expect(scaled, orderedEquals(png));
-            } else if (assertTextScaleDiffers) {
-              // A build callback that ignores its scale argument produces
-              // byte-identical "scaled" renders that still match their own
-              // goldens - the sweep would pass while text scaling is broken.
-              // Textless widgets may opt out explicitly.
-              expect(
-                listEquals(scaled, png),
-                isFalse,
-                reason: '$name ${locale.languageCode} ${size.width} '
-                    '${mode.name} ${scale}x must differ from the 1x render',
-              );
-            }
-            await expectVisualGolden(
-              scaled,
-              buildGoldenPathWithTextScale(name, locale, size, scale, mode),
-            );
-          }
-        }
+        await runVisualMatrixCell(
+          name,
+          build,
+          locale: locale,
+          size: size,
+          swept: sweep.contains(size),
+          scales: scales,
+          assertTextScaleDiffers: assertTextScaleDiffers,
+        );
       });
+    }
+  }
+}
+
+/// Renders and exports one [visualMatrix] cell.
+///
+/// The 1.0x text scale is the baseline: it is exported once through
+/// [buildGoldenPath] and only re-rendered to assert it stays byte-identical
+/// ([orderedEquals]) - exporting it again under the `_x1.0_` sweep name would
+/// write a duplicate PNG with zero extra coverage (see issue #271). Every
+/// other scale is exported through [buildGoldenPathWithTextScale].
+///
+/// [exportGolden] is injectable so the sweep's export set can be asserted
+/// without writing golden files.
+@visibleForTesting
+Future<void> runVisualMatrixCell(
+  String name,
+  Widget Function(Locale, ThemeMode, double) build, {
+  required Locale locale,
+  required Size size,
+  required bool swept,
+  required List<double> scales,
+  bool assertTextScaleDiffers = true,
+  Future<void> Function(Uint8List png, String path) exportGolden =
+      expectVisualGolden,
+}) async {
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    final png = await renderWidgetToPng(
+      build(locale, mode, 1),
+      size: size,
+      pixelRatio: 2,
+    );
+
+    await exportGolden(png, buildGoldenPath(name, locale, size, mode));
+    if (!swept) continue;
+    for (final scale in scales) {
+      final scaled = await renderWidgetToPng(
+        build(locale, mode, scale),
+        size: size,
+        pixelRatio: 2,
+      );
+
+      if (scale == 1) {
+        expect(scaled, orderedEquals(png));
+        continue;
+      }
+      if (assertTextScaleDiffers) {
+        // A build callback that ignores its scale argument produces
+        // byte-identical "scaled" renders that still match their own
+        // goldens - the sweep would pass while text scaling is broken.
+        // Textless widgets may opt out explicitly.
+        expect(
+          listEquals(scaled, png),
+          isFalse,
+          reason: '$name ${locale.languageCode} ${size.width} '
+              '${mode.name} ${scale}x must differ from the 1x render',
+        );
+      }
+      await exportGolden(
+        scaled,
+        buildGoldenPathWithTextScale(name, locale, size, scale, mode),
+      );
     }
   }
 }

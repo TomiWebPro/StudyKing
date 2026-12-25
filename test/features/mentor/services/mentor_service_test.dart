@@ -714,6 +714,27 @@ void main() {
         expect(history[1].content, equals('Mentor response'));
       });
 
+      // #2508: an oversized digit run in the message must never escape chat
+      // as a FormatException (the old regex + int.parse extraction path is
+      // gone; the LLM resolver bounds integers with int.tryParse).
+      test('oversized number in a mentor message does not throw', () async {
+        final chunks = await service
+            .chat('schedule a lesson for 123456789012345678901234567890 minutes')
+            .toList();
+        expect(chunks, isNotEmpty);
+      });
+
+      // #2559: the non-agent path keeps the localized dialog wording because
+      // the system confirmation dialog really appears there.
+      test('non-agent system prompt keeps the scheduling dialog wording',
+          () async {
+        await service.chat('Hello mentor').toList();
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(
+          llmService.capturedSystemPrompt,
+          contains(l10n.mentorSystemPromptScheduling),
+        );
+      });
       // #2500: a key pasted into mentor chat must not be persisted verbatim
       // in conversation memory nor reach the LLM prompt.
       test('key-shaped chat text is scrubbed from memory and prompt',
@@ -867,6 +888,23 @@ void main() {
           agent.capturedSystemPrompts.single,
           contains('AGENT SCHEDULING RULE'),
         );
+      });
+
+      // #2559: agent mode has no automatic confirmation dialog, so the
+      // localized suffix promising one must not be part of the prompt; the
+      // agent rules are the sole confirmation instruction.
+      test('agent system prompt does not promise a confirmation dialog',
+          () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+
+        await service.chat('Schedule a lesson').toList();
+
+        final prompt = agent.capturedSystemPrompts.single;
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(prompt, isNot(contains(l10n.mentorSystemPromptScheduling)));
+        expect(prompt, contains('AGENT SCHEDULING RULE'));
+        expect(prompt, contains('AGENT PLAN-MUTATION RULE'));
       });
 
       test('agent scheduling tool call queues no second reschedule action',
@@ -1912,6 +1950,47 @@ void main() {
         expect(result.data, isNotEmpty);
         expect(result.data!.first, contains('revision'));
       });
+
+      test('does not write generated nudges into conversation memory '
+          '(#2801)', () async {
+        final mastery = FakeMasteryGraphService();
+        final now = DateTime.now();
+        mastery.setAtRiskResult(Result.success([
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-1', lastAttempt: now, nextReview: now),
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-2', lastAttempt: now, nextReview: now),
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-3', lastAttempt: now, nextReview: now),
+        ]));
+        final service = createMentorService(masteryService: mastery);
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+
+        expect(result.data, isNotEmpty);
+        // The nudge box is the store of record: memory must not gain
+        // a copy, or the mentor screen renders the text twice.
+        final memoryContents =
+            service.memory.getHistory().map((m) => m.content).toList();
+        for (final msg in result.data!) {
+          expect(memoryContents, isNot(contains(msg)));
+        }
+      });
+
+      test('forwards the per-category predicate to the wellbeing '
+          'service (#2800)', () async {
+        final mastery = FakeMasteryGraphService();
+        final now = DateTime.now();
+        mastery.setAtRiskResult(Result.success([
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-1', lastAttempt: now, nextReview: now),
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-2', lastAttempt: now, nextReview: now),
+          QuestionMasteryState(studentId: 'test-student', questionId: 'q-3', lastAttempt: now, nextReview: now),
+        ]));
+        final service = createMentorService(masteryService: mastery);
+
+        final result = await service.checkWellbeingAndGenerateNudges(
+          isNudgeEnabled: (nudge) => nudge.nudgeType != 'revision',
+        );
+
+        expect(result.data, isEmpty);
+      });
     });
 
     group('getters', () {
@@ -1989,6 +2068,38 @@ void main() {
         final result = await service.getRecentNudges();
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Nudge storage unavailable'));
+      });
+
+      test('excludes nudges already present in conversation memory '
+          '(#2801)', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setRecentResult(Result.success([
+          EngagementNudgeModel(
+            id: 'nudge-memory-copy',
+            studentId: 'test-student',
+            nudgeType: 'revision',
+            message: 'Time to revise!',
+            sentAt: DateTime.now(),
+            severity: 'low',
+          ),
+          EngagementNudgeModel(
+            id: 'nudge-fresh',
+            studentId: 'test-student',
+            nudgeType: 'revision',
+            message: 'Fresh nudge text',
+            sentAt: DateTime.now(),
+            severity: 'low',
+          ),
+        ]));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+        // One memory entry matching the first nudge record: that
+        // record must not render a second time (#2801).
+        await service.memory.addAssistantMessage('Time to revise!');
+
+        final result = await service.getRecentNudges();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((n) => n.id), ['nudge-fresh']);
       });
     });
 

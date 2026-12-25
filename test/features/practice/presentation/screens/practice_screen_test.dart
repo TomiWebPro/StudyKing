@@ -13,6 +13,8 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/errors/result.dart';
 
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -30,18 +32,14 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
-import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_revision_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
-import 'dart:io';
-import 'package:hive/hive.dart';
-import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -115,6 +113,18 @@ class _FakeAttemptRepository extends AttemptRepository {
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async {
     return Result.success(attempts);
   }
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudentAndSubject(
+    String studentId,
+    String subjectId,
+  ) async {
+    return Result.success(
+      attempts
+          .where((a) => a.studentId == studentId && a.subjectId == subjectId)
+          .toList(),
+    );
+  }
 }
 
 class _FakeQuestionRepository extends QuestionRepository {
@@ -129,6 +139,14 @@ class _FakeQuestionRepository extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async {
     return Result.success(_questions);
+  }
+
+  @override
+  Future<Result<Question?>> get(String id) async {
+    for (final question in _questions) {
+      if (question.id == id) return Result.success(question);
+    }
+    return Result.success(null);
   }
 }
 
@@ -367,6 +385,21 @@ class _RetryTracker extends _FakeStudyProgressTracker {
     if (++calls == 1) {
       if (throwsOnLoad) throw StateError('offline');
       return Result.failure('offline');
+    }
+    return Result.success({'accuracy': 85, 'weeklyActivity': 42});
+  }
+}
+
+/// Stats change between calls, so a test can prove the activity section
+/// reloads after a session route pops instead of keeping first-load values.
+class _ChangingTracker extends _FakeStudyProgressTracker {
+  int calls = 0;
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    calls++;
+    if (calls == 1) {
+      return Result.success({'accuracy': 10, 'weeklyActivity': 1});
     }
     return Result.success({'accuracy': 85, 'weeklyActivity': 42});
   }
@@ -612,46 +645,6 @@ Widget _buildTestApp({
 }
 
 void main() {
-  late Directory tempDir;
-  setUpAll(() async {
-    tempDir = Directory.systemTemp.createTempSync('practice_screen_test_');
-    try { Hive.init(tempDir.path); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { HiveInitializer.registerAdapters(); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('sessions_typed'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('mastery_states'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('questions'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('attempts'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('topics'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('sources'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { await Hive.openBox('subjects'); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-  });
-  tearDownAll(() async {
-    try { await Hive.deleteFromDisk(); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-    try { tempDir.deleteSync(recursive: true); } catch (e) {
-      debugPrint('Ignored test fixture error: $e');
-    }
-  });
-
   group('PracticeScreen', () {
     testWidgets('shows loading indicator initially', (tester) async {
       final box = _FakeSubjectBox();
@@ -672,6 +665,20 @@ void main() {
       expect(find.textContaining('No Practice'), findsWidgets);
       expect(find.text(_kAddSubjectsAndQuestions), findsOneWidget);
       expect(find.text(_kAddSubject), findsOneWidget);
+    });
+
+    testWidgets('shows a subject that was added on another tab', (tester) async {
+      final box = _FakeSubjectBox();
+      await tester.pumpWidget(_buildTestApp(subjectRepo: _FakeSubjectRepository(box)));
+      await tester.pumpAndSettle();
+
+      box.addSubject(Subject(id: 's1', name: 'Physics'));
+      ProviderScope.containerOf(tester.element(find.byType(PracticeScreen)))
+          .read(subjectsRevisionProvider.notifier)
+          .state++;
+      await tester.pumpAndSettle();
+
+      expect(find.text(_kAddSubjectsAndQuestions), findsNothing);
     });
 
     testWidgets('weak-areas failure logs warning and shows error snackbar',
@@ -859,6 +866,69 @@ void main() {
 
       expect(find.textContaining('Spaced Repetition'), findsWidgets);
       expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    group('pending mistake review', () {
+      testWidgets(
+          'lists earlier-session mistakes and starts a redo session (#2898)',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Mathematics'));
+        final repo = _FakeSubjectRepository(box);
+        final question = _makeQuestion(id: 'q1', subjectId: '1');
+        final qRepo = _FakeQuestionRepository([question]);
+        final attemptRepo = _FakeAttemptRepository([
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'test-student-id',
+            questionId: 'q1',
+            subjectId: '1',
+            isCorrect: false,
+            timestamp: DateTime(2026, 1, 1),
+            userAnswer: 'wrong',
+          ),
+        ]);
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: repo,
+          questionRepo: qRepo,
+          attemptRepo: attemptRepo,
+        ));
+        await tester.pumpAndSettle();
+
+        final entry = find.text('Review Pending Mistakes');
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+
+        // The uncorrected mistake from the earlier session is reachable.
+        expect(find.text('Review Mistakes'), findsOneWidget);
+        expect(find.text('Question'), findsWidgets);
+
+        await tester.tap(find.text('Redo Incorrect Questions'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Practice Session'), findsOneWidget);
+      });
+
+      testWidgets('shows a message when there are no pending mistakes',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Mathematics'));
+        final repo = _FakeSubjectRepository(box);
+
+        await tester.pumpWidget(_buildTestApp(subjectRepo: repo));
+        await tester.pumpAndSettle();
+
+        final entry = find.text('Review Pending Mistakes');
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+
+        expect(find.text('No mistakes to review'), findsOneWidget);
+      });
     });
 
     group('spaced repetition subject selector', () {
@@ -1088,12 +1158,14 @@ void main() {
         box.addSubject(_subject(id: '1', name: 'Math'));
         final repo = _FakeSubjectRepository(box);
         final questionRepo = _GatedQuestionRepository([_makeQuestion()]);
+        final topicRepo = _FakeTopicRepository();
         final observer = TestNavigatorObserver();
 
         await tester.pumpWidget(_buildTestApp(
           subjectRepo: repo,
           questionRepo: questionRepo,
           navigatorObserver: observer,
+          topicRepo: topicRepo,
         ));
         await tester.pumpAndSettle();
 
@@ -1112,6 +1184,9 @@ void main() {
         final sessionPushes = observer.pushedRoutes
             .where((route) => route.settings.name == '/practice-session');
         expect(sessionPushes, hasLength(1));
+        // The launch resolved topics through the injected provider, never a
+        // directly constructed Hive-backed TopicRepository.
+        expect(topicRepo.requestedSubjectIds, ['1']);
         expect(find.text('Practice Session'), findsOneWidget);
       });
 
@@ -1244,6 +1319,49 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(Scaffold), findsWidgets);
+      });
+    });
+
+    group('activity refresh after session (#1731)', () {
+      testWidgets(
+          'returning from a practice session refreshes the activity section without pull-to-refresh',
+          (tester) async {
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final tracker = _ChangingTracker();
+        final box = _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _FakeQuestionRepository([
+            _makeQuestion(id: 'q1', subjectId: '1'),
+          ]),
+          scorer: FakeReadinessScorer(),
+          tracker: tracker,
+        ));
+        await tester.pumpAndSettle();
+
+        // First load shows the initial (stale-to-be) stats.
+        expect(tracker.calls, 1);
+        expect(find.text('10%'), findsWidgets);
+
+        // Start a practice session via the FAB subject selector and pop
+        // the session route, which runs _onSessionResult.
+        await tester.tap(find.widgetWithText(FloatingActionButton, 'Practice'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Math').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Practice Session'), findsOneWidget);
+
+        Navigator.of(tester.element(find.text('Practice Session'))).pop();
+        await tester.pumpAndSettle();
+
+        // _loadActivity ran again: the new stats replace the old ones.
+        expect(tracker.calls, greaterThanOrEqualTo(2));
+        expect(find.text('85%'), findsOneWidget);
+        expect(find.text('42 questions'), findsOneWidget);
+        expect(find.text('10%'), findsNothing);
       });
     });
 
@@ -2305,13 +2423,35 @@ void main() {
         );
       });
 
+      testWidgets('at-risk says when nothing was answered yet', (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(find.text(AppLocalizationsEn().noAnswersForWeakAreas), findsOneWidget);
+        expect(find.text(AppLocalizationsEn().noWeakAreasFound), findsNothing);
+      });
+
       testWidgets('successful empty at-risk read keeps the empty message',
           (tester) async {
         final box = _FakeSubjectBox()
           ..addSubject(_subject(id: '1', name: 'Math'));
         await tester.pumpWidget(_buildTestApp(
           subjectRepo: _FakeSubjectRepository(box),
-          masteryService: _FakeMasteryGraphService(),
+          masteryService: _FakeMasteryGraphService(const [], const [], [
+            MasteryState(
+              studentId: 'test-student-id',
+              topicId: 'strong',
+              lastAttempt: DateTime(2020),
+              lastUpdated: DateTime(2020),
+            ),
+          ]),
         ));
         await tester.pumpAndSettle();
 
