@@ -2250,7 +2250,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
+              child: FilledButton(
                 // Minimum height only: the button must grow with its
                 // label instead of clipping it at large text scales
                 // (#3459).
@@ -2258,10 +2258,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   minimumSize: const Size.fromHeight(56),
                 ),
                 onPressed: _starting ? null : _startFocus,
-                icon: const Icon(Icons.play_arrow),
-                label: Text(
-                  l10n.focusForMinutes(_selectedMinutes),
-                  style: const TextStyle(fontSize: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.play_arrow),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        l10n.focusForMinutes(_selectedMinutes),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -2385,23 +2394,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        l10n.addSubjectsForFocusHint,
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ),
-                  ],
+                Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.addSubjectsForFocusHint,
+                    style: const TextStyle(fontSize: 13),
+                  ),
                 ),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
+                const SizedBox(width: 4),
+                Flexible(
                   child: TextButton(
                     onPressed: () async {
                       await Navigator.pushNamed(
@@ -2410,7 +2414,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                       await _loadSubjects();
                       await _loadDueCounts();
                     },
-                    child: Text(l10n.addSubject),
+                    child: Text(l10n.addSubject, textAlign: TextAlign.center),
                   ),
                 ),
               ],
