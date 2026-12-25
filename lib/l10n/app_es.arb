@@ -5738,6 +5738,13 @@
       "days": { "type": "int" }
     }
   },
+  "welcomeBackExtendedDays": "¡Bienvenido de nuevo! Han pasado {days} días. Empecemos con una sesión corta y enfocada.",
+  "@welcomeBackExtendedDays": {
+    "description": "Mensaje de bienvenida tras una ausencia más larga (14+ días)",
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
   "absenceDetectedTitle": "Ausencia detectada",
   "@absenceDetectedTitle": {
     "description": "Title for absence detection banner"

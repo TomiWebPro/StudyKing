@@ -7515,6 +7515,12 @@ abstract class AppLocalizations {
   /// **'Welcome back! You\'ve been away for {days, plural, =1{1 day} other{{days} days}}.'**
   String welcomeBackDays(int days);
 
+  /// Welcome back message after a longer (14+ days) absence
+  ///
+  /// In en, this message translates to:
+  /// **'Welcome back! It\'s been {days} days - let\'s start with one short, focused session.'**
+  String welcomeBackExtendedDays(int days);
+
   /// Title for absence detection banner
   ///
   /// In en, this message translates to:
