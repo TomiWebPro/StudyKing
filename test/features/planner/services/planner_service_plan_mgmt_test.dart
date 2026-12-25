@@ -1617,6 +1617,248 @@ void main() {
       expect(day.isRestDay, isFalse);
       expect(day.targetMinutes, 60);
     });
+
+    // #4080: a booked lesson is a commitment too. Marking a rest day while
+    // leaving the lesson scheduled keeps its reminder armed and earns no
+    // adherence credit (rest days are excluded), so the day cannot be
+    // marked without naming - and explicitly cancelling - the lesson.
+    Session bookedLesson({
+      String id = 'lesson-1',
+      DateTime? start,
+    }) =>
+        Session(
+          id: id,
+          studentId: 'test-student',
+          startTime: start ?? DateTime(2026, 1, 12, 9),
+          type: SessionType.tutoring,
+          status: SessionStatus.planned,
+          reminderScheduled: true,
+        );
+
+    DailyPlan dayOn(DateTime date, PersonalLearningPlan plan) =>
+        plan.dailyPlans.firstWhere((d) => d.date.dateOnly == date.dateOnly);
+
+    test('a booked lesson blocks the rest day and is named', () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      await sessionRepo.save('lesson-1', bookedLesson());
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(target, l10n: l10n);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('lesson-1'));
+      final day = dayOn(target, (await service.loadExistingPlan()).data!);
+      expect(day.isRestDay, isFalse);
+      expect(day.targetMinutes, 60);
+      final saved = (await sessionRepo.get('lesson-1')).data!;
+      expect(saved.status, SessionStatus.planned);
+      expect(saved.reminderScheduled, isTrue);
+    });
+
+    test('confirmed lessons are cancelled with their reminder before '
+        'the rest day', () async {
+      final notif = RecordingNotificationService();
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: notif,
+      );
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      await sessionRepo.save('lesson-1', bookedLesson());
+
+      final target = DateTime(2026, 1, 12);
+      final result = await svc.markRestDay(
+        target,
+        l10n: l10n,
+        confirmedLessonIds: ['lesson-1'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+      final saved = (await sessionRepo.get('lesson-1')).data!;
+      expect(saved.status, SessionStatus.cancelled);
+      expect(saved.reminderScheduled, isFalse);
+      expect(notif.cancelled, ['lesson-1']);
+      expect(dayOn(target, (await svc.loadExistingPlan()).data!).isRestDay,
+          isTrue);
+    });
+
+    test('a changed booked set fails without mutating anything', () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      await sessionRepo.save('lesson-1', bookedLesson());
+      await sessionRepo.save(
+        'lesson-2',
+        bookedLesson(id: 'lesson-2', start: DateTime(2026, 1, 12, 14)),
+      );
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(
+        target,
+        l10n: l10n,
+        confirmedLessonIds: ['lesson-1'],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(dayOn(target, (await service.loadExistingPlan()).data!).isRestDay,
+          isFalse);
+      expect((await sessionRepo.get('lesson-1')).data!.status,
+          SessionStatus.planned);
+      expect((await sessionRepo.get('lesson-2')).data!.status,
+          SessionStatus.planned);
+    });
+
+    test('confirmed lessons that are no longer booked fail without marking',
+        () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(
+        target,
+        l10n: l10n,
+        confirmedLessonIds: ['lesson-1'],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(dayOn(target, (await service.loadExistingPlan()).data!).isRestDay,
+          isFalse);
+    });
+
+    test('a session read failure fails the rest day instead of marking it',
+        () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      sessionRepo.returnFailureOnGetAll = true;
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(target, l10n: l10n);
+
+      expect(result.isFailure, isTrue);
+      sessionRepo.returnFailureOnGetAll = false;
+      expect(dayOn(target, (await service.loadExistingPlan()).data!).isRestDay,
+          isFalse);
+    });
+
+    test('finished and cancelled lessons do not block a rest day', () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      await sessionRepo.save(
+        'done',
+        bookedLesson(id: 'done').copyWith(status: SessionStatus.completed),
+      );
+      await sessionRepo.save(
+        'dropped',
+        bookedLesson(id: 'dropped', start: DateTime(2026, 1, 12, 11))
+            .copyWith(status: SessionStatus.cancelled, reminderScheduled: false),
+      );
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(target, l10n: l10n);
+
+      expect(result.data, isTrue);
+      expect(dayOn(target, (await service.loadExistingPlan()).data!).isRestDay,
+          isTrue);
+    });
+
+    test('a running lesson does not block a rest day', () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      await sessionRepo.save(
+        'running',
+        bookedLesson(id: 'running')
+            .copyWith(status: SessionStatus.inProgress),
+      );
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(target, l10n: l10n);
+
+      expect(result.data, isTrue);
+      expect((await sessionRepo.get('running')).data!.status,
+          SessionStatus.inProgress);
+    });
+
+    test('a failed cancellation names the lessons already cancelled',
+        () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      await sessionRepo.save('lesson-1', bookedLesson());
+      await sessionRepo.save(
+        'lesson-2',
+        bookedLesson(id: 'lesson-2', start: DateTime(2026, 1, 12, 14)),
+      );
+      // The fake counts the two seed saves above, so the first cancel is
+      // call 3 and the second cancel (call 4) is the one that fails.
+      sessionRepo.failSaveFromCall = 4;
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(
+        target,
+        l10n: l10n,
+        confirmedLessonIds: ['lesson-1', 'lesson-2'],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('lesson-2'));
+      expect(result.error, contains('already cancelled: lesson-1'));
+      // The partial state is reported, never hidden...
+      expect((await sessionRepo.get('lesson-1')).data!.status,
+          SessionStatus.cancelled);
+      expect((await sessionRepo.get('lesson-2')).data!.status,
+          SessionStatus.planned);
+      // ...and the day is not marked rest on top of a half-cancelled set.
+      expect(dayOn(target, (await service.loadExistingPlan()).data!).isRestDay,
+          isFalse);
+    });
+
+    test('a failed OS reminder cancel leaves the lesson booked and the day '
+        'unmarked', () async {
+      final notif = RecordingNotificationService()..failCancels = true;
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: notif,
+      );
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      await sessionRepo.save('lesson-1', bookedLesson());
+
+      final target = DateTime(2026, 1, 12);
+      final result = await svc.markRestDay(
+        target,
+        l10n: l10n,
+        confirmedLessonIds: ['lesson-1'],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('reminder'));
+      // The armed reminder is the whole point: never report the day as rest
+      // while it could still fire.
+      final saved = (await sessionRepo.get('lesson-1')).data!;
+      expect(saved.status, SessionStatus.planned);
+      expect(saved.reminderScheduled, isTrue);
+      expect(dayOn(target, (await svc.loadExistingPlan()).data!).isRestDay,
+          isFalse);
+    });
+
+    test('duplicate confirmed ids still match the booked set', () async {
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      await sessionRepo.save('lesson-1', bookedLesson());
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(
+        target,
+        l10n: l10n,
+        confirmedLessonIds: ['lesson-1', 'lesson-1'],
+      );
+
+      expect(result.data, isTrue);
+      expect((await sessionRepo.get('lesson-1')).data!.status,
+          SessionStatus.cancelled);
+    });
   });
 
   // The only path that may commit a mentor-proposed plan is the student's

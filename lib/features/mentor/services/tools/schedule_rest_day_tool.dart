@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -124,13 +125,46 @@ class ScheduleRestDayTool extends AgentTool {
     // the same proposal. A UTC instant near midnight (`...Z`) must first be
     // converted to local time, or its UTC fields name the wrong local day.
     final restDay = localCalendarDay(date);
+
+    // Booked lessons are part of the proposal: marking the day a rest day
+    // cancels them, so the student must see exactly which commitments they
+    // are confirming. Re-read on every call: a lesson added, removed or moved
+    // between proposal and confirmation changes the fingerprint and the old
+    // token can no longer confirm it.
+    final bookedResult = await _plannerService.bookedLessonsOn(restDay);
+    if (bookedResult.isFailure) {
+      // An unreadable schedule is not an empty day: never propose or apply a
+      // rest day whose booked lessons could not be checked.
+      return {
+        'success': false,
+        'message': l10n.toolScheduleRestDayLessonsUnreadable,
+      };
+    }
+    final booked = bookedResult.data ?? const <Session>[];
+
     final proposal = <String, dynamic>{
       'date': restDay.toIso8601String(),
+      if (booked.isNotEmpty)
+        'lessons': [
+          for (final lesson in booked)
+            {
+              'id': lesson.id,
+              // Restored sessions can be UTC; the student and the token are
+              // bound to the local time they were shown.
+              'startTime': lesson.startTime.toLocal().toIso8601String(),
+            },
+        ],
     };
     final token = args['confirmationToken']?.toString().trim() ?? '';
 
     if (token.isEmpty) {
       final newToken = _gate.propose(proposal);
+      final lessonNote = booked.isEmpty
+          ? ''
+          : ' The day also has ${booked.length} booked lesson(s): '
+              '${booked.map((l) => '${l.id} at ${l.startTime.toLocal()}').join(', ')}. '
+              'Marking it a rest day will CANCEL them and their reminders - '
+              'tell the student this explicitly.';
       return {
         'success': false,
         'requiresConfirmation': true,
@@ -141,7 +175,7 @@ class ScheduleRestDayTool extends AgentTool {
         'message':
             'No rest day has been scheduled. Present this proposal to the '
             'student ("rest day on ${proposal['date']}") and ask them to '
-            'explicitly confirm. Only after they agree, call '
+            'explicitly confirm.$lessonNote Only after they agree, call '
             'schedule_rest_day again with the same date plus '
             'confirmationToken "$newToken". In agent mode no automatic '
             'confirmation dialog appears, so the chat message itself must ask '
@@ -155,19 +189,31 @@ class ScheduleRestDayTool extends AgentTool {
         'requiresConfirmation': true,
         'message':
             'The confirmation token is unknown, expired, already used, or does '
-            'not match this date. Nothing was changed. Present the proposal '
-            'again (call schedule_rest_day without a token) and ask the student '
-            'to confirm.',
+            'not match this proposal (date and booked lessons). Nothing was '
+            'changed. Present the proposal again (call schedule_rest_day '
+            'without a token) and ask the student to confirm.',
       };
     }
 
-    final result = await _plannerService.markRestDay(restDay, l10n: l10n);
+    // The confirmed set is exactly what the token was proposed for; the
+    // service re-reads the day and cancels only an unchanged set.
+    final result = await _plannerService.markRestDay(
+      restDay,
+      l10n: l10n,
+      confirmedLessonIds:
+          booked.isEmpty ? null : [for (final lesson in booked) lesson.id],
+    );
     final applied = result.isSuccess && result.data == true;
     return {
       'success': applied,
       'date': restDay.toIso8601String(),
       'message': applied
-          ? l10n.toolScheduleRestDayResult(formatDate(restDay, l10n: l10n))
+          ? (booked.isEmpty
+              ? l10n.toolScheduleRestDayResult(formatDate(restDay, l10n: l10n))
+              : l10n.toolScheduleRestDayResultWithLessons(
+                  formatDate(restDay, l10n: l10n),
+                  booked.length,
+                ))
           : l10n.toolScheduleRestDayFail,
     };
   }

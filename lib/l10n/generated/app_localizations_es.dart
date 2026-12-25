@@ -4699,6 +4699,25 @@ class AppLocalizationsEs extends AppLocalizations {
       'Fecha no válida. Proporciona una fecha en formato ISO 8601 (p. ej. 2025-01-31).';
 
   @override
+  String toolScheduleRestDayResultWithLessons(String date, int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countString lecciones canceladas',
+      one: '1 lección cancelada',
+    );
+    return 'Día de descanso programado para $date; $_temp0.';
+  }
+
+  @override
+  String get toolScheduleRestDayLessonsUnreadable =>
+      'No se pudieron comprobar las lecciones reservadas para ese día, así que no se cambió nada.';
+
+  @override
   String get toolWellbeingReminderInvalidType =>
       'Tipo de recordatorio no válido. Usa uno de: bedtime, break, pacing.';
 
