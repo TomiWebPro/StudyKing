@@ -4275,6 +4275,225 @@ void main() {
     });
   });
 
+  // --- #3782: unattributed material must be visible, not silently shared ---
+  group('ContentPipeline unattributed topics (#3782)', () {
+    FakeWebScraper webScraper() => FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        );
+
+    test('syllabus without a subject records a skip stage problem', () async {
+      final pipeline = buildPipeline(
+        llmService: FakeLlmService('["Algebra", "Geometry"]'),
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: StoringTopicRepository(),
+        webScraper: webScraper(),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: '',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The source keeps processing, but the skipped extraction is visible.
+      expect(
+        result.data!.extractionMeta,
+        contains('syllabusTopicExtractionSkipped'),
+      );
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionSkipped),
+      );
+    });
+
+    test('syllabus with a subject extracts topics and records no skip marker',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingLinkSubjectRepository();
+      final pipeline = buildPipeline(
+        llmService: FakeLlmService('["Algebra"]'),
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: topicRepo,
+        subjectRepository: subjectRepo,
+        webScraper: webScraper(),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The extraction branch really ran: one topic created and linked.
+      expect(topicRepo.stored, hasLength(1));
+      expect(subjectRepo.links, hasLength(1));
+      expect(result.data!.topicId, isNotEmpty);
+      expect(
+        result.data!.extractionMeta,
+        isNot(contains('syllabusTopicExtractionSkipped')),
+      );
+    });
+
+    test('questions persisted without a topic are counted on the source',
+        () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = buildPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: webScraper(),
+        questionRepository: questionRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.createdQuestions, hasLength(2));
+      expect(
+        questionRepo.createdQuestions.every((q) => q.topicId.isEmpty),
+        isTrue,
+      );
+      final meta = jsonDecode(result.data!.extractionMeta);
+      expect(meta['questionGenerationWithoutTopic'], 2);
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorQuestionGenerationWithoutTopic(2)),
+      );
+    });
+
+    test('questions attributed to a topic do not record the marker',
+        () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = buildPipeline(
+        llmService: FakeLlmService(_questionBankJson(1)),
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          Topic(
+            id: 'topic-1',
+            subjectId: 'sub1',
+            title: 'Biology',
+            description: '',
+            syllabusText: '',
+          ),
+        ]),
+        webScraper: webScraper(),
+        questionRepository: questionRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-1');
+      expect(questionRepo.createdQuestions, hasLength(1));
+      expect(questionRepo.createdQuestions.single.topicId, 'topic-1');
+      final meta = jsonDecode(result.data!.extractionMeta);
+      expect(meta.containsKey('questionGenerationWithoutTopic'), isFalse);
+    });
+
+    test('chunked question generation counts every unattributed save',
+        () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+            SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+          ],
+        )),
+        chunked: MalformedItemChunkedProcessor(),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: webScraper(),
+        questionRepository: questionRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The processor persists two valid, unique questions; the malformed
+      // item and the duplicate are skipped.
+      expect(questionRepo.createdQuestions, hasLength(2));
+      final meta = jsonDecode(result.data!.extractionMeta);
+      expect(meta['questionGenerationWithoutTopic'], 2);
+    });
+  });
+
   group('ContentPipeline.fetchAndScrapeUrl', () {
     test('delegates to the web scraper and returns the content', () async {
       final webScraper = FakeWebScraper(

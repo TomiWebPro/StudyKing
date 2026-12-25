@@ -9309,6 +9309,15 @@
   "@pipelineErrorTopicSuggestionFailed": {
     "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
   },
+  "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 pregunta generada se guardó sin tema} other{{count} preguntas generadas se guardaron sin tema}}; no actualizarán el dominio por tema.",
+  "@pipelineErrorQuestionGenerationWithoutTopic": {
+    "description": "Content pipeline error: generated questions were persisted without topic attribution",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "cancelling": "Cancelando...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"

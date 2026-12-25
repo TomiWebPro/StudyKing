@@ -185,6 +185,12 @@ class ContentPipeline {
   /// surfaced on the source instead of silently dropping the questions.
   int _failedQuestionSaveCount = 0;
 
+  /// Generated questions persisted without topic attribution during the
+  /// current run (#3782). Mastery rows are keyed by topic, so unattributed
+  /// questions all collapse into one shared row; the count is surfaced on
+  /// the source instead of only being logged.
+  int _questionsSavedWithoutTopic = 0;
+
   /// Cancels the run in flight and the most recently submitted one, if any.
   ///
   /// Callers that own a specific run should pass a [PipelineCancelToken] to
@@ -1004,6 +1010,7 @@ class ContentPipeline {
         onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingQuestions);
         updated = _updateStatus(updated, ProcessingStatus.generatingQuestions);
         _failedQuestionSaveCount = 0;
+        _questionsSavedWithoutTopic = 0;
 
         List<String> questionIds;
         if (chunks.length > 1) {
@@ -1076,6 +1083,32 @@ class ContentPipeline {
           if (questionsSave.isFailure) {
             return Result.failure(questionsSave.error);
           }
+
+          // #3782: a question persisted with an empty topicId has no honest
+          // topic mastery row (MasteryState is keyed by topic), so the count
+          // must be visible on the source instead of only logged. Recorded
+          // once the bank is linked - and before the stale-bank cleanup and
+          // validation, whose failure paths must keep it - so cancellation
+          // or a later failure keeps the marker on the saved source.
+          if (_questionsSavedWithoutTopic > 0) {
+            _logger.w(
+              '$_questionsSavedWithoutTopic question(s) saved without topic '
+              'attribution for source ${updated.id}',
+            );
+            final recorded = await _recordStageProblem(
+              updated,
+              'questionGenerationWithoutTopic',
+              _questionsSavedWithoutTopic,
+              _l10n.pipelineErrorQuestionGenerationWithoutTopic(
+                _questionsSavedWithoutTopic,
+              ),
+            );
+            if (recorded.isFailure) {
+              return Result.failure(recorded.error);
+            }
+            updated = recorded.data!;
+          }
+
           // Two-phase replacement (#338): the new bank is generated and
           // persisted BEFORE any stale question is removed, so a failed
           // regeneration can never empty the bank. Only delete stale ids
@@ -1119,6 +1152,7 @@ class ContentPipeline {
           }
           return Result.failure(bankKeptMessage);
         }
+
         _logger.d(
           'Stage 4 complete: ${questionIds.length} questions generated',
         );
@@ -1185,10 +1219,6 @@ class ContentPipeline {
           updated = recorded.data!;
         }
         updated = _updateStatus(updated, ProcessingStatus.completed);
-
-        if (updated.topicId.isEmpty && questionIds.isNotEmpty) {
-          _logger.w('Questions generated with empty topicId for source ${updated.id}');
-        }
       }
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
@@ -1997,6 +2027,7 @@ class ContentPipeline {
             // #1903: only a persisted question occupies the seen slot.
             seenTexts.add(normalizedText);
             questionIds.add(qId);
+            if (question.topicId.isEmpty) _questionsSavedWithoutTopic++;
           } else {
             _failedQuestionSaveCount++;
             _logger.w(
@@ -2404,6 +2435,7 @@ class ContentPipeline {
         if (result.isSuccess) {
           seenTexts.add(normalizedText);
           questionIds.add(qId);
+          if (question.topicId.isEmpty) _questionsSavedWithoutTopic++;
         } else {
           _failedQuestionSaveCount++;
           _logger.w(

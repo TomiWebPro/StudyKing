@@ -11894,6 +11894,12 @@ abstract class AppLocalizations {
   /// **'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'**
   String get pipelineErrorTopicSuggestionFailed;
 
+  /// Content pipeline error: generated questions were persisted without topic attribution
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 generated question was saved without a topic} other{{count} generated questions were saved without a topic}}; they will not update topic mastery.'**
+  String pipelineErrorQuestionGenerationWithoutTopic(int count);
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:
