@@ -275,14 +275,22 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Snapshot what this save persists *before* the first await (#1880):
+    // completion must not treat edits made while the save was in flight as
+    // saved, and must not read `ref` after the route may be gone.
+    final apiKey = _apiKeyController.text.trim();
+    final baseUrl = _baseUrlController.text.trim();
+    final backupApiKey = _backupApiKeyController.text.trim();
+    final backupBaseUrl = _backupBaseUrlController.text.trim();
+    final backupModel = _backupModelController.text.trim();
+    final provider = _selectedProvider;
+    final backupProvider = _selectedBackupProvider;
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    final secureService = ref.read(secureApiKeyServiceProvider);
+
     setState(() => _isSaving = true);
     try {
-      final apiKey = _apiKeyController.text.trim();
-      final baseUrl = _baseUrlController.text.trim();
       final jevApiKey = _jevApiKeyController.text.trim();
-      final backupApiKey = _backupApiKeyController.text.trim();
-      final backupBaseUrl = _backupBaseUrlController.text.trim();
-      final backupModel = _backupModelController.text.trim();
 
       void showSaveError() {
         if (!mounted) return;
@@ -301,13 +309,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       // after every write succeeds, so a persistence failure never leaves
       // providers showing unsaved values.
       final settingsSaved =
-          await ref.read(settingsProvider.notifier).updateSettings(
+          await settingsNotifier.updateSettings(
                 SettingsUpdate(
                   apiKey: apiKey,
                   apiBaseUrl: baseUrl,
                   selectedModel: model,
-                  llmProviderName: _selectedProvider.name,
-                  backupLlmProviderName: _selectedBackupProvider.name,
+                  llmProviderName: provider.name,
+                  backupLlmProviderName: backupProvider.name,
                   backupApiKey: backupApiKey,
                   backupBaseUrl: backupBaseUrl,
                   backupModel: backupModel,
@@ -324,10 +332,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       // service-scoped keys are written by the switch controller, and the
       // Jev classifier key lives outside the repository, so both are saved
       // here - still before any in-memory provider is mutated.
-      final secureService = ref.read(secureApiKeyServiceProvider);
       final switchController = ref.read(providerSwitchControllerProvider);
       final apiKeySaved = await switchController.persistKey(
-        provider: _selectedProvider,
+        provider: provider,
         backup: false,
         key: apiKey,
       );
@@ -337,7 +344,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
       final backupKeySaved = await switchController.persistKey(
-        provider: _selectedBackupProvider,
+        provider: backupProvider,
         backup: true,
         key: backupApiKey,
       );
@@ -363,14 +370,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       // were never persisted.
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
-      ref.read(llmProviderProvider.notifier).state = _selectedProvider;
+      ref.read(llmProviderProvider.notifier).state = provider;
       ref.read(selectedModelProvider.notifier).state = model;
-      ref.read(backupLlmProviderProvider.notifier).state = _selectedBackupProvider;
+      ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
 
-      if (!mounted) return;
+      // The save outlived its route (#1880): `mounted` stays true during
+      // the pop animation, so also require this route to still be current
+      // before any ref use, state reset or pop - otherwise the pop below
+      // closes the screen underneath.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeysSavedSuccessfully),
@@ -378,23 +390,35 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
       );
 
-      if (!mounted) return;
+      final savedSnapshotStillCurrent =
+          _apiKeyController.text.trim() == apiKey &&
+          _baseUrlController.text.trim() == baseUrl &&
+          _selectedProvider == provider &&
+          _selectedModel == model &&
+          _backupApiKeyController.text.trim() == backupApiKey &&
+          _backupBaseUrlController.text.trim() == backupBaseUrl &&
+          _backupModelController.text.trim() == backupModel &&
+          _selectedBackupProvider == backupProvider;
+
       setState(() {
         _initialApiKey = apiKey;
         _initialBaseUrl = baseUrl;
-        _initialProvider = _selectedProvider;
+        _initialProvider = provider;
         _initialSelectedModel = model;
         _initialJevApiKey = jevApiKey;
         _initialBackupApiKey = backupApiKey;
         _initialBackupBaseUrl = backupBaseUrl;
         _initialBackupModel = backupModel;
-        _initialBackupProvider = _selectedBackupProvider;
-        _hasUnsavedChanges = false;
+        _initialBackupProvider = backupProvider;
+        // Edits typed during the save stay flagged as unsaved (#1880).
+        _hasUnsavedChanges = !savedSnapshotStillCurrent;
       });
-      Navigator.pop(context);
+      if (savedSnapshotStillCurrent) {
+        Navigator.pop(context);
+      }
     } catch (e) {
       _logger.w('Failed to save API config', e);
-      if (!mounted) return;
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.unableToSaveApiConfig),

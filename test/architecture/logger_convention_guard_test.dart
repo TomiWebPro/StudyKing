@@ -26,8 +26,6 @@ const Map<String, String> allowedModuleLoggers = <String, String>{
       'fallback logger for the top-level element-wise decode helpers',
   'lib/core/services/llm_answer_evaluator.dart:_gradingParserLogger':
       'used by the top-level grading response parser',
-  'lib/features/settings/presentation/settings_screen.dart:_aboutDialogLogger':
-      'used by a top-level dialog helper',
   'lib/features/focus_mode/providers/focus_mode_providers.dart:_focusModeLogger':
       'used by top-level provider callbacks only',
   'lib/features/subjects/providers/topic_repository_provider.dart:_logger':

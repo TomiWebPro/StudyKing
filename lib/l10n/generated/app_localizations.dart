@@ -4189,7 +4189,7 @@ abstract class AppLocalizations {
   /// Application version for About dialog
   ///
   /// In en, this message translates to:
-  /// **'v1.0.0'**
+  /// **'Version unavailable'**
   String get aboutVersion;
 
   /// Copyright notice for About dialog

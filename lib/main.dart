@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
+import 'dart:io' show Directory;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
@@ -8,10 +9,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:path_provider/path_provider.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
 import 'core/utils/countdown.dart';
 import 'core/utils/logger.dart';
+import 'core/utils/log_file_sink.dart';
 import 'core/errors/result.dart';
 import 'core/utils/date_utils.dart';
 import 'core/utils/error_boundary.dart';
@@ -324,6 +327,19 @@ void main() async {
     _mainLogger.e('Unhandled platform error', error, stack);
     return true;
   };
+
+  // Persist warn/error logs for release builds (#2285) before anything
+  // else runs, so startup failures leave a trail too. A missing sink is
+  // not fatal: the app keeps running with console-only logging.
+  try {
+    final supportDir =
+        await getApplicationSupportDirectory().timeout(kPreRunAppTimeout);
+    Logger.configurePersistentSink(
+      LogFileSink(directory: Directory('${supportDir.path}/logs')),
+    );
+  } catch (e, stackTrace) {
+    _mainLogger.w('Persistent log sink unavailable', e, stackTrace);
+  }
 
   // Guard the pre-runApp setup (#2268): a failure here must still reach
   // runApp so the user sees the startup error state instead of a blank
@@ -1512,6 +1528,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     super.initState();
     _tabNavigators = _buildTabNavigators();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       // First-launch work may open the onboarding dialog (a fresh install
       // after a reset has no profile); the restore prompt must come after
       // it, or its snackbar would expire behind the modal barrier.
@@ -1519,6 +1536,27 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (!mounted || !widget.restoreBackupPrompt) return;
       _showRestoreBackupPrompt();
       widget.onRestorePromptShown?.call();
+    });
+  }
+
+  /// Locale last seeded into [l10nProvider]. The seed is deferred to a
+  /// post-frame and only runs when the locale actually changed (#2201),
+  /// instead of registering a new callback on every build.
+  String? _seededLocaleName;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final l10n = AppLocalizations.of(context);
+    if (l10n == null) return;
+    final localeName = l10n.localeName;
+    if (_seededLocaleName == localeName) return;
+    _seededLocaleName = localeName;
+    // The engagement scheduler already listens to l10nProvider
+    // (app_providers.dart), so seeding the provider is enough.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(l10nProvider.notifier).state = l10n;
     });
   }
 
@@ -1549,6 +1587,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   }
 
   Future<void> _handleFirstLaunch() async {
+    if (!mounted) return;
     try {
       final result = await ref
           .read(onboardingServiceProvider)
@@ -1892,9 +1931,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n =
-        AppLocalizations.of(context) ??
-        lookupAppLocalizations(const Locale('en'));
     final selectedIndex = ref.watch(shellTabProvider).index;
     ref.listen(shellTabRequestProvider, (_, request) {
       if (request != null) _openFirstPage(request.tab);
@@ -1911,12 +1947,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       credential: apiKey,
       baseUrl: ref.watch(apiBaseUrlProvider),
     );
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // engagementSchedulerProvider keeps its scheduler's localization in
-      // sync (it watches l10nProvider), so publishing the locale is enough.
-      ref.read(l10nProvider.notifier).state = l10n;
-    });
 
     // Keep every tab's Navigator mounted (#2635): replacing the child (the
     // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack

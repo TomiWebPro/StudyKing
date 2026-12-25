@@ -248,22 +248,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       _loadedProfile = profile;
       _persistedLanguage = _language;
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.profileSavedSuccessfully),
-            backgroundColor: Theme.of(context).colorScheme.primary,
-          ),
-        );
-        Navigator.pop(context);
-      }
+      // A save that outlives its route must not pop the screen below
+      // (#1880): `mounted` stays true during the pop animation, so also
+      // require this route to still be the current one.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.profileSavedSuccessfully),
+          backgroundColor: Theme.of(context).colorScheme.primary,
+        ),
+      );
+      Navigator.pop(context);
     } catch (e) {
-      if (mounted) {
-        _logger.w('Error saving profile', e);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.somethingWentWrong)),
-        );
-      }
+      _logger.w('Error saving profile', e);
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);

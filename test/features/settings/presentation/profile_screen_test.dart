@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +58,10 @@ class _FakeSettingsRepository extends SettingsRepository {
   bool _shouldReturnFailure = false;
   bool _shouldReturnNull = false;
 
+  /// When set, [saveProfileData] waits for it before completing, so tests
+  /// can keep a save in flight while the route changes (#1880).
+  Completer<void>? saveGate;
+
   void setThrowOnGet(bool val) => _shouldThrowOnGet = val;
   void setThrowOnSave(bool val) => _shouldThrowOnSave = val;
   void setThrowOnClear(bool val) => _shouldThrowOnClear = val;
@@ -85,6 +91,8 @@ class _FakeSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> saveProfileData(UserProfile profile) async {
+    final gate = saveGate;
+    if (gate != null) await gate.future;
     if (_shouldThrowOnSave) throw Exception('Simulated save error');
     if (_saveReturnsFailure) return Result.failure('Simulated save failure');
     _currentProfile = profile;
@@ -153,6 +161,7 @@ late _FakeSecureApiKeyService _fakeSecureApiKeyService;
 Widget buildProfileScreen({
   TestNavigatorObserver? navigatorObserver,
   SettingsRepository? repo,
+  Widget home = const ProfileScreen(),
 }) {
   return ProviderScope(
     overrides: [
@@ -167,7 +176,7 @@ Widget buildProfileScreen({
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       onGenerateRoute: (settings) => MaterialPageRoute(builder: (_) => const Scaffold(body: Text('dashboard'))),
-      home: const ProfileScreen(),
+      home: home,
     ),
   );
 }
@@ -175,6 +184,7 @@ Widget buildProfileScreen({
 Future<void> pumpProfileScreen(WidgetTester tester, {
   TestNavigatorObserver? navigatorObserver,
   SettingsRepository? repo,
+  Widget home = const ProfileScreen(),
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
@@ -182,6 +192,7 @@ Future<void> pumpProfileScreen(WidgetTester tester, {
   await tester.pumpWidget(buildProfileScreen(
     navigatorObserver: navigatorObserver,
     repo: repo,
+    home: home,
   ));
   await tester.pumpAndSettle();
 }
@@ -217,6 +228,34 @@ Future<void> pumpLocaleAwareProfileScreen(WidgetTester tester,
   addTearDown(tester.view.reset);
   await tester.pumpWidget(buildLocaleAwareProfileScreen(repo: repo));
   await tester.pumpAndSettle();
+}
+
+/// Host route under test: proves that a save completing after its screen
+/// was left cannot pop the screen underneath (#1880).
+class _ProfileHostScreen extends StatelessWidget {
+  const _ProfileHostScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('HOST SCREEN'),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ProfileScreen(),
+                ),
+              ),
+              child: const Text('open profile'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 void main() {
@@ -1228,6 +1267,49 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(navigatorObserver.poppedRoutes, isNotEmpty);
+      });
+
+      testWidgets('save completing after leaving does not pop the screen below (#1880)', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        final gate = Completer<void>();
+        fakeRepo.saveGate = gate;
+        addTearDown(() {
+          fakeRepo.saveGate = null;
+          if (!gate.isCompleted) gate.complete();
+        });
+
+        await tester.pumpWidget(buildProfileScreen(
+          repo: fakeRepo,
+          home: const _ProfileHostScreen(),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('open profile'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ProfileScreen), findsOneWidget);
+
+        await tester.enterText(find.byType(TextField).first, 'Mid Save User');
+        await tester.pump();
+
+        await tester.tap(find.byIcon(Icons.save));
+        await tester.pump();
+        expect(fakeRepo.saveGate, isNotNull);
+
+        // Leave while the save is in flight: the route animates out but
+        // the widget stays mounted during the animation.
+        await tester.tap(find.byType(BackButton));
+        await tester.pump();
+        expect(find.byType(ProfileScreen), findsOneWidget);
+
+        gate.complete();
+        await tester.pumpAndSettle();
+
+        // The completed save must not pop the host route underneath.
+        expect(find.text('HOST SCREEN'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       });
     });
   });
