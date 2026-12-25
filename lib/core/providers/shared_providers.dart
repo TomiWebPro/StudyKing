@@ -1,9 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/config/locale_config.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -279,26 +277,23 @@ Locale _resolveSupportedLocale(String rawLanguageCode, String source) {
   return resolved;
 }
 
+/// The single reactive locale source.
+///
+/// Startup resolves the persisted profile language through
+/// [SettingsRepository.getProfileData] (never by reading a Hive box here)
+/// and seeds it with [setInitialLanguageCode]; the app invalidates this
+/// provider once startup resolves, so a locale read on the first frame is
+/// refreshed to the persisted one without visiting the Profile screen.
 final localeProvider = StateProvider<Locale>((ref) {
   try {
-    if (_initialLanguageCode != null && _initialLanguageCode!.isNotEmpty) {
-      return _resolveSupportedLocale(_initialLanguageCode!, 'initial language');
-    }
-    if (Hive.isBoxOpen(HiveBoxNames.profile)) {
-      final box = Hive.box(HiveBoxNames.profile);
-      final lang = box.get('language', defaultValue: '') as String;
-      if (lang.isNotEmpty) {
-        return _resolveSupportedLocale(lang, 'saved profile');
-      }
+    final initialCode = _initialLanguageCode;
+    if (initialCode != null && initialCode.isNotEmpty) {
+      return _resolveSupportedLocale(initialCode, 'initial language');
     }
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
-    for (final supported in AppLocalizations.supportedLocales) {
-      if (supported.languageCode == deviceLocale.languageCode) {
-        return supported;
-      }
-    }
+    return AppLocale.fromLocale(deviceLocale).locale;
   } catch (e) {
-    _localeLogger.w('Failed to get device locale', e);
+    _localeLogger.w('Failed to resolve locale', e);
   }
   _localeLogger.w('Falling back to en locale');
   return const Locale('en');
