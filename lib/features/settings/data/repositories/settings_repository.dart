@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/atomic_box_batch.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -110,12 +111,40 @@ class SettingsRepository {
     final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
       services:{for(final name in values.keys.whereType<String>()) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
-    if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
-    if(map.keys.any(secret)) await box.put(_settingsKey,map..removeWhere((k,v)=>secret(k)));
-    await box.deleteAll(names);
+    // Secure storage now holds every secret, so the plaintext Hive copies are
+    // removed as one atomic batch (#331): a failing write must not leave the
+    // settings record half-rewritten.
+    final sanitizedMap=map.keys.any(secret)
+      ? (Map<String,dynamic>.from(map)..removeWhere((key,_)=>secret(key))) : null;
+    final target=BoxAtomicTarget(box);
+    final cleanup = <AtomicBoxStep>[
+      if(stored is SettingsBox)
+        AtomicBoxStep(HiveBoxNames.settings,target,()=>box.put(_settingsKey,stored.toJson())),
+      if(sanitizedMap!=null)
+        AtomicBoxStep(HiveBoxNames.settings,target,()=>box.put(_settingsKey,sanitizedMap)),
+      AtomicBoxStep(HiveBoxNames.settings,target,()=>box.deleteAll(names)),
+    ];
+    final failure = await runAtomicBoxBatch(cleanup);
+    if(failure!=null){
+      // The rollback restored the pre-state, which may still hold plaintext
+      // secrets. The secure write succeeded, so retry the removal; a second
+      // failure is logged without masking the original one.
+      final retry = await runAtomicBoxBatch(cleanup);
+      if (retry != null) {
+        _logger.w('Could not remove plaintext credentials after a failed migration batch', retry.error);
+      }
+      _logger.w('Failed to migrate credentials atomically', failure.error);
+      return Result.failure(failure.message);
+    }
     await box.compact();
     return Result.success(null);
   }
+
+  /// Runs the plaintext-credential migration against [box] so a test can
+  /// inject a box that fails mid-write (#331); [init] runs it on the real one.
+  @visibleForTesting
+  Future<Result<void>> migrateCredentials(Box<dynamic> box) =>
+      _migrateCredentials(box);
 
   // API keys live in secure storage, never in the settings box: these must
   // keep working when the settings box failed to open (#2082).
@@ -222,6 +251,9 @@ class SettingsRepository {
 
   Future<Result<void>> saveProfileData(UserProfile profile) {
     final boxResult = _requireProfileBox();
+    // Master's serialized record+pointer write with compensating rollback is
+    // kept over the branch's batch here: it already guarantees the pair never
+    // diverges on a pointer-write failure, and serializes concurrent saves.
     if (boxResult.isFailure) {
       return Future.value(Result.failure(boxResult.error));
     }
@@ -557,6 +589,8 @@ class SettingsRepository {
   }
 
   Future<Result<void>> clearSettings() {
+    // Serialized with updateSettings/updateStats (#2611): a clear must never
+    // interleave with a settings write.
     return _settingsWriteQueue.run(_settingsQueueKey, () async {
       final boxResult = _requireSettingsBox();
       if (boxResult.isFailure) return Result.failure(boxResult.error);
