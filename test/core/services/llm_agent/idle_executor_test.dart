@@ -3911,6 +3911,7 @@ void main() {
         feature: 'pdf_ingestion',
         taskType: 'pdf_ingestion',
       );
+      await pumpEventQueue();
 
       expect(meter.getTotalTokensPerTaskType()['pdf_ingestion'], 100);
       expect(meter.getRecords(), hasLength(1));
