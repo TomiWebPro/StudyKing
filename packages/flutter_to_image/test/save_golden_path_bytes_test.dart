@@ -36,6 +36,19 @@ void main() {
       final saved = saveGoldenPathBytes({}, outputDir: '/tmp');
       expect(saved, isEmpty);
     });
+
+    test('a key already under outputDir is not prefixed again (#3676)', () {
+      final dir = Directory.systemTemp.createTempSync('golden_prefix');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final root = dir.path.replaceAll('\\', '/');
+
+      final saved = saveGoldenPathBytes(
+        {'$root/a.png': Uint8List.fromList(const [1])},
+        outputDir: root,
+      );
+
+      expect(saved['$root/a.png'], '$root/a.png');
+    });
   });
 
   // ===========================================================================
@@ -80,7 +93,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
 
@@ -122,7 +137,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
 
@@ -150,7 +167,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
 
@@ -198,7 +217,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
   });
@@ -239,7 +260,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
 
@@ -273,7 +296,9 @@ void main() {
       } finally {
         try {
           Directory(tmpRoot).deleteSync(recursive: true);
-        } catch (_) {}
+        } catch (e, st) {
+          printOnFailure('temp cleanup failed: $e\n$st');
+        }
       }
     });
   });

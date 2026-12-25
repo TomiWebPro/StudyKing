@@ -101,15 +101,21 @@ void main() {
       // Open as dynamic to force the type-mismatch path in init: strict
       // policy — init fails and the existing handle is left untouched.
       await Hive.openBox(HiveBoxNames.studyGuides);
-      final repo = StudyGuideRepository();
-      final result = await repo.init();
+      try {
+        final repo = StudyGuideRepository();
+        final result = await repo.init();
 
-      expect(result.isSuccess, isFalse);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.studyGuides)),
-        isNotEmpty,
-      );
-      await Hive.deleteBoxFromDisk(HiveBoxNames.studyGuides);
+        expect(result.isFailure, isTrue);
+        expect(
+          logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.studyGuides)),
+          isNotEmpty,
+        );
+      } finally {
+        if (Hive.isBoxOpen(HiveBoxNames.studyGuides)) {
+          await Hive.box(HiveBoxNames.studyGuides).close();
+        }
+        await Hive.deleteBoxFromDisk(HiveBoxNames.studyGuides);
+      }
     });
   });
 

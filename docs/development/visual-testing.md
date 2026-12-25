@@ -43,14 +43,17 @@ accepted criteria.
 | `LessonListScreen` | `test/features/lessons/presentation/lesson_list_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `PracticeScreen` | `test/features/practice/presentation/screens/practice_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
 | `TutorScreen` | `test/features/teaching/presentation/tutor_screen_golden_test.dart` | en/es × 375/1200 × light/dark + text-scale sweep |
-| 22 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale (+ RTL for direction-sensitive screens) |
+| 21 top-level screens (registry) | `test/features/screen_golden_matrix_test.dart` | en/es × 375/1200 × light/dark × 1.0/1.5/2.0 text scale (+ RTL for direction-sensitive screens) |
+| 35 shared widgets (registry) | `test/core/widgets/shared_widgets_golden_test.dart` | en/es × 375/1200 × light/dark + 375px 2.0x text-scale sweep |
 
 The registry matrix covers every top-level screen that previously had no
-golden: `practice_results`, `review_answers`, `topic_list`, `subject_list`,
-`flashcard_review`, `question_bank`, `session_tracker`, `session_history`,
-`subject_selection`, `subject_detail`, `llm_task_manager`, `content_library`,
-`quick_guide`, `practice_session`, `profile`, `topic_detail`, `exam_session`,
-`source_detail`, `upload`, `lesson_detail`, `api_config` and `focus_timer`.
+golden: `practice_results_screen`, `topic_list_screen`, `subject_list_screen`,
+`flashcard_review_screen`, `question_bank_screen`, `session_tracker_screen`,
+`session_history_screen`, `subject_selection_screen`, `subject_detail_screen`,
+`llm_task_manager_screen`, `content_library_screen`, `quick_guide_screen`,
+`practice_session_screen`, `profile_screen`, `topic_detail_screen`,
+`exam_session_screen`, `source_detail_screen`, `upload_screen`,
+`lesson_detail_screen`, `api_config_screen` and `focus_timer_screen`.
 
 ### Registry-driven matrix
 
@@ -71,6 +74,18 @@ Entries that hit a pre-existing layout overflow at large text scales set
 `tolerateLayoutOverflow: true` with a documented reason: the overflow is
 printed and captured in the golden (yellow/black stripes) but does not fail
 the test. Every other exception still fails.
+
+### Shared-widget registry
+
+`lib/core/widgets/` is covered the same way: every fixture is one
+`WidgetGoldenEntry` in `test/helpers/widget_golden_registry.dart` (name,
+the source file(s) it renders, fixture height, builder). The suite passes
+`assertTextScaleDiffers: true`, so the 2.0x cell must differ from 1.0x
+even when no local PNG baseline exists; pure-shape fixtures without text
+opt out with a documented reason. `test/core/widgets/widget_golden_registry_test.dart`
+is the completeness gate: it fails when a file under `lib/core/widgets/` has
+no fixture (or documented exemption) and when a registry entry points at a
+file that no longer exists.
 
 ---
 
@@ -629,6 +644,19 @@ flutter test test/features/lessons/presentation/lesson_list_screen_golden_test.d
 flutter test test/features/mentor/presentation/mentor_screen_golden_test.dart --update-goldens
 ```
 
+### Pruning orphaned goldens
+
+Renamed or removed golden tests leave their old PNGs behind, where they rot
+unverified. Check for orphans with:
+
+```bash
+./scripts/check_orphan_goldens.sh
+```
+
+It re-renders every golden variant in export mode and lists (never deletes)
+PNGs that no test produces. Pass another checkout's directory to audit it
+without touching it: `./scripts/check_orphan_goldens.sh /path/to/test/goldens`.
+
 ### Running golden tests
 
 ```bash
@@ -645,14 +673,24 @@ CI runs golden tests **without** `--update-goldens`. A failure means a visual
 regression was detected — the diff image is saved to the CI artifacts for
 review.
 
-Because golden PNGs are untracked, `matchesGoldenFile`-style comparison is a
-no-op on a clean CI checkout. The registry matrix therefore also has a
-deterministic render/compare gate (`.github/workflows/screen-goldens.yml` +
-`scripts/check_screen_goldens.sh`): the matrix is rendered twice and both runs
-must be byte-identical, and the rendered PNGs are uploaded as artifacts for
-review. The variant-distinctness and determinism assertions inside the test
-run in the normal `flutter test` job as well, so the suite can fail in CI even
-without committed baselines.
+Because golden PNGs are untracked, there is no baseline to compare against on
+a clean CI checkout. That skip is never silent (#656):
+
+- **In CI** (`CI=true`, set by GitHub Actions) `expectVisualGolden` calls
+  `markTestSkipped` with the missing path and the
+  `flutter test --update-goldens` reason, so the skip is visible in the test
+  summary instead of a green pass.
+- **Locally** it prints a one-line notice and returns.
+- Every skipped comparison increments `missingGoldenBaselineSkips`, asserted
+  in `test/helpers/visual_goldens_test.dart`, so a refactor cannot
+  reintroduce the silent early return.
+
+The registry matrix therefore also has a deterministic render/compare gate
+(`.github/workflows/screen-goldens.yml` + `scripts/check_screen_goldens.sh`):
+the matrix is rendered twice and both runs must be byte-identical, and the
+rendered PNGs are uploaded as artifacts for review. The variant-distinctness
+and determinism assertions inside the test run in the normal `flutter test`
+job as well, so the suite can fail in CI even without committed baselines.
 
 ---
 

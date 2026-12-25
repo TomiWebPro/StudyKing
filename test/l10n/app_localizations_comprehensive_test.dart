@@ -204,7 +204,7 @@ void main() {
     });
 
     test('metrics and export section', () {
-      expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 60%)');
+      expect(l10n.weakAreasAccuracy, 'Weak Areas (Accuracy < 70%)');
       expect(l10n.instrumentationDataExported, 'Instrumentation data exported');
     });
   });
@@ -606,7 +606,7 @@ void main() {
     });
 
     test('metrics and export section', () {
-      expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 60 %)');
+      expect(l10n.weakAreasAccuracy, 'Áreas por mejorar (precisión < 70 %)');
       expect(l10n.instrumentationDataExported, 'Datos de instrumentación exportados');
     });
   });

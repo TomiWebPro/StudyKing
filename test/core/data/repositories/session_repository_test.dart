@@ -7,6 +7,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
@@ -143,27 +144,6 @@ class InMemorySessionRepository extends SessionRepository {
   // clock's calendar day) from getAll(), which this fake serves from _store.
   // Keeping the fake on the real code path is what lets the regression
   // tests below exercise running/cross-midnight sessions.
-
-  @override
-  Future<Result<bool>> hasSchedulingConflict({
-    required DateTime startTime,
-    required int durationMinutes,
-    String? excludeSessionId,
-  }) async {
-    final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
-    for (final s in _store.values) {
-      if (excludeSessionId != null && s.id == excludeSessionId) continue;
-      final sEnd = s.endTime ??
-          (s.plannedDurationMinutes != null
-              ? s.startTime.add(Duration(minutes: s.plannedDurationMinutes!))
-              : null);
-      if (sEnd == null) continue;
-      if (s.startTime.isBefore(proposedEnd) && sEnd.isAfter(startTime)) {
-        return Result.success(true);
-      }
-    }
-    return Result.success(false);
-  }
 
   @override
   Future<Result<List<Session>>> getScheduledLessons(String studentId) async {
@@ -569,6 +549,33 @@ void main() {
         // as a plausible empty streak.
         expect(result.data, isNull);
       });
+
+      test('bridges a planned rest day between study days (#3958)', () async {
+        final restRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2026, 3, 21, 12, 0)),
+        );
+        await restRepo.save(
+          'before-rest',
+          createSession(
+            id: 'before-rest',
+            startTime: DateTime(2026, 3, 19, 10, 0),
+            completed: true,
+            actualDurationMs: 60000,
+          ),
+        );
+
+        // Without rest days the missing 20th breaks the run: 0.
+        final withoutRest = await restRepo.getConsecutiveStudyDays();
+        expect(withoutRest.isSuccess, isTrue);
+        expect(withoutRest.data, 0);
+
+        // The planned rest day is neutral: the run before it survives.
+        final withRest = await restRepo.getConsecutiveStudyDays(
+          restDays: {DateTime(2026, 3, 20)},
+        );
+        expect(withRest.isSuccess, isTrue);
+        expect(withRest.data, 1);
+      });
     });
 
     group('getTodayDurationBySubject', () {
@@ -643,45 +650,6 @@ void main() {
           bySubject.data!.values.fold<int>(0, (sum, ms) => sum + ms),
           total.data,
         );
-      });
-    });
-
-    group('hasSchedulingConflict', () {
-      test('returns false when no overlap', () async {
-        await repo.save('s1', createSession(
-          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
-          endTime: DateTime(2024, 1, 1, 11, 0),
-        ));
-        final conflict = await repo.hasSchedulingConflict(
-          startTime: DateTime(2024, 1, 1, 11, 30),
-          durationMinutes: 30,
-        );
-        expect(conflict.data, isFalse);
-      });
-
-      test('returns true when overlapping', () async {
-        await repo.save('s1', createSession(
-          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
-          endTime: DateTime(2024, 1, 1, 11, 0),
-        ));
-        final conflict = await repo.hasSchedulingConflict(
-          startTime: DateTime(2024, 1, 1, 10, 30),
-          durationMinutes: 30,
-        );
-        expect(conflict.data, isTrue);
-      });
-
-      test('excludes session by id', () async {
-        await repo.save('s1', createSession(
-          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
-          endTime: DateTime(2024, 1, 1, 11, 0),
-        ));
-        final conflict = await repo.hasSchedulingConflict(
-          startTime: DateTime(2024, 1, 1, 10, 30),
-          durationMinutes: 30,
-          excludeSessionId: 's1',
-        );
-        expect(conflict.data, isFalse);
       });
     });
 
@@ -931,7 +899,14 @@ void main() {
       });
 
       test('delete on missing key does not throw', () async {
-        await repo.delete('nonexistent');
+        final existing = createSession(id: 'keep', startTime: clock.now());
+        await repo.save('keep', existing);
+
+        final result = await repo.delete('nonexistent');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('nonexistent')).data, isNull);
+        expect((await repo.get('keep')).data?.id, 'keep');
       });
 
       test('getAll on empty returns empty list', () async {
@@ -1062,6 +1037,25 @@ void main() {
         final result = await repo.getStaleOrphaned();
         expect(result.isFailure, isTrue);
       });
+
+      test('getConsecutiveStudyDays returns failure instead of success 0',
+          () async {
+        // Regression (#979): a failed session read was returned as a
+        // successful 0-day streak, silently suppressing streak nudges.
+        final result = await repo.getConsecutiveStudyDays();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, 'Simulated failure');
+      });
+    });
+
+    group('getConsecutiveStudyDays', () {
+      test('returns success 0 for an empty store (distinct from failure)',
+          () async {
+        final result = await repo.getConsecutiveStudyDays();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 0);
+      });
     });
   });
 
@@ -1141,6 +1135,64 @@ void main() {
       final day2 = await repository.getByDate('stu1', DateTime(2025, 10, 27));
       expect(day1.data!.map((s) => s.id).toSet(), {'a', 'b'});
       expect(day2.data!.map((s) => s.id).toSet(), {'c', 'd'});
+    });
+
+    group('hasSchedulingConflict', () {
+      test('returns false when no overlap', () async {
+        await repository.save('s1', createSession(
+          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
+          endTime: DateTime(2024, 1, 1, 11, 0),
+        ));
+        final conflict = await repository.hasSchedulingConflict(
+          studentId: 'stu1',          startTime: DateTime(2024, 1, 1, 11, 30),
+          durationMinutes: 30,
+        );
+        expect(conflict.data, isFalse);
+      });
+
+      test('returns true when overlapping', () async {
+        await repository.save('s1', createSession(
+          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
+          endTime: DateTime(2024, 1, 1, 11, 0),
+        ));
+        final conflict = await repository.hasSchedulingConflict(
+          studentId: 'stu1',          startTime: DateTime(2024, 1, 1, 10, 30),
+          durationMinutes: 30,
+        );
+        expect(conflict.data, isTrue);
+      });
+
+      test('excludes session by id', () async {
+        await repository.save('s1', createSession(
+          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
+          endTime: DateTime(2024, 1, 1, 11, 0),
+        ));
+        final conflict = await repository.hasSchedulingConflict(
+          studentId: 'stu1',          startTime: DateTime(2024, 1, 1, 10, 30),
+          durationMinutes: 30,
+          excludeSessionId: 's1',
+        );
+        expect(conflict.data, isFalse);
+      });
+    });
+
+    test('only the student booked at 10 has a conflict', () async {
+      final ten = DateTime(2025, 1, 1, 10);
+      await repository.save('a', createSession(
+        id: 'a', studentId: 'A', startTime: ten, plannedDurationMinutes: 30,
+      ));
+      await repository.save('b', createSession(
+        id: 'b', studentId: 'B', startTime: ten.add(const Duration(hours: 1)),
+        plannedDurationMinutes: 30,
+      ));
+      for (final student in ['A', 'B']) {
+        final result = await repository.hasSchedulingConflict(
+          studentId: student,
+          startTime: ten,
+          durationMinutes: 30,
+        );
+        expect(result.data, student == 'A');
+      }
     });
 
     test('two-student box: per-student reads never mix profiles, even after a restore',
@@ -1555,6 +1607,90 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data!['totalDurationMs'], 5000);
       expect(result.data!['avgScore'], 70.0);
+    });
+  });
+
+  group('Canonical study time (#2241)', () {
+    final now = DateTime(2024, 6, 15, 21, 0);
+
+    test('completed session counts its recorded duration', () {
+      final s = createSession(
+        id: 'completed',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        actualDurationMs: const Duration(minutes: 45).inMilliseconds,
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      expect(
+        creditedStudyDurationMs(s, now),
+        const Duration(minutes: 45).inMilliseconds,
+      );
+    });
+
+    test('completed session without a recorded duration counts its span', () {
+      final s = createSession(
+        id: 'completed-span',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      expect(
+        creditedStudyDurationMs(s, now),
+        const Duration(hours: 1).inMilliseconds,
+      );
+    });
+
+    test('running session counts only elapsed time, never a planned length', () {
+      final s = createSession(
+        id: 'running',
+        startTime: DateTime(2024, 6, 15, 20, 0),
+        plannedDurationMinutes: 90,
+        status: SessionStatus.inProgress,
+      );
+      expect(
+        creditedStudyDurationMs(s, now),
+        const Duration(hours: 1).inMilliseconds,
+      );
+    });
+
+    test('future planned lesson counts nothing', () {
+      final s = createSession(
+        id: 'future',
+        startTime: DateTime(2024, 6, 16, 10, 0),
+        plannedDurationMinutes: 90,
+      );
+      expect(creditedStudyDurationMs(s, now), 0);
+    });
+
+    test('cancelled session counts nothing even with an end time', () {
+      final s = createSession(
+        id: 'cancelled',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        status: SessionStatus.cancelled,
+      );
+      expect(creditedStudyDurationMs(s, now), 0);
+    });
+
+    test('midnight-spanning session is split across days and sums to its total',
+        () {
+      final s = createSession(
+        id: 'cross',
+        startTime: DateTime(2024, 6, 15, 23, 0),
+        endTime: DateTime(2024, 6, 16, 2, 0),
+        actualDurationMs: const Duration(hours: 3).inMilliseconds,
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      final day1 = creditedStudyMsInWindow(
+          s, DateTime(2024, 6, 15), DateTime(2024, 6, 16), now);
+      final day2 = creditedStudyMsInWindow(
+          s, DateTime(2024, 6, 16), DateTime(2024, 6, 17), now);
+      expect(day1, const Duration(hours: 1).inMilliseconds);
+      expect(day2, const Duration(hours: 2).inMilliseconds);
+      expect(day1 + day2, creditedStudyDurationMs(s, now));
     });
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -103,6 +104,7 @@ class _FixedClock implements Clock {
 
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions = [];
+  bool shouldThrow = false;
 
   void setSessions(List<Session> sessions) {
     _sessions.clear();
@@ -111,6 +113,9 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
+    if (shouldThrow) {
+      return Result.failure('repo_error', errorKind: ResultErrorKind.unreadableFile);
+    }
     return Result.success(
         _sessions.where((s) => s.studentId == studentId).toList());
   }
@@ -253,6 +258,18 @@ List<String> _parseCsvRow(String line) {
   }
   fields.add(buffer.toString());
   return fields;
+}
+
+List<String> _capturedLogs = [];
+void _installLogCapture() {
+  _capturedLogs = [];
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) _capturedLogs.add(message);
+  };
+}
+
+void _uninstallLogCapture() {
+  debugPrint = debugPrintThrottled;
 }
 
 void main() {
@@ -481,6 +498,27 @@ void main() {
         expect(stats.data!['sessionCount'], equals(2));
         expect(stats.data!['focusSessionCount'], equals(1));
         expect(stats.data!['tutorSessionCount'], equals(1));
+      });
+
+      test('a failed session read is logged and propagated (#1495)',
+          () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        mockRepo.setAttempts([]);
+        mockSessionRepo.shouldThrow = true;
+
+        final stats = await tracker.getOverallStats('student1');
+
+        expect(stats.isFailure, isTrue);
+        expect(stats.error, 'repo_error');
+        expect(stats.errorKind, ResultErrorKind.unreadableFile);
+        expect(
+          _capturedLogs.any((l) =>
+              l.contains('[W]') &&
+              l.contains('getByStudent sessions failed') &&
+              l.contains('repo_error')),
+          isTrue,
+        );
       });
 
       test('counts a practice session and its attempts once (#530)', () async {
@@ -922,12 +960,20 @@ void main() {
         expect(counts.reduce((a, b) => a + b), 0);
       });
 
-      test('returns empty list when no attempts', () async {
+      test('returns one zeroed week per requested week when no attempts', () async {
         mockRepo.setAttempts([]);
 
         final trend = await tracker.getWeeklyTrend(4);
 
-        expect(trend.data!.isNotEmpty, isTrue);
+        expect(trend.isSuccess, isTrue);
+        expect(trend.data, hasLength(4));
+        for (final week in trend.data!) {
+          expect(week['attempts'], 0);
+          expect(week['accuracy'], 0);
+          expect(week['improvement'], 0.0);
+          expect(week['isGap'], isFalse,
+              reason: 'no prior data means empty weeks are not gaps');
+        }
       });
 
       test('keeps strict most-recent-first order for large windows (no year-only re-sort)',
@@ -1237,6 +1283,53 @@ void main() {
         expect(fields[2], '100');
         expect(fields[2], isNot(contains('%')));
       });
+
+      test('section headers are exact and every row matches its section width', () async {
+        final now = DateTime.now();
+        mockRepo.setAttempts([
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+        ]);
+
+        final csv = (await tracker.exportProgressCSV('student1')).data!;
+
+        // No stray whitespace around separators (all values are quoted).
+        expect(csv, isNot(contains('" ,')));
+        expect(csv, isNot(contains(' ,"')));
+
+        final rows = csv
+            .split('\n')
+            .where((line) => line.isNotEmpty)
+            .map(_parseCsvRow)
+            .toList();
+
+        // A section header is the row whose second field names the section.
+        final headerIndices = <int>[
+          for (var i = 0; i < rows.length; i++)
+            if (rows[i].length >= 2 && const {'Metric', 'Week', 'Badge Name'}.contains(rows[i][1])) i,
+        ];
+        expect(headerIndices, hasLength(3), reason: 'stats, trend and badges sections expected');
+
+        // Regression (#832): the first column is the student id, and the
+        // header must name it like its rows do. On merge-base b8d7b2a1 these
+        // were "Date", "Weekly Trend" and "Badges".
+        // Rectangular CSV (#1123): every section is padded to 4 fields.
+        expect(rows[headerIndices[0]], <String>['Student ID', 'Metric', 'Value', '']);
+        expect(rows[headerIndices[1]], <String>['Student ID', 'Week', 'Attempts', 'Accuracy']);
+        expect(rows[headerIndices[2]], <String>['Student ID', 'Badge Name', 'Date Unlocked', '']);
+
+        for (var s = 0; s < headerIndices.length; s++) {
+          final start = headerIndices[s];
+          final end = s + 1 < headerIndices.length ? headerIndices[s + 1] : rows.length;
+          final width = rows[start].length;
+          for (var i = start + 1; i < end; i++) {
+            expect(rows[i], hasLength(width),
+                reason: 'row $i ${rows[i]} must have its section header\'s $width columns');
+          }
+        }
+
+        // The whole file is one rectangular CSV: constant 4-field width.
+        expect(rows.map((row) => row.length).toSet(), equals({4}));
+      });
     });
 
     group('exportQuestionsAndAttemptsCSV', () {
@@ -1301,7 +1394,7 @@ void main() {
       });
 
       test('exportSessionHistoryCSV propagates failure when repo throws', () async {
-        mockRepo.shouldThrow = true;
+        mockSessionRepo.shouldThrow = true;
         final csv = await tracker.exportSessionHistoryCSV('student1');
         expect(csv.isFailure, isTrue);
       });
@@ -1436,15 +1529,63 @@ void main() {
     });
 
     group('exportSessionHistoryCSV', () {
-      test('returns CSV with session data', () async {
+      test('exports real session rows from the session repository', () async {
         final now = DateTime.now();
+        mockSessionRepo.setSessions([
+          Session(
+            id: 'sess-1', studentId: 'student1', subjectId: 'math',
+            type: SessionType.focus, startTime: now,
+            endTime: now.add(const Duration(minutes: 25)),
+            actualDurationMs: 1500000, questionsAnswered: 10,
+            correctAnswers: 8, completed: true,
+          ),
+          Session(
+            id: 'sess-other', studentId: 'other-student', subjectId: 'science',
+            startTime: now, actualDurationMs: 600000,
+            questionsAnswered: 5, correctAnswers: 5,
+          ),
+        ]);
+        // Attempts/mastery alone must not masquerade as session history.
         mockRepo.setAttempts([
           StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
         ]);
+
         final csv = await tracker.exportSessionHistoryCSV('student1');
+
         expect(csv.isSuccess, isTrue);
-        expect(csv.data, contains('Topic ID'));
-        expect(csv.data, contains('q1'));
+        expect(csv.data, contains('Session ID'));
+        expect(csv.data, contains('sess-1'));
+        expect(csv.data, contains('math'));
+        expect(csv.data, contains('focus'));
+        expect(csv.data, contains('1500000'));
+        // Timestamps leave the device: they must carry an explicit UTC
+        // offset instead of the device-local offsetless form.
+        expect(csv.data, contains(formatExportTimestamp(now)));
+        expect(csv.data, isNot(contains('"${now.toIso8601String()}"')));
+        expect(csv.data, isNot(contains('sess-other')));
+        expect(csv.data, isNot(contains('Topic ID')));
+      });
+
+      test('exports only the header when the student has no sessions', () async {
+        mockSessionRepo.setSessions([]);
+
+        final csv = await tracker.exportSessionHistoryCSV('student1');
+
+        expect(csv.isSuccess, isTrue);
+        expect(csv.data, contains('Session ID'));
+        expect(csv.data!.split('\n'), hasLength(1));
+      });
+
+      test('fails when no session repository is configured', () async {
+        final noRepoTracker = StudyProgressTracker(
+          attemptRepo: mockRepo,
+          masteryService: mockMasteryService,
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final csv = await noRepoTracker.exportSessionHistoryCSV('student1');
+
+        expect(csv.isFailure, isTrue);
       });
     });
   });

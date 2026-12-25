@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/features/mentor/services/tools/reconstruct_chart_tool.dart';
 
 /// Hand-written fake [LlmService] that returns a canned chat response
@@ -9,6 +10,7 @@ class FakeLlmService extends LlmService {
   final Result<String> chatResult;
   String? lastMessage;
   String? lastFeature;
+  String? lastTaskType;
   String? lastModelId;
 
   FakeLlmService(this.chatResult)
@@ -30,9 +32,11 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     lastMessage = message;
     lastFeature = feature;
+    lastTaskType = taskType;
     lastModelId = modelId;
     return chatResult;
   }
@@ -215,6 +219,10 @@ void main() {
         final tool = ReconstructChartTool(llmService: llm, modelId: 'test');
         await tool.execute({'chartDescription': 'some chart'});
         expect(llm.lastFeature, 'chart_reconstruction');
+        // Issue #899 + architect marker keyword-routing-model-router: the task
+        // type is declared explicitly at the call site (mentor), not inferred
+        // by substring-matching the feature string.
+        expect(llm.lastTaskType, LlmTaskType.mentor.name);
       });
 
       test('tolerates whitespace and case in chartType via .normalized', () async {

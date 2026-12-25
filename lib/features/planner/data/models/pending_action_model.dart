@@ -1,7 +1,12 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 @HiveType(typeId: 5)
 class PendingActionModel extends HiveObject {
+  static final Logger _logger = const Logger('PendingActionModel');
+
+
   @HiveField(0)
   final String id;
 
@@ -48,16 +53,27 @@ class PendingActionModel extends HiveObject {
     'status': status,
   };
 
-  factory PendingActionModel.fromJson(Map<String, dynamic> json) => PendingActionModel(
-    id: json['id'] as String,
-    studentId: json['studentId'] as String,
-    actionType: json['actionType'] as String,
-    topicTitle: json['topicTitle'] as String? ?? '',
-    sessionId: json['sessionId'] as String?,
-    payload: json['payload'] is Map ? Map<String, dynamic>.from(json['payload'] as Map) : {},
-    createdAt: json['createdAt'] != null ? DateTime.parse(json['createdAt'] as String) : null,
-    status: json['status'] as String? ?? 'pending',
-  );
+  factory PendingActionModel.fromJson(Map<String, dynamic> json) {
+    final createdAt = json['createdAt'] != null
+        ? DateTime.tryParse(json['createdAt'] as String)
+        : null;
+    if (createdAt == null) {
+      _logger.w(
+        'PendingActionModel ${json['id']} is missing a valid createdAt; '
+        'using epoch sentinel instead of current time',
+      );
+    }
+    return PendingActionModel(
+      id: json['id'] as String,
+      studentId: json['studentId'] as String,
+      actionType: json['actionType'] as String,
+      topicTitle: json['topicTitle'] as String? ?? '',
+      sessionId: json['sessionId'] as String?,
+      payload: json['payload'] is Map ? Map<String, dynamic>.from(json['payload'] as Map) : {},
+      createdAt: createdAt ?? DateTimeCodec.unknown,
+      status: json['status'] as String? ?? 'pending',
+    );
+  }
 
   PendingActionModel copyWith({
     String? id,

@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class PendingActionModelAdapter extends TypeAdapter<PendingActionModel> {
   @override
@@ -18,10 +19,11 @@ class PendingActionModelAdapter extends TypeAdapter<PendingActionModel> {
       topicTitle: fields[3] as String? ?? '',
       sessionId: fields[4] as String?,
       payload: (fields[5] as Map?)?.map((k, v) => MapEntry(k as String, v)) ?? {},
-      createdAt: fields[6] as DateTime?,
+      createdAt: DateTimeCodec.orUnknown(fields[6] as DateTime?, context: 'PendingActionModel ${fields[0]} createdAt'),
       status: fields[7] as String? ?? 'pending',
     );
   }
+
 
   @override
   void write(BinaryWriter writer, PendingActionModel obj) {

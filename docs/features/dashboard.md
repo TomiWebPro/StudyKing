@@ -8,28 +8,11 @@ The Dashboard is the home screen of the app, providing a comprehensive overview 
 
 | Layer | Files |
 |---|---|
-| Services | `DashboardService` |
 | Repositories | `BadgeRepository` |
 | Models | `MasterySnapshot`, `OverallStats`, `WeeklyTrendEntry`, `FocusTodayStats`, `AdherenceData`, `BadgeDisplay`, `SubjectDueCount`, `DueReviewsData`, `ChecklistProgress`, `BadgeModel`, `BadgeDefinition` |
 | Screens | `DashboardScreen`, `TopicDetailScreen` |
-| Widgets | `DashboardHeader`, `NextUpCard`, `EmptyDashboardChecklist`, `SummaryRow`, `WeeklyChart`, `PlanAdherenceCard`, `MasteryProgressCard`, `WorkloadCard`, `DueReviewsCard`, `WeakAreasCard`, `TopicBreakdownCard`, `BadgesCard`, `AbsenceBanner`, `DashboardNavCard`, `DashboardCard`, `ExportSection` |
+| Widgets | `DashboardHeader`, `NextUpCard`, `EmptyDashboardChecklist`, `SummaryRow`, `PlanAdherenceCard`, `MasteryProgressCard`, `WorkloadCard`, `DueReviewsCard`, `WeakAreasCard`, `TopicBreakdownCard`, `BadgesCard`, `AbsenceBanner`, `DashboardNavCard`, `DashboardCard`, `ExportSection` |
 | Providers | `dashboardInitProvider`, `dashboardAllMasteryProvider`, `dashboardMasterySnapshotProvider`, `dashboardOverallStatsProvider`, `dashboardWeeklyTrendProvider`, `dashboardFocusStatsProvider`, `dashboardAdherenceDataProvider`, `dashboardTopicNamesProvider`, `dashboardBadgesProvider`, `dashboardWorkloadProvider`, `dashboardDueReviewsProvider`, `dashboardSourceCountProvider`, `dashboardSyllabusProgressProvider`, `dashboardChecklistProgressProvider`, `dashboardLastFocusSessionProvider`, `dashboardStudyProgressTrackerProvider`, `dashboardInstrumentationServiceProvider`, `dashboardExportServiceProvider` |
-
-## Core Services
-
-### DashboardService
-
-Aggregates data from multiple core services to populate the dashboard:
-
-- `init()` — Initialize all dependencies (mastery graph, adherence repository, topic/session repos)
-- `getAllTopicMastery(studentId)` — Get all topic mastery states
-- `getMasterySnapshot(studentId)` — Get a summary snapshot of overall mastery
-- `getOverallStats(studentId)` — Get aggregate statistics (accuracy, study time, weekly activity)
-- `getWeeklyTrend(studentId)` — Get weekly trend data (attempts and accuracy per week)
-- `getFocusStats()` — Get today's focus session statistics
-- `getAdherenceData(studentId)` — Get overall and weekly plan adherence scores
-- `getTopicNamesMap(studentId)` — Build a map of topic ID to topic name
-- `getBadges(studentId)` — Get earned badge displays
 
 ## Key Models
 
@@ -51,7 +34,6 @@ Aggregates data from multiple core services to populate the dashboard:
 - **NextUpCard** — Shows upcoming lessons, due reviews, and weak topic count with quick-action tiles
 - **EmptyDashboardChecklist** — Onboarding checklist guiding new users through adding subjects, uploading materials, practicing, and scheduling lessons
 - **SummaryRow** — Displays key metrics (accuracy, study hours, weekly activity, topics, total questions) in a responsive grid
-- **WeeklyChart** — Bar chart showing weekly attempt trends with gap indicators for inactive weeks
 - **PlanAdherenceCard** — Shows overall and weekly adherence scores with color-coded severity
 - **MasteryProgressCard** — Overview of mastered vs in-progress topics, accuracy, and readiness
 - **WorkloadCard** — Estimated remaining lessons based on topic mastery levels
@@ -75,6 +57,7 @@ Aggregates data from multiple core services to populate the dashboard:
 
 ## Provider Architecture
 
+- There is no separate dashboard service: each provider in `dashboard_data_providers.dart` aggregates its own slice directly from core services and repositories
 - `dashboardInitProvider` — Ensures all backing services are initialized before data is fetched
 - `dashboardDataProviders` — Family of `FutureProvider.family` providers keyed by `studentId`, each responsible for a specific data slice (mastery, stats, trend, focus, adherence, badges, workload, due reviews)
 - `dashboardStudyProgressTrackerProvider` — Constructs `StudyProgressTracker` with locale-aware localization and reactive l10n updates

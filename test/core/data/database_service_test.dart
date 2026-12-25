@@ -102,6 +102,16 @@ class _FakeTutorSessionRepository extends TutorSessionRepository {
   }
 }
 
+class _ResultFailingConversationRepository extends ConversationRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('conversation box failed');
+}
+
+class _ResultFailingTutorSessionRepository extends TutorSessionRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('tutor session box failed');
+}
+
 class _FailingRepo extends TopicRepository {
   @override
   Future<Result<void>> init() async {
@@ -263,6 +273,46 @@ void main() {
         _capturedLogs.any((l) => l.contains('All repositories initialized successfully')),
         isFalse,
       );
+    });
+
+    test('init returns failure when the conversation repository fails',
+        () async {
+      final service = DatabaseService(
+        topicRepository: topicRepo,
+        questionRepository: questionRepo,
+        attemptRepository: attemptRepo,
+        lessonRepository: lessonRepo,
+        sessionRepository: sessionRepo,
+        subjectRepository: subjectRepo,
+        conversationRepository: _ResultFailingConversationRepository(),
+        tutorSessionRepository: tutorSessionRepo,
+      );
+
+      final result = await service.init();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'conversation box failed');
+      expect(tutorSessionRepo.initCallCount, 0);
+    });
+
+    test('init returns failure when the tutor session repository fails',
+        () async {
+      final service = DatabaseService(
+        topicRepository: topicRepo,
+        questionRepository: questionRepo,
+        attemptRepository: attemptRepo,
+        lessonRepository: lessonRepo,
+        sessionRepository: sessionRepo,
+        subjectRepository: subjectRepo,
+        conversationRepository: conversationRepo,
+        tutorSessionRepository: _ResultFailingTutorSessionRepository(),
+      );
+
+      final result = await service.init();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'tutor session box failed');
+      expect(conversationRepo.initCallCount, 1);
     });
 
     test('init stops at first failure and does not init remaining repos', () async {
