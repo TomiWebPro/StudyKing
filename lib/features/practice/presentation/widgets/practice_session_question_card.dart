@@ -287,6 +287,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
           initialDrawing: currentAnswer,
           isSubmitted: isSubmitted,
           onDrawingComplete: (data) => onAnswerSelected(base64Encode(data)),
+          onAlternativeAnswer: (answer) =>
+              onAnswerSelected(answer.trim().isEmpty ? null : answer),
           largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
         );
 

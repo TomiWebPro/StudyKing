@@ -4237,6 +4237,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get calendar => 'Calendario';
 
   @override
+  String get calendarRestDay => 'Día de descanso';
+
+  @override
+  String get calendarMilestoneDeadline => 'Fecha límite de hito';
+
+  @override
   String get redistribute => 'Redistribuir';
 
   @override
@@ -5713,6 +5719,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get reprocess => 'Reprocesar';
 
   @override
+  String get sourceProcessingInterrupted =>
+      'El procesamiento se interrumpió por un reinicio de la aplicación. Reprocesa esta fuente para continuar.';
+
+  @override
   String sourcesCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -6275,6 +6285,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String importFailedWithError(String error) {
     return 'Importación fallida: $error';
+  }
+
+  @override
+  String legacyApiKeysNotPreserved(String error) {
+    return 'La copia de seguridad se restauró, pero sus claves de API heredadas no se pudieron guardar: $error';
   }
 
   @override
@@ -7283,6 +7298,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get uploadPhotoOfWork => 'Sube una foto de tu trabajo';
+
+  @override
+  String get describeYourGraphAnswer => 'Describe tu gráfico con texto...';
 
   @override
   String get interpretingImage => 'Interpretando imagen…';

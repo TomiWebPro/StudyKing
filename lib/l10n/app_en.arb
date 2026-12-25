@@ -5371,6 +5371,14 @@
   "@calendar": {
     "description": "Tab label for calendar view"
   },
+  "calendarRestDay": "Rest day",
+  "@calendarRestDay": {
+    "description": "Day-cell semantics suffix for a rest day in the planner calendar"
+  },
+  "calendarMilestoneDeadline": "Milestone deadline",
+  "@calendarMilestoneDeadline": {
+    "description": "Day-cell semantics suffix for a day with a roadmap milestone deadline"
+  },
   "redistribute": "Redistribute",
   "@redistribute": {
     "description": "Button label to redistribute workload"
@@ -7216,6 +7224,10 @@
   "@reprocess": {
     "description": "Button label to reprocess a source"
   },
+  "sourceProcessingInterrupted": "Processing was interrupted by an app restart. Reprocess this source to continue.",
+  "@sourceProcessingInterrupted": {
+    "description": "Reason stored on a source whose processing was interrupted by a previous app process"
+  },
   "sourcesCount": "{count, plural, =1{1 source} other{{count} sources}}",
   "@sourcesCount": {
     "description": "Label showing number of sources with pluralization",
@@ -7996,6 +8008,13 @@
   "importFailedWithError": "Import failed: {error}",
   "@importFailedWithError": {
     "description": "Error message for import failure with error detail",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "legacyApiKeysNotPreserved": "The backup was restored, but its legacy API keys could not be saved: {error}",
+  "@legacyApiKeysNotPreserved": {
+    "description": "Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage",
     "placeholders": {
       "error": { "type": "String" }
     }
@@ -9205,6 +9224,10 @@
   "uploadPhotoOfWork": "Upload a photo of your work",
   "@uploadPhotoOfWork": {
     "description": "Button label to upload a photo of handwritten or drawn student work for vision interpretation"
+  },
+  "describeYourGraphAnswer": "Describe your graph answer...",
+  "@describeYourGraphAnswer": {
+    "description": "Hint text for the typed alternative when answering a graph drawing question"
   },
   "interpretingImage": "Interpreting image…",
   "@interpretingImage": {

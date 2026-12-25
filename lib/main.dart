@@ -44,6 +44,9 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart'
+    show BulkIngestionJob;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -434,14 +437,18 @@ Future<Result<void>> _runAppInitialization({
     final secureApiKeyService = SecureApiKeyService();
 
 
-    // Load saved locale
+    // Load saved locale. Resolved outside the profile read so the #3739
+    // source reconciliation below can still render its reason in the user's
+    // language when the profile cannot be loaded.
+    final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
+    var initialLanguage = AppLocale.fromLocale(deviceLocale)
+        .locale
+        .languageCode;
     try {
       final initProfileResult = await initSettingsRepo.getProfileData();
       if (initProfileResult.isSuccess) {
         final profile = initProfileResult.data;
-        final deviceLocale =
-            WidgetsBinding.instance.platformDispatcher.locale;
-        final initialLanguage = resolveInitialLanguageCode(
+        initialLanguage = resolveInitialLanguageCode(
           profile?.language,
           deviceLocale,
         );
@@ -468,6 +475,35 @@ Future<Result<void>> _runAppInitialization({
       }
     } catch (e, stackTrace) {
       _mainLogger.w('Error loading profile locale', e, stackTrace);
+    }
+
+    // #3739: a source left mid-processing by a killed process would show
+    // "in progress" forever - no finally path runs on process death and
+    // nothing reads those rows on the next launch. Nothing can still be
+    // processing them at startup, so reconcile them once, here, before the
+    // shell (and any restored prep job) can run: they become failed, which
+    // is exactly the retry affordance the library already renders.
+    final l10n = lookupAppLocalizations(
+      AppLocale.resolveSupportedLocale(initialLanguage),
+    );
+    final interruptedSources = await SourceRepository()
+        .reconcileInterruptedSources(
+          keepSourceIds: Hive.isBoxOpen(HiveBoxNames.bulkIngestionJobs)
+              ? BulkIngestionJob.queuedSourceIds(
+                  Hive.box(HiveBoxNames.bulkIngestionJobs).values,
+                )
+              : const {},
+          reason: l10n.sourceProcessingInterrupted,
+        );
+    if (interruptedSources.isFailure) {
+      _mainLogger.w(
+        'Failed to reconcile interrupted sources: '
+        '${interruptedSources.error}',
+      );
+    } else if ((interruptedSources.data ?? 0) > 0) {
+      _mainLogger.i(
+        'Marked ${interruptedSources.data} interrupted source(s) as failed',
+      );
     }
 
     // Initialize student ID service. Deliberately NOT recording
@@ -1547,12 +1583,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       'apiKeyBannerPermanentlyDismissed';
 
   final _navigatorKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
-  late final List<Widget> _tabNavigators;
 
   @override
   void initState() {
     super.initState();
-    _tabNavigators = _buildTabNavigators();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       // First-launch work may open the onboarding dialog (a fresh install
@@ -1925,32 +1959,37 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return top;
   }
 
-  List<Widget> _buildTabNavigators() {
+  List<Widget> _buildTabNavigators(int selectedIndex) {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
         rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
+        isActive: selectedIndex == 0,
       ),
       TabNavigator(
         key: const ValueKey('tab_subjects'),
         rootScreen: const SubjectListScreen(),
         navigatorKey: _navigatorKeys[1],
+        isActive: selectedIndex == 1,
       ),
       TabNavigator(
         key: const ValueKey('tab_practice'),
         rootScreen: const PracticeScreen(),
         navigatorKey: _navigatorKeys[2],
+        isActive: selectedIndex == 2,
       ),
       TabNavigator(
         key: const ValueKey('tab_mentor'),
         rootScreen: const MentorScreen(),
         navigatorKey: _navigatorKeys[3],
+        isActive: selectedIndex == 3,
       ),
       TabNavigator(
         key: const ValueKey('tab_study'),
         rootScreen: const FocusTimerScreen(),
         navigatorKey: _navigatorKeys[4],
+        isActive: selectedIndex == 4,
       ),
     ];
   }
@@ -1958,6 +1997,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   @override
   Widget build(BuildContext context) {
     final selectedIndex = ref.watch(shellTabProvider).index;
+    // Rebuilt per frame so each TabNavigator knows whether it is the active
+    // tab (#3366); the GlobalKeys keep every tab's NavigatorState alive.
+    final tabNavigators = _buildTabNavigators(selectedIndex);
     ref.listen(shellTabRequestProvider, (_, request) {
       if (request != null) _openFirstPage(request.tab);
     });
@@ -1989,7 +2031,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            for (var i = 0; i < _tabNavigators.length; i++)
+            for (var i = 0; i < tabNavigators.length; i++)
               Offstage(
                 offstage: i != shown,
                 child: TickerMode(
@@ -2004,7 +2046,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                         // inside a tab shows the retryable fallback in the
                         // tab body while the shell navigation keeps working.
                         child: ErrorBoundary(
-                          child: RepaintBoundary(child: _tabNavigators[i]),
+                          child: RepaintBoundary(child: tabNavigators[i]),
                         ),
                       ),
                     ),

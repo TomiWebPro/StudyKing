@@ -1558,6 +1558,51 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(manager.messages, isEmpty);
       });
+
+      test('a cleared pending exercise is not graded on the next chat '
+          'message (#3756)', () async {
+        await manager.initialize();
+
+        // Tutor poses an exercise: the question becomes the pending one.
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver.scriptStudent(
+          decided(ConversationIntent.exerciseRequest),
+        );
+        await manager.sendMessage('give me an exercise').toList();
+        expect(manager.phase, equals(ConversationPhase.exercise));
+
+        // A wrong answer moves to feedback with the question still pending.
+        llmService.streamResponse = 'Not quite - try again.';
+        await manager.sendMessage('wrong').toList();
+        expect(manager.phase, equals(ConversationPhase.feedback));
+        expect(
+          manager.capturedExerciseQuestion,
+          equals('Solve: what is 2 + 2?'),
+        );
+        expect(manager.consecutiveIncorrectCount, equals(1));
+        final exerciseCountBefore = manager.exerciseCount;
+        final evaluatedBefore = manager.evaluatedExercises.length;
+        final evaluatorCallsBefore = exerciseEvaluator.recordedQuestions.length;
+        expect(evaluatedBefore, equals(1));
+
+        final result = await manager.clearMessages();
+        expect(result.isSuccess, isTrue);
+
+        // The next message is plain chat, not an answer to the erased
+        // question: nothing is evaluated and the session totals stay put.
+        llmService.streamResponse = 'Fresh start: what shall we learn?';
+        await manager.sendMessage('hello').toList();
+
+        expect(manager.evaluatedExercises, hasLength(evaluatedBefore));
+        expect(manager.exerciseCount, equals(exerciseCountBefore));
+        expect(
+          exerciseEvaluator.recordedQuestions,
+          hasLength(evaluatorCallsBefore),
+        );
+        expect(manager.capturedExerciseQuestion, equals(''));
+        expect(manager.consecutiveIncorrectCount, equals(0));
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
     });
 
     group('clock injection', () {

@@ -184,6 +184,8 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeSourceRepo extends SourceRepository {
   final List<Source> _sources;
+  final List<Source> saved = [];
+  bool saveShouldFail = false;
 
   _FakeSourceRepo(this._sources);
 
@@ -193,6 +195,19 @@ class _FakeSourceRepo extends SourceRepository {
   @override
   Future<Result<List<Source>>> getAll() async =>
       Result.success(List.from(_sources));
+
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (saveShouldFail) return Result.failure('Hive write failed');
+    final index = _sources.indexWhere((s) => s.id == key);
+    if (index == -1) {
+      _sources.add(item);
+    } else {
+      _sources[index] = item;
+    }
+    saved.add(item);
+    return Result.success(null);
+  }
 }
 
 /// Minimal [LlmService] stand-in: the fake variant service below overrides
@@ -1424,6 +1439,191 @@ void main() {
         expect(find.text('Something went wrong'), findsOneWidget);
       },
     );
+
+    group('source question index (#3754)', () {
+      Source sourceWithQuestions(String id, List<String> questionIds) => Source(
+        id: id,
+        title: 'Source $id',
+        type: SourceType.pdf,
+        generatedQuestionIds: questionIds,
+      );
+
+      Future<void> deleteFirstQuestion(WidgetTester tester) async {
+        await tester.tap(find.byType(PopupMenuButton<String>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('deleting a question prunes it from its source index', (
+        tester,
+      ) async {
+        final sourceRepo = _FakeSourceRepo([
+          sourceWithQuestions('src1', ['q1', 'q2']),
+        ]);
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: sourceRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await deleteFirstQuestion(tester);
+
+        // The source index is the live backlink consumers count and gate on:
+        // a deleted question must not linger there (#3754).
+        expect(sourceRepo.saved, hasLength(1));
+        expect(sourceRepo.saved.single.id, 'src1');
+        expect(sourceRepo.saved.single.generatedQuestionIds, ['q2']);
+      });
+
+      testWidgets('multi-source question is pruned from every owning source', (
+        tester,
+      ) async {
+        final multi = mockQuestions.first.copyWith(sourceIds: ['src1', 'src2']);
+        final sourceRepo = _FakeSourceRepo([
+          sourceWithQuestions('src1', ['q1', 'q2']),
+          sourceWithQuestions('src2', ['q1']),
+        ]);
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo([multi, ...mockQuestions.skip(1)]),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: sourceRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await deleteFirstQuestion(tester);
+
+        expect(
+          sourceRepo.saved.map((s) => s.id),
+          unorderedEquals(['src1', 'src2']),
+        );
+        expect(
+          sourceRepo.saved
+              .firstWhere((s) => s.id == 'src1')
+              .generatedQuestionIds,
+          ['q2'],
+        );
+        expect(
+          sourceRepo.saved
+              .firstWhere((s) => s.id == 'src2')
+              .generatedQuestionIds,
+          isEmpty,
+        );
+      });
+
+      testWidgets('undo re-links the pruned question id', (tester) async {
+        final sourceRepo = _FakeSourceRepo([
+          sourceWithQuestions('src1', ['q1', 'q2']),
+        ]);
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: sourceRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await deleteFirstQuestion(tester);
+        expect(sourceRepo.saved, hasLength(1));
+
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+
+        // Prune-on-delete must not turn undo into an under-reported index.
+        expect(sourceRepo.saved, hasLength(2));
+        expect(sourceRepo.saved.last.id, 'src1');
+        expect(sourceRepo.saved.last.generatedQuestionIds, hasLength(2));
+        expect(
+          sourceRepo.saved.last.generatedQuestionIds,
+          containsAll(['q1', 'q2']),
+        );
+      });
+
+      testWidgets(
+        'source save failure is logged but the question stays deleted',
+        (tester) async {
+          final logs = <String>[];
+          final previousDebugPrint = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          try {
+            final sourceRepo = _FakeSourceRepo([
+              sourceWithQuestions('src1', ['q1']),
+            ])..saveShouldFail = true;
+            await tester.pumpWidget(
+              _buildWidget(
+                questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+                subjectRepo: _FakeSubjectRepo(subjects),
+                topicRepo: _FakeTopicRepo(topics),
+                sourceRepo: sourceRepo,
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            await deleteFirstQuestion(tester);
+
+            // The question delete already succeeded: a backlink write failure
+            // is reported, never rolled back.
+            expect(find.text('What is Newton\'s first law?'), findsNothing);
+            expect(find.text('Question deleted'), findsOneWidget);
+            expect(sourceRepo.saved, isEmpty);
+            expect(
+              logs.where(
+                (line) =>
+                    line.contains('Failed to prune question q1 in source src1'),
+              ),
+              isNotEmpty,
+            );
+          } finally {
+            debugPrint = previousDebugPrint;
+          }
+        },
+      );
+
+      testWidgets('bulk delete prunes every source of the deleted questions', (
+        tester,
+      ) async {
+        final sourceRepo = _FakeSourceRepo([
+          sourceWithQuestions('src1', ['q1', 'q2']),
+        ]);
+        await tester.pumpWidget(
+          _buildWidget(
+            questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+            subjectRepo: _FakeSubjectRepo(subjects),
+            topicRepo: _FakeTopicRepo(topics),
+            sourceRepo: sourceRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Select multiple'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('What is Newton\'s first law?'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Solve for x: 2x + 3 = 7'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Delete selected'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        // Bulk delete has no undo, so the index must be pruned here.
+        expect(sourceRepo.saved, hasLength(1));
+        expect(sourceRepo.saved.single.generatedQuestionIds, ['q2']);
+      });
+    });
 
     testWidgets('create question dialog cancel returns to screen', (
       tester,

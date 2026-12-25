@@ -7017,6 +7017,18 @@ abstract class AppLocalizations {
   /// **'Calendar'**
   String get calendar;
 
+  /// Day-cell semantics suffix for a rest day in the planner calendar
+  ///
+  /// In en, this message translates to:
+  /// **'Rest day'**
+  String get calendarRestDay;
+
+  /// Day-cell semantics suffix for a day with a roadmap milestone deadline
+  ///
+  /// In en, this message translates to:
+  /// **'Milestone deadline'**
+  String get calendarMilestoneDeadline;
+
   /// Button label to redistribute workload
   ///
   /// In en, this message translates to:
@@ -9234,6 +9246,12 @@ abstract class AppLocalizations {
   /// **'Reprocess'**
   String get reprocess;
 
+  /// Reason stored on a source whose processing was interrupted by a previous app process
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was interrupted by an app restart. Reprocess this source to continue.'**
+  String get sourceProcessingInterrupted;
+
   /// Label showing number of sources with pluralization
   ///
   /// In en, this message translates to:
@@ -10097,6 +10115,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Import failed: {error}'**
   String importFailedWithError(String error);
+
+  /// Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage
+  ///
+  /// In en, this message translates to:
+  /// **'The backup was restored, but its legacy API keys could not be saved: {error}'**
+  String legacyApiKeysNotPreserved(String error);
 
   /// Label for scheduled time
   ///
@@ -11661,6 +11685,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload a photo of your work'**
   String get uploadPhotoOfWork;
+
+  /// Hint text for the typed alternative when answering a graph drawing question
+  ///
+  /// In en, this message translates to:
+  /// **'Describe your graph answer...'**
+  String get describeYourGraphAnswer;
 
   /// Status label shown while a student-uploaded image is being interpreted by vision
   ///
