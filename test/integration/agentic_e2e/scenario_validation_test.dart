@@ -557,8 +557,10 @@ void main() {
       ]);
 
       Map<String, dynamic>? receivedArgs;
+      final gate = ConfirmationGate();
       final tool = WellbeingAdjustScheduleTool(
         localeName: 'en',
+        confirmationGate: gate,
         onAdjust: ({
           required String reminderType,
           required String time,
@@ -580,6 +582,7 @@ void main() {
         llmService: fakeLlm,
         modelId: 'test-model',
         toolRegistry: registry,
+        confirmationGate: gate,
       );
 
       final response = await loop.run(
@@ -614,6 +617,7 @@ void main() {
         llmService: confirmLlm,
         modelId: 'test-model',
         toolRegistry: registry,
+        confirmationGate: gate,
       );
       final confirmed = await confirmLoop.run(
         userMessage: 'Yes, set the break reminder.',

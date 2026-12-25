@@ -379,10 +379,6 @@
       }
     }
   },
-  "comingSoon": "Próximamente",
-  "@comingSoon": {
-    "description": "Label for unavailable features"
-  },
   "spacedRepetition": "Repetición espaciada",
   "@spacedRepetition": {
     "description": "Spaced repetition mode title"
@@ -1880,14 +1876,6 @@
   "@gotIt": {
     "description": "Button label to dismiss help dialog"
   },
-  "addAnswerBeforeSubmitting": "Agregue una respuesta antes de enviar.",
-  "@addAnswerBeforeSubmitting": {
-    "description": "Error message when answer is empty"
-  },
-  "nextQuestion": "Siguiente pregunta",
-  "@nextQuestion": {
-    "description": "Button label for next question"
-  },
   "type": "Tipo",
   "@type": {
     "description": "Label for type field"
@@ -1936,10 +1924,6 @@
   "@typeYourAnswerHere": {
     "description": "Hint text for text answer input"
   },
-  "writeYourEssayAnswer": "Escriba su respuesta de ensayo...",
-  "@writeYourEssayAnswer": {
-    "description": "Hint text for essay answer input"
-  },
   "questionTypeNotSupported": "Este tipo de pregunta aún no es compatible en esta vista.",
   "@questionTypeNotSupported": {
     "description": "Message for unsupported question types"
@@ -1967,10 +1951,6 @@
   "diagram": "Diagrama",
   "@diagram": {
     "description": "Label for diagram question type"
-  },
-  "graphQuestion": "Gráfico",
-  "@graphQuestion": {
-    "description": "Label for graph question type"
   },
   "stepByStep": "Paso a paso",
   "@stepByStep": {
@@ -3222,10 +3202,6 @@
         "type": "String"
       }
     }
-  },
-  "questionTypeDefault": "Pregunta",
-  "@questionTypeDefault": {
-    "description": "Default label for unknown question type"
   },
   "durationSeparator": " ",
   "@durationSeparator": {
@@ -5966,10 +5942,6 @@
   "@toolWellbeingReminderFail": {
     "description": "Failure message when setting a wellbeing reminder"
   },
-  "toolGenerateBlocksFail": "Error al generar bloques de lección",
-  "@toolGenerateBlocksFail": {
-    "description": "Result message when lesson block generation fails via tool"
-  },
   "toolCreatePlanResult": "Plan creado para {course} durante {days} días",
   "@toolCreatePlanResult": {
     "description": "Result message when a plan is created via tool",
@@ -7292,10 +7264,6 @@
   "noExtractedText": "No hay texto extraído disponible",
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"
-  },
-  "sourceContentSection": "Contenido de la fuente",
-  "@sourceContentSection": {
-    "description": "Section header for structured source chunks/pages"
   },
   "sourceContentCount": "Contenido de la Fuente ({count})",
   "@sourceContentCount": {
@@ -9677,14 +9645,6 @@
   "@bulkQueuePersistenceWarning": {
     "description": "Warning shown when the durable background job list could not be opened; retry action follows"
   },
-  "noBackgroundJobs": "No hay trabajos en segundo plano en progreso",
-  "@noBackgroundJobs": {
-    "description": "Empty state for the background queue section"
-  },
-  "noFilesSelected": "No se han seleccionado archivos",
-  "@noFilesSelected": {
-    "description": "Placeholder when the file list is empty"
-  },
   "removeFile": "Eliminar",
   "@removeFile": {
     "description": "Tooltip for the remove-file icon in the multi-file list"
@@ -9709,10 +9669,6 @@
   "flashcardShowAnswer": "Mostrar respuesta",
   "@flashcardShowAnswer": {
     "description": "Button that reveals the back of a flashcard"
-  },
-  "flashcardTapToReveal": "Toque la tarjeta para revelar la respuesta",
-  "@flashcardTapToReveal": {
-    "description": "Hint shown on the front of a flashcard before it is revealed"
   },
   "flashcardAgain": "Otra vez",
   "@flashcardAgain": {
@@ -9847,10 +9803,6 @@
   "@enterModelId": {
     "description": "Hint for the model ID input"
   },
-  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
-  "confirmEndpoint": "¿Enviar una solicitud de prueba a este destino?",
-  "localHttpWarning": "HTTP envía tus datos de estudio sin cifrar. Usa solo una red local de confianza.",
-  "webSessionKeys": "En el navegador, las claves de API se guardan solo durante esta sesión.",
   "acceptableAnswersLabel": "Respuestas aceptables (separadas por comas, opcional)",
   "@acceptableAnswersLabel": {
     "description": "Label for the optional acceptable answers field for non-choice questions"
@@ -9917,6 +9869,7 @@
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
   "mathSymbolNotEqual": "distinto de",
+  "secureEndpointRequired": "Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.",
   "failedToLoadQuestions": "No se pudieron cargar las preguntas.",
   "@failedToLoadQuestions": {
     "description": "Error shown when reading the question bank fails, with a retry action"
