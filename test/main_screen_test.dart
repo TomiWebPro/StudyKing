@@ -36,6 +36,9 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
+import 'package:studyking/features/settings/providers/settings_providers.dart'
+    show dataBackupServiceProvider;
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'dart:async';
@@ -107,6 +110,16 @@ class _FakeQuestionRepository extends QuestionRepository {
   Future<Result<List<Question>>> getBySubject(String subjectId) async {
     return Result.success([]);
   }
+}
+
+/// No local backup generations: the post-reset chooser (#3772) then shows its
+/// explicit empty state instead of depending on files left in the real
+/// documents directory by earlier tests in this file.
+class _FakeDataBackupService extends DataBackupService {
+  @override
+  Future<Result<List<LocalBackupFile>>> listLocalBackupGenerations({
+    Directory? directory,
+  }) async => Result.success(const <LocalBackupFile>[]);
 }
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
@@ -1275,6 +1288,11 @@ void main() {
               settingsProvider.overrideWith(
                 (ref) => SettingsController(_FakeSettingsRepository()),
               ),
+              // #3772: the post-reset restore entry lists the app's own
+              // backup generations before the picker; none here.
+              dataBackupServiceProvider.overrideWithValue(
+                _FakeDataBackupService(),
+              ),
               // No onboarding modal over the shell: it would block the
               // restore entry this test taps.
               onboardingServiceProvider.overrideWithValue(
@@ -1328,6 +1346,18 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(SettingsScreen), findsOneWidget);
+        // #3772: the entry offers the app's own generations first; with none
+        // present the empty state is explicit and the picker only opens from
+        // "Browse files".
+        expect(
+          find.text('No automatic backups were found on this device.'),
+          findsOneWidget,
+        );
+        expect(pickerCalls, 0);
+
+        await tester.tap(find.text('Browse files'));
+        await tester.pumpAndSettle();
+
         expect(pickerCalls, 1);
         expect(tester.takeException(), isNull);
       },

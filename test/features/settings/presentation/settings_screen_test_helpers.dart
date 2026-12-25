@@ -289,6 +289,31 @@ class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
   List<String> skippedBoxes = const [];
 
+  /// Local generations returned by [listLocalBackupGenerations].
+  List<LocalBackupFile> localBackups = const [];
+
+  /// Paths passed to [restoreData], in call order.
+  final List<String> restoredPaths = [];
+
+  /// When set, [restoreData] returns it instead of reading the file.
+  Result<Map<String, List<Map<String, dynamic>>>>? restoreResultOverride;
+
+  @override
+  Future<Result<List<LocalBackupFile>>> listLocalBackupGenerations({
+    Directory? directory,
+  }) async => Result.success(localBackups);
+
+  @override
+  Future<Result<Map<String, List<Map<String, dynamic>>>>> restoreData(
+    String filePath, {
+    String? encryptionPassword,
+  }) async {
+    restoredPaths.add(filePath);
+    final override = restoreResultOverride;
+    if (override != null) return override;
+    return super.restoreData(filePath, encryptionPassword: encryptionPassword);
+  }
+
   @override
   Result<BackupSnapshot> collectAllBoxData({bool excludeSensitive = false}) =>
       Result.success(

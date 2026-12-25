@@ -12566,6 +12566,24 @@ abstract class AppLocalizations {
   /// **'Restore backup'**
   String get restoreBackup;
 
+  /// Empty state of the post-reset restore chooser when the app documents directory holds no backup generations
+  ///
+  /// In en, this message translates to:
+  /// **'No automatic backups were found on this device.'**
+  String get noLocalBackupsFound;
+
+  /// Suffix marking the newest of the listed local backup generations
+  ///
+  /// In en, this message translates to:
+  /// **'Latest'**
+  String get latestBackupLabel;
+
+  /// Action that opens the system file picker instead of a listed local backup
+  ///
+  /// In en, this message translates to:
+  /// **'Browse files'**
+  String get browseFiles;
+
   /// Screen-reader label for the drag handle that reorders topics
   ///
   /// In en, this message translates to:

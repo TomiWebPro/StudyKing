@@ -106,6 +106,29 @@ enum BackupDirectory {
 /// [value] shapes (and per-[key] variants) its consumers can actually read.
 typedef BackupRecordContract = bool Function(Object? key, Object? value);
 
+/// A backup file the app itself wrote to the documents directory.
+///
+/// [DataBackupService.listLocalBackupGenerations] enumerates these so the
+/// post-reset restore entry can offer the app's own backups: on Android/iOS
+/// the documents directory is app-private and the system file picker
+/// cannot reach it (#3772).
+class LocalBackupFile {
+  const LocalBackupFile({
+    required this.path,
+    required this.name,
+    required this.modified,
+  });
+
+  /// Absolute path to hand to [DataBackupService.restoreData].
+  final String path;
+
+  /// File name shown to the user, e.g. `studyking_backup.1.skbak`.
+  final String name;
+
+  /// Last modification time, used to order generations newest first.
+  final DateTime modified;
+}
+
 class DataBackupService {
   static final Logger _logger = const Logger('DataBackupService');
 
@@ -196,6 +219,14 @@ class DataBackupService {
   /// new file replaces the slot, so a backup made from an already corrupted
   /// database cannot destroy the last known-good copy (#1487).
   static const int backupRetentionCount = 3;
+
+  /// File names of the default backup slot and its rotated generations
+  /// (`studyking_backup.skbak`, `studyking_backup.1.skbak`,
+  /// `studyking_backup.json`, ...), as written by [exportAllData] when no
+  /// custom filename is given.
+  static final RegExp _backupSlotPattern = RegExp(
+    r'^studyking_backup(\.\d+)?\.(skbak|json)$',
+  );
 
   /// Boxes whose String records are JSON documents embedding the owning
   /// student id. A cross-student restore must rewrite the id inside the
@@ -1256,6 +1287,49 @@ class DataBackupService {
       if (typed != null) return typed;
       _logger.w('Could not open backup box $name', e);
       rethrow;
+    }
+  }
+
+  /// Lists the app's own backup files in [directory] (default: the
+  /// documents directory), newest first.
+  ///
+  /// The only pointer to an auto backup is `lastAutoBackupPath` inside the
+  /// settings box, which the confirmed key-loss reset deletes together with
+  /// every other box file. The `.skbak` generations themselves survive, and
+  /// on Android/iOS the app-private documents directory is unreachable from
+  /// the system file picker, so after a reset the directory itself is the
+  /// only way back to them (#3772).
+  ///
+  /// A missing directory lists as empty. Filesystem errors are logged and
+  /// returned as a failure so the caller can fall back to the picker.
+  Future<Result<List<LocalBackupFile>>> listLocalBackupGenerations({
+    Directory? directory,
+  }) async {
+    if (kIsWeb) {
+      return Result.failure('Backup/restore is not supported on web');
+    }
+    try {
+      final dir = directory ?? await getApplicationDocumentsDirectory();
+      if (!await dir.exists()) return Result.success(const <LocalBackupFile>[]);
+      final backups = <LocalBackupFile>[];
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        final name = path.basename(entity.path);
+        if (!_backupSlotPattern.hasMatch(name)) continue;
+        final stat = await entity.stat();
+        backups.add(
+          LocalBackupFile(
+            path: entity.path,
+            name: name,
+            modified: stat.modified,
+          ),
+        );
+      }
+      backups.sort((a, b) => b.modified.compareTo(a.modified));
+      return Result.success(backups);
+    } catch (e, stackTrace) {
+      _logger.w('Failed to list local backup generations', e, stackTrace);
+      return Result.failure(e.toString());
     }
   }
 
