@@ -9246,6 +9246,12 @@ abstract class AppLocalizations {
   /// **'Reprocess'**
   String get reprocess;
 
+  /// Reason stored on a source whose processing was interrupted by a previous app process
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was interrupted by an app restart. Reprocess this source to continue.'**
+  String get sourceProcessingInterrupted;
+
   /// Label showing number of sources with pluralization
   ///
   /// In en, this message translates to:
@@ -11679,6 +11685,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload a photo of your work'**
   String get uploadPhotoOfWork;
+
+  /// Hint text for the typed alternative when answering a graph drawing question
+  ///
+  /// In en, this message translates to:
+  /// **'Describe your graph answer...'**
+  String get describeYourGraphAnswer;
 
   /// Status label shown while a student-uploaded image is being interpreted by vision
   ///

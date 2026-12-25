@@ -7228,6 +7228,10 @@
   "@reprocess": {
     "description": "Button label to reprocess a source"
   },
+  "sourceProcessingInterrupted": "Processing was interrupted by an app restart. Reprocess this source to continue.",
+  "@sourceProcessingInterrupted": {
+    "description": "Reason stored on a source whose processing was interrupted by a previous app process"
+  },
   "sourcesCount": "{count, plural, =1{1 source} other{{count} sources}}",
   "@sourcesCount": {
     "description": "Label showing number of sources with pluralization",
@@ -9224,6 +9228,10 @@
   "uploadPhotoOfWork": "Upload a photo of your work",
   "@uploadPhotoOfWork": {
     "description": "Button label to upload a photo of handwritten or drawn student work for vision interpretation"
+  },
+  "describeYourGraphAnswer": "Describe your graph answer...",
+  "@describeYourGraphAnswer": {
+    "description": "Hint text for the typed alternative when answering a graph drawing question"
   },
   "interpretingImage": "Interpreting image…",
   "@interpretingImage": {

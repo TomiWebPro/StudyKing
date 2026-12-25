@@ -114,7 +114,7 @@ void main() {
       // squiggle), which is what sets the screen's current answer.
       tester
           .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
-          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+          .onDrawingComplete(Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]));
       await tester.pump();
       await tester.ensureVisible(find.text(_l10n.submitAnswer));
       await tester.pumpAndSettle();
