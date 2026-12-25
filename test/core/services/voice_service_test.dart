@@ -222,14 +222,40 @@ void main() {
         expect(states, [true, false]);
         expect(service.isListening, isFalse);
 
-        // A recognition error must still reach the error stream.
+        // A transient recognition error must still reach the error
+        // stream, but must not disable the engine (#3964): the mobile
+        // implementations report every error as permanent, so one silent
+        // turn would otherwise kill voice input until an app restart.
         await simulateSttEvent(
           'notifyError',
-          '{"errorMsg": "error_audio", "permanent": false}',
+          '{"errorMsg": "error_audio", "permanent": true}',
         );
         await settle();
         expect(errors, contains('Speech recognition error'));
+        expect(service.isAvailable, isTrue);
+        expect(service.isListening, isFalse);
+
+        // The engine stays usable: a retry can start listening again.
+        final restarted = await service.startListening();
+        expect(restarted.isSuccess, isTrue);
+        expect(service.isListening, isTrue);
+
+        // A permission error is the one kind that must disable the
+        // engine: retrying without the permission cannot succeed.
+        await simulateSttEvent(
+          'notifyError',
+          '{"errorMsg": "error_insufficient_permissions", "permanent": true}',
+        );
+        await settle();
         expect(service.isAvailable, isFalse);
+        expect(service.isListening, isFalse);
+        expect(
+          errors,
+          contains('Microphone permission is required. Please grant access.'),
+        );
+
+        final retried = await service.startListening();
+        expect(retried.isFailure, isTrue);
       });
 
       test('dispose drops late recognition events instead of crashing closed streams',
@@ -265,6 +291,63 @@ void main() {
         await simulateSttEvent('notifyStatus', 'notListening');
         await settle();
         expect(service.isListening, isFalse);
+      });
+    });
+    group('speak sanitizes markdown before TTS (#3438)', () {
+      const MethodChannel ttsChannel = MethodChannel('flutter_tts');
+      const MethodChannel sttChannel = MethodChannel(
+        'plugin.csdcorp.com/speech_to_text',
+      );
+      final spoken = <String>[];
+
+      setUp(() {
+        spoken.clear();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(sttChannel, (call) async {
+              return call.method == 'initialize' ? true : null;
+            });
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(ttsChannel, (call) async {
+              if (call.method == 'speak') {
+                final args = call.arguments;
+                spoken.add(
+                  args is Map ? args['text'] as String : args as String,
+                );
+              }
+              return 1;
+            });
+      });
+
+      tearDown(() {
+        // Dispose while the channel mocks are still installed; the outer
+        // tearDown then has nothing left to stop.
+        for (final service in createdServices) {
+          service.dispose();
+        }
+        createdServices.clear();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(ttsChannel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(sttChannel, null);
+      });
+
+      test('TTS receives plain text, not markdown or LaTeX', () async {
+        final service = createVoiceService(platform: TargetPlatform.android);
+        await service.speak(
+          r'The answer is $x^2$.'
+          '\n```dart\nfinal x = 1;\n```',
+        );
+        expect(spoken, hasLength(1));
+        expect(spoken.single, contains('x squared'));
+        expect(spoken.single, isNot(contains(r'$')));
+        expect(spoken.single, isNot(contains('final x')));
+      });
+
+      test('pure markup is never sent to TTS', () async {
+        final service = createVoiceService(platform: TargetPlatform.android);
+        await service.speak('```\nonly code\n```');
+        expect(spoken, isEmpty);
+        expect(service.isSpeaking, isFalse);
       });
     });
   });

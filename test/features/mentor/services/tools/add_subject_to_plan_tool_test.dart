@@ -23,11 +23,18 @@ void main() {
     // Shared fake that records every addSubjectToPlan invocation.
     final fake = FakePlannerService(sampleLearningPlan(studentId: 'add-student'));
 
+    // The gate every tool under test uses; each test starts a fresh one and
+    // each confirmation below models the student's reply (#3708).
+    late ConfirmationGate gate;
+
+    setUp(() => gate = ConfirmationGate());
+
     AddSubjectToPlanTool buildTool() {
       fake.recordedAddSubjectGoals.clear();
       fake.addSubjectToPlanShouldFail = false;
       fake.addSubjectToPlanReturnNull = false;
       return AddSubjectToPlanTool(
+        confirmationGate: gate,
         onAddSubject: ({required SyllabusGoal newGoal}) async {
           // Mirrors the production wiring (load existing plan -> addSubjectToPlan)
           // but the test supplies the existing plan directly.
@@ -74,6 +81,9 @@ void main() {
       expect(proposal['success'], isFalse);
       final token = proposal['confirmationToken'];
       expect(token, isA<String>());
+      // The student has replied in the chat: a token is only confirmable in a
+      // later student turn than the one that minted it (#3708).
+      gate.beginStudentTurn();
       return tool.execute({...args, 'confirmationToken': token});
     }
 
@@ -131,6 +141,7 @@ void main() {
         'subjectId': 'biology',
         'targetDays': 90,
       });
+      gate.beginStudentTurn();
       final result = await tool.execute({
         'subjectId': 'chemistry',
         'targetDays': 90,
@@ -150,6 +161,7 @@ void main() {
       });
       final token = proposal['confirmationToken'];
 
+      gate.beginStudentTurn();
       final first = await tool.execute({
         'subjectId': 'biology',
         'targetDays': 90,
@@ -173,7 +185,7 @@ void main() {
       fake.recordedAddSubjectGoals.clear();
       fake.addSubjectToPlanShouldFail = false;
       fake.addSubjectToPlanReturnNull = false;
-      final sharedGate = ConfirmationGate();
+      final sharedGate = gate;
       AddSubjectToPlanTool buildToolWithGate() => AddSubjectToPlanTool(
             confirmationGate: sharedGate,
             onAddSubject: ({required SyllabusGoal newGoal}) async {
@@ -194,6 +206,7 @@ void main() {
 
       // Simulate the provider/config rebuild recreating the tool instance.
       final rebuilt = buildToolWithGate();
+      gate.beginStudentTurn();
       final confirmed = await rebuilt.execute({
         'subjectId': 'biology',
         'targetDays': 90,
@@ -260,6 +273,7 @@ void main() {
 
       // Confirmation re-sends the displayed values as proper JSON types,
       // omitting the defaulted targetHoursPerDay/subjectTitle fields.
+      gate.beginStudentTurn();
       final result = await tool.execute({
         'subjectId': 'biology-hl',
         'targetDays': 90,
@@ -283,6 +297,7 @@ void main() {
 
       // targetDays was proposed as 90; omitting it would silently apply
       // the 30-day default, which is a different proposal.
+      gate.beginStudentTurn();
       final result = await tool.execute({
         'subjectId': 'biology',
         'confirmationToken': proposal['confirmationToken'],
@@ -336,6 +351,58 @@ void main() {
       expect(fake.recordedAddSubjectGoals, isEmpty);
     });
 
+    test('rejects targetDays above the planner maximum of 365', () async {
+      final tool = buildTool();
+
+      final result =
+          await tool.execute({'subjectId': 'bio', 'targetDays': 366});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('365'));
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
+    test('rejects targetHoursPerDay above a full day', () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'subjectId': 'bio',
+        'targetHoursPerDay': 25,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('24'));
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+    });
+
+    test('proposal equals the applied config at the supported boundaries',
+        () async {
+      final tool = buildTool();
+
+      final proposal = await tool.execute({
+        'subjectId': 'bio',
+        'targetDays': 365,
+        'targetHoursPerDay': 24,
+      });
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(proposal['proposal']['targetDays'], 365);
+      expect(proposal['proposal']['targetHoursPerDay'], 24);
+
+      final result = await tool.execute({
+        'subjectId': 'bio',
+        'targetDays': 365,
+        'targetHoursPerDay': 24,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isTrue);
+      // The planner clamps planDurationDays to 365, so a confirmed 365 is
+      // applied unchanged; the proposal can no longer promise something the
+      // planner would clamp or ignore.
+      expect(fake.recordedAddSubjectGoals.first.targetDays, 365);
+      expect(fake.recordedAddSubjectGoals.first.targetHoursPerDay, 24);
+    });
+
     test('reports failure when planner returns Result.success(null)', () async {
       final tool = buildTool();
       fake.addSubjectToPlanReturnNull = true;
@@ -356,12 +423,14 @@ void main() {
         () async {
       final emptyIdPlan = sampleLearningPlan(studentId: '');
       final tool = AddSubjectToPlanTool(
+        confirmationGate: gate,
         onAddSubject: ({required SyllabusGoal newGoal}) async =>
             // Result.success wrapping a non-null plan whose planId is ''.
             Result<PersonalLearningPlan?>.success(emptyIdPlan),
       );
 
       final proposal = await tool.execute({'subjectId': 'biology'});
+      gate.beginStudentTurn();
       final result = await tool.execute({
         'subjectId': 'biology',
         'confirmationToken': proposal['confirmationToken'],
@@ -394,6 +463,7 @@ void main() {
       // it a second time and doubling its daily hours (#2126).
       final service = createPlannerService(fixedStudentId: 'add-student');
       final tool = AddSubjectToPlanTool(
+        confirmationGate: gate,
         onAddSubject: ({required SyllabusGoal newGoal}) {
           final existing = sampleLearningPlan(studentId: 'add-student')
               .copyWith(

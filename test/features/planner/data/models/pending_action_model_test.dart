@@ -129,6 +129,15 @@ void main() {
         expect(restored.status, original.status);
       });
 
+      test('fromJson without createdAt uses epoch sentinel, not now', () {
+        final restored = PendingActionModel.fromJson({
+          'id': 'missing-ts',
+          'studentId': 'student-1',
+          'actionType': 'schedule',
+        });
+        expect(restored.createdAt, DateTime.fromMillisecondsSinceEpoch(0));
+      });
+
       test('toJson/fromJson round-trip with defaults', () {
         final original = PendingActionModel(
           id: 'rt-2',

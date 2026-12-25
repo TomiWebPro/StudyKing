@@ -1,5 +1,7 @@
 import 'package:studyking/core/services/lesson_pace_estimator.dart';
 
+import 'mastery_thresholds.dart';
+
 class TopicWorkload {
   final String topicId;
   final String topicTitle;
@@ -62,8 +64,9 @@ class SubjectWorkload {
 }
 
 class RemainingWorkloadEstimator {
-  // Minimum mastery level (70%) to consider a topic "mastered"
-  static const double masteryThreshold = 0.7;
+  // Minimum mastery level to consider a topic "mastered": the canonical
+  // app-wide threshold, not a local copy.
+  static const double masteryThreshold = MasteryThresholds.defaultThreshold;
   // Below this mastery level (50%), a topic is considered "at risk"
   static const double atRiskThreshold = 0.5;
   // Historical default when no lesson duration is supplied.

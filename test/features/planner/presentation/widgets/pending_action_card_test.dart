@@ -16,6 +16,30 @@ void main() {
   }
 
   group('PendingActionCard', () {
+    testWidgets('a proposed booking shows its time and duration (#3980)',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a0',
+            studentId: 's1',
+            actionType: 'schedule',
+            topicTitle: 'Algebra',
+            payload: {
+              'scheduledTime': DateTime(2027, 3, 4, 15, 30).toIso8601String(),
+              'durationMinutes': 45,
+            },
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.textContaining('45'), findsOneWidget);
+      expect(find.textContaining('2027'), findsOneWidget);
+    });
+
     testWidgets('renders schedule action type with event icon', (tester) async {
       await tester.pumpWidget(buildApp(
         PendingActionCard(

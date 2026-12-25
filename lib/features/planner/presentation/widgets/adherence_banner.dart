@@ -38,7 +38,7 @@ class AdherenceBanner extends ConsumerWidget {
           color: deviation.requiresEscalation
               ? colors.errorContainer
               : colors.tertiaryContainer,
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
         ),
         child: Row(
           children: [
@@ -82,6 +82,7 @@ class AdherenceBanner extends ConsumerWidget {
                               title: l10n.redistribute,
                               message: l10n.redistributeConfirm,
                               confirmLabel: l10n.redistribute,
+                              destructive: false,
                             );
                             if (confirmed && context.mounted) {
                               await ref

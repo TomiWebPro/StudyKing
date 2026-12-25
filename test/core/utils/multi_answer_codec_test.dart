@@ -63,4 +63,74 @@ void main() {
       expect(MultiAnswerCodec.decode('[1,2]'), ['[1', '2]']);
     });
   });
+
+  group('MultiAnswerCodec.answerSet', () {
+    test('splits the canonical comma separator and normalizes labels', () {
+      expect(MultiAnswerCodec.answerSet('Alpha, Beta'), {'alpha', 'beta'});
+    });
+
+    test('accepts the legacy || separator', () {
+      expect(MultiAnswerCodec.answerSet('Alpha||Beta'), {'alpha', 'beta'});
+    });
+
+    test('accepts mixed separators and drops empty labels', () {
+      expect(MultiAnswerCodec.answerSet(' Alpha ||, Beta ,, '), {'alpha', 'beta'});
+    });
+
+    test('returns no labels for null, empty or separator-only keys', () {
+      expect(MultiAnswerCodec.answerSet(null), isEmpty);
+      expect(MultiAnswerCodec.answerSet(''), isEmpty);
+      expect(MultiAnswerCodec.answerSet(' , || '), isEmpty);
+    });
+  });
+
+  group('MultiAnswerCodec.equals', () {
+    test('ignores order, case and outer whitespace', () {
+      expect(MultiAnswerCodec.equals('Alpha,Beta', ' beta , alpha '), isTrue);
+    });
+
+    test('treats legacy || and canonical , keys as the same selection', () {
+      expect(MultiAnswerCodec.equals('Alpha||Beta', 'Beta,Alpha'), isTrue);
+    });
+
+    test('is false for different selections or lengths', () {
+      expect(MultiAnswerCodec.equals('Alpha', 'Alpha,Beta'), isFalse);
+      expect(MultiAnswerCodec.equals('Alpha', 'Beta'), isFalse);
+    });
+
+    test('treats two empty keys as equal (grading guards emptiness itself)', () {
+      expect(MultiAnswerCodec.equals(null, ''), isTrue);
+      expect(MultiAnswerCodec.equals('', 'Alpha'), isFalse);
+    });
+  });
+
+  group('MultiAnswerCodec.resolveSelection', () {
+    const options = ['Alpha', 'Beta', 'Gamma'];
+
+    test('returns the exact option text for stored labels', () {
+      expect(
+        MultiAnswerCodec.resolveSelection('alpha||Gamma', options).toList(),
+        ['Alpha', 'Gamma'],
+      );
+    });
+
+    test('heals case and whitespace drift against the option list', () {
+      expect(
+        MultiAnswerCodec.resolveSelection(' BETA ', options).toList(),
+        ['Beta'],
+      );
+    });
+
+    test('drops labels that match no current option', () {
+      expect(
+        MultiAnswerCodec.resolveSelection('Alpha,Removed', options).toList(),
+        ['Alpha'],
+      );
+    });
+
+    test('returns nothing for null or empty keys', () {
+      expect(MultiAnswerCodec.resolveSelection(null, options), isEmpty);
+      expect(MultiAnswerCodec.resolveSelection('', options), isEmpty);
+    });
+  });
 }

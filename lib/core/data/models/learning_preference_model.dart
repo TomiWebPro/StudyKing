@@ -1,4 +1,10 @@
+import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
+
 class LearningPreference {
+  static final Logger _logger = const Logger('LearningPreference');
+
+
   final String studentId;
   final String preferredBlockType;
   final int optimalSessionDurationMinutes;
@@ -43,6 +49,15 @@ class LearningPreference {
   }
 
   factory LearningPreference.fromMap(Map<String, dynamic> map) {
+    final lastUpdated = map['lastUpdated'] != null
+        ? DateTime.tryParse(map['lastUpdated'] as String)
+        : null;
+    if (lastUpdated == null) {
+      _logger.w(
+        'LearningPreference for ${map['studentId']} is missing a valid '
+        'lastUpdated; using epoch sentinel instead of current time',
+      );
+    }
     return LearningPreference(
       studentId: map['studentId'] as String? ?? '',
       preferredBlockType: map['preferredBlockType'] as String? ?? 'exercise',
@@ -61,10 +76,7 @@ class LearningPreference {
           (map['methodObservationCounts'] as Map<String, dynamic>?)
                   ?.map((k, v) => MapEntry(k, (v as num).toInt())) ??
               {},
-      lastUpdated: map['lastUpdated'] != null
-          ? DateTime.tryParse(map['lastUpdated'] as String) ??
-              DateTime.now()
-          : DateTime.now(),
+      lastUpdated: lastUpdated ?? DateTimeCodec.unknown,
     );
   }
 

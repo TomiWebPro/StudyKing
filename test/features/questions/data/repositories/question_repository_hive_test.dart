@@ -40,6 +40,13 @@ Question _createTestQuestion({
   );
 }
 
+class _FailingOpenBoxQuestionRepository extends QuestionRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
+}
+
 void main() {
   group('QuestionRepository.init() (real Hive)', () {
     late String hivePath;
@@ -65,6 +72,13 @@ void main() {
       final repo = QuestionRepository();
       await repo.init();
       expect(repo, isNotNull);
+    });
+
+    test('init returns failure when box open fails', () async {
+      final repo = _FailingOpenBoxQuestionRepository();
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to open box'));
     });
 
     test('can create and retrieve after init', () async {

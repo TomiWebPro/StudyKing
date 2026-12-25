@@ -404,7 +404,7 @@ void main() {
           userAnswer: 'correct',
         ));
 
-        final corrected = await service.isQuestionCorrected('q1');
+        final corrected = await service.isQuestionCorrected('q1', studentId: 's1');
         expect(corrected.isSuccess, isTrue);
         expect(corrected.data, isTrue);
       });
@@ -420,9 +420,37 @@ void main() {
           userAnswer: 'wrong',
         ));
 
-        final corrected = await service.isQuestionCorrected('q1');
+        final corrected = await service.isQuestionCorrected('q1', studentId: 's1');
         expect(corrected.isSuccess, isTrue);
         expect(corrected.data, isFalse);
+      });
+
+      test('another student\'s correct attempt does not mark the mistake corrected', () async {
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'wrong',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a2',
+          studentId: 's2',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: true,
+          timestamp: DateTime(2026, 1, 2),
+          userAnswer: 'correct',
+        ));
+
+        final forS1 = await service.isQuestionCorrected('q1', studentId: 's1');
+        final forS2 = await service.isQuestionCorrected('q1', studentId: 's2');
+        expect(forS1.isSuccess, isTrue);
+        expect(forS1.data, isFalse);
+        expect(forS2.isSuccess, isTrue);
+        expect(forS2.data, isTrue);
       });
     });
 
@@ -475,7 +503,7 @@ void main() {
         expect(mistakes.isFailure, isTrue);
       });
 
-      test('getMistakesFromSession handles questionRepo failure', () async {
+      test('getMistakesFromSession propagates questionRepo failure', () async {
         attemptRepo.addAttempt(StudentAttempt(
           id: 'a1',
           studentId: 's1',
@@ -494,8 +522,29 @@ void main() {
           studentId: 's1',
           subjectId: 'sub1',
         );
-        expect(mistakes.isSuccess, isTrue);
-        expect(mistakes.data, isEmpty);
+        expect(mistakes.isFailure, isTrue);
+      });
+
+      test('getPendingMistakes propagates questionRepo failure', () async {
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'wrong',
+        ));
+        final failingRepo = _FailingQuestionRepository();
+        final localService = MistakeReviewService(
+          attemptRepo: attemptRepo,
+          questionRepo: failingRepo,
+        );
+        final pending = await localService.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+        expect(pending.isFailure, isTrue);
       });
 
       test('getPendingMistakes propagates attemptRepo failure', () async {
@@ -517,7 +566,7 @@ void main() {
           attemptRepo: failingRepo,
           questionRepo: questionRepo,
         );
-        final corrected = await localService.isQuestionCorrected('q1');
+        final corrected = await localService.isQuestionCorrected('q1', studentId: 's1');
         expect(corrected.isFailure, isTrue);
       });
     });
@@ -634,7 +683,7 @@ void main() {
   test('isQuestionCorrected handles exception gracefully', () async {
     attemptRepo.shouldThrow = true;
 
-    final corrected = await service.isQuestionCorrected('q1');
+    final corrected = await service.isQuestionCorrected('q1', studentId: 's1');
     // Exception caught, returns failure result
     expect(corrected.isFailure, isTrue);
   });
