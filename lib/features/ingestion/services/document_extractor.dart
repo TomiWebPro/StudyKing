@@ -1767,6 +1767,28 @@ class DocumentExtractor {
     'nav',
   ];
 
+  /// Score multiplier for a candidate whose own or an ancestor's
+  /// class/id/role matches a boilerplate signature. A penalty, never a
+  /// pre-scoring delete: the keyword list must not be able to remove the
+  /// article before the structural scorer has seen it (#1855).
+  static const double _boilerplatePenalty = 0.1;
+
+  /// True when [element] or one of its ancestors carries a boilerplate
+  /// class/id/role signature (sidebar, comments, header, …).
+  static bool _hasBoilerplateSignature(Element element) {
+    for (Element? current = element;
+        current != null;
+        current =
+            current.parent is Element ? current.parent as Element : null) {
+      final signature =
+          '${current.className} ${current.id} ${current.attributes['role'] ?? ''}'
+              .normalized;
+      if (signature.isEmpty) continue;
+      if (_boilerplateKeywords.any(signature.contains)) return true;
+    }
+    return false;
+  }
+
   static const _terminalBlockTags = {
     'p',
     'li',
@@ -1811,14 +1833,6 @@ class DocumentExtractor {
         .querySelectorAll('figure img, figure svg, figure picture, figure video')
         .forEach((e) => e.remove());
 
-    doc.querySelectorAll('[class],[id],[role]').forEach((e) {
-      final signature =
-          '${e.className} ${e.id} ${e.attributes['role'] ?? ''}'.toLowerCase();
-      if (_boilerplateKeywords.any((k) => signature.contains(k))) {
-        e.remove();
-      }
-    });
-
     final root = doc.body ?? doc.documentElement;
     if (root == null) return [doc.documentElement!];
 
@@ -1840,6 +1854,12 @@ class DocumentExtractor {
           el.localName == 'main' ||
           el.localName == 'section') {
         score *= 1.5;
+      }
+      // Boilerplate signatures lower a candidate's rank instead of deleting
+      // it, so the scorer picks the main content and the winner is kept even
+      // when its own class/id looks boilerplate-y (#1855).
+      if (_hasBoilerplateSignature(el)) {
+        score *= _boilerplatePenalty;
       }
       candidates[el] = score;
     }
@@ -2213,6 +2233,40 @@ class DocumentExtractor {
     'customXml',
   };
 
+  /// The single `mc:AlternateContent` branch worth reading: `mc:Choice`
+  /// when present, else `mc:Fallback`. Both branches carry the same content
+  /// in different markup (DrawingML vs VML), so reading both duplicates it.
+  static XmlElement? _docxAlternateContentBranch(
+    XmlElement alternateContent,
+  ) {
+    XmlElement? fallback;
+    for (final child in alternateContent.childElements) {
+      if (child.name.local == 'Choice') return child;
+      if (child.name.local == 'Fallback') fallback = child;
+    }
+    return fallback;
+  }
+
+  /// True when [node] sits inside an `mc:AlternateContent` branch that
+  /// [_docxAlternateContentBranch] would not select: the duplicate markup
+  /// that text extraction never renders, so auxiliary scans (footnotes,
+  /// images) must not count it either.
+  static bool _isInUnselectedDocxBranch(XmlNode node) {
+    for (XmlNode? current = node.parent;
+        current != null;
+        current = current.parent) {
+      if (current is XmlElement && current.name.local == 'AlternateContent') {
+        final branch = _docxAlternateContentBranch(current);
+        XmlNode? top = node;
+        while (top != null && top.parent != current) {
+          top = top.parent;
+        }
+        if (!identical(top, branch)) return true;
+      }
+    }
+    return false;
+  }
+
   void _walkDocxBody(
     XmlElement parent,
     Archive archive,
@@ -2248,6 +2302,21 @@ class DocumentExtractor {
           figures,
           seenImagePaths,
         );
+      } else if (localName == 'AlternateContent') {
+        // A block-level mc:AlternateContent holds the same paragraphs in
+        // its Choice and Fallback branches: walk only the selected one so
+        // nothing is dropped (and nothing duplicated) (#1856).
+        final branch = _docxAlternateContentBranch(child);
+        if (branch != null) {
+          _walkDocxBody(
+            branch,
+            archive,
+            buffer,
+            footnoteBuffer,
+            figures,
+            seenImagePaths,
+          );
+        }
       } else if (localName == 'altChunk') {
         _extractDocxAltChunk(child, archive, buffer);
       }
@@ -2256,7 +2325,8 @@ class DocumentExtractor {
 
   /// Walks a DOCX paragraph in document order: `w:t` text verbatim,
   /// `w:tab` -> tab, `w:br`/`w:cr` -> newline, `w:noBreakHyphen` -> `-`.
-  /// Tracked deletions (`w:del`/`w:delText`) are skipped; insertions are
+  /// Tracked deletions (`w:del`/`w:delText`) and the source half of a
+  /// tracked move (`w:moveFrom`) are skipped; insertions and `w:moveTo` are
   /// kept because their runs are ordinary children of the walk.
   static String _docxParagraphText(XmlElement paragraph) {
     final buffer = StringBuffer();
@@ -2279,6 +2349,16 @@ class DocumentExtractor {
           return;
         case 'del':
         case 'delText':
+        case 'moveFrom':
+          // Deleted text, and the source half of a tracked move: `moveTo`
+          // holds the same runs at the destination, so reading both would
+          // duplicate the moved text (#1856).
+          return;
+        case 'AlternateContent':
+          // Choice (DrawingML) and Fallback (VML) carry the same content:
+          // read only the selected branch or it appears twice (#1856).
+          final branch = _docxAlternateContentBranch(node);
+          if (branch != null) writeNode(branch);
           return;
         case 'pPr':
           // Paragraph properties carry tab-stop definitions (`w:tabs/w:tab`)
@@ -2305,20 +2385,26 @@ class DocumentExtractor {
     List<SourceFigure> figures,
     Set<String> seenImagePaths,
   ) {
-    final hasFootnoteRef = paragraph.findAllElements('w:footnoteReference').isNotEmpty;
-    final hasEndnoteRef = paragraph.findAllElements('w:endnoteReference').isNotEmpty;
+    // mc:AlternateContent repeats footnote/endnote refs in both branches:
+    // count only the selected branch, matching the text walk (#1856).
+    final footnoteRefs = paragraph
+        .findAllElements('w:footnoteReference')
+        .where((ref) => !_isInUnselectedDocxBranch(ref))
+        .toList();
+    final endnoteRefs = paragraph
+        .findAllElements('w:endnoteReference')
+        .where((ref) => !_isInUnselectedDocxBranch(ref))
+        .toList();
 
     buffer.write(_docxParagraphText(paragraph));
 
-    if (hasFootnoteRef) {
-      for (final ref in paragraph.findAllElements('w:footnoteReference')) {
-        final id = ref.getAttribute('w:id') ?? '?';
-        buffer.write(' [$id]');
-      }
+    for (final ref in footnoteRefs) {
+      final id = ref.getAttribute('w:id') ?? '?';
+      buffer.write(' [$id]');
     }
 
-    if (hasEndnoteRef) {
-      for (final ref in paragraph.findAllElements('w:endnoteReference')) {
+    if (endnoteRefs.isNotEmpty) {
+      for (final ref in endnoteRefs) {
         final id = ref.getAttribute('w:id') ?? '?';
         buffer.write(' [$id]');
       }
@@ -2396,6 +2482,9 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     for (final blip in paragraph.findAllElements('a:blip')) {
+      // mc:AlternateContent repeats images in both branches: collect only
+      // from the selected branch, matching the text walk (#1856).
+      if (_isInUnselectedDocxBranch(blip)) continue;
       // Nothing more can be kept, so do not inflate more (#4026).
       if (figures.length >= maxFiguresPerSource) return;
       final rId = blip.getAttribute('r:embed') ?? '';
@@ -2767,6 +2856,8 @@ class DocumentExtractor {
           // stripper when markup is present (it decodes entities, drops
           // script/style and keeps block boundaries) and keep the raw text
           // otherwise instead of dropping it (#1906).
+          // One HTML main-content selection for every HTML ingestion path
+          // (#1855): EPUB chapters use the same stripper as .html sources.
           final stripped = content.contains('<')
               ? stripHtmlToText(content)
               : content.trim();

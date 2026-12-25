@@ -93,6 +93,10 @@ class StudentIdService {
     }
   }
 
+  /// Compatibility alias for callers that name the awaited persistence path
+  /// explicitly (#588).
+  Future<Result<void>> persistStudentId(String id) => setStudentId(id);
+
   /// Forgets this device's student identity: deletes the persisted id and the
   /// last-activity timestamp and drops the in-memory caches, so the next
   /// [getStudentId] mints a fresh UUID and absence features start clean.

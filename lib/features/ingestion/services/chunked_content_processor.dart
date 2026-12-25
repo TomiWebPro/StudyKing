@@ -350,6 +350,9 @@ class ChunkedContentProcessor {
     final boilerplate = <SourceChunk>{};
     final jevTally = _ClassifierTally();
     final llmTally = _ClassifierTally();
+    // Keep every chunk's own answer (#2232): the majority winner is only the
+    // source-level topic, not what each chunk was actually classified as.
+    final chunkTopics = List<String>.filled(chunks.length, '');
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
     for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
@@ -375,8 +378,10 @@ class ChunkedContentProcessor {
       // the LLM answer through the same contract, so their votes are
       // comparable and "Biology" and "biology." cannot become two rival
       // votes for the same topic (#3304).
-      for (final result in results) {
+      for (var j = 0; j < results.length; j++) {
+        final result = results[j];
         if (result == null) continue;
+        chunkTopics[i + j] = result.answer ?? '';
         // A chunk Jev marked as boilerplate is excluded from the study
         // content below, so it must neither vote for a topic nor dilute the
         // confidence denominator (#3799).
@@ -411,10 +416,20 @@ class ChunkedContentProcessor {
         votes[entry.key] = (votes[entry.key] ?? 0) + entry.value;
       }
     }
+    // Keep the per-chunk answers positional over the chunks that are actually
+    // used downstream ([studyChunks]) so boilerplate filtering cannot shift
+    // one chunk's answer onto its neighbour (#2232).
+    final studyChunkTopics = identical(studyChunks, chunks)
+        ? chunkTopics
+        : <String>[
+            for (var i = 0; i < chunks.length; i++)
+              if (!boilerplate.contains(chunks[i])) chunkTopics[i],
+          ];
     if (votes.isEmpty || votingChunkCount == 0) {
       return ClassificationResult(
         topicId: '',
         confidence: 0,
+        chunkTopics: studyChunkTopics,
         studyChunks: studyChunks,
       );
     }
@@ -453,6 +468,7 @@ class ChunkedContentProcessor {
       topicId: winningTopic,
       studyChunks: studyChunks,
       confidence: confidence,
+      chunkTopics: studyChunkTopics,
       classifier: provenance,
       classifierTallies: {
         if (jevTally.attempted > 0)
@@ -849,6 +865,14 @@ class ClassificationResult {
   /// (#3304).
   final double confidence;
 
+  /// Per-chunk winning topic titles, indexed by position in [studyChunks]
+  /// (the classified chunks after boilerplate filtering; empty string when a
+  /// chunk could not be classified).
+  /// [topicId] is the majority winner used for the source; this keeps each
+  /// chunk's own answer so a mixed document's questions can be tagged with
+  /// their chunk's topic instead of all collapsing to the winner (#2232).
+  final List<String> chunkTopics;
+
   /// Classifier(s) that produced [topicId]'s winning votes: [classifierJev],
   /// [classifierLlm], both joined with '+', or '' when no topic won.
   /// Persisted as `Source.topicClassifier` so the stored confidence keeps its
@@ -867,6 +891,7 @@ class ClassificationResult {
     this.studyChunks,
     required this.topicId,
     required this.confidence,
+    this.chunkTopics = const [],
     this.classifier = '',
     this.classifierTallies = const {},
   });

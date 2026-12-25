@@ -508,7 +508,7 @@ void main() {
     test('examSessionServiceProvider finishExam saves session to repository', () async {
       final fakeSessionRepo = FakeSessionRepository();
       final fakeStudentId = FakeStudentIdService();
-      fakeStudentId.seedStudentId('test-student');
+      await fakeStudentId.setStudentId('test-student');
       final now = DateTime(2026, 5, 1);
 
       final container = ProviderContainer(

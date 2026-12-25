@@ -1,6 +1,6 @@
 import 'package:studyking/core/constants/llm_defaults.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/llm_provider_profile.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -44,9 +44,12 @@ class SwitchProviderTool extends AgentTool {
   @override
   String get name => 'switch_provider';
 
+  static final String _providerNames =
+      LlmProvider.values.map((p) => p.name).join(', ');
+
   @override
   String get description =>
-      'Switch the active AI provider (openRouter, ollama, openAI, custom) '
+      'Switch the active AI provider ($_providerNames) '
       'and optionally the model. Use this only after the student explicitly '
       'confirms they want to switch providers. The endpoint and API key are '
       'never changed by this tool: if the target provider has no stored key '
@@ -62,8 +65,7 @@ class SwitchProviderTool extends AgentTool {
         'properties': {
           'provider': {
             'type': 'string',
-            'description':
-                'Provider name: openRouter, ollama, openAI, or custom. Required.',
+            'description': 'Provider name: $_providerNames. Required.',
             'enum': LlmProvider.values.map((p) => p.name).toList(),
           },
           'model': {

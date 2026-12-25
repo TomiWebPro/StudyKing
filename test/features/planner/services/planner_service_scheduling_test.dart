@@ -1138,6 +1138,32 @@ void main() {
       createdAt: DateTime.now(),
     );
 
+    test('null lessonAgentService returns the not-configured failure map', () async {
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+      );
+      final session = Session(
+        id: 'session-null-agent',
+        studentId: 'test-student',
+        startTime: DateTime.now(),
+        lessonReady: false,
+      );
+      await repo.save(session.id, session);
+
+      final result = await svc.runLessonPrep(session, 'Kinematics');
+
+      expect(result, {
+        'success': false,
+        'error': 'Lesson pre-generation is not configured',
+      });
+    });
+
     test('returns before generating and enqueues one lesson_prep task', () async {
       var generationCalls = 0;
       final svc = createPlannerService(
@@ -1925,6 +1951,37 @@ void main() {
       // The session is saved but without the flag.
       final saved = (await sessionRepo.getAll()).data!;
       expect(saved.first.reminderScheduled, isFalse);
+    });
+
+    test('arms the reminder when the lesson is future for the injected clock (#365)',
+        () async {
+      // The lesson is past for the real wall clock but future for the
+      // injected one: the clock decides, not DateTime.now().
+      final fixed = DateTime(2026, 1, 1, 9, 0);
+      final clocked = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: notifService,
+        clock: _FixedClock(fixed),
+      );
+      final lessonTime = fixed.add(const Duration(hours: 2));
+
+      final result = await clocked.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: lessonTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      expect(notifService.scheduled, hasLength(1));
+      expect(notifService.scheduled.single.startTime, lessonTime);
     });
 
     test('cancelLesson cancels the armed OS reminder', () async {

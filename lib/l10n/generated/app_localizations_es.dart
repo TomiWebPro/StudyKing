@@ -116,6 +116,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get positiveDays => 'Ingrese al menos un día';
 
   @override
+  String maxDays(int max) {
+    return 'Ingrese como máximo $max días';
+  }
+
+  @override
   String get hoursHelper => 'Horas por día (1‑24)';
 
   @override
@@ -1601,6 +1606,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get syllabusLabel => 'Plan de estudios';
 
   @override
+  String subjectSyllabus(String subject) {
+    return 'Plan de estudios de $subject';
+  }
+
+  @override
   String get textbookLabel => 'Libro de texto';
 
   @override
@@ -1756,6 +1766,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get apiKeyHint => 'sk-or-v1-...';
+
+  @override
+  String get openAiApiKeyHint => 'sk-...';
+
+  @override
+  String get openCodeGoApiKeyHint => 'oc_sk_...';
 
   @override
   String get apiBaseUrlHint => 'https://openrouter.ai/api/v1';
@@ -2199,6 +2215,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get adjustPlan => 'Ajustar plan';
 
   @override
+  String get dismiss => 'Descartar';
+
+  @override
   String get voiceInput => 'Entrada de voz';
 
   @override
@@ -2216,6 +2235,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String failedToSaveSession(String error) {
     return 'Error al guardar la sesión: $error';
   }
+
+  @override
+  String get masteryChangesUnavailable =>
+      'Cambios de dominio no disponibles para esta sesión';
 
   @override
   String get avgSession => 'Sesión Prom.';
@@ -2622,8 +2645,36 @@ class AppLocalizationsEs extends AppLocalizations {
       'Lluvia, grano de película y una torre del reloj';
 
   @override
+  String get interfaceStyle2077 => '2077';
+
+  @override
+  String get interfaceStyle2077Description =>
+      'Una ciudad en la ventana, luz sobre la mesa';
+
+  @override
+  String get cityArrivalCaption => 'El tiempo corre hacia adelante';
+
+  @override
+  String cityCoverDue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'repasos pendientes',
+      one: 'repaso pendiente',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cityCoverClear => 'Nada pendiente';
+
+  @override
+  String get cityCoverClearNote =>
+      'Practique algo nuevo o vuelva a un tema que le guste.';
+
+  @override
   String get interfaceStyleHighContrastNote =>
-      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.';
+      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver los demás estilos.';
 
   @override
   String get interfaceStyleReplay => 'Repetir la apertura';
@@ -2895,6 +2946,30 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get subjectDue => 'Pendientes';
+
+  @override
+  String get subjectLastStudied => 'Último estudio';
+
+  @override
+  String get mentorAskNext => '¿Qué debo estudiar ahora?';
+
+  @override
+  String get mentorAskWeek => 'Planifica mi semana';
+
+  @override
+  String get mentorAskProgress => '¿Cómo voy?';
+
+  @override
+  String get mentorAskMove => 'Cambia una de mis lecciones';
+
+  @override
+  String get mentorAskGoal => 'Fija una meta para este trimestre';
+
+  @override
+  String get mentorAskMotivation => 'Dame ánimo';
 
   @override
   String get mentorWelcomeBody =>
@@ -4400,6 +4475,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get localeEs => 'Español';
 
   @override
+  String get localeZh => '简体中文';
+
+  @override
+  String get localeDe => 'Deutsch';
+
+  @override
   String get welcomeToStudyKing => 'Bienvenido a StudyKing';
 
   @override
@@ -4705,9 +4786,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get dismissStaleSessionConfirmation =>
       '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
-
-  @override
-  String get dismiss => 'Descartar';
 
   @override
   String get keepSession => 'Conservar sesión';
@@ -5477,6 +5555,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'El Modo de Enfoque tiene dos modos: Práctica (centro de estudio con sesiones de práctica integradas y completas) y Temporizador (temporizador de enfoque silencioso). Los tipos de sesión (Práctica Rápida, Repetición Espaciada, Áreas Débiles, Enfoque Libre) afectan qué preguntas aparecen en la práctica integrada. El modo Temporizador es para enfoque sin distracciones sin preguntas. Las estadísticas de sesión aparecen abajo.';
 
   @override
+  String get focusFirstVisitShort =>
+      'Estudio mide el tiempo, Práctica pregunta';
+
+  @override
   String get contentManagement => 'Gestión de contenido';
 
   @override
@@ -5547,6 +5629,21 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get dailyReminderNotificationBody =>
       '¡Hora de estudiar! Tiene tareas de estudio planificadas para hoy.';
+
+  @override
+  String get wellbeingReminderNotificationTitle => 'Recordatorio de bienestar';
+
+  @override
+  String get wellbeingReminderBedtimeBody =>
+      'Es hora de bajar el ritmo y descansar. El estudio de mañana será más fácil así.';
+
+  @override
+  String get wellbeingReminderBreakBody =>
+      'Tome una pausa breve: estírese, hidrátese y respire.';
+
+  @override
+  String get wellbeingReminderPacingBody =>
+      'Revise su ritmo. La constancia rinde más que el agotamiento.';
 
   @override
   String get addSubjectsForFocusHint =>
@@ -6270,6 +6367,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get selectedBoxesWillBeOverwritten =>
       'Las secciones seleccionadas serán completamente sobrescritas.';
+
+  @override
+  String get restoreKeepsLocalApiEndpoint =>
+      'Se mantendrá su proveedor y endpoint de IA actuales: una copia de seguridad no puede reemplazar el proveedor vinculado a su clave API almacenada.';
 
   @override
   String get autoBackup => 'Copia de seguridad automática';
@@ -7048,6 +7149,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get openAiSetupGuide =>
       'Visite platform.openai.com/api-keys → Cree una nueva clave → Cópiela aquí';
+
+  @override
+  String get openCodeGoSetupGuide =>
+      'Visite opencode.ai/console → Suscríbase a Go → Copie la clave API → Péguela aquí';
+
+  @override
+  String get openCodeGoApiKeyDescription =>
+      'Se envía a OpenCode Go. Obtenga su clave en https://opencode.ai/console';
 
   @override
   String get firstPracticeBanner =>
@@ -8059,4 +8168,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get failedToLoadQuestions => 'No se pudieron cargar las preguntas.';
+
+  @override
+  String get unknownLlmProvider => 'El proveedor de IA guardado no se reconoce';
 }

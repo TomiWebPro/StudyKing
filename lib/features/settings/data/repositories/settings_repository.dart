@@ -33,6 +33,10 @@ class SettingsRepository {
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
+  static bool _isSecretKey(dynamic key) =>
+      key is String &&
+      (key == 'apiKey' || key == 'backupApiKey' || key.startsWith('apiKey_'));
+
   /// Serializes every write to the settings box (the settings map and the
   /// auxiliary top-level keys) so overlapping read-modify-write calls cannot
   /// discard each other's fields (#2611). Static so all repository instances
@@ -85,7 +89,14 @@ class SettingsRepository {
       _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
       final migrated = await _migrateCredentials(_settingsBox!);
-      if (migrated.isFailure) return migrated;
+      if (migrated.isFailure) {
+        _logger.w(
+          'Credential migration failed at startup: ${migrated.error}. '
+          'Legacy secrets stay in the settings box and are retried on the '
+          'next settings write.',
+        );
+        return migrated;
+      }
       return await _dropLegacyProviderKey(_settingsBox!);
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
@@ -123,9 +134,8 @@ class SettingsRepository {
         map=<String,dynamic>{};
       }
     }
-    bool secret(dynamic key)=>key is String && (key=='apiKey'||key=='backupApiKey'||key.startsWith('apiKey_'));
-    final names=box.keys.where(secret).toList();
-    if(names.isEmpty && !map.keys.any(secret) && stored is! SettingsBox) return Result.success(null);
+    final names=box.keys.where(_isSecretKey).toList();
+    if(names.isEmpty && !map.keys.any(_isSecretKey) && stored is! SettingsBox) return Result.success(null);
     final values={for(final key in names)key:box.get(key),...map,
       if(stored is SettingsBox)...{'apiKey':stored.apiKey,'backupApiKey':stored.backupApiKey}};
     // Merge precedence stays settings map / SettingsBox over top-level keys. A
@@ -139,10 +149,10 @@ class SettingsRepository {
       services:{for(final name in reads.keys) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
     if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
-    if(map.keys.any(secret)) {
+    if(map.keys.any(_isSecretKey)) {
       // Corrupt secret entries stay in the record: deleting them would be
       // silent data loss, and a human can clean them up (#1162).
-      map=map..removeWhere((k,v)=>secret(k)&&reads[k]?.isSuccess==true);
+      map=map..removeWhere((k,v)=>_isSecretKey(k)&&reads[k]?.isSuccess==true);
       await box.put(_settingsKey,map);
     }
     // Only a top-level secret whose own value was the migrated one is removed.
@@ -152,6 +162,52 @@ class SettingsRepository {
     await box.deleteAll(names.where((name)=>reads[name]?.isSuccess==true && values[name]==box.get(name)).toList());
     await box.compact();
     return Result.success(null);
+  }
+
+  /// Persists [settings] by merging it over the stored record instead of
+  /// replacing it. Raw entries the [SettingsBox] model does not own (legacy
+  /// `apiKey`/`apiKey_*` left behind by a failed secure-storage migration,
+  /// `prepBudgetCaps`, ...) must survive an unrelated settings write (#1839).
+  Future<void> _writeSettings(Box<dynamic> box, SettingsBox settings) async {
+    final stored = box.get(_settingsKey);
+    var existing = <String, dynamic>{};
+    if (stored is Map) {
+      try {
+        existing = Map<String, dynamic>.from(stored);
+      } catch (e) {
+        _logger.w('Settings record has non-String keys; not merging it', e);
+      }
+    }
+    final merged = <String, dynamic>{
+      ...existing,
+      if (stored is SettingsBox) ...{
+        ...stored.toJson(),
+        if (stored.apiKey.isNotEmpty) 'apiKey': stored.apiKey,
+        if (stored.backupApiKey.isNotEmpty) 'backupApiKey': stored.backupApiKey,
+      },
+      ...settings.toJson(),
+    };
+    await box.put(_settingsKey, merged);
+  }
+
+  /// Retries a credential migration that failed earlier (e.g. a locked
+  /// Keystore) before a settings write. The failure is logged, not fatal:
+  /// the write that follows merges instead of replacing, so the un-migrated
+  /// secret is never destroyed by a retry that cannot complete (#1839).
+  Future<void> _retryCredentialMigration(Box<dynamic> box) async {
+    final stored = box.get(_settingsKey);
+    final pending = box.keys.any(_isSecretKey) ||
+        (stored is Map && stored.keys.any(_isSecretKey)) ||
+        (stored is SettingsBox &&
+            (stored.apiKey.isNotEmpty || stored.backupApiKey.isNotEmpty));
+    if (!pending) return;
+    final retried = await _migrateCredentials(box);
+    if (retried.isFailure) {
+      _logger.w(
+        'Credential migration still failing; keeping legacy secret entries '
+        'in the settings box: ${retried.error}',
+      );
+    }
   }
 
   /// Adopts values that older builds stored under untyped raw box keys into
@@ -246,9 +302,13 @@ class SettingsRepository {
         if (currentResult.isFailure) {
           return Result.failure(currentResult.error);
         }
-        await box.put(
-          _settingsKey,
-          currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
+        // A failed credential migration leaves legacy API keys in the raw
+        // settings map; retry it and merge instead of replacing the map, or a
+        // provider switch erases every un-migrated key (#1839).
+        await _retryCredentialMigration(box);
+        await _writeSettings(
+          box,
+          currentResult.data!.copyWith(llmProviderName: provider.name),
         );
         return Result.success(null);
       } catch (e) {
@@ -256,6 +316,24 @@ class SettingsRepository {
         return Result.failure('Failed to save provider: $e');
       }
     });
+  }
+
+  /// Persists an API-key banner dismissal flag through the repository
+  /// (#1706), so UI callbacks no longer write the settings box directly
+  /// and a failed write is reported instead of silently dropped.
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    try {
+      await boxResult.data!.put(key, value);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to save API-key banner dismissal for $key', e);
+      return Result.failure('Failed to save API-key banner dismissal: $e');
+    }
   }
 
   Future<Result<LlmProvider>> getProvider() async {
@@ -509,7 +587,7 @@ class SettingsRepository {
         autoBackupIntervalDays:
             (box.get('autoBackupIntervalDays') as num?)?.toInt() ?? 0,
       );
-      await box.put(_settingsKey, legacy.toJson());
+      await _writeSettings(box, legacy);
       await box.delete('llmProvider');
       return Result.success(legacy);
     } catch (e) {
@@ -529,6 +607,8 @@ class SettingsRepository {
         final currentResult = await getSettings();
         if (currentResult.isFailure) return Result.failure(currentResult.error);
 
+        await _retryCredentialMigration(box);
+
         // One mapping for persistence and controller state (#2679): master's
         // explicit copyWith list is fully covered by SettingsUpdate.applyTo,
         // which also carries the typed SR/focus fields this PR adds.
@@ -543,7 +623,25 @@ class SettingsRepository {
         touchesApiKey: update.apiKey != null,
         touchesBackupApiKey: update.backupApiKey != null,
         apply: () async {
-          await box.put(_settingsKey, updated.toJson());
+          // An explicit key update supersedes any legacy copy still stuck in
+          // the raw map after a failed migration: leaving it would let the
+          // next migration resurrect a revoked key (#1839).
+          if (update.apiKey != null || update.backupApiKey != null) {
+            final stored = box.get(_settingsKey);
+            if (stored is Map) {
+              final cleaned = Map<String, dynamic>.from(stored);
+              if (update.apiKey != null) cleaned.remove('apiKey');
+              if (update.backupApiKey != null) cleaned.remove('backupApiKey');
+              await box.put(_settingsKey, cleaned);
+            }
+            // Older layouts kept the secrets as separate top-level entries;
+            // _migrateCredentials reads those too, so revoke them here as
+            // well. The transaction snapshot restores them if this update
+            // fails (#1839).
+            if (update.apiKey != null) await box.delete('apiKey');
+            if (update.backupApiKey != null) await box.delete('backupApiKey');
+          }
+          await _writeSettings(box, updated);
           if (update.apiKey != null) {
             final saved = await _keys.saveApiKey(update.apiKey!);
             if (saved.isFailure) return saved;
@@ -661,12 +759,14 @@ class SettingsRepository {
         final currentResult = await getSettings();
         if (currentResult.isFailure) return Result.failure(currentResult.error);
 
+        await _retryCredentialMigration(box);
+
         final updated = currentResult.data!.copyWith(
           totalSessionCount: sessionCount,
           totalStudyTimeMs: studyTimeMs,
           totalQuestions: questions,
         );
-        await box.put(_settingsKey, updated.toJson());
+        await _writeSettings(box, updated);
         return Result.success(null);
       } catch (e) {
         _logger.w('Failed to update stats', e);

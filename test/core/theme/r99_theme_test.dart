@@ -215,10 +215,10 @@ void main() {
   });
 
   test('a printed button carries its marks only where they fit', () {
-    const border = R99PrintBorder(mark: Color(0xFF112233));
+    const mark = Color(0xFF112233);
     expect(
       (Canvas canvas) =>
-          border.paint(canvas, const Rect.fromLTWH(0, 0, 160, 48)),
+          paintPrintMarks(canvas, const Rect.fromLTWH(0, 0, 160, 48), mark),
       paints
         ..path()
         ..path()
@@ -226,8 +226,53 @@ void main() {
     );
     expect(
       (Canvas canvas) =>
-          border.paint(canvas, const Rect.fromLTWH(0, 0, 48, 48)),
+          paintPrintMarks(canvas, const Rect.fromLTWH(0, 0, 48, 48), mark),
       paintsNothing,
+    );
+  });
+
+  test('the shape of a button leaves room for its shadow and its ring', () {
+    const rect = Rect.fromLTWH(0, 0, 160, 48);
+    const border = R99ReachBorder();
+    expect(border.getOuterPath(rect).contains(const Offset(-6, 24)), isTrue);
+    expect(border.getInnerPath(rect).contains(const Offset(-6, 24)), isFalse);
+    // On the way from another interface it still has that one's colour, which
+    // would fill the room.
+    for (final between in [
+      ShapeBorder.lerp(const RoundedRectangleBorder(), border, 0.5)!,
+      ShapeBorder.lerp(border, const RoundedRectangleBorder(), 0.5)!,
+    ]) {
+      expect(
+        between.getOuterPath(rect).contains(const Offset(-6, 24)),
+        isFalse,
+      );
+    }
+  });
+
+  test('a tab has light on its upper edge, a tray has shade under it', () {
+    const rect = Rect.fromLTWH(0, 0, 80, 40);
+    const line = BorderSide(color: Color(0xFF445566));
+    expect(
+      (Canvas canvas) => const R99TabBorder(
+        side: line,
+        light: Color(0x44FFFFFF),
+      ).paint(canvas, rect),
+      paints
+        ..rect(
+          rect: const Rect.fromLTWH(0, 0, 80, 0.75),
+          color: const Color(0x44FFFFFF),
+        )
+        ..rect(rect: const Rect.fromLTWH(0, 39, 80, 1), color: line.color),
+    );
+    expect(
+      (Canvas canvas) => const R99TrayBorder(
+        side: line,
+        shade: Color(0x44000000),
+      ).paint(canvas, rect),
+      paints
+        ..rect(rect: const Rect.fromLTWH(0, 0, 80, 3))
+        ..rect(rect: const Rect.fromLTWH(0, 0, 3, 40))
+        ..rect(rect: const Rect.fromLTWH(0.5, 0.5, 79, 39)),
     );
   });
 }

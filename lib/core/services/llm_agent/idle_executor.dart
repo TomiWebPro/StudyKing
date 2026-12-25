@@ -522,7 +522,9 @@ class IdleExecutor with InitGate {
   /// [addTaskReconstructor] (e.g. when the agent that registered it is
   /// disposed). No-op when it was never registered.
   void removeTaskReconstructor(TaskReconstructor reconstructor) {
-    _taskReconstructors.remove(reconstructor);
+    _taskReconstructors.removeWhere(
+      (entry) => entry.reconstruct == reconstructor,
+    );
   }
 
   /// Registers a callback invoked by [cancelQueuedTask] when a waiting task
@@ -1557,7 +1559,7 @@ class IdleExecutor with InitGate {
     final childTaskIds = <String>[];
     for (final t in manager.tasks) {
       if (t.id == parentTaskId || t.sessionId != attributionId) continue;
-      // Nested prep parents summarize calls already counted below.
+      // Nested prep parents summarize calls already counted below (#3585).
       if (t.isAggregatedParent) continue;
       totalTokens += t.tokensUsed;
       childInputTokens += t.inputTokens;

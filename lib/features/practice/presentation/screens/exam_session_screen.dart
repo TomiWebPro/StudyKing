@@ -1,9 +1,13 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -97,6 +101,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   final List<ExamQuestionResult> _results = [];
   ExamResult? _examResult;
   DateTime? _questionStartTime;
+  /// Receives focus once an answer is submitted: the Submit button that had
+  /// focus is removed from the tree, so keyboard/switch users would otherwise
+  /// restart navigation from the scope root (#3805).
+  final FocusNode _nextActionFocusNode = FocusNode(
+    debugLabel: 'ExamSessionNav next',
+  );
 
   int _durationMinutes = 30;
   int _questionCount = 10;
@@ -128,6 +138,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     // timer and resets notifier values) without disposing the
     // shared notifiers, so re-entry can re-add listeners safely.
     _examService.cancelExam();
+    _nextActionFocusNode.dispose();
     super.dispose();
   }
 
@@ -620,6 +631,14 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     });
   }
 
+  /// Moves focus to the Next action after the submitted layout replaces the
+  /// focused Submit button (#3805).
+  void _focusNextActionAfterSubmit() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isSubmitted) _nextActionFocusNode.requestFocus();
+    });
+  }
+
   Future<void> _submitAnswer() async {
     // A submit is already in flight (e.g. the student pressed Submit and
     // then tried to exit): await that same future instead of starting a
@@ -680,6 +699,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         _isFeedbackVisible = true;
         _isSubmitting = false;
       });
+      _focusNextActionAfterSubmit();
       unawaited(_persistExamDraft());
       return;
     }
@@ -778,6 +798,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       _isFeedbackVisible = true;
       _isSubmitting = false;
     });
+    _focusNextActionAfterSubmit();
     // Again, now that the draft no longer lists this answer as pending.
     unawaited(_persistExamDraft());
   }
@@ -917,7 +938,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
 
     if (_isLoadingConfig) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.practiceMode)),
+        appBar: AppBar(title: N77Head(l10n.practiceMode)),
         body: const LoadingIndicator(),
       );
     }
@@ -946,13 +967,18 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       },
       child: Scaffold(
       appBar: AppBar(
-        title: Text(l10n.practiceMode),
+        title: N77Head(
+          l10n.practiceMode,
+          fact: _questions.isEmpty
+              ? null
+              : l10n.flashcardProgress(_currentIndex + 1, _questions.length),
+        ),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(4),
           child: Semantics(
             liveRegion: true,
             label: l10n.examProgressLabel(_currentIndex + 1, _questions.length),
-            child: LinearProgressIndicator(value: progress),
+            child: N77Bar.or(context, LinearProgressIndicator(value: progress)),
           ),
         ),
       ),
@@ -1021,13 +1047,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                   if (!_isSubmitted) ...[
                     _buildConfidenceSelector(),
                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                    FilledButton(
+                    _placed(FilledButton(
                       onPressed: _currentAnswer?.trim().isNotEmpty == true && !_isSubmitting
                           ? _submitAnswer
                           : null,
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       child: Text(l10n.submitAnswer),
-                    ),
+                    )),
                     if (_gradingUnavailable)
                       TextButton(
                         onPressed: () {
@@ -1061,6 +1087,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                         PracticeSessionNavButtons(
                           onPrevious: null,
                           onNext: _nextQuestion,
+                          nextFocusNode: _nextActionFocusNode,
                         ),
                       ],
                     ),
@@ -1122,12 +1149,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     return false;
   }
 
+  Widget _title(AppLocalizations l10n) => N77Head.of(context) == null
+      ? Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))
+      : N77Head(l10n.examConfiguration, fact: widget.subjectName);
+
   Widget _buildConfigScreen(AppLocalizations l10n) {
     if (_questionsLoadFailed) {
       // The read failed, the bank is not empty (#1951): retry the read
       // instead of offering Upload as if there were no questions.
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
+        appBar: AppBar(title: _title(l10n)),
         body: ErrorRetryWidget(
           title: l10n.somethingWentWrong,
           retryLabel: l10n.retry,
@@ -1138,7 +1169,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     }
     if (_totalAvailableQuestions == 0) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
+        appBar: AppBar(title: _title(l10n)),
         body: Center(
           child: Padding(
             padding: ResponsiveUtils.screenPadding(context),
@@ -1164,7 +1195,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
+      appBar: AppBar(title: _title(l10n)),
       body: Stack(
         children: [
           SingleChildScrollView(
@@ -1173,20 +1204,23 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              l10n.examConfiguration,
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
-            ),
-            SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+            // In a large title it is said already.
+            if (N77Head.of(context) == null) ...[
+              Text(
+                l10n.examConfiguration,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: AppWeight.emphasis),
+              ),
+              SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
+            ],
             _buildDurationSelector(),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
             _buildQuestionCountSelector(),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
             _buildDifficultySelector(l10n),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 3),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
+            N77Key.or(
+              context,
+              FilledButton.icon(
                 onPressed: _questions.isEmpty || _isReloadingQuestions ? null : _startExam,
                 icon: _isReloadingQuestions
                     ? ResponsiveUtils.loaderInTouchTarget()
@@ -1253,7 +1287,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           label: l10n.hardQuestions,
           value: _hardCount,
           onChanged: (v) => setState(() => _hardCount = v),
-          color: Theme.of(context).colorScheme.error,
+          color: N77Style.lowOf(context),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) / 2),
         Text(
@@ -1301,7 +1335,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       child: Row(
         children: [
           ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.3),
+            constraints: BoxConstraints(
+              // In 2077 the three of them begin at one line.
+              minWidth: N77Style.maybeOf(context) == null
+                  ? 0
+                  : MediaQuery.textScalerOf(context).scale(64),
+              maxWidth: math.max(
+                MediaQuery.sizeOf(context).width * 0.3,
+                MediaQuery.textScalerOf(context).scale(64),
+              ),
+            ),
             child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
           ),
           Expanded(
@@ -1338,7 +1381,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         Wrap(
           spacing: 8,
           children: counts.map((c) => ChoiceChip(
-            label: Text(formatDecimal(c.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)),
+            // One figure is as wide as two, or it would not begin at the line.
+            label: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: N77Style.maybeOf(context) == null ? 0 : 20,
+              ),
+              child: Text(
+                formatDecimal(c.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                textAlign: TextAlign.center,
+              ),
+            ),
             selected: _questionCount == c,
             onSelected: (_) => {
               setState(() {
@@ -1359,6 +1411,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     );
   }
 
+  Widget _placed(Widget key) =>
+      N77Style.maybeOf(context) == null ? key : N77Key(child: key);
+
   Widget _buildConfidenceSelector() {
     return ConfidenceSelector(
       value: _currentConfidence,
@@ -1370,7 +1425,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     final result = _examResult!;
     final averageTimeMs = result.averageTimePerQuestionMs;
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.sessionResults)),
+      appBar: AppBar(title: N77Head(l10n.sessionResults)),
       body: SingleChildScrollView(
         padding: ResponsiveUtils.screenPadding(context),
         physics: const AlwaysScrollableScrollPhysics(),

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
@@ -191,6 +192,7 @@ class SubjectColorSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final archive = R99Style.maybeOf(context);
+    final city = N77Style.maybeOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -212,45 +214,46 @@ class SubjectColorSelector extends StatelessWidget {
                 button: true,
                 selected: isSelected,
                 child: InkWell(
-              onTap: () => onColorSelected(colorString),
-              borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 48),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.2),
-                  border: Border.all(
-                    color: isSelected ? color : Theme.of(context).colorScheme.outlineVariant,
-                    width: isSelected ? 2 : 1,
-                  ),
+                  onTap: () => onColorSelected(colorString),
                   borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.2),
+                      border: Border.all(
+                        color: isSelected
+                            ? city?.signal ?? color
+                            : Theme.of(context).colorScheme.outlineVariant,
+                        width: isSelected ? 2 : 1,
                       ),
+                      borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      ColorUtils.getColorLabel(colorString, l10n: l10n),
-                      style: TextStyle(
-                        color: isSelected && archive == null
-                            ? color
-                            : Theme.of(context).colorScheme.onSurface,
-                        fontWeight:
-                            isSelected ? AppWeight.emphasis : AppWeight.regular,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          ColorUtils.getColorLabel(colorString, l10n: l10n),
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.onSurface,
+                            fontWeight: isSelected
+                                ? AppWeight.emphasis
+                                : AppWeight.regular,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
                 ),
               ),
             );

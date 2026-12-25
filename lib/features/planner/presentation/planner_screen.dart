@@ -1,10 +1,13 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/n77_style.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
+import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -409,22 +412,22 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {
         final l = AppLocalizations.of(context)!;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              next.error!.contains('{') || next.error!.contains('Exception')
-                  ? l.somethingWentWrong
-                  : next.error!,
-            ),
-          ),
+        showAppSnackBar(
+          context,
+          next.error!.contains('{') || next.error!.contains('Exception')
+              ? l.somethingWentWrong
+              : next.error!,
+          kind: AppSnackBarKind.error,
         );
         ref.read(plannerProvider.notifier).clearMessages();
       }
       if (next.successMessage != null &&
           prev?.successMessage != next.successMessage) {
-        ScaffoldMessenger.maybeOf(
+        showAppSnackBar(
           context,
-        )?.showSnackBar(SnackBar(content: Text(next.successMessage!)));
+          next.successMessage!,
+          kind: AppSnackBarKind.success,
+        );
         ref.read(plannerProvider.notifier).clearMessages();
       }
     });
@@ -465,11 +468,14 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
         toolbarHeight: ScreenAppBar.heightFor(context, titleLines: titleLines),
         titleLines: titleLines,
         maxWidth: ResponsiveUtils.formMaxWidth,
-        title: Text(
+        title: N77Head(
           isXs &&
                   (state.plan != null || MediaQuery.textScalerOf(context).scale(16) > 20)
               ? l10n.studyPlannerShort
               : l10n.studyPlanner,
+          fact: N77Style.maybeOf(context) == null
+              ? null
+              : _PlanSwitcher.nameOf(ref, l10n),
         ),
         actions: [_PlanSwitcher()],
         commands: [
@@ -557,6 +563,9 @@ class _PlanSwitcher extends ConsumerWidget {
     return plansAsync.when(
       data: (plans) {
         if (plans.isEmpty) return const SizedBox.shrink();
+        if (N77Style.maybeOf(context) != null) {
+          return _menu(context, ref, plans, activeId, l10n);
+        }
         final dropdown = safeDropdown<String>(
           items: plans.map((p) {
             return DropdownMenuItem<String>(
@@ -574,7 +583,10 @@ class _PlanSwitcher extends ConsumerWidget {
           constraints: const BoxConstraints(maxWidth: 140),
           child: Tooltip(
             message: l10n.switchStudyPlan,
-            child: DropdownButtonHideUnderline(
+            // Apart from the title, which may be a long word.
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 12),
+              child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
                 value: dropdown.value,
                 isExpanded: true,
@@ -587,7 +599,7 @@ class _PlanSwitcher extends ConsumerWidget {
                 },
                 items: dropdown.items,
               ),
-            ),
+            )),
           ),
         );
       },
@@ -602,7 +614,39 @@ class _PlanSwitcher extends ConsumerWidget {
     );
   }
 
-  String _planLabel(PersonalLearningPlan plan, AppLocalizations l10n) {
+  /// Beside a large title there is no room for a name.
+  Widget _menu(
+    BuildContext context,
+    WidgetRef ref,
+    List<PersonalLearningPlan> plans,
+    String? activeId,
+    AppLocalizations l10n,
+  ) => PopupMenuButton<String>(
+    icon: const Icon(Icons.swap_horiz),
+    tooltip: l10n.switchStudyPlan,
+    initialValue: activeId ?? plans.first.planId,
+    onSelected: (planId) =>
+        ref.read(plannerProvider.notifier).switchActivePlan(planId),
+    itemBuilder: (_) => [
+      for (final plan in plans)
+        PopupMenuItem(
+          value: plan.planId,
+          child: Text(_planLabel(plan, l10n), overflow: TextOverflow.ellipsis),
+        ),
+    ],
+  );
+
+  static String? nameOf(WidgetRef ref, AppLocalizations l10n) {
+    final plans = ref.watch(plansProvider).value;
+    if (plans == null || plans.isEmpty) return null;
+    final active = ref.watch(activePlanIdProvider);
+    return _planLabel(
+      plans.firstWhere((p) => p.planId == active, orElse: () => plans.first),
+      l10n,
+    );
+  }
+
+  static String _planLabel(PersonalLearningPlan plan, AppLocalizations l10n) {
     if (plan.name.isNotEmpty) return plan.name;
     final goals = plan.syllabusGoals;
     if (goals.isNotEmpty) {

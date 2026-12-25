@@ -603,6 +603,12 @@ void main() {
         expect(controller.currentState.totalQuestions, 50);
         expect(fakeRepo.currentSettings.totalQuestions, 50);
       });
+
+      test('does not change state when the repository fails', () async {
+        fakeRepo.shouldThrow = true;
+        await controller.updateStats(sessionCount: 10);
+        expect(controller.currentState.totalSessionCount, 0);
+      });
     });
   });
 }
@@ -613,6 +619,13 @@ class _FakeSettingsRepository implements SettingsRepository {
 
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
+  @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async =>
+      Result.success(null);
+
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -713,6 +726,7 @@ class _FakeSettingsRepository implements SettingsRepository {
     int? questions,
   }) async {
     if (shouldThrow) return Result.failure('stats update error');
+    // Mirror the real repository: persist the stats into the settings box.
     _settings = _settings.copyWith(
       totalSessionCount: sessionCount,
       totalStudyTimeMs: studyTimeMs,

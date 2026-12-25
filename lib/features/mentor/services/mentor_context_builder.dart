@@ -1027,20 +1027,6 @@ class MentorContextBuilder {
     return 'Device status: ${parts.join(', ')} — $prepNote';
   }
 
-  /// Human-readable label for an [LlmProvider] (LLM-facing context line).
-  static String _providerLabel(LlmProvider provider) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return 'OpenRouter';
-      case LlmProvider.ollama:
-        return 'Ollama';
-      case LlmProvider.openAI:
-        return 'OpenAI';
-      case LlmProvider.custom:
-        return 'Custom';
-    }
-  }
-
   /// Builds a concise LLM-provider status line for the mentor context prompt
   /// (Vision Next-Term §3.1 scenario audit). Surfaces the active provider and
   /// whether a backup/failover provider is configured so the LLM can advise on
@@ -1051,10 +1037,13 @@ class MentorContextBuilder {
     if (config == null) {
       return 'LLM provider: unknown. Backup: not configured.';
     }
-    final active = _providerLabel(config.provider);
+    // LLM-facing prompt text stays invariant English (AGENTS.md i18n rules);
+    // the labels themselves come from the ARB, never from hardcoded literals.
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final active = config.provider.profile.displayName(l10n);
     final backupProvider = config.backupProvider;
     if (config.hasBackup && backupProvider != null) {
-      final backup = _providerLabel(backupProvider);
+      final backup = backupProvider.profile.displayName(l10n);
       return 'LLM provider: $active. Backup: $backup configured.';
     }
     return 'LLM provider: $active. Backup: not configured.';

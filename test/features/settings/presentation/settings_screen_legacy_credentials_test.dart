@@ -12,13 +12,21 @@ import 'settings_screen_test_helpers.dart';
 /// Restore fake that captures what the screen deserializes instead of writing
 /// to Hive, so the test focuses on the legacy-credential handling (#1371).
 class _CapturingBackupService extends FakeDataBackupService {
-  _CapturingBackupService(this.legacyRecord, {this.failRestore = false});
+  _CapturingBackupService(
+    this.legacyRecord, {
+    this.preservesLocalCredentials = false,
+    this.failRestore = false,
+  });
 
   final Map<String, dynamic> legacyRecord;
+  final bool preservesLocalCredentials;
   final bool failRestore;
   Map<String, dynamic>? deserializedSettings;
   bool applyRestoreCalled = false;
   bool? mergeArgument;
+
+  @override
+  bool preservesLocalCredentialSettings() => preservesLocalCredentials;
 
   @override
   Future<Result<Map<String, List<Map<String, dynamic>>>>> restoreData(
@@ -181,6 +189,30 @@ void main() {
     expect(secure.savedApiKey, isNull);
     expect(secure.savedBackupApiKey, isNull);
     expect(find.textContaining('Import failed'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a legacy API key is not imported over the preserved local endpoint',
+      (tester) async {
+    final secure = FakeSecureApiKeyService();
+    final backup = _CapturingBackupService(
+      legacySettingsRecord(),
+      preservesLocalCredentials: true,
+    );
+    await pumpWithSettings(
+      tester,
+      backupService: backup,
+      secureApiKeyService: secure,
+      studentIdService: ReadyStudentIdService(),
+    );
+
+    await startImport(tester);
+
+    // The restore keeps the local endpoint, so the backup's key must not
+    // replace the key that endpoint belongs to (#828).
+    expect(secure.savedApiKey, isNull);
+    expect(secure.savedBackupApiKey, isNull);
+    expect(backup.applyRestoreCalled, isTrue);
   });
 
   testWidgets(

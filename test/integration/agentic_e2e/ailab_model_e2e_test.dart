@@ -357,8 +357,10 @@ void main() {
             ],
           );
 
-          final fakeIdService =
-              FakeStudentIdService()..seedStudentId('mentor-student');
+          final fakeIdService = FakeStudentIdService();
+
+
+          await fakeIdService.setStudentId('mentor-student');
 
           // Weak topics tool with fakes.
           final weakTool = GetWeakTopicsTool(
@@ -634,8 +636,10 @@ void main() {
           ],
         );
 
-        final fakeIdService =
-            FakeStudentIdService()..seedStudentId('transcript-mentor-student');
+        final fakeIdService = FakeStudentIdService();
+
+
+        await fakeIdService.setStudentId('transcript-mentor-student');
 
         final weakTool = GetWeakTopicsTool(
           masteryService: MasteryGraphService(

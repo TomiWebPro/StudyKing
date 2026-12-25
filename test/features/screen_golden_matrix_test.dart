@@ -69,6 +69,7 @@ import 'package:studyking/features/dashboard/presentation/screens/topic_detail_s
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart'
     show focusSessionRepositoryProvider, studyTimerServiceProvider;
@@ -136,6 +137,8 @@ import 'package:studyking/features/subjects/presentation/widgets/subject_stats_t
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart'
+    show subjectDigestProvider;
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
@@ -143,6 +146,7 @@ import '../helpers/screen_golden_registry.dart';
 import '../helpers/visual_goldens.dart' show goldenTheme, loadScreenshotFonts;
 import 'practice/presentation/shared_test_helpers.dart' as practice_helpers;
 import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_helpers;
+import 'package:studyking/core/utils/study_utils.dart';
 
 // ---------------------------------------------------------------------------
 // Shared plumbing
@@ -152,7 +156,8 @@ import 'quickguide/presentation/shared_screen_test_helpers.dart' as quickguide_h
 /// text scale and direction are supplied by the shared runner's MaterialApp.
 Widget _themed(ThemeMode theme, Widget screen) => Theme(
   data: goldenTheme(theme),
-  child: screen,
+  // As on every page of the app, which has no theme of its own.
+  child: N77Margin(child: screen),
 );
 
 /// Fixed timestamp so every fixture is independent of the wall clock.
@@ -539,7 +544,9 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async => Result.success(null);
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async => Result.success(null);
 }
 
 class _FakeFlashcardRepository extends FlashcardRepository {
@@ -577,8 +584,12 @@ Topic _topic(String id, String title, {String description = ''}) => Topic(
   syllabusText: '',
 );
 
-Subject _subject(String id, String name) =>
-    Subject(id: id, name: name, color: '#2196F3');
+Subject _subject(String id, String name, {int topics = 0}) => Subject(
+  id: id,
+  name: name,
+  color: '#2196F3',
+  topicIds: [for (var i = 0; i < topics; i++) '$id-$i'],
+);
 
 Flashcard _flashcard(String id, String front, String back) => Flashcard(
   id: id,
@@ -659,13 +670,19 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
           subjectsRepositoryProvider.overrideWith(
             () => _TestSubjectsNotifier(
               _FakeSubjectRepository([
-                _subject('s1', 'Mathematics'),
-                _subject('s2', 'Biology'),
+                _subject('s1', 'Mathematics', topics: 14),
+                _subject('s2', 'Biology', topics: 9),
               ]),
             ),
           ),
           sessionRepositoryProvider.overrideWithValue(
             _FakeSessionRepository(),
+          ),
+          subjectDigestProvider.overrideWith(
+            (ref) => {
+              's1': (due: 12, last: null),
+              's2': (due: 0, last: null),
+            },
           ),
         ],
         child: const SubjectListScreen(),

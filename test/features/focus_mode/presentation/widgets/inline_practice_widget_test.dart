@@ -317,8 +317,8 @@ void main() {
       final past = DateTime.now().subtract(const Duration(hours: 2));
       final future = DateTime.now().add(const Duration(days: 1));
       final questions = [
-        typedQuestion(id: 'q1', nextReview: past),
-        typedQuestion(id: 'q2', nextReview: future),
+        typedQuestion(id: 'q1', nextReview: past, text: 'Due question'),
+        typedQuestion(id: 'q2', nextReview: future, text: 'Future question'),
       ];
       await tester.pumpWidget(_buildTestApp(
         InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.spacedRepetition),
@@ -326,7 +326,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      // Only the due question is loaded: the future-dated one is filtered.
       expect(find.byType(PracticeSessionQuestionCard), findsOneWidget);
+      expect(find.text('1 / 1'), findsOneWidget);
+      expect(find.text('Due question'), findsOneWidget);
+      expect(find.text('Future question'), findsNothing);
     });
 
     testWidgets('shows LinearProgressIndicator with correct progress', (tester) async {
@@ -434,6 +438,38 @@ void main() {
       expect(find.text('Next'), findsOneWidget);
     });
 
+    testWidgets('moves focus to Next after submitting an answer (#3805)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+
+      final submit = find.text('Submit Answer');
+      Focus.of(tester.element(submit)).requestFocus();
+      await tester.pump();
+      expect(Focus.of(tester.element(submit)).hasFocus, isTrue);
+
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      final next = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Next'),
+      );
+      expect(
+        next.focusNode?.hasFocus,
+        isTrue,
+        reason: 'the focused Submit button is gone; focus must land on Next',
+      );
+    });
+
     testWidgets('shows Done button on last question after correct answer', (tester) async {
       final questions = [typedQuestion(id: 'q1')];
       await tester.pumpWidget(_buildTestApp(
@@ -484,6 +520,42 @@ void main() {
       expect(capturedAccuracies!.keys, contains('top-1'));
       expect(capturedAccuracies!['top-1']!.correct, 1);
       expect(capturedAccuracies!['top-1']!.total, 1);
+    });
+
+    testWidgets('calls onSummaryShown once when the last question is finished', (tester) async {
+      int? capturedCorrect;
+      int? capturedTotal;
+      Map<String, TopicAccuracy>? capturedAccuracies;
+      var calls = 0;
+      final questions = [typedQuestion(id: 'q1')];
+
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+          onSummaryShown: (correct, total, accuracies) {
+            calls++;
+            capturedCorrect = correct;
+            capturedTotal = total;
+            capturedAccuracies = accuracies;
+          },
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(calls, 1);
+      expect(capturedCorrect, 1);
+      expect(capturedTotal, 1);
+      expect(capturedAccuracies, isNotNull);
+      expect(capturedAccuracies!.keys, contains('top-1'));
     });
 
     testWidgets('shows completion card with score after finishing', (tester) async {

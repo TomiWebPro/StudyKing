@@ -1921,12 +1921,14 @@ void main() {
       expect(snackBar.behavior, equals(SnackBarBehavior.floating));
     });
 
-    testWidgets('shows snackbar with Text content', (tester) async {
+    testWidgets('shows snackbar with the success icon and message', (tester) async {
       final context = await captureContext(tester);
       AppErrorHandler.showSuccess(context, 'Saved');
       await tester.pump();
       final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
-      expect(snackBar.content, isA<Text>());
+      expect(snackBar.content, isA<Row>());
+      expect(find.text('Saved'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
     });
   });
 
@@ -1946,12 +1948,14 @@ void main() {
       expect(snackBar.behavior, equals(SnackBarBehavior.floating));
     });
 
-    testWidgets('shows snackbar with Text content', (tester) async {
+    testWidgets('shows snackbar with the error icon and message', (tester) async {
       final context = await captureContext(tester);
       AppErrorHandler.showError(context, 'Failed');
       await tester.pump();
       final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
-      expect(snackBar.content, isA<Text>());
+      expect(snackBar.content, isA<Row>());
+      expect(find.text('Failed'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
     });
   });
 

@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path/path.dart' as path;
@@ -20,6 +21,10 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
+import 'package:studyking/features/dashboard/data/models/badge_model.dart';
+import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/settings_service.dart';
@@ -450,6 +455,69 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('custom_name'));
       });
+
+      test('newly exported archive is owner-only on POSIX', () async {
+        final result = await service.exportAllData(
+          boxData: {
+            'settings': [
+              {'themeMode': 0},
+            ],
+          },
+          compress: false,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final permissions = File(result.data!).statSync().mode & 0x1FF;
+        expect(
+          permissions,
+          equals(0x180),
+          reason: 'archive must be 0600 (owner read/write only), not world-readable',
+        );
+      }, skip: Platform.isWindows ? 'POSIX permissions do not exist on Windows' : false);
+
+      test(
+        'staging archive is already owner-only before it is published',
+        () async {
+          File? stagingFile;
+          int? stagingMode;
+          service.onStagingFileReady = (file) async {
+            stagingFile = file;
+            stagingMode = file.statSync().mode & 0x1FF;
+          };
+          addTearDown(() => service.onStagingFileReady = null);
+
+          final result = await service.exportAllData(
+            boxData: {
+              'settings': [
+                {'themeMode': 0},
+              ],
+            },
+            compress: false,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(
+            stagingFile,
+            isNotNull,
+            reason: 'the publish hook must run on every export',
+          );
+          expect(
+            path.basename(stagingFile!.parent.path),
+            startsWith('.studyking-backup-'),
+            reason:
+                'the mode must be restricted while still in the private '
+                'staging directory, before the rename into the shared one',
+          );
+          expect(
+            stagingMode,
+            equals(0x180),
+            reason: 'the archive must never be published as 0664 (#2379)',
+          );
+        },
+        skip: Platform.isWindows
+            ? 'POSIX permissions do not exist on Windows'
+            : false,
+      );
     });
 
     group('exportSingleBox', () {
@@ -3401,6 +3469,243 @@ void main() {
         expect(restored['weeklyDigestEnabled'], isFalse);
         expect(restored['ocrMode'], 'fast');
       });
+
+      test(
+          'restore keeps the local endpoint paired with the stored API key '
+          '(#828)', () async {
+        FlutterSecureStorage.setMockInitialValues({
+          'sk_api_key': 'local-secret-key',
+          'sk_backup_api_key': 'local-backup-secret',
+        });
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put(
+          'settings',
+          SettingsBox(
+            apiBaseUrl: 'https://local.example.com/api',
+            selectedModel: 'local-model',
+            llmProviderName: 'openRouter',
+            backupLlmProviderName: 'openAI',
+            backupBaseUrl: 'https://local-backup.example.com/api',
+            backupModel: 'local-backup-model',
+          ).toJson(),
+        );
+        // A raw (non-SettingsBox) record in the same box must stay raw: the
+        // credential reconciliation may not add settings fields to it.
+        const caps = {'lesson_prep': 900};
+        await settings.put('prepBudgetCaps', caps);
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'settings',
+                ...SettingsBox(
+                  apiBaseUrl: 'https://backup.example.com/api',
+                  selectedModel: 'backup-model',
+                  llmProviderName: 'ollama',
+                  backupLlmProviderName: 'anthropic',
+                  backupBaseUrl: 'https://other-backup.example.com/api',
+                  backupModel: 'backup-backup-model',
+                  themeMode: 1,
+                  fontSize: 20,
+                ).toJson(),
+              },
+              {
+                '_backupKey': 'prepBudgetCaps',
+                ...caps,
+              },
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        final restored =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        // Credential-bound fields stay with the local configuration the
+        // stored keys belong to...
+        expect(restored['apiBaseUrl'], 'https://local.example.com/api');
+        expect(restored['llmProviderName'], 'openRouter');
+        expect(restored['selectedModel'], 'local-model');
+        expect(restored['backupLlmProviderName'], 'openAI');
+        expect(
+          restored['backupBaseUrl'],
+          'https://local-backup.example.com/api',
+        );
+        expect(restored['backupModel'], 'local-backup-model');
+        // ...while non-credential settings still come from the backup.
+        expect(restored['themeMode'], 1);
+        expect(restored['fontSize'], 20.0);
+        // The raw record is untouched, not replaced by a SettingsBox map.
+        expect(settings.get('prepBudgetCaps'), equals(caps));
+        // The stored keys are untouched and still paired with the local
+        // endpoints, never sent to the backup's endpoints (#828).
+        expect(
+          (await SecureApiKeyService().getApiKey()).data,
+          'local-secret-key',
+        );
+        expect(
+          (await SecureApiKeyService().getBackupApiKey()).data,
+          'local-backup-secret',
+        );
+      });
+
+      test(
+          'restore keeps the local endpoint for legacy per-key settings '
+          'records (#828)', () async {
+        FlutterSecureStorage.setMockInitialValues({
+          'sk_api_key': 'local-secret-key',
+        });
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('apiBaseUrl', 'https://local.example.com/api');
+        await settings.put('selectedModel', 'local-model');
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'apiBaseUrl',
+                '_backupValue': 'https://backup.example.com/api',
+              },
+              {
+                '_backupKey': 'selectedModel',
+                '_backupValue': 'backup-model',
+              },
+              {'_backupKey': 'themeMode', '_backupValue': 2},
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        expect(settings.get('apiBaseUrl'), 'https://local.example.com/api');
+        expect(settings.get('selectedModel'), 'local-model');
+        // Non-credential raw records still restore normally.
+        expect(settings.get('themeMode'), 2);
+        // The stored key is untouched and still paired with its endpoint.
+        expect(
+          (await SecureApiKeyService().getApiKey()).data,
+          'local-secret-key',
+        );
+      });
+
+      test(
+          'a legacy per-key endpoint is dropped when the local configuration '
+          'has no value to pair it with (#828)', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('selectedModel', 'local-model');
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'apiBaseUrl',
+                '_backupValue': 'https://backup.example.com/api',
+              },
+              {'_backupKey': 'themeMode', '_backupValue': 2},
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        // The local configuration exists but has no endpoint of its own:
+        // the backup endpoint is not mixed into it.
+        expect(settings.get('apiBaseUrl'), isNull);
+        expect(settings.get('themeMode'), 2);
+      });
+
+      test(
+          'legacy per-key String API key records restore under the #4107 '
+          'contract, alongside other settings', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {'_backupKey': 'apiKey', '_backupValue': 'sk-restored'},
+              {'_backupKey': 'backupApiKey', '_backupValue': 'sk-backup'},
+              {'_backupKey': 'apiKey_openai', '_backupValue': 'sk-openai'},
+              {'_backupKey': 'themeMode', '_backupValue': 2},
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        // Master's settings-box restore contract (#4107) explicitly accepts
+        // String legacy credential records; only non-String values reject the
+        // restore so the startup credential migration cannot crash on them.
+        expect(settings.get('apiKey'), 'sk-restored');
+        expect(settings.get('backupApiKey'), 'sk-backup');
+        expect(settings.get('apiKey_openai'), 'sk-openai');
+        expect(settings.get('themeMode'), 2);
+      });
+
+      test(
+          'a restored payload cannot mix a backup credential field into '
+          'the kept local configuration (#828)', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put(
+          'settings',
+          SettingsBox(apiBaseUrl: 'https://local.example.com/api').toJson(),
+        );
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {
+                '_backupKey': 'settings',
+                ...SettingsBox(
+                  apiBaseUrl: 'https://backup.example.com/api',
+                  selectedModel: 'backup-model',
+                  llmProviderName: 'ollama',
+                  themeMode: 2,
+                ).toJson(),
+              },
+            ],
+          },
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+
+        expect(applied.error, isNull);
+        final restored =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restored['apiBaseUrl'], 'https://local.example.com/api');
+        // Backup-only credential fields are not mixed into the kept
+        // local configuration: the model default applies instead.
+        expect(restored['selectedModel'], '');
+        expect(restored['llmProviderName'], 'openRouter');
+        expect(restored['themeMode'], 2);
+      });
+
+      test(
+          'preservesLocalCredentialSettings reflects the stored '
+          'configuration (#828)', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        expect(service.preservesLocalCredentialSettings(), isFalse);
+
+        await settings.put('apiBaseUrl', 'https://local.example.com/api');
+        expect(service.preservesLocalCredentialSettings(), isTrue);
+
+        await settings.delete('apiBaseUrl');
+        await settings.put(
+          'settings',
+          SettingsBox(selectedModel: 'local-model').toJson(),
+        );
+        expect(service.preservesLocalCredentialSettings(), isTrue);
+      });
     });
 
     group('stripSensitiveSettings (#2077)', () {
@@ -4015,6 +4320,63 @@ void main() {
         // The old identity no longer owns the session.
         final oldLatest = await repository.getLatest('old-student');
         expect(oldLatest.data!.data, isNull);
+      });
+
+      test('cross-device restore remaps badge ids to the current student',
+          () async {
+        if (!Hive.isAdapterRegistered(8)) {
+          Hive.registerAdapter(BadgeModelAdapter());
+        }
+        final badges = await Hive.openBox<BadgeModel>(HiveBoxNames.badges);
+
+        const remap = (
+          previousId: 'old-student',
+          currentId: 'current-student',
+        );
+        // A definition id that itself contains '_' - the codec treats the
+        // known student id as the authoritative suffix.
+        const definitionId = 'streak_7';
+        final oldId = BadgeIdCodec.encode(definitionId, 'old-student');
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.badges: [
+              {
+                '_backupKey': oldId,
+                'id': oldId,
+                'studentId': 'old-student',
+                'name': 'Week Streak',
+                'description': 'Studied 7 days in a row!',
+                'iconName': 'emoji_events',
+                'category': 'milestone',
+                'unlockedAt': '2026-01-01T00:00:00.000',
+              },
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => BadgeModel.fromJson(record),
+          studentIdRemap: remap,
+        );
+
+        expect(result.error, isNull);
+        final expectedId = BadgeIdCodec.encode(definitionId, 'current-student');
+        final restored = badges.get(expectedId);
+        expect(restored, isNotNull);
+        expect(restored!.id, expectedId);
+        expect(restored.studentId, 'current-student');
+        expect(badges.get(oldId), isNull);
+        expect(badges.length, 1);
+
+        // BadgeService dedupes on the composite id via getBadgeMap/hasBadge:
+        // the reconciled record must be found there so the badge is not
+        // awarded again after the restore (#831).
+        final repository = BadgeRepository()..attachBox(badges);
+        final badgeMap = await repository.getBadgeMap('current-student');
+        expect(badgeMap.isSuccess, isTrue);
+        expect(badgeMap.data!.keys, [expectedId]);
+        expect(
+          (await repository.hasBadge('current-student', expectedId)).data,
+          isTrue,
+        );
       });
     });
   });

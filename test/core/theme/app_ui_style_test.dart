@@ -11,10 +11,11 @@ void main() {
   test('stored keys are stable', () {
     expect(AppUiStyle.standard.storageKey, 'standard');
     expect(AppUiStyle.archive1999.storageKey, '1999');
+    expect(AppUiStyle.city2077.storageKey, '2077');
   });
 
   test('unknown, missing and wrongly typed values mean the standard style', () {
-    for (final value in <Object?>['neon-2077', '', null, 1999, true]) {
+    for (final value in <Object?>['neon-2077', '', null, 1999, 2077, true]) {
       expect(AppUiStyle.fromStorage(value), AppUiStyle.standard);
     }
   });

@@ -360,11 +360,15 @@ void main() {
           // Metering-only label for the settings connection probe (raw HTTP,
           // never routed through the response cache) - #3382.
           'connection_test',
+          // Non-completion calls: model catalog discovery and embedding
+          // requests never produce a cached chat completion.
+          'embeddings',
           'general',
           'idle_executor',
           'lesson_prep',
           'mastery_refresh',
           'mentor_planning_intent',
+          'models',
           'ocr_extraction',
           'planner_advisor_plan_generation',
           'planner_advisor_plan_adaptation',

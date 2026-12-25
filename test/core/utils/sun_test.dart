@@ -64,6 +64,17 @@ void main() {
     expect(Sun.over(london, DateTime.utc(2026, 3, 20, 2)).rising, isTrue);
   });
 
+  test('goes round by 15 degrees in an hour, and is in the south at noon', () {
+    double turn(int hour) =>
+        Sun.over(london, DateTime.utc(2026, 4, 15, hour)).turn;
+    expect(turn(12), closeTo(0, 0.5));
+    expect(turn(9), closeTo(-45, 0.5));
+    expect(turn(16) - turn(15), closeTo(15, 0.1));
+    expect(const Sun(height: 10).turn, lessThan(0), reason: 'a morning');
+    expect(const Sun(height: 10, rising: false).turn, greaterThan(0));
+    expect(const Sun(height: 10), isNot(const Sun(height: 10, turn: 10)));
+  });
+
   test('stands overhead on the equator when day and night are equal', () {
     final noon = DateTime.utc(2026, 3, 20, 17, 21);
     expect(Sun.over(quito, noon).height, greaterThan(89));
@@ -80,6 +91,24 @@ void main() {
         greaterThan(Sun.sets),
       );
     }
+  });
+
+  test('follows the clock where the place is not known', () {
+    final place = Sun.by(DateTime(2026, 3, 20, 12));
+    expect(place.latitude, 40);
+    expect(
+      place.longitude,
+      DateTime(2026, 3, 20, 12).timeZoneOffset.inMinutes / 4,
+    );
+    double at(int hour) {
+      final now = DateTime(2026, 3, 20, hour);
+      return Sun.over(Sun.by(now), now).height;
+    }
+
+    expect(at(12), greaterThan(40), reason: 'high at noon');
+    expect(at(0), lessThan(-40), reason: 'and far down at midnight');
+    expect(at(6), closeTo(0, 4));
+    expect(at(18), closeTo(0, 4));
   });
 
   test('is the same sun, whichever clock tells the time', () {

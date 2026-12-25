@@ -74,7 +74,7 @@ Fetches and extracts readable text from web pages:
 | Type | Extensions | Extraction Method |
 |---|---|---|
 | PDF | `.pdf` | `PdfExtractor` (text extraction or OCR fallback) |
-| Document | `.docx`, `.epub`, `.md` | ZIP parsing (DOCX/EPUB) or direct read |
+| Document | `.docx`, `.epub`, `.md`, `.odt`, `.rtf` | ZIP parsing (DOCX/EPUB/ODT) or RTF control-word stripping; `.md` direct read |
 | Image | `.jpg`, `.jpeg`, `.png` | `OcrExtractor` (LLM-based OCR) |
 | Audio | `.mp3`, `.wav`, `.m4a`, `.ogg` | `TranscriptionExtractor` |
 | Video | `.mp4`, `.webm` | `TranscriptionExtractor` (audio track) |

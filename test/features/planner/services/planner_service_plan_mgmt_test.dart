@@ -15,6 +15,7 @@ import 'package:studyking/features/planner/services/action_executor.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -673,6 +674,33 @@ void main() {
       expect(b['actualQuestionsToday'], 5);
     });
 
+    test('attributes today to the injected clock (#365)', () async {
+      final fixed = DateTime(2026, 5, 4, 12);
+      final fakeRepo = FakeAdherenceRepo();
+      await fakeRepo.create(PlanAdherenceModel(
+        id: 'clock-metric', studentId: 'student-a', date: fixed,
+        plannedMinutes: 60, actualMinutes: 45,
+        plannedQuestions: 15, actualQuestions: 10,
+        adherenceScore: 0.75,
+      ));
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        adherenceRepo: fakeRepo,
+        clock: _FixedClock(fixed),
+      );
+
+      final metrics = (await svc.getAdherenceMetricsFor('student-a')).data!;
+
+      expect(metrics['actualMinutesToday'], 45);
+      expect(metrics['actualQuestionsToday'], 10);
+    });
+
     test('returns zero when no records exist for student', () async {
       final mockAdherenceRepo = FakeAdherenceRepo();
       final freshService = createPlannerService(
@@ -791,7 +819,16 @@ void main() {
   group('adjustPace', () {
     test('adjusts pace without error when plan exists', () async {
       await service.generatePlan(course: 'Test', daysValue: 3, hoursValue: 1);
-      await service.adjustPace(45.0);
+
+      final result = await service.adjustPace(45.0);
+
+      expect(result.isSuccess, isTrue);
+      final plan = (await planRepo.loadPlan(service.studentId)).data;
+      expect(
+        plan!.targetMinutesPerDay,
+        equals(45.0),
+        reason: 'the requested pace must be persisted on the plan',
+      );
     });
 
     test('returns failure when no plan exists', () async {
@@ -842,6 +879,12 @@ void main() {
       // day.
       if (!_zoneObserves2026UsSpringForward()) return;
 
+      // A clock before the plan's first day keeps the first-day anchor.
+      final clockedService = createPlannerService(
+        planRepo: planRepo,
+        clock: _FixedClock(DateTime(2026, 3, 6, 12)),
+      );
+
       final plan = PersonalLearningPlan(
         studentId: 'test-student',
         generatedAt: DateTime(2026, 3, 7, 23, 30),
@@ -882,7 +925,7 @@ void main() {
       );
       await planRepo.savePlan(plan);
 
-      await service.adjustPace(120.0, recalculateDuration: true);
+      await clockedService.adjustPace(120.0, recalculateDuration: true);
       final loaded = await service.loadExistingPlan();
       expect(loaded.isSuccess, isTrue);
       // 240 total minutes at 120/day compresses to 2
@@ -891,6 +934,165 @@ void main() {
       expect(compressed, hasLength(2));
       expect(compressed[0].date.isSameDay(DateTime(2026, 3, 7)), isTrue);
       expect(compressed[1].date.isSameDay(DateTime(2026, 3, 8)), isTrue);
+    });
+
+    test(
+      'compressing an old plan anchors at today and keeps rest days, '
+      'question ids and completed flags',
+      () async {
+        final today = DateTime(2026, 6, 10, 9);
+        final clockedService = createPlannerService(
+          planRepo: planRepo,
+          clock: _FixedClock(today),
+        );
+        // Ten days starting five days ago; day 6 (index 5) is a rest day
+        // that falls exactly on today.
+        final plan = PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime(2026, 6, 5, 8),
+          dailyPlans: [
+            for (var i = 0; i < 10; i++)
+              DailyPlan(
+                date: DateTime(2026, 6, 5 + i, 8),
+                dayNumber: i + 1,
+                priorityTopics: [
+                  PlannedTopic(
+                    topicId: 't$i',
+                    topicTitle: 'T$i',
+                    priority: 0.5,
+                    reason: '',
+                    readinessScore: 0.5,
+                    reviewUrgency: 0,
+                    estimatedQuestions: 5,
+                    estimatedMinutes: 15,
+                    subjectId: 's1',
+                    reasons: [],
+                  ),
+                ],
+                reviewQuestionIds: ['r$i'],
+                stretchGoalQuestionIds: ['s$i'],
+                targetQuestions: 10,
+                targetMinutes: 120,
+                isRestDay: i == 5,
+                isCompleted: i == 6,
+              ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 90,
+            totalMinutes: 1200,
+            newTopics: 9,
+            reviewTopics: 0,
+            estimatedCoverage: 0.5,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          targetMinutesPerDay: 120,
+          targetQuestionsPerDay: 10,
+        );
+        await planRepo.savePlan(plan);
+
+        final result = await clockedService.adjustPace(
+          300.0,
+          recalculateDuration: true,
+        );
+        expect(result.isSuccess, isTrue);
+
+        final loaded = await service.loadExistingPlan();
+        final compressed = loaded.data!.dailyPlans;
+
+        // 1200 minutes at 300/day is 4 study days, and 4 study days remain
+        // from today (indices 6..9), so each keeps its own content.
+        expect(compressed.where((d) => !d.isRestDay), hasLength(4));
+        for (final day in compressed) {
+          expect(
+            day.date.dateOnly.isBefore(today.dateOnly),
+            isFalse,
+            reason: 'compressed day ${day.date} is before today',
+          );
+        }
+
+        // The rest day at today survives as a rest day, not a study day.
+        final restDays = compressed.where((d) => d.isRestDay).toList();
+        expect(restDays, hasLength(1));
+        expect(restDays.single.date.isSameDay(today), isTrue);
+
+        // Review/stretch ids from the remaining days are carried over.
+        final reviewIds = compressed.expand((d) => d.reviewQuestionIds);
+        final stretchIds = compressed.expand((d) => d.stretchGoalQuestionIds);
+        expect(reviewIds, containsAll(['r6', 'r7', 'r8', 'r9']));
+        expect(stretchIds, containsAll(['s6', 's7', 's8', 's9']));
+
+        // The completed flag of a source day is preserved on its new day.
+        expect(compressed.firstWhere((d) => !d.isRestDay).isCompleted, isTrue);
+      },
+    );
+
+    test('compressing a fully past plan re-plans its topics from today', () async {
+      final today = DateTime(2026, 6, 10, 9);
+      final clockedService = createPlannerService(
+        planRepo: planRepo,
+        clock: _FixedClock(today),
+      );
+      final plan = PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: DateTime(2026, 5, 1, 8),
+        dailyPlans: [
+          for (var i = 0; i < 10; i++)
+            DailyPlan(
+              date: DateTime(2026, 5, 1 + i, 8),
+              dayNumber: i + 1,
+              priorityTopics: [
+                PlannedTopic(
+                  topicId: 't$i',
+                  topicTitle: 'T$i',
+                  priority: 0.5,
+                  reason: '',
+                  readinessScore: 0.5,
+                  reviewUrgency: 0,
+                  estimatedQuestions: 5,
+                  estimatedMinutes: 15,
+                  subjectId: 's1',
+                  reasons: [],
+                ),
+              ],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 120,
+            ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 100,
+          totalMinutes: 1200,
+          newTopics: 10,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        targetMinutesPerDay: 120,
+        targetQuestionsPerDay: 10,
+      );
+      await planRepo.savePlan(plan);
+
+      final result = await clockedService.adjustPace(
+        300.0,
+        recalculateDuration: true,
+      );
+      expect(result.isSuccess, isTrue);
+
+      final loaded = await service.loadExistingPlan();
+      final compressed = loaded.data!.dailyPlans;
+      expect(compressed, isNotEmpty);
+      for (final day in compressed) {
+        expect(day.date.dateOnly.isBefore(today.dateOnly), isFalse);
+      }
+      // Nothing is silently dropped when the whole plan is in the past.
+      final topicIds = compressed
+          .expand((d) => d.priorityTopics)
+          .map((t) => t.topicId)
+          .toList();
+      expect(topicIds, containsAll(['t0', 't9']));
     });
 
     test('returns failure when oldTarget is zero', () async {
@@ -1614,7 +1816,7 @@ void main() {
   group('linkDailyPlanToRoadmap', () {
     test('completes without error', () async {
       final result = await service.planService.linkDailyPlanToRoadmap(service.studentId, ['topic-1', 'topic-2']);
-      expect(result.isFailure || result.isSuccess, isTrue);
+      expect(result.isSuccess, isTrue);
     });
   });
 
@@ -1867,4 +2069,15 @@ void main() {
       expect(stored.data?.status, equals('pending'));
     });
   });
+}
+
+/// Hand-written [Clock] fixed at one instant, so date-dependent planner
+/// behaviour is deterministic in tests.
+class _FixedClock implements Clock {
+  final DateTime _now;
+
+  _FixedClock(this._now);
+
+  @override
+  DateTime now() => _now;
 }

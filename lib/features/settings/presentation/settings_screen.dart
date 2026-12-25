@@ -5,10 +5,13 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -45,7 +48,7 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, llmProviderNameErrorProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart' show StudyTotals, studyTotalsProvider;
@@ -265,7 +268,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
         maxWidth: ResponsiveUtils.formMaxWidth,
-        title: Text(l10n.settings),
+        title: N77Head(l10n.settings),
       ),
       body: ListView(
           padding: ResponsiveUtils.centeredPadding(context, ResponsiveUtils.listPadding(context), ResponsiveUtils.formMaxWidth),
@@ -347,6 +350,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               ),
             ]),
             _section(l10n.aiConfiguration, [
+              if (ref.watch(llmProviderNameErrorProvider) case final unknownProvider?)
+                ListTile(
+                  leading: Icon(
+                    Icons.warning_amber_rounded,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  title: Text(l10n.unknownLlmProvider),
+                  subtitle: Text(unknownProvider),
+                ),
               _tile(l10n.apiKeys, apiKey.isNotEmpty ? l10n.configured : l10n.notConfigured,
                   Icons.key, () => Navigator.pushNamed(context, AppRoutes.apiConfig)),
               _tile(l10n.aiModel, _getAiModelLabel(settings.selectedModel), Icons.chat,
@@ -638,7 +650,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
         maxWidth: ResponsiveUtils.formMaxWidth,
-        title: Text(l10n.settings),
+        title: N77Head(l10n.settings),
       ),
       body: Center(
         child: Column(
@@ -678,16 +690,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               top: ResponsiveUtils.verticalSpacing(context) * 1.5,
               bottom: ResponsiveUtils.verticalSpacing(context),
             ),
-            child: switch (R99Style.maybeOf(context)) {
-              final style? => R99Heading(style: style, title: title),
-              null => Text(title,
+            child: switch ((R99Style.maybeOf(context), N77Style.maybeOf(context))) {
+              (final style?, _) => R99Heading(style: style, title: title),
+              (_, final city?) => N77Heading(style: city, title: title),
+              _ => Text(title,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: AppWeight.emphasis,
                 )),
             },
           ),
           ...children,
-          const Divider(height: 1),
+          if (N77Style.maybeOf(context) == null) const Divider(height: 1),
         ],
       );
 
@@ -843,7 +856,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<void> _showAiModelSelection(String currentModel, String apiKey, LlmProvider llmProvider, String apiBaseUrl) async {
     final l10n = AppLocalizations.of(context)!;
     // The one capability decision from the configuration: keyless local
-    // providers (Ollama) can list models without an API key.
+    // providers (Ollama / loopback custom) can list models without an API key.
     final providerConfig = LlmConfiguration(
       provider: llmProvider,
       apiKey: apiKey,
@@ -1913,7 +1926,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10n.importConfirmTitle),
-          content: Text(l10n.selectedBoxesWillBeOverwritten),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.selectedBoxesWillBeOverwritten),
+              if (selectedBoxes.contains(HiveBoxNames.settings)) ...[
+                const SizedBox(height: 12),
+                Text(l10n.restoreKeepsLocalApiEndpoint),
+              ],
+            ],
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -2010,6 +2033,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
       }
 
+      // Captured before the restore: it describes the local configuration
+      // that the restore keeps (and that a backup key must not be paired
+      // with, #828), not the post-restore record.
+      final preservesLocalCredentials =
+          backupService.preservesLocalCredentialSettings();
       final restore = await backupService.applyRestore(
         filteredData,
         merge: restoreMethod == 'merge',
@@ -2042,7 +2070,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         final legacyCredentials = DataBackupService.extractLegacyCredentials(
           filteredData[HiveBoxNames.settings] ?? const [],
         );
-        if (legacyCredentials.isNotEmpty) {
+        if (legacyCredentials.isNotEmpty && preservesLocalCredentials) {
+          // The restore keeps the local endpoint/provider/model (#828): the
+          // backup's key would not belong to them, so the local key stays
+          // in secure storage instead.
+          _logger.w(
+            'Skipped legacy API key import during restore: the local '
+            'endpoint and provider are kept, so the backup key does not '
+            'belong to them',
+          );
+        } else if (legacyCredentials.isNotEmpty) {
           final secure = ref.read(secureApiKeyServiceProvider);
           for (final entry in legacyCredentials.entries) {
             final saved = entry.key == 'apiKey'
@@ -3283,7 +3320,6 @@ class _PrepCategoryRow extends StatelessWidget {
             divisions: 100,
             label: l10n.prepCapPercent(percent),
             activeColor: Theme.of(context).colorScheme.primary,
-            inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
             onChanged: onPercentChanged == null
                 ? null
                 : (value) => onPercentChanged!(value.round()),

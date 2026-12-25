@@ -1,7 +1,8 @@
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, FileSystemException, gzip;
+import 'dart:io'
+    show Directory, File, FileSystemException, Platform, Process, ProcessException, gzip;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -31,7 +32,9 @@ import 'package:studyking/core/services/llm/model_pricing_store.dart'
 import 'package:studyking/core/services/settings_service.dart'
     show SettingsService;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart'
-    show BadgeModel;
+    show BadgeIdCodec, BadgeModel;
+import 'package:studyking/features/settings/data/models/settings_box.dart'
+    show SettingsBox;
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
     show ConceptMap;
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
@@ -60,8 +63,6 @@ import 'package:studyking/features/planner/data/models/task_model.dart'
     show TaskModel;
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart'
     show PlanContextRepository;
-import 'package:studyking/features/settings/data/models/settings_box.dart'
-    show SettingsBox;
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
     show QuestionEvaluation;
 import 'package:studyking/features/settings/data/models/user_profile_model.dart'
@@ -156,6 +157,13 @@ class DataBackupService {
   final int maxCompressedBackupBytes;
   final int maxDecompressedBackupBytes;
 
+  /// Test seam: invoked with the staging file after the owner-only mode is
+  /// applied but before it is renamed into the shared directory, so a test
+  /// can assert the archive is never published with a permissive mode
+  /// (#2379). Null in production.
+  @visibleForTesting
+  Future<void> Function(File stagingFile)? onStagingFileReady;
+
   DataBackupService({
     this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
     this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
@@ -194,9 +202,6 @@ class DataBackupService {
   /// Tag value for records holding a [MasteryImprovementMetric] payload.
   static const masteryMetricRecordType = 'MasteryImprovementMetric';
 
-  /// Keys always emitted by `SettingsBox.toJson`. Used to recognise untagged
-  /// legacy backups, where the settings payload has no [backupRecordTypeKey].
-  static const _settingsBoxSentinels = {'themeMode', 'fontSize', 'apiBaseUrl'};
 
   /// Number of generations kept for the default backup slot by
   /// [exportAllData]: the newest `studyking_backup.skbak` plus
@@ -439,6 +444,13 @@ class DataBackupService {
   /// box also have their embedded `studentId` rewritten, since for those the
   /// id lives inside the value instead of the key.
   ///
+  /// Badge records (`<definition>_<studentId>` ids, stored under the same
+  /// key) are rewritten to the current student id under the remap, so
+  /// `BadgeService` dedupe finds them instead of re-awarding duplicates
+  /// (#831). Restored settings records keep the local values of the
+  /// credential-bound fields in [SettingsBox.credentialBoundJsonFields] so a
+  /// stored API key is never re-paired with a backup's endpoint (#828).
+  ///
   /// The write phase is atomic: every touched box is snapshotted first, and
   /// if any write or stale-record deletion throws, all touched boxes are
   /// rolled back to their snapshots before the failure is returned.
@@ -506,6 +518,19 @@ class DataBackupService {
         for (final source in entry.value) {
           final record = Map<String, dynamic>.of(source);
           final storedKey = record.remove('_backupKey');
+          if (entry.key == HiveBoxNames.badges && studentIdRemap != null) {
+            _reconcileBadgeRecord(record, studentIdRemap);
+          }
+          if (entry.key == HiveBoxNames.settings &&
+              !_reconcileSettingsRecord(
+                record,
+                target,
+                storedKey: storedKey,
+              )) {
+            // Credential material, or an endpoint that would be re-paired
+            // with the preserved local key (#828): never restore it.
+            continue;
+          }
           Object? key = switch ((
             entry.key,
             record['studentId'],
@@ -801,6 +826,12 @@ class DataBackupService {
       case HiveBoxNames.studentAvailability:
       case HiveBoxNames.learningPreferences:
         return storedKey == previousId ? currentId : storedKey;
+      case HiveBoxNames.badges:
+        return BadgeIdCodec.remapStudent(
+          storedKey,
+          previousId: previousId,
+          currentId: currentId,
+        );
       case HiveBoxNames.masteryStates:
       case HiveBoxNames.questionMasteryStates:
         final prefix = '${previousId}_';
@@ -809,6 +840,127 @@ class DataBackupService {
         }
     }
     return storedKey;
+  }
+
+  /// Rewrites a restored badge's `studentId` and composite `id`
+  /// (`<definition>_<studentId>`, the shape `BadgeService` dedupes on) from
+  /// the previous student id to the current one (#831).
+  static void _reconcileBadgeRecord(
+    Map<String, dynamic> record,
+    ({String previousId, String currentId}) remap,
+  ) {
+    final (:previousId, :currentId) = remap;
+    if (previousId.isEmpty || previousId == currentId) return;
+    if (record['studentId'] == previousId) {
+      record['studentId'] = currentId;
+    }
+    final id = record['id'];
+    if (id is String) {
+      record['id'] = BadgeIdCodec.remapStudent(
+        id,
+        previousId: previousId,
+        currentId: currentId,
+      );
+    }
+  }
+
+  /// Keeps the local credential-bound settings fields (endpoint, provider
+  /// and model for the primary and backup configurations) when a settings
+  /// record is restored, so the API key in secure storage stays paired
+  /// with the endpoint it was entered for (#828). Any credential material
+  /// a record might carry is dropped: keys only ever live in secure
+  /// storage, never in a backup.
+  ///
+  /// Returns false when the record must not be restored at all: a credential
+  /// field the local configuration does not carry (a backup endpoint must
+  /// never be mixed into the kept local configuration). Legacy per-key
+  /// credential records stay subject to the settings-box contract
+  /// ([_acceptsSettingsValue]): String values restore, non-String values are
+  /// rejected so the next startup migration cannot trip on them (#4107).
+  ///
+  /// [SettingsBox] payloads and legacy per-key records are reconciled field
+  /// by field when a local configuration exists: local values are kept and
+  /// fields the local record does not carry are removed so a restored
+  /// payload cannot combine a backup value with the local key. Without a
+  /// local configuration the backup's values are restored unchanged (an
+  /// imported legacy key then wins together with its endpoint). Other raw
+  /// records (`prepBudgetCaps`, quiet hours) are left untouched so they do
+  /// not start looking like a settings payload.
+  static bool _reconcileSettingsRecord(
+    Map<String, dynamic> record,
+    RestoreTarget target, {
+    Object? storedKey,
+  }) {
+    record.remove('apiKey');
+    record.remove('backupApiKey');
+    final local = _localSettingsFields(target);
+    if (storedKey is String && record.containsKey('_backupValue')) {
+      if (SettingsBox.credentialBoundJsonFields.contains(storedKey)) {
+        if (local != null && !local.containsKey(storedKey)) return false;
+        if (local != null) record['_backupValue'] = local[storedKey];
+      }
+      return true;
+    }
+    final tag = record[backupRecordTypeKey];
+    final isSettingsPayload = tag == settingsBoxRecordType ||
+        (tag == null && _isSettingsBoxPayload(record));
+    if (!isSettingsPayload) return true;
+    if (local != null) {
+      for (final field in SettingsBox.credentialBoundJsonFields) {
+        if (local.containsKey(field)) {
+          record[field] = local[field];
+        } else {
+          record.remove(field);
+        }
+      }
+    }
+    return true;
+  }
+
+  /// Whether a settings restore would keep the local credential-bound
+  /// configuration ([SettingsBox.credentialBoundJsonFields]) instead of the
+  /// backup's. The restore dialog promises this (#828), so a caller that
+  /// would import plaintext legacy keys from the backup must check it first:
+  /// an imported key would not belong to the kept endpoint. Capture the
+  /// answer before `applyRestore`: afterwards the box holds the restored
+  /// record, so it no longer reflects the pre-restore local configuration.
+  bool preservesLocalCredentialSettings() {
+    try {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
+      return _localSettingsFields(
+            _HiveRestoreTarget(_openBackupBox(HiveBoxNames.settings)),
+          ) !=
+          null;
+    } catch (e, stackTrace) {
+      _logger.w('Could not read local settings before restore', e, stackTrace);
+      return false;
+    }
+  }
+
+  /// Reads the credential-bound fields of the settings record currently in
+  /// [target] (the pre-restore state), or null when there is no local
+  /// settings record to preserve (e.g. a fresh install with nothing stored,
+  /// where no key can be re-paired). Legacy boxes that stored individual
+  /// keys instead of a single `settings` record are honoured too.
+  static Map<String, dynamic>? _localSettingsFields(RestoreTarget target) {
+    final all = target.readAll();
+    final stored = all['settings'];
+    final Map<String, dynamic> local;
+    if (stored is SettingsBox) {
+      local = stored.toJson();
+    } else if (stored is Map) {
+      local = Map<String, dynamic>.from(stored);
+    } else {
+      local = {
+        for (final field in SettingsBox.credentialBoundJsonFields)
+          if (all[field] is String) field: all[field],
+      };
+    }
+    final fields = {
+      for (final field in SettingsBox.credentialBoundJsonFields)
+        if (local[field] is String) field: local[field],
+    };
+    return fields.isEmpty ? null : fields;
   }
 
   /// Rewrites the student-id segment of an agent-memory storage key.
@@ -1567,6 +1719,11 @@ class DataBackupService {
           // existing file into a generation slot first so the new payload only
           // ever replaces a copy that is still restorable alongside it (#1487).
           if (filename == null) await _rotateBackupGenerations(file);
+          // Restrict before publishing: rename(2) keeps the inode mode, so with
+          // the chmod after the rename the archive appeared in the shared temp
+          // directory as 0664 for a readable window (#2379).
+          await _restrictToOwnerOnly(stagingFile);
+          await onStagingFileReady?.call(stagingFile);
           await stagingFile.rename(file.path);
         } finally {
           try {
@@ -1585,6 +1742,29 @@ class DataBackupService {
     } catch (e) {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Restricts the finished archive to owner-only access (0600) on POSIX.
+  ///
+  /// The archive holds every backed-up box (settings with API keys, profile
+  /// PII, study history) and lives in a shared temp directory, so the default
+  /// `0644` is world-readable on multi-user desktops (#2379). Windows has no
+  /// POSIX mode, and platforms without a `chmod` binary are logged and
+  /// tolerated: the backup is already written, and deleting it over a
+  /// permission failure would be worse than a permissive mode.
+  Future<void> _restrictToOwnerOnly(File file) async {
+    if (Platform.isWindows) return;
+    try {
+      final chmod = await Process.run('chmod', ['600', file.path]);
+      if (chmod.exitCode != 0) {
+        _logger.w(
+          'Could not restrict backup permissions (chmod exit '
+          '${chmod.exitCode}): ${chmod.stderr}',
+        );
+      }
+    } on ProcessException catch (e) {
+      _logger.w('Could not restrict backup permissions', e);
     }
   }
 
@@ -2285,7 +2465,7 @@ class DataBackupService {
   }
 
   static bool _isSettingsBoxPayload(Map<String, dynamic> record) =>
-      _settingsBoxSentinels.any(record.containsKey);
+      SettingsBox.identityJsonFields.any(record.containsKey);
 }
 
 class _BackupBox<T> {

@@ -55,11 +55,21 @@ class QuestionValidator {
   }) {
     final reasons = <String>[];
 
-    // LLM data is untrusted (#2156): every read is total (`is` + whereType)
-    // so a mistyped field is rejected by the rules below, never thrown out of
-    // a cast. [GeneratedQuestion.fromLlm] additionally logs each mistyped
-    // field before validating.
-    final text = qData['text'] is String ? qData['text'] as String : '';
+    String readString(String field, [String fallback = '']) {
+      final value = qData[field];
+      if (value == null) return fallback;
+      if (value is String) return value;
+      reasons.add('invalid $field');
+      return fallback;
+    }
+
+    final rawOptions = qData['options'];
+    if (rawOptions != null &&
+        (rawOptions is! List || rawOptions.any((value) => value is! String))) {
+      reasons.add('invalid options');
+    }
+
+    final text = readString('text');
     if (text.normalized.isEmpty) reasons.add('empty text');
 
     final typeStr =
@@ -72,21 +82,23 @@ class QuestionValidator {
     if (questionType == null) {
       reasons.add('unknown type: $typeStr');
     } else {
-      reasons.addAll(_answerKeyReasons(
-        type: questionType,
-        correctAnswer:
-            qData['correctAnswer'] is String ? qData['correctAnswer'] as String : '',
-        acceptableAnswers: qData['acceptableAnswers'] is List
-            ? (qData['acceptableAnswers'] as List).whereType<String>().toList()
-            : const [],
-        options: qData['options'] is List
-            ? (qData['options'] as List).whereType<String>().toList()
-            : const [],
-      ));
+      reasons.addAll(
+        _answerKeyReasons(
+          type: questionType,
+          correctAnswer: readString('correctAnswer'),
+          acceptableAnswers: qData['acceptableAnswers'] is List
+              ? (qData['acceptableAnswers'] as List)
+                    .whereType<String>()
+                    .toList()
+              : const [],
+          options: rawOptions is List
+              ? rawOptions.whereType<String>().toList()
+              : const [],
+        ),
+      );
     }
 
-    final explanation =
-        qData['explanation'] is String ? qData['explanation'] as String : '';
+    final explanation = readString('explanation');
     if (explanation.normalized.isEmpty) reasons.add('empty explanation');
 
     if (extraValidator != null && !extraValidator(qData)) {

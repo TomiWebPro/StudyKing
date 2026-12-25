@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/room_behind.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -38,10 +38,10 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
         AppBarAction(
           Icons.settings_outlined,
           l10n.settings,
-          // In the 1999 interface no page leaves the room.
+          // Where there is a room no page leaves it.
           () => Navigator.of(
             context,
-            rootNavigator: R99Style.maybeOf(context) == null,
+            rootNavigator: !hasRoomBehind(context),
           ).pushNamed(AppRoutes.settings),
           primary: true,
         ),

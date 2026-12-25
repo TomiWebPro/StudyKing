@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -973,19 +975,35 @@ void main() {
     });
 
     test('dispose cancels timer and disposes notifiers', () {
-      final localService = ExamSessionService(
-        sessionRepo: sessionRepo,
-        studentIdService: FakeStudentIdService(),
-      );
-      final config = const ExamConfig(
-        durationMinutes: 30,
-        questionCount: 5,
-        subjectId: 'sub1',
-      );
-      localService.startExam(config);
+      fakeAsync((async) {
+        final localService = ExamSessionService(
+          sessionRepo: sessionRepo,
+          studentIdService: FakeStudentIdService(),
+        );
+        const config = ExamConfig(
+          durationMinutes: 30,
+          questionCount: 5,
+          subjectId: 'sub1',
+        );
+        localService.startExam(config);
+        async.flushMicrotasks();
 
-      localService.cancelExam();
-      localService.dispose();
+        localService.dispose();
+        // Elapsing past the timer period would throw if dispose left the
+        // periodic timer running against the disposed notifiers.
+        async.elapse(const Duration(seconds: 5));
+
+        // Disposed notifiers reject new listeners (ChangeNotifier contract;
+        // Flutter 3.50 throws StateError from the disposed-state assert).
+        expect(
+          () => localService.timeRemainingNotifier.addListener(() {}),
+          throwsStateError,
+        );
+        expect(
+          () => localService.examActiveNotifier.addListener(() {}),
+          throwsStateError,
+        );
+      });
     });
 
     test('ExamSessionService.dispose is safe to call once', () {
@@ -1175,7 +1193,7 @@ void main() {
     test('returns failure when the student id is empty', () async {
       // An empty id must never degrade into "no filter" and show every
       // profile's exams (#1498).
-      studentIdService.seedStudentId('');
+      await studentIdService.setStudentId('');
       final result = await ExamSessionService.getSavedExamResults(
         studentIdService: studentIdService,
       );
@@ -1243,14 +1261,14 @@ void main() {
         'result': <String, dynamic>{},
       });
 
-      studentIdService.seedStudentId('student-a');
+      await studentIdService.setStudentId('student-a');
       final asA = await ExamSessionService.getSavedExamResults(
         studentIdService: studentIdService,
       );
       expect(asA.isSuccess, isTrue);
       expect(asA.data!.map((e) => e['id']).toList(), ['exam_a']);
 
-      studentIdService.seedStudentId('student-b');
+      await studentIdService.setStudentId('student-b');
       final asB = await ExamSessionService.getSavedExamResults(
         studentIdService: studentIdService,
       );
@@ -1336,7 +1354,7 @@ void main() {
     test('finishExam persists the student id with the saved exam result',
         () async {
       final box = await freshExamResultsBox();
-      studentIdService.seedStudentId('student-a');
+      await studentIdService.setStudentId('student-a');
       final service = ExamSessionService(
         sessionRepo: _FakeSessionRepo(),
         studentIdService: studentIdService,
@@ -1681,6 +1699,7 @@ class _RecordingPlanOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
+    Set<AdherenceDimension>? reportedDimensions,
   }) async {
     calls.add(_RecordedActivity(
       studentId: studentId,

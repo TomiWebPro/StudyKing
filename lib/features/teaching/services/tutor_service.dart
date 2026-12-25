@@ -101,6 +101,16 @@ class TutorService {
   /// (issue #2214), so a torn-down TutorService is never consulted again.
   VoidCallback? _taskReconstructorDisposer;
   ConversationManager? _currentManager;
+
+  /// The running [endLesson] call, shared by every overlapping caller.
+  ///
+  /// The lesson outcome (session save, per-exercise mastery attempts, recap,
+  /// prep tasks) must be recorded exactly once even when the End-Lesson
+  /// dialog, the closing grace timer and the back-navigation save overlap:
+  /// [_currentManager] is only cleared at the very end of the flow, so a
+  /// second call entering during its awaits would otherwise re-run all of it
+  /// and double-record mastery and recaps (#643).
+  Future<Result<void>>? _endLessonInFlight;
   String? _scheduledSessionId;
   String? _currentLessonId;
   List<LessonBlock>? _currentLessonBlocks;
@@ -725,7 +735,21 @@ class TutorService {
   /// current manager is retained, so the caller can surface the failure and
   /// retry [endLesson] instead of losing the lesson outcome or recording it
   /// twice (#1008).
-  Future<Result<void>> endLesson() async {
+  ///
+  /// Overlapping calls share one in-flight run (#643): the second caller
+  /// awaits the first outcome instead of persisting and recording everything
+  /// again.
+  Future<Result<void>> endLesson() {
+    final inFlight = _endLessonInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _endLessonOnce().whenComplete(() {
+      _endLessonInFlight = null;
+    });
+    _endLessonInFlight = future;
+    return future;
+  }
+
+  Future<Result<void>> _endLessonOnce() async {
     final manager = _currentManager;
     if (manager == null) return Result.success(null);
     // Freeze active time first so a retry after a failed save measures the
@@ -1767,10 +1791,6 @@ class TutorService {
       return false;
     }
 
-    final elapsedMs = _elapsedMinutes(session).clamp(1, 480) * msPerMinute;
-    final perExerciseMs =
-        (elapsedMs ~/ gradable.length).clamp(msPerMinute ~/ 10, 60 * msPerMinute).toInt();
-
     var recorded = 0;
     var failed = 0;
     for (final exercise in gradable) {
@@ -1807,14 +1827,29 @@ class TutorService {
         continue;
       }
 
-      final confidence = (exercise.result.score * 5).round().clamp(1, 5).toInt();
+      // Time on the exercise itself, measured by the conversation manager
+      // (#3312), not an equal share of the class hour: a two-minute answer
+      // next to a ten-minute one must not both be recorded as six minutes.
+      // An unmeasured interval (question restored without a start time) is
+      // recorded as an explicit 0 - a missing observation, not a guess.
+      final activeMs = exercise.activeDurationMs;
+      final timeSpentMs = activeMs == null
+          ? 0
+          : activeMs.clamp(msPerMinute ~/ 60, 60 * msPerMinute).toInt();
+      // Confidence is self-reported, never derived from the correctness
+      // score: a confidently wrong answer must keep its high confidence and
+      // an unrated answer must be recorded as missing (0), not as a neutral
+      // 3 or as `score * 5` (#3312). Teaching collects no per-attempt
+      // self-report, so attempts carry 0; the lesson-level rating stays a
+      // separate observation on the session and its recap.
+      const confidence = 0;
       final attemptResult = await recorder.recordAttempt(
         studentId: session.studentId,
         questionId: question.id,
         subjectId: exerciseSubjectId,
         topicId: exerciseTopicId,
         isCorrect: exercise.isCorrect,
-        timeSpentMs: perExerciseMs,
+        timeSpentMs: timeSpentMs,
         confidence: confidence,
         userAnswer: exercise.studentAnswer,
         timestamp: exercise.evaluatedAt,

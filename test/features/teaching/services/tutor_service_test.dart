@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -54,6 +55,7 @@ import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 
 final _logger = Logger('TutorServiceTest');
 
@@ -117,6 +119,27 @@ class FakeTutorSessionRepository extends TutorSessionRepository {
         .where((s) =>
             s.studentId == studentId && s.status == SessionStatus.inProgress)
         .toList());
+  }
+}
+
+/// [FakeTutorSessionRepository] whose completed-session save can be held
+/// open, so overlapping `endLesson` calls can be started deterministically
+/// while the first one is still persisting (#643).
+class GatedTutorSessionRepository extends FakeTutorSessionRepository {
+  /// When set, completed-session saves wait for it before writing.
+  Completer<void>? gate;
+
+  /// Number of completed-session saves that reached [saveSession].
+  int completedSaveCalls = 0;
+
+  @override
+  Future<Result<void>> saveSession(TutorSession session) async {
+    if (session.status == SessionStatus.completed) {
+      completedSaveCalls++;
+      final pending = gate;
+      if (pending != null) await pending.future;
+    }
+    return super.saveSession(session);
   }
 }
 
@@ -215,7 +238,9 @@ class FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
     required int actualMinutes,
     int actualQuestions = 0,
     String? planId,
-  }) async {
+  
+  Set<AdherenceDimension>? reportedDimensions,
+    }) async {
     recordActivityCalled = true;
     lastStudentId = studentId;
     lastActualMinutes = actualMinutes;
@@ -2487,6 +2512,77 @@ void main() {
       });
 
       test(
+          'overlapping end calls persist and record the lesson exactly once '
+          '(#643)', () async {
+        final gatedRepo = GatedTutorSessionRepository();
+        final recapRepo = CapturingLessonRecapRepository();
+        final service = TutorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: fakeQuestionRepo,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: gatedRepo,
+          ),
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          lessonRecapService: LessonRecapService(
+            llmService: llmService,
+            modelId: 'test-model',
+            repository: recapRepo,
+            localeName: 'en',
+          ),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 3').toList();
+        expect(manager.evaluatedExercises, hasLength(2));
+        final questionsBefore = fakeQuestionRepo.createdQuestions.length;
+
+        // Hold the final session save open so the second end call enters
+        // while the first one is still persisting.
+        gatedRepo.gate = Completer<void>();
+        final first = service.endLesson();
+        final second = service.endLesson();
+
+        // The second call shares the first run instead of re-entering it.
+        expect(gatedRepo.completedSaveCalls, 1);
+        expect(identical(first, second), isTrue);
+
+        gatedRepo.gate!.complete();
+        final results = await Future.wait([first, second]);
+
+        expect(results.every((result) => result.isSuccess), isTrue);
+        expect(gatedRepo.completedSaveCalls, 1);
+        // One bank question and one mastery attempt per exercise, not two.
+        expect(fakeQuestionRepo.createdQuestions.length, questionsBefore + 2);
+        expect(masteryRecorder.recordedAttempts, hasLength(2));
+        // One recap for the lesson.
+        expect(recapRepo.saved, hasLength(1));
+        expect(service.currentManager, isNull);
+      });
+
+      test(
           'priority review preserves future nextReview and marks only due questions',
           () async {
         final questionStore = InMemoryPriorityQuestionRepository();
@@ -2657,8 +2753,12 @@ void main() {
         final attempts = masteryRecorder.recordedAttempts;
         expect(attempts[0].isCorrect, isTrue);
         expect(attempts[0].userAnswer, equals('2x = 4'));
-        expect(attempts[0].timeSpentMs, greaterThan(0));
+        // The first answer had no posed question before it, so its interval
+        // is unmeasured (0); the second is measured from the captured
+        // question and must be a real duration.
+        expect(attempts[0].timeSpentMs, equals(0));
         expect(attempts[1].isCorrect, isFalse);
+        expect(attempts[1].timeSpentMs, greaterThan(0));
         expect(attempts[1].userAnswer, equals('x = 3'));
         // The synthetic `tutor_<sessionId>` mastery record must not be written
         // when per-exercise attempts exist: it pointed at a question that does
@@ -2671,6 +2771,80 @@ void main() {
           isEmpty,
         );
       });
+
+      test('records measured exercise intervals, not equal class-time shares',
+          () async {
+        final clock = MutableClock(DateTime.now());
+        final timedService = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          clock: clock,
+        );
+        exerciseEvaluator.score = 0.9;
+        final manager = (await timedService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        manager.transitionToExercise();
+        await manager.sendMessage('first answer').toList();
+        clock.advance(const Duration(minutes: 2));
+        await manager.sendMessage('second answer').toList();
+        clock.advance(const Duration(minutes: 9));
+        await manager.sendMessage('third answer').toList();
+
+        await timedService.endLesson();
+
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(3));
+        // Nothing was posed before the first answer: unmeasured is recorded
+        // as an explicit 0, never as a guessed share of the class hour.
+        expect(attempts[0].timeSpentMs, equals(0));
+        expect(attempts[1].timeSpentMs, equals(120000));
+        expect(attempts[2].timeSpentMs, equals(540000));
+      });
+
+      test('records confidence independently of the correctness score',
+          () async {
+        exerciseEvaluator.score = 1.0;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('perfect answer').toList();
+        exerciseEvaluator.score = 0.0;
+        await manager.sendMessage('wrong answer').toList();
+
+        await tutorService.endLesson();
+
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(2));
+        expect(attempts[0].isCorrect, isTrue);
+        expect(attempts[1].isCorrect, isFalse);
+        // Teaching collects no per-attempt self-report: confidence is a
+        // missing observation for both, never `score * 5` (old code: 5 for
+        // the correct answer, 1 for the wrong one).
+        expect(attempts[0].confidence, equals(0));
+        expect(attempts[1].confidence, equals(0));
+      });
+
 
       test('persists tutor exercise with default difficulty independent of eval score', () async {
         // Perfect answer: the old bug stored difficulty 5 (hardest).
