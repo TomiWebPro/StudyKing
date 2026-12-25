@@ -6461,6 +6461,16 @@ class AppLocalizationsEs extends AppLocalizations {
       'El modo temporizador es un temporizador de enfoque silencioso. Las preguntas y la práctica están disponibles en la pestaña Práctica.';
 
   @override
+  String get resumeFocusSessionTitle => '¿Reanudar la sesión de concentración?';
+
+  @override
+  String get resumeFocusSessionBody =>
+      'Una sesión de concentración anterior sigue en curso. Reanúdala para continuar o descártala para cerrarla conservando el tiempo que ya estudió.';
+
+  @override
+  String get dismissSessionKeepTime => 'Descartar y conservar el tiempo';
+
+  @override
   String get generateLessonFromContent => 'Generar lección desde este material';
 
   @override

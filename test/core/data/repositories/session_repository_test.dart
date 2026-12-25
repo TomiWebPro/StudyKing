@@ -477,6 +477,28 @@ void main() {
         expect(result.data, const Duration(hours: 5).inMilliseconds);
       });
 
+      test('caps a running timer session at its planned duration (#3483)', () async {
+        // A killed focus session keeps counting as wall clock until it is
+        // finalized; the timer would have stopped at the planned duration,
+        // so counting past it made today's total drop on finalization.
+        final repoWithClock = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 15, 0)),
+        );
+        await repoWithClock.save('killed', createSession(
+          id: 'killed',
+          startTime: DateTime(2024, 6, 15, 13, 0),
+          endTime: null,
+          plannedDurationMinutes: 25,
+          actualDurationMs: 0,
+          status: SessionStatus.inProgress,
+        ));
+
+        final result = await repoWithClock.getTodayDurationMs('stu1');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, const Duration(minutes: 25).inMilliseconds);
+      });
+
       test('splits a session spanning midnight between the two days', () async {
         // Regression (#879): 23:00-02:00 used to be attributed wholly to
         // its start day, leaving the spill-over day at 0.

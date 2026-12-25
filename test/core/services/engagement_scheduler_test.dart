@@ -17,6 +17,7 @@ import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/adapters/engagement_nudge_adapter.dart';
@@ -2569,6 +2570,80 @@ void main() {
         expect(finalized.completed, false);
         expect(finalized.endTime, isNotNull);
         expect(finalized.endTime, staleSession.startTime.add(const Duration(minutes: 45)));
+        // …and the studied time is persisted before the status rewrite: a
+        // cancelled row with no recorded duration credits nothing (#3483).
+        expect(finalized.actualDurationMs, const Duration(minutes: 45).inMilliseconds);
+        expect(creditedStudyDurationMs(finalized, DateTime.now()),
+            const Duration(minutes: 45).inMilliseconds);
+      });
+
+      test('credits a legacy stale session up to the max timer duration', () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        final legacy = Session(
+          id: 'legacy',
+          studentId: 'test-student',
+          startTime: fixed.subtract(const Duration(hours: 25)),
+          status: SessionStatus.inProgress,
+        );
+        final sessionRepo = _RecordingSessionRepo([legacy]);
+        final legacyScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _FixedClock(fixed),
+        );
+
+        await legacyScheduler.init();
+
+        final finalized = sessionRepo.savedSessions.single;
+        // Canonical cap for a row without planned duration, and the end
+        // matches the credit so the day fold cannot drop it.
+        expect(finalized.actualDurationMs, maxTimerSessionDuration.inMilliseconds);
+        expect(finalized.endTime, legacy.startTime.add(maxTimerSessionDuration));
+        legacyScheduler.dispose();
+      });
+
+      test('keeps an already recorded actual duration on a stale session', () async {
+        final staleSession = Session(
+          id: 'stale-recorded',
+          studentId: 'test-student',
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          actualDurationMs: const Duration(minutes: 12).inMilliseconds,
+          status: SessionStatus.inProgress,
+        );
+        final sessionRepo = _RecordingSessionRepo([staleSession]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        await finalizeScheduler.init();
+
+        expect(sessionRepo.savedSessions, hasLength(1));
+        expect(sessionRepo.savedSessions.first.actualDurationMs,
+            const Duration(minutes: 12).inMilliseconds);
       });
 
       test('leaves a planned lesson older than the cutoff untouched so it stays missed', () async {

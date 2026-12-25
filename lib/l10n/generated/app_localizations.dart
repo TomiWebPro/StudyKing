@@ -10312,6 +10312,24 @@ abstract class AppLocalizations {
   /// **'Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.'**
   String get timerOnlyDescription;
 
+  /// Title of the dialog offering to re-adopt a focus session that was still running after an app restart
+  ///
+  /// In en, this message translates to:
+  /// **'Resume focus session?'**
+  String get resumeFocusSessionTitle;
+
+  /// Body of the restore dialog; dismissing finalizes the session with its studied time credited
+  ///
+  /// In en, this message translates to:
+  /// **'A focus session from earlier is still running. Resume it to continue, or dismiss it to close it and keep the time you already studied.'**
+  String get resumeFocusSessionBody;
+
+  /// Action that closes a restored running session once, crediting the studied time
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss and keep time'**
+  String get dismissSessionKeepTime;
+
   /// Checkbox label to generate AI lesson from uploaded content
   ///
   /// In en, this message translates to:
