@@ -12523,12 +12523,6 @@ abstract class AppLocalizations {
   /// **'Enter model ID'**
   String get enterModelId;
 
-  /// No description provided for @secureEndpointRequired.
-  ///
-  /// In en, this message translates to:
-  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
-  String get secureEndpointRequired;
-
   /// Label for the optional acceptable answers field for non-choice questions
   ///
   /// In en, this message translates to:
