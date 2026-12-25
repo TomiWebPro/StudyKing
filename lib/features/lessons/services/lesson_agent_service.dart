@@ -65,8 +65,8 @@ class LessonAgentService {
 
     // Run-scoped attribution id: stamped (via the ambient [prepAttributionKey]
     // zone value, exactly like IdleExecutor #575) as the default sessionId on
-    // every per-call LlmTask created during this run, so the aggregation below
-    // can never sweep in a concurrent tutor/prep task (#2242).
+    // every per-call LlmTask created during this run, so concurrent
+    // tutor/prep work is never charged to this lesson (#2242).
     final attributionId = taskId.isNotEmpty ? taskId : 'lesson_${const Uuid().v4()}';
 
     try {
@@ -79,7 +79,13 @@ class LessonAgentService {
           feature,
           taskType,
         ),
-        zoneValues: {prepAttributionKey: attributionId},
+        zoneValues: {
+          prepAttributionKey: attributionId,
+          // Spend ownership (#2780): per-call tasks created inside lesson
+          // generation are stamped with this task's id, so their tokens/cost
+          // roll up into it and survive the task cap evicting the children.
+          if (taskId.isNotEmpty) llmTaskParentKey: taskId,
+        },
       );
       if (blocksResult.isFailure) {
         _taskManager?.failTask(
@@ -105,24 +111,11 @@ class LessonAgentService {
       }
       final lesson = saveResult.data!;
 
-      // Aggregate tokens from LLM-service tasks attributed to THIS run only
-      // (matched by the attribution id above), then finish the parent with
-      // [LlmTaskManager.completeAggregatedTask] so portal totals count the
-      // per-call children once instead of parent + children (#889, #2242).
-      var totalTokens = 0;
-      var totalCost = 0.0;
-      if (_taskManager != null) {
-        for (final t in _taskManager.tasks) {
-          if (t.id == taskId || t.sessionId != attributionId) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
-        }
-      }
-      _taskManager?.completeAggregatedTask(
-        taskId,
-        tokensUsed: totalTokens,
-        estimatedCost: totalCost,
-      );
+      // Completes with the spend already rolled up from the per-call
+      // children (#2780): no re-sum over manager.tasks, which could
+      // undercount once the cap evicted a child. Flags the parent as the
+      // aggregated owner so portal totals count it once (#889).
+      _taskManager?.completeAggregatedTask(taskId);
       return Result.success(lesson);
     } catch (e) {
       _logger.w('Failed to generate lesson', e);

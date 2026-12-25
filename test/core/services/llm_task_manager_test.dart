@@ -233,6 +233,27 @@ void main() {
       expect(restored.sessionId, isNull);
     });
 
+    test('parentTaskId defaults null and round-trips (#2780)', () {
+      final original = LlmTask(
+        id: 'child-1',
+        feature: 'mentor',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 6, 1),
+        parentTaskId: 'task_7_123',
+      );
+      final restored = LlmTask.fromJson(original.toJson());
+      expect(restored.parentTaskId, 'task_7_123');
+
+      final plain = LlmTask(
+        id: 'plain-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 6, 1),
+      );
+      expect(plain.parentTaskId, isNull);
+      expect(LlmTask.fromJson(plain.toJson()).parentTaskId, isNull);
+    });
+
     test('isAggregatedParent defaults false and round-trips (#889)', () {
       final original = LlmTask(
         id: 'agg-1',
@@ -1137,6 +1158,107 @@ void main() {
       for (final id in ids) {
         expect(local.tasks.any((t) => t.id == id), isTrue);
       }
+    });
+
+    // #2780: the aggregated parent owns its children's spend. A completed
+    // child rolls its tokens/cost into the parent, so the parent total no
+    // longer depends on which children survive the task cap.
+    test('completed child rolls its spend into the aggregated parent', () {
+      final local = LlmTaskManager();
+      final parent = local.createTask(feature: 'prep', modelId: 'm');
+      local.startTask(parent);
+      final child = local.createTask(
+        feature: 'prep',
+        modelId: 'm',
+        parentTaskId: parent,
+      );
+      local.completeTask(child, tokensUsed: 120, estimatedCost: 0.02);
+
+      final parentTask = local.taskById(parent)!;
+      expect(parentTask.tokensUsed, 120);
+      expect(parentTask.estimatedCost, closeTo(0.02, 1e-9));
+      expect(parentTask.status, LlmTaskStatus.running,
+          reason: 'the parent is still running');
+    });
+
+    test('children created in a parent zone inherit parentTaskId', () {
+      final local = LlmTaskManager();
+      final parent = local.createTask(feature: 'agent', modelId: 'm');
+      late String child;
+      runZoned(
+        () {
+          child = local.createTask(feature: 'sub', modelId: 'm');
+        },
+        zoneValues: {llmTaskParentKey: parent},
+      );
+
+      expect(local.taskById(child)!.parentTaskId, parent);
+    });
+
+    test('cap pruning evicts a completed child but keeps the parent total',
+        () {
+      final local = LlmTaskManager();
+      final parent = local.createTask(feature: 'prep', modelId: 'm');
+      local.startTask(parent);
+      final child = local.createTask(
+        feature: 'prep',
+        modelId: 'm',
+        parentTaskId: parent,
+      );
+      local.completeTask(child, tokensUsed: 120, estimatedCost: 0.02);
+
+      for (var i = 0; i < 1005; i++) {
+        final id = local.createTask(feature: 'f$i', modelId: 'm');
+        local.completeTask(id);
+      }
+
+      expect(local.tasks.any((t) => t.id == child), isFalse,
+          reason: 'the completed child is the oldest terminal task');
+      expect(local.tasks.any((t) => t.id == parent), isTrue,
+          reason: 'the running parent is never evicted (#1039)');
+      final parentTask = local.taskById(parent)!;
+      expect(parentTask.tokensUsed, 120,
+          reason: 'evicting the child must not shrink the owned total');
+      expect(parentTask.estimatedCost, closeTo(0.02, 1e-9));
+      expect(local.tasks.length, lessThanOrEqualTo(1000),
+          reason: 'the cap still bounds memory');
+    });
+
+    test('completeAggregatedTask keeps the rolled-up total', () {
+      final local = LlmTaskManager();
+      final parent = local.createTask(feature: 'prep', modelId: 'm');
+      local.startTask(parent);
+      final child = local.createTask(
+        feature: 'prep',
+        modelId: 'm',
+        parentTaskId: parent,
+      );
+      local.completeTask(child, tokensUsed: 90, estimatedCost: 0.01);
+
+      local.completeAggregatedTask(parent);
+
+      final parentTask = local.taskById(parent)!;
+      expect(parentTask.status, LlmTaskStatus.done);
+      expect(parentTask.isAggregatedParent, isTrue);
+      expect(parentTask.tokensUsed, 90);
+      expect(parentTask.estimatedCost, closeTo(0.01, 1e-9));
+    });
+
+    test('late usage on a cancelled child still rolls into the parent', () {
+      final local = LlmTaskManager();
+      final parent = local.createTask(feature: 'prep', modelId: 'm');
+      local.startTask(parent);
+      final child = local.createTask(
+        feature: 'prep',
+        modelId: 'm',
+        parentTaskId: parent,
+      );
+      local.startTask(child);
+      local.cancelTask(child);
+      local.completeTask(child, tokensUsed: 40, estimatedCost: 0.004);
+
+      expect(local.taskById(child)!.status, LlmTaskStatus.cancelled);
+      expect(local.taskById(parent)!.tokensUsed, 40);
     });
 
     // #1039: lifecycle calls for an unknown id must log a warning

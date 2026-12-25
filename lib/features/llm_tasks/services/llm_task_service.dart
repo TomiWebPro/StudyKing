@@ -45,15 +45,12 @@ class LlmTaskService {
     return tasks;
   }
 
-  /// Tasks whose spend counts toward portal totals (#889). Aggregated
-  /// parent tasks (agent turns and idle prep runs) carry the sum of their
-  /// per-call child tasks, which remain in [LlmTaskManager.tasks]; counting
-  /// both would double-count the same physical spend. Parents keep their
-  /// summed tokens for per-task display but are excluded here.
-  ///
-  /// Lineage is explicit (#2003/#2004): a task is an aggregate when it was
-  /// flagged at completion or when another task names it as
-  /// [LlmTask.parentTaskId]. No time-window or identical-sum guessing.
+  /// Tasks whose spend counts toward portal totals (#889/#2780). Every
+  /// spend has exactly one owner: a task that was rolled into a parent is
+  /// excluded while that parent exists (the parent carries the total,
+  /// including spend from children the task cap already evicted), while a
+  /// parent-less task - a leaf, an owner whose parent was evicted, or an
+  /// aggregated parent - is counted once.
   List<LlmTask> get _tasksCountedInTotals {
     final revision = _manager.revision;
     final cached = _cachedCounted;
@@ -61,19 +58,92 @@ class LlmTaskService {
 
     totalsScanCount++;
     final tasks = _manager.tasks;
-    // One pass to index every parent id, one pass to filter: O(n) per list
-    // version instead of O(n²) per accessor.
-    final parentIds = <String>{};
+    final ids = {for (final t in tasks) t.id};
+    final explicitParentIds = <String>{
+      for (final t in tasks)
+        if (t.parentTaskId != null && ids.contains(t.parentTaskId))
+          t.parentTaskId!,
+    };
+    // A settled prep run stamps its attribution id as the session on the
+    // parent and on every child it settled. A child created outside the
+    // idle/agent zone carries no explicit parent link, so the shared
+    // session is the only ownership evidence left: the aggregated parent
+    // already holds that spend, and counting the siblings again would
+    // double it (#2780).
+    final aggregatedSessions = <String>{
+      for (final t in tasks)
+        if (t.isAggregatedParent && t.sessionId != null) t.sessionId!,
+    };
+    final excluded = <String>{
+      for (final t in tasks)
+        if ((t.parentTaskId != null &&
+                explicitParentIds.contains(t.parentTaskId)) ||
+            (!t.isAggregatedParent &&
+                t.sessionId != null &&
+                aggregatedSessions.contains(t.sessionId)))
+          t.id,
+    };
+    // Legacy aggregated parents (persisted before explicit lineage existed)
+    // are recognised by the heuristic: their unlinked children are counted
+    // instead of the parent, so they are not excluded twice. Only flagged
+    // parents are considered - an unflagged task is never guessed from its
+    // window (#2003/#2004).
+    //
+    // The attribution pass runs first, like master's ordered set build, and
+    // the window pass never counts an already-excluded task as another
+    // parent's child: a coarse clock (Windows) can stamp a parent and its
+    // only child with the same start time, and each would otherwise look
+    // like the other's parent and both would drop out of the totals.
     for (final task in tasks) {
-      final parentId = task.parentTaskId;
-      if (parentId != null) parentIds.add(parentId);
+      if (!task.isAggregatedParent ||
+          excluded.contains(task.id) ||
+          explicitParentIds.contains(task.id)) {
+        continue;
+      }
+      final attributed = tasks.where(
+        (t) => t.id != task.id && t.sessionId == task.id,
+      );
+      if (attributed.isNotEmpty && _isSumOf(task, attributed)) {
+        excluded.add(task.id);
+      }
     }
-    final counted = tasks
-        .where((t) => !t.isAggregatedParent && !parentIds.contains(t.id))
-        .toList();
+    for (final task in tasks) {
+      if (!task.isAggregatedParent ||
+          excluded.contains(task.id) ||
+          explicitParentIds.contains(task.id)) {
+        continue;
+      }
+      final end = task.endTime;
+      if (end == null) continue;
+      final inWindow = tasks.where(
+        (t) =>
+            t.id != task.id &&
+            !excluded.contains(t.id) &&
+            !t.startTime.isBefore(task.startTime) &&
+            !t.startTime.isAfter(end),
+      );
+      if (inWindow.isNotEmpty && _isSumOf(task, inWindow)) {
+        excluded.add(task.id);
+      }
+    }
+    final counted = tasks.where((t) => !excluded.contains(t.id)).toList();
     _cachedRevision = revision;
     _cachedCounted = counted;
     return counted;
+  }
+
+  static bool _isSumOf(LlmTask task, Iterable<LlmTask> candidates) {
+    if (task.endTime == null) return false;
+    var tokens = 0;
+    var cost = 0.0;
+    for (final child in candidates) {
+      if (child.id == task.id) continue;
+      tokens += child.tokensUsed;
+      cost += child.estimatedCost;
+    }
+    return tokens > 0 &&
+        tokens == task.tokensUsed &&
+        (cost - task.estimatedCost).abs() < 1e-9;
   }
 
   /// Number of times the totals view was recomputed from the task list.
@@ -138,9 +208,11 @@ class LlmTaskService {
     _manager.completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
   }
 
-  /// Completes a parent task whose totals aggregate its per-call children
-  /// and flags it so portal totals count the children once (#889).
-  /// [childTaskIds] records explicit lineage on the children (#2003/#2004).
+  /// Completes a parent task whose spend was rolled up from its per-call
+  /// children and flags it as the owner so portal totals count it once
+  /// (#889/#2780). [childTaskIds] records explicit lineage on the children
+  /// (#2003/#2004); caller-supplied totals are only a fallback when the
+  /// parent has no rolled-up spend yet (#2780).
   void completeAggregatedTask(
     String taskId, {
     int tokensUsed = 0,

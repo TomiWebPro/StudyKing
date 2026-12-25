@@ -25,7 +25,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
     String? taskType,
     String? sessionId,
     String? sourceId,
-  }) {
+      }) {
     lastCreatedTaskFeature = feature;
     return 'fake_${++_createCounter}';
   }

@@ -1970,6 +1970,98 @@ void main() {
     });
   });
 
+  // #2782: a runnable backlog must drain immediately instead of waiting for
+  // the next 30 s polling tick, while gate-deferred work still waits.
+  group('IdleExecutor backlog draining (#2782)', () {
+    test('a burst of runnable tasks drains without a timer tick', () async {
+      final executor = IdleExecutor();
+      final firstRun = Completer<void>();
+      var ran = 0;
+
+      await executor.enqueue('first', () async {
+        ran++;
+        await firstRun.future;
+      });
+      await executor.enqueue('second', () async {
+        ran++;
+      });
+
+      // The second task cannot start while the first is still running.
+      expect(ran, 1);
+
+      firstRun.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(ran, 2,
+          reason: 'the backlog must drain on completion, not on a timer tick');
+      expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+    });
+
+    test('a gate-deferred task waits for the next poll instead of retrying',
+        () async {
+      var defer = true;
+      var gateChecks = 0;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) {
+          gateChecks++;
+          return defer;
+        },
+      );
+
+      var ran = false;
+      await executor.enqueue('deferred', () async {
+        ran = true;
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      expect(ran, isFalse);
+      expect(gateChecks, 1,
+          reason: 'a deferral must not re-arm the backlog (no busy loop)');
+      expect(executor.queue.single.deferredReason,
+          PrepDeferralReason.quietHours);
+
+      // The next poll re-evaluates the gate.
+      defer = false;
+      await executor.processNext();
+      expect(ran, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a deferrable task result does not re-arm into a tight retry loop',
+        () async {
+      final executor = IdleExecutor();
+      var runs = 0;
+
+      await executor.enqueuePrepTool(
+        'deferrable prep job',
+        () async {
+          runs++;
+          // A second immediate run would report success, so a busy loop
+          // fails the runs == 1 assertion below instead of hanging.
+          if (runs == 1) {
+            return {'success': false, 'deferrable': true};
+          }
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(runs, 1, reason: 'a deferral must wait for the next poll');
+      expect(executor.hasPendingTasks, isTrue);
+
+      executor.dispose();
+    });
+  });
+
   // ------------------------------------------------------------------
   // Hive persistence for IdleTask queue (Vision Next-Term §4.2: queue
   // survives termination). Mirrors LlmTaskManager persistence tests.
@@ -3404,13 +3496,15 @@ void main() {
           manager.startTask(childId);
           manager.completeTask(childId, tokensUsed: 400, estimatedCost: 0.001);
           // A foreground tutor turn completing mid-run carries its own
-          // sessionId and must not be attributed to this prep run.
-          final foregroundId = manager.createTask(
-            feature: 'tutor',
-            modelId: 'test-model',
-            taskType: 'tutor',
-            sessionId: 'lesson_123',
-          );
+          // sessionId and runs in its own zone (not the prep run's zone), so
+          // it must not be attributed to this prep run. Zone.root models the
+          // concurrent foreground async chain.
+          final foregroundId = Zone.root.run(() => manager.createTask(
+                feature: 'tutor',
+                modelId: 'test-model',
+                taskType: 'tutor',
+                sessionId: 'lesson_123',
+              ));
           manager.startTask(foregroundId);
           manager.completeTask(
             foregroundId,
@@ -3462,14 +3556,15 @@ void main() {
           );
           manager.startTask(childId);
           manager.completeTask(childId, tokensUsed: 400, estimatedCost: 0.001);
-          // Unrelated prep-category work with its own sessionId: excluded
-          // from both the token aggregate and the double-count guard.
-          final unrelatedId = manager.createTask(
-            feature: 'lesson_prep',
-            modelId: 'test-model',
-            taskType: 'lesson_prep',
-            sessionId: 'lesson_456',
-          );
+          // Unrelated prep-category work with its own sessionId, running in
+          // its own zone: excluded from both the token aggregate and the
+          // double-count guard.
+          final unrelatedId = Zone.root.run(() => manager.createTask(
+                feature: 'lesson_prep',
+                modelId: 'test-model',
+                taskType: 'lesson_prep',
+                sessionId: 'lesson_456',
+              ));
           manager.startTask(unrelatedId);
           manager.completeTask(
             unrelatedId,

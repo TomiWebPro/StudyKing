@@ -66,7 +66,7 @@ class _FakeTaskManager extends LlmTaskManager {
     String? sessionId,
     String? taskType,
     String? sourceId,
-  }) {
+      }) {
     final id = 'task_${_tasks.length + 1}';
     _tasks.add(LlmTask(
       id: id,

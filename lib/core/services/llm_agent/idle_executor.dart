@@ -1113,7 +1113,7 @@ class IdleExecutor with InitGate {
         );
         continue;
       }
-      await _executeTask(candidate);
+      await _executeTask(candidate, rearm: onlyTaskId == null);
       return;
     }
   }
@@ -1125,7 +1125,11 @@ class IdleExecutor with InitGate {
   Future<void> retryTaskNow(String taskId) =>
       _tryExecuteNext(onlyTaskId: taskId);
 
-  Future<void> _executeTask(IdleTask next) async {
+  Future<void> _executeTask(IdleTask next, {bool rearm = true}) async {
+    // #2782: whether THIS run ended in a deferral (a task that asked to be
+    // retried later, e.g. the deferrable marker). The finally block re-arms
+    // the backlog only after real work; a deferral must wait for the poll.
+    var deferredThisRun = false;
     // Atomic check-and-reserve (issue #1933): the estimate stays reserved
     // while the task runs, so a concurrent prep task metering the same
     // LlmUsageMeter cannot pass the cap check before this one records its
@@ -1187,7 +1191,14 @@ class IdleExecutor with InitGate {
       _logger.d('Executing idle task: ${next.description}');
       final result = await runZoned(
         () => next.taskFn!(),
-        zoneValues: {prepAttributionKey: attributionId},
+        zoneValues: {
+          prepAttributionKey: attributionId,
+          // Spend ownership (#2780): every per-call task created inside
+          // this run is stamped with the parent idle task's id, so its
+          // tokens/cost roll up into the parent at completion instead of
+          // being re-summed here from whichever children survived the cap.
+          llmTaskParentKey: attributionId,
+        },
       );
       if (result.isFailure) {
         final reason = result.error ?? 'Idle task failed';
@@ -1198,6 +1209,7 @@ class IdleExecutor with InitGate {
           _logger.d(
             'Deferring idle task "${next.description}" (deferrable result)',
           );
+          deferredThisRun = true;
           next.error = null;
           if (taskId.isNotEmpty) {
             manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
@@ -1217,37 +1229,30 @@ class IdleExecutor with InitGate {
       }
       next.error = null;
       next.isCompleted = true;
-      // Aggregate tokens from this run's OWN per-call LLM tasks — matched by
-      // the attribution sessionId above — onto the parent idle task, so the
-      // task-manager portal surfaces real per-task token spend (vision
-      // Next-Term §4.2 token transparency) without sweeping in concurrent
-      // foreground work that merely overlapped the run (issue #575).
+      // The parent idle task owns this run's per-call spend (#2780): every
+      // per-call LlmTask created inside the run inherits the parent id (the
+      // attribution zone above) and rolls its tokens/cost into the parent as
+      // it completes. Read the owned total back instead of re-summing
+      // manager.tasks - the cap may already have evicted some children.
       var totalTokens = 0;
-      var totalCost = 0.0;
       var childInputTokens = 0;
       var childOutputTokens = 0;
       final childTaskIds = <String>[];
       if (manager != null) {
         for (final t in manager.tasks) {
-          if (t.id == taskId || t.sessionId != attributionId) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
+          if (t.parentTaskId != attributionId) continue;
           childInputTokens += t.inputTokens;
           childOutputTokens += t.outputTokens;
           childTaskIds.add(t.id);
         }
       }
       if (taskId.isNotEmpty) {
-        // Flagged as aggregated (#889): the parent carries this run's summed
-        // spend for display, but portal totals count the per-call children
-        // (which remain on the manager) once instead of parent + children.
-        // Child ids are recorded as explicit lineage (#2003/#2004).
-        manager?.completeAggregatedTask(
-          taskId,
-          tokensUsed: totalTokens,
-          estimatedCost: totalCost,
-          childTaskIds: childTaskIds,
-        );
+        // Flagged as aggregated (#889): the parent carries this run's spend
+        // and is the one owner the portal counts (#2780).
+        manager?.completeAggregatedTask(taskId);
+        // Read the owned total back instead of re-summing the children: the
+        // cap may already have evicted some of them (#2780).
+        totalTokens = manager?.taskById(taskId)?.tokensUsed ?? 0;
         final meter = _usageMeter;
         if (meter != null && totalTokens > 0) {
           final prepTaskType = next.taskType ?? LlmTaskType.background.name;
@@ -1307,6 +1312,16 @@ class IdleExecutor with InitGate {
       _isExecuting = false;
       _notify();
       unawaited(_persist());
+      // #2782: drain a runnable backlog instead of waiting for the next 30 s
+      // poll tick. _isExecuting already enforces one concurrent run, so the
+      // re-armed call runs strictly after this one. A targeted try-now
+      // (#2006) never re-arms - it must run only the tapped card - and a
+      // deferral (or a gate deferral on the next task) returns without
+      // re-arming, so deferred work still waits for the poll instead of
+      // busy-looping.
+      if (rearm && !deferredThisRun && !_disposed) {
+        unawaited(_tryExecuteNext());
+      }
     }
   }
 

@@ -240,27 +240,27 @@ void main() {
         );
         service.startTask(parent);
 
-        final c1 = service.createTask(
+        // Children created inside the parent's run are linked to it
+        // (#2780): their spend rolls up into the parent as they complete.
+        final c1 = manager.createTask(
           feature: 'mentor',
           modelId: 'm1',
           taskType: 'mentor',
+          parentTaskId: parent,
         );
         service.startTask(c1);
         service.completeTask(c1, tokensUsed: 100, estimatedCost: 0.002);
 
-        final c2 = service.createTask(
+        final c2 = manager.createTask(
           feature: 'mentor',
           modelId: 'm1',
           taskType: 'mentor',
+          parentTaskId: parent,
         );
         service.startTask(c2);
         service.completeTask(c2, tokensUsed: 200, estimatedCost: 0.003);
 
-        service.completeAggregatedTask(
-          parent,
-          tokensUsed: 300,
-          estimatedCost: 0.005,
-        );
+        service.completeAggregatedTask(parent);
 
         expect(service.totalTokenUsage, 300);
         expect(service.totalEstimatedCost, closeTo(0.005, 0.0001));
@@ -358,6 +358,84 @@ void main() {
         expect(service.tokenUsageByFeature['lesson_prep'], 400);
       });
 
+      test(
+        'settled session counts its aggregated parent once, not each sibling',
+        () {
+          final parent = service.createTask(
+            feature: 'test_prep',
+            modelId: 'm1',
+            taskType: 'lesson_prep',
+            sessionId: 'prep-run-1',
+          );
+          service.startTask(parent);
+          // Same attribution session, but no explicit parent link: a direct
+          // runPrepTask call outside the idle/agent zone.
+          final child = service.createTask(
+            feature: 'llm_call',
+            modelId: 'gpt-4o',
+            sessionId: 'prep-run-1',
+          );
+          service.startTask(child);
+          service.completeTask(child, tokensUsed: 42, estimatedCost: 0.5);
+          // Concurrent foreground work keeps its own session and spend.
+          final foreground = service.createTask(
+            feature: 'tutor',
+            modelId: 'gpt-4o',
+            sessionId: 'lesson-9',
+          );
+          service.startTask(foreground);
+          service.completeTask(foreground, tokensUsed: 90, estimatedCost: 0.9);
+          service.completeTask(parent, tokensUsed: 42, estimatedCost: 0.5);
+          service.completeAggregatedTask(parent);
+
+          expect(service.totalTokenUsage, 132);
+          expect(service.totalEstimatedCost, closeTo(1.4, 1e-9));
+        },
+      );
+
+      test(
+          'totals are invariant when the cap evicts a completed child mid-run (#2780)',
+          () {
+        // Uninitialized manager: no box, so cap-filling stays cheap.
+        final localManager = LlmTaskManager();
+        final localService = LlmTaskService(manager: localManager);
+
+        final parent = localManager.createTask(
+          feature: 'lesson_prep',
+          modelId: 'background',
+          taskType: 'lesson_prep',
+        );
+        localManager.startTask(parent);
+        final child = localManager.createTask(
+          feature: 'lesson_prep',
+          modelId: 'm1',
+          taskType: 'lesson_prep',
+          parentTaskId: parent,
+        );
+        localManager.startTask(child);
+        localManager.completeTask(child, tokensUsed: 400, estimatedCost: 0.001);
+
+        expect(localService.totalTokenUsage, 400);
+        expect(localService.totalEstimatedCost, closeTo(0.001, 1e-9));
+
+        // Fill past the 1000-task cap with zero-spend terminal tasks: the
+        // completed child is the oldest terminal task and is evicted while
+        // the parent is still running.
+        for (var i = 0; i < 1005; i++) {
+          final id = localManager.createTask(feature: 'noise', modelId: 'm');
+          localManager.completeTask(id);
+        }
+
+        expect(localManager.tasks.any((t) => t.id == child), isFalse,
+            reason: 'the completed child was evicted by the cap');
+        expect(localService.totalTokenUsage, 400,
+            reason: 'the parent still owns the evicted child spend');
+        expect(localService.totalEstimatedCost, closeTo(0.001, 1e-9));
+
+        localService.completeAggregatedTask(parent);
+        expect(localService.totalTokenUsage, 400);
+        expect(localService.totalEstimatedCost, closeTo(0.001, 1e-9));
+      });
       // Windows clocks are coarse enough to stamp a parent and its only
       // child with identical times; both used to be dropped from the totals.
       // Explicit lineage (#2003/#2004) replaced the identical-sum heuristic:

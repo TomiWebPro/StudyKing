@@ -42,19 +42,27 @@ class LlmTask {
   /// (Vision Next-Term §0 steerability / §4.4).
   final String? sessionId;
 
+  /// Identifier of the aggregated parent task that owns this task's spend, or
+  /// `null` when this task owns its own spend. Stamped at creation from the
+  /// ambient [llmTaskParentKey] zone (idle prep runs, agent turns, lesson
+  /// generation) or passed explicitly. When a child completes, its final
+  /// tokens/cost roll up into the parent, which keeps them even after the
+  /// child is evicted by the task cap (#2780), so the reported total never
+  /// depends on which children happen to survive.
+  ///
+  /// Explicit lineage (#2003/#2004) replaces the old time-window/
+  /// identical-sum heuristic: children are linked when the parent aggregates
+  /// them, and legacy records are migrated from the prep attribution stamp
+  /// (`sessionId == parent.id`).
+  final String? parentTaskId;
+
   /// Whether this task is an aggregated parent (agent turn / idle prep run)
   /// whose [tokensUsed]/[estimatedCost] are the sum of its per-call child
   /// tasks, which remain in [LlmTaskManager.tasks] (#889). Aggregated parents
-  /// keep their summed spend for per-task display but are excluded from
-  /// portal totals and per-feature breakdowns, which count the children.
+  /// are the single owner of their children's spend: the portal counts the
+  /// parent (with the rolled-up total) and excludes the children it owns
+  /// (#2780).
   final bool isAggregatedParent;
-
-  /// Id of the aggregated parent task that summed this task's per-call spend,
-  /// or `null` when this task carries its own spend. Explicit lineage
-  /// (#2003/#2004) replaces the old time-window/identical-sum heuristic:
-  /// children are linked when the parent aggregates them, and legacy records
-  /// are migrated from the prep attribution stamp (`sessionId == parent.id`).
-  final String? parentTaskId;
 
   /// Identifier of the durable entity that produced (and can re-run) this
   /// task, e.g. the `IdleTask.id` of the off-period prep job behind a
@@ -80,8 +88,8 @@ class LlmTask {
     this.cancelCompleter,
     this.taskType,
     this.sessionId,
-    this.isAggregatedParent = false,
     this.parentTaskId,
+    this.isAggregatedParent = false,
     this.sourceId,
   });
 
@@ -100,8 +108,8 @@ class LlmTask {
     'description': description,
     'taskType': taskType,
     'sessionId': sessionId,
-    'isAggregatedParent': isAggregatedParent,
     'parentTaskId': parentTaskId,
+    'isAggregatedParent': isAggregatedParent,
     'sourceId': sourceId,
   };
 
@@ -130,8 +138,8 @@ class LlmTask {
     description: JsonDecode.nullableString(json['description'], 'description'),
     taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
     sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
-    isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
     parentTaskId: JsonDecode.nullableString(json['parentTaskId'], 'parentTaskId'),
+    isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
     sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
   );
 
@@ -151,8 +159,8 @@ class LlmTask {
     Completer<void>? cancelCompleter,
     String? taskType,
     String? sessionId,
-    bool? isAggregatedParent,
     String? parentTaskId,
+    bool? isAggregatedParent,
     String? sourceId,
   }) {
     return LlmTask(
@@ -171,8 +179,8 @@ class LlmTask {
       cancelCompleter: cancelCompleter ?? this.cancelCompleter,
       taskType: taskType ?? this.taskType,
       sessionId: sessionId ?? this.sessionId,
-      isAggregatedParent: isAggregatedParent ?? this.isAggregatedParent,
       parentTaskId: parentTaskId ?? this.parentTaskId,
+      isAggregatedParent: isAggregatedParent ?? this.isAggregatedParent,
       sourceId: sourceId ?? this.sourceId,
     );
   }
@@ -184,6 +192,13 @@ class LlmTask {
 /// tasks created without an explicit one, so the executor can aggregate only
 /// its own children's tokens instead of every task created mid-run.
 const Symbol prepAttributionKey = #studykingPrepAttribution;
+
+/// Zone key under which an aggregated parent (idle prep run, agent turn,
+/// lesson generation) publishes its task id while its children execute.
+/// [LlmTaskManager.createTask] stamps it as the default
+/// [LlmTask.parentTaskId], so a child's spend rolls up into its parent
+/// instead of every consumer re-summing [LlmTaskManager.tasks] (#2780).
+const Symbol llmTaskParentKey = #studykingLlmTaskParent;
 
 class LlmTaskManager with InitGate {
   static final Logger _logger = const Logger('LlmTaskManager');
@@ -424,12 +439,29 @@ class LlmTaskManager with InitGate {
       // concurrent foreground work (issue #575). Callers with an explicit
       // sessionId (e.g. foreground lesson turns) are never re-stamped.
       sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
-      parentTaskId: parentTaskId,
+      // Spend ownership (#2780): a child created inside an aggregated
+      // parent's run inherits the parent's id (explicitly or via the
+      // ambient zone) so its spend can roll up into exactly one owner.
+      // Callers that pass an explicit sessionId own their attribution
+      // (foreground tutor/prep work, #2242) and are never adopted.
+      parentTaskId:
+          parentTaskId ??
+          (sessionId == null ? Zone.current[llmTaskParentKey] as String? : null),
     ));
     _pruneTasksOverCap();
     _persist();
     _notify();
     return id;
+  }
+
+  /// The task with [id], or null when it was never created or was evicted by
+  /// the cap. Lets consumers read an aggregated parent's owned spend instead
+  /// of re-summing its children (#2780).
+  LlmTask? taskById(String id) {
+    for (final task in _tasks) {
+      if (task.id == id) return task;
+    }
+    return null;
   }
 
   /// Maximum retained tasks. When the list exceeds the cap only
@@ -449,7 +481,15 @@ class LlmTaskManager with InitGate {
       // oldest terminal task.
       final idx = _tasks.indexWhere((t) => _isTerminal(t.status));
       if (idx == -1) return;
-      _tasks.removeAt(idx);
+      final removed = _tasks.removeAt(idx);
+      // Evict the removed task's owned children with it (#2780): a child's
+      // spend was rolled into this parent, so letting the child outlive the
+      // owner would either double-count it (owner still counted) or shrink
+      // the total to whichever children survived. Only terminal children
+      // are dropped - in-flight children are never evicted (#1039).
+      _tasks.removeWhere(
+        (t) => t.parentTaskId == removed.id && _isTerminal(t.status),
+      );
     }
   }
 
@@ -481,6 +521,7 @@ class LlmTaskManager with InitGate {
       return;
     }
     final task = _tasks[idx];
+    final wasTerminal = _isTerminal(task.status);
     if (task.status == LlmTaskStatus.cancelled) {
       // Late completion after a portal cancel (#728): never flip a
       // cancelled task to done, but keep the usage actually spent
@@ -495,6 +536,11 @@ class LlmTaskManager with InitGate {
         estimatedCost:
             estimatedCost > 0 ? estimatedCost : task.estimatedCost,
       );
+      _rollUpSpend(
+        task.parentTaskId,
+        _tasks[idx].tokensUsed - task.tokensUsed,
+        _tasks[idx].estimatedCost - task.estimatedCost,
+      );
       _persist();
       _notify();
       return;
@@ -505,11 +551,46 @@ class LlmTaskManager with InitGate {
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.done,
       endTime: DateTime.now(),
-      tokensUsed: tokensUsed,
-      estimatedCost: estimatedCost,
+      // A no-arg completion must never erase spend already recorded on the
+      // task: zero means "keep the recorded total" (an aggregated parent's
+      // total comes from its rolled-up children, #2780).
+      tokensUsed: tokensUsed > 0 ? tokensUsed : task.tokensUsed,
+      estimatedCost: estimatedCost > 0 ? estimatedCost : task.estimatedCost,
+    );
+    final completed = _tasks[idx];
+    // Spend ownership (#2780): the completed task's spend rolls into its
+    // aggregated parent so the parent's total - and the portal that counts
+    // the parent - no longer depends on which children survive the task cap.
+    // The first completion rolls the whole final total; a later late-usage
+    // update on an already-terminal task rolls only the delta.
+    _rollUpSpend(
+      completed.parentTaskId,
+      wasTerminal
+          ? completed.tokensUsed - task.tokensUsed
+          : completed.tokensUsed,
+      wasTerminal
+          ? completed.estimatedCost - task.estimatedCost
+          : completed.estimatedCost,
     );
     _persist();
     _notify();
+  }
+
+  /// Adds [tokens]/[cost] to the spend owner [ownerId] (#2780).
+  ///
+  /// The owner may be terminal: a child finishing after its parent completed
+  /// still has to land somewhere, and the portal counts the owner rather than
+  /// the child, so dropping it would lose the spend. A no-op when the owner
+  /// was evicted by the cap (the child then counts on its own).
+  void _rollUpSpend(String? ownerId, int tokens, double cost) {
+    if (ownerId == null || (tokens == 0 && cost == 0.0)) return;
+    final idx = _tasks.indexWhere((t) => t.id == ownerId);
+    if (idx == -1) return;
+    final owner = _tasks[idx];
+    _tasks[idx] = owner.copyWith(
+      tokensUsed: owner.tokensUsed + tokens,
+      estimatedCost: owner.estimatedCost + cost,
+    );
   }
 
   /// Completes [taskId] with the real input/output token split alongside the
@@ -541,10 +622,10 @@ class LlmTaskManager with InitGate {
   }
 
   /// Marks a completed parent task as aggregated (#889): its token/cost
-  /// totals are the sum of per-call child tasks that remain on this
-  /// manager, so portal totals must count the children only. Separate
-  /// from [completeTask] so existing subclasses overriding [completeTask]
-  /// keep compiling and behaving.
+  /// totals are the sum of per-call child tasks, so the portal counts the
+  /// parent as the single owner and excludes the children it owns (#2780).
+  /// Separate from [completeTask] so existing subclasses overriding
+  /// [completeTask] keep compiling and behaving.
   void markAggregatedParent(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
@@ -553,9 +634,14 @@ class LlmTaskManager with InitGate {
     _notify();
   }
 
-  /// Completes [taskId] with aggregated child totals and flags it via
-  /// [markAggregatedParent] (#889). Delegates to [completeTask] so
-  /// subclasses/fakes overriding it still observe the completion.
+  /// Completes [taskId] and flags it via [markAggregatedParent] (#889).
+  ///
+  /// Spend ownership (#2780): the parent's total is the sum rolled up from
+  /// its children as they completed, so a caller-supplied [tokensUsed]/
+  /// [estimatedCost] must never overwrite - and silently shrink - the owned
+  /// total (the cap may already have evicted some children). Those totals are
+  /// only a fallback for a parent that has no rolled-up spend yet (e.g. a
+  /// legacy child that predates explicit lineage).
   ///
   /// [childTaskIds] records explicit lineage (#2003/#2004): each listed child
   /// is stamped with [LlmTask.parentTaskId] = [taskId] so totals can tell an
@@ -567,7 +653,14 @@ class LlmTaskManager with InitGate {
     double estimatedCost = 0.0,
     Iterable<String> childTaskIds = const <String>[],
   }) {
-    completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
+    final owned = taskById(taskId);
+    final hasOwnedSpend =
+        owned != null && (owned.tokensUsed > 0 || owned.estimatedCost > 0);
+    completeTask(
+      taskId,
+      tokensUsed: hasOwnedSpend ? 0 : tokensUsed,
+      estimatedCost: hasOwnedSpend ? 0.0 : estimatedCost,
+    );
     markAggregatedParent(taskId);
     _linkChildren(taskId, childTaskIds);
   }
