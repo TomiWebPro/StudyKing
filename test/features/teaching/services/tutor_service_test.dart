@@ -2027,6 +2027,48 @@ void main() {
         expect(service.currentManager, same(manager));
       });
 
+      test('exposes the active lesson id and clears it after endLesson',
+          () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final preLesson = buildPreGeneratedLesson();
+        await fakeLessonRepo.create(preLesson);
+
+        await fakeSessionRepo.save(
+          'scheduled-session-lesson-id',
+          Session(
+            id: 'scheduled-session-lesson-id',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().subtract(const Duration(hours: 1)),
+            completed: false,
+            lessonReady: true,
+            lessonIds: [preLesson.id],
+            tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+          ),
+        );
+
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+        await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          scheduledSessionId: 'scheduled-session-lesson-id',
+          localeName: 'en',
+        );
+
+        // The summary dialog needs this id after endLesson, which resets the
+        // active lesson (#2446).
+        expect(service.currentLessonId, 'pregen-lesson-1');
+
+        await service.endLesson();
+
+        expect(service.currentLessonId, isNull);
+      });
+
       test('falls back to live generation when lessonReady is false', () async {
         final fakeLessonRepo = FakeLessonRepository();
         final preLesson = buildPreGeneratedLesson();
