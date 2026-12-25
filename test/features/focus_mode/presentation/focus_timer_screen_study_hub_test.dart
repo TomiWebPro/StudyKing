@@ -1052,9 +1052,7 @@ void main() {
       expect(find.byType(ListTile), findsNothing);
       expect(find.widgetWithText(SnackBarAction, l10n.uploadMaterials), findsOneWidget);
 
-      // One that was made elsewhere in the meantime counts: reopening now
-      // offers the practice options (the spaced-repetition tile replaced
-      // the old full-practice destination in #3166).
+      // One that was made elsewhere in the meantime counts.
       questions._questions.add(_makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'));
       await tester.tap(find.text('Math'));
       await tester.pumpAndSettle();

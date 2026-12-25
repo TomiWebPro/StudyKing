@@ -20,6 +20,7 @@ void main() {
               Text(l.pageNotFound),
               Text(l.prerequisites),
               Text(l.progressOverview),
+              Text(l.recordAudio),
               Text(l.sourcePractice),
               Text(l.startExam),
               Text(l.summary),
@@ -33,6 +34,7 @@ void main() {
       expect(find.text('Page not found'), findsOneWidget);
       expect(find.text('Prerequisites'), findsOneWidget);
       expect(find.text('Progress Overview'), findsOneWidget);
+      expect(find.text('Record audio'), findsOneWidget);
       expect(find.text('Source Practice'), findsOneWidget);
       expect(find.text('Start Exam'), findsOneWidget);
       expect(find.text('Summary'), findsOneWidget);
