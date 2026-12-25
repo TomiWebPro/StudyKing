@@ -42,6 +42,29 @@ class Repository<T> {
     _box = box;
   }
 
+  /// Opens the backing box if needed, reporting failure through [Result]
+  /// instead of letting [openBox] throw across the repository boundary.
+  ///
+  /// This is the single shared guard for repositories whose public methods
+  /// must honour the [Result] contract (architect `repository-result-boundary`).
+  /// A repository without a box name cannot be opened lazily: that is a
+  /// failure too, never a throw.
+  Future<Result<void>> ensureOpen() async {
+    if (isOpen) return Result.success(null);
+    final boxName = _boxName;
+    if (boxName == null) {
+      _logger.w('Cannot open box: repository has no box name');
+      return Result.failure('Repository not initialized: no box name');
+    }
+    try {
+      await openBox(boxName);
+      return Result.success(null);
+    } catch (e, stack) {
+      _logger.w('Failed to open box "$boxName": $e', e, stack);
+      return Result.failure('Failed to open box "$boxName": $e');
+    }
+  }
+
   void attachBox(Box<T> box) {
     _box = box;
   }

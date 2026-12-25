@@ -5,6 +5,18 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/practice/data/adapters/question_mastery_state_adapter.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 void main() {
   group('QuestionMasteryStateAdapter', () {
@@ -194,6 +206,19 @@ void main() {
       expect(restored.lastCorrect!.millisecondsSinceEpoch, lastCorrect.millisecondsSinceEpoch);
       expect(restored.lastIncorrect, isNull);
       expect(restored.nextReview, isNull);
+    });
+  });
+
+  group('malformed frames (#2820)', () {
+    test('mixed-type confidenceHistory is filtered at read', () {
+      final now = DateTime(2026, 1, 1);
+      final restored = QuestionMasteryStateAdapter().read(_frameReader({
+        0: 's1',
+        1: 'q1',
+        7: [1, 'bad', 2, 3.5],
+        8: now,
+      }));
+      expect(restored.confidenceHistory, [1, 2]);
     });
   });
 }
