@@ -834,8 +834,8 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data!.summary, isNotNull);
-        expect(result.data!.summary.totalQuestions, greaterThanOrEqualTo(0));
-        expect(result.data!.summary.totalMinutes, greaterThanOrEqualTo(0));
+        expect(result.data!.summary.totalQuestions, greaterThan(0));
+        expect(result.data!.summary.totalMinutes, greaterThan(0));
       });
 
       test('summary counts unstudied topics as new and weak/overdue topics as review, not mastered topics', () async {
@@ -3180,6 +3180,7 @@ void main() {
         });
 
         test('returns failure when error occurs', () async {
+          planRepo.failOnLoad = true;
           final throwingSvc = PersonalLearningPlanService(
             planRepository: planRepo,
             adherenceRepository: adherenceRepo,
@@ -3191,7 +3192,7 @@ void main() {
             actualQuestions: 10,
             actualMinutes: 30,
           );
-          expect(result.isFailure || result.isSuccess, isTrue);
+          expect(result.isFailure, isTrue);
         });
       });
 
@@ -4542,6 +4543,7 @@ void main() {
         });
 
         test('returns failure when error occurs', () async {
+          planRepo.failOnLoad = true;
           final throwingSvc = PersonalLearningPlanService(
             planRepository: planRepo,
             adherenceRepository: adherenceRepo,
@@ -4549,7 +4551,7 @@ void main() {
             config: PlanGenerationConfig(planDurationDays: 3),
           );
           final result = await throwingSvc.extendPlan('student1', 2);
-          expect(result.isFailure || result.isSuccess, isTrue);
+          expect(result.isFailure, isTrue);
         });
       });
 

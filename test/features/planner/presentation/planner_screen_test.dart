@@ -27,6 +27,8 @@ import 'package:studyking/features/planner/services/personal_learning_plan_servi
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -226,6 +228,14 @@ class _FakeRoadmapRepository extends RoadmapRepository {
     _storage.remove(id);
     return Result.success(null);
   }
+}
+
+class _FakeQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Question>>> getAll() async => Result.success([]);
 }
 
 class _FakeSessionRepository extends SessionRepository {
@@ -467,6 +477,8 @@ Widget _buildTestApp({
     repository: repo,
     topicRepository: topicRepo,
     planRepository: fakePlanRepo,
+    questionRepository: _FakeQuestionRepository(),
+    subjectRepository: subjectRepo,
   );
   final svc = PlannerService(
     planRepo: fakePlanRepo,
@@ -505,6 +517,16 @@ Widget _buildTestApp({
   );
 }
 
+/// The Study Plan tab's vertical scroll view (the only vertical scrollable in
+/// the on-stage CustomScrollView; text fields also contain horizontal ones).
+Finder get _studyPlanScrollable => find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+
 void main() {
   group('PlannerScreen', () {
     group('Study Plan tab', () {
@@ -514,9 +536,9 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.studyPlanner), findsWidgets);
-        expect(find.text(_l10n.createStudyPlan).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text(_l10n.generatePlan).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.studyPlanner), findsOneWidget);
+        expect(find.text(_l10n.createStudyPlan), findsOneWidget);
+        expect(find.text(_l10n.generatePlan), findsOneWidget);
       });
 
       testWidgets('large text at phone width reserves one title line', (tester) async {
@@ -687,7 +709,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.yourStudySchedule).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.yourStudySchedule), findsNothing);
       });
 
       testWidgets('form fields accept user input', (tester) async {
@@ -723,8 +745,8 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.yourStudySchedule).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text(_l10n.planSummary).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.yourStudySchedule), findsNothing);
+        expect(find.text(_l10n.planSummary), findsNothing);
 
         await tester.enterText(find.byType(TextField).at(0), '30');
         await tester.enterText(find.byType(TextField).at(1), '2');
@@ -737,8 +759,13 @@ void main() {
         await tester.pump();
         await tester.pump();
 
-        expect(find.text(_l10n.yourStudySchedule).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text(_l10n.planSummary).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.planSummary), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text(_l10n.yourStudySchedule),
+          300,
+          scrollable: _studyPlanScrollable,
+        );
+        expect(find.text(_l10n.yourStudySchedule), findsOneWidget);
       });
 
       testWidgets('plan summary displays plan stats after generation', (tester) async {
@@ -765,15 +792,15 @@ void main() {
         }
 
         // 30 days * 15 questions/day = 450; 120 min/day * 30 days = 3600
-        expect(find.text('450Q').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('3600 min').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.textContaining('450Q'), findsOneWidget);
+        expect(find.textContaining('3600 min'), findsOneWidget);
 
         final plan = await planRepo.getAllPlans();
-        expect(plan.data?.length ?? 0, greaterThanOrEqualTo(0));
-        expect(plan.data?.firstOrNull?.studentId ?? 'test-student', isNotNull);
+        expect(plan.data, hasLength(1));
+        expect(plan.data?.firstOrNull?.studentId, 'test-student');
       });
 
-      testWidgets('shows error container when plan generation fails', (tester) async {
+      testWidgets('shows error snackbar when plan generation fails', (tester) async {
         final masteryRepo = _FakeMasteryGraphRepository();
         masteryRepo.failOnGenerate = true;
 
@@ -795,6 +822,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         }
 
+        expect(find.byType(SnackBar), findsOneWidget);
         // #3847: the actionable service reason must reach the UI, not only
         // the generic "Failed to generate plan" string.
         expect(find.text('Simulated generation error'), findsWidgets);
@@ -860,7 +888,7 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
-      testWidgets('shows Generating text during generation', (tester) async {
+      testWidgets('shows loading indicator during generation', (tester) async {
         final masteryRepo = _FakeMasteryGraphRepository();
         masteryRepo.generateCompleter = Completer<Result<List<MasteryState>>>();
 
@@ -880,15 +908,15 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pump();
 
-        expect(find.text(_l10n.generating).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
         masteryRepo.generateCompleter!.complete(Result.success([]));
         for (var i = 0; i < 10; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
 
-        expect(find.text(_l10n.generating).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text(_l10n.generatePlan).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.generating), findsNothing);
+        expect(find.text(_l10n.generatePlan), findsOneWidget);
       });
 
       testWidgets('loads existing plan from repository on init', (tester) async {
@@ -920,10 +948,15 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.yourStudySchedule).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text(_l10n.planSummary).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('50Q').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('1200 min').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.planSummary), findsOneWidget);
+        expect(find.textContaining('50Q'), findsOneWidget);
+        expect(find.textContaining('1200 min'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text(_l10n.yourStudySchedule),
+          300,
+          scrollable: _studyPlanScrollable,
+        );
+        expect(find.text(_l10n.yourStudySchedule), findsOneWidget);
       });
 
       testWidgets('shows no plan when loadPlan returns null', (tester) async {
@@ -937,8 +970,9 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.yourStudySchedule).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text(_l10n.planSummary).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.yourStudySchedule), findsNothing);
+        expect(find.text(_l10n.planSummary), findsNothing);
+        expect(find.text(_l10n.createStudyPlan), findsOneWidget);
       });
 
       testWidgets('loadExistingPlan silent catch does not crash when repository throws', (tester) async {
@@ -953,8 +987,8 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.yourStudySchedule).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text(_l10n.createStudyPlan).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.yourStudySchedule), findsNothing);
+        expect(find.text(_l10n.createStudyPlan), findsOneWidget);
       });
 
       testWidgets('planRepo.init failure in initState does not crash the screen', (tester) async {
@@ -969,8 +1003,8 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.studyPlanner), findsWidgets);
-        expect(find.text(_l10n.createStudyPlan).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.studyPlanner), findsOneWidget);
+        expect(find.text(_l10n.createStudyPlan), findsOneWidget);
       });
 
       testWidgets('generate plan validates zero days', (tester) async {
@@ -990,7 +1024,8 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.fillAllFieldsCorrectly).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.positiveDays), findsOneWidget);
+        expect(find.text(_l10n.validHours), findsNothing);
       });
 
       testWidgets('generate plan validates negative hours', (tester) async {
@@ -1010,10 +1045,11 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.fillAllFieldsCorrectly).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.validHours), findsOneWidget);
+        expect(find.text(_l10n.positiveDays), findsNothing);
       });
 
-      testWidgets('generate plan validates empty course name', (tester) async {
+      testWidgets('generate plan validates empty days input', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           planRepository: _FakePlanRepository(),
           masteryGraphRepository: _FakeMasteryGraphRepository(),
@@ -1030,7 +1066,7 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.fillAllFieldsCorrectly).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.positiveDays), findsOneWidget);
       });
 
       testWidgets('generate plan validates non-numeric input', (tester) async {
@@ -1050,7 +1086,7 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.fillAllFieldsCorrectly).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text(_l10n.positiveDays), findsOneWidget);
       });
 
       testWidgets('openTutorMode triggers navigation when topic ID is non-empty', (tester) async {
@@ -1092,6 +1128,11 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
+        // Let the snackbar from the init-time load failure expire so the
+        // generation failure is the one under assertion.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
         await tester.enterText(find.byType(TextField).at(0), '30');
         await tester.enterText(find.byType(TextField).at(1), '2');
         await tester.enterText(find.byType(TextField).at(2), 'Test Plan');
@@ -1100,7 +1141,8 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pumpAndSettle();
 
-        expect(find.byType(SnackBar).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
       });
 
       testWidgets('plan summary shows focus areas when present', (tester) async {
@@ -1132,7 +1174,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Focus: Math, Physics').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Focus: Math, Physics'), findsOneWidget);
       });
 
       testWidgets('plan with rest day shows rest chip', (tester) async {
@@ -1175,7 +1217,12 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Rest').evaluate().length, greaterThanOrEqualTo(0));
+        await tester.scrollUntilVisible(
+          find.text('Rest'),
+          300,
+          scrollable: _studyPlanScrollable,
+        );
+        expect(find.text('Rest'), findsOneWidget);
       });
 
       testWidgets('planned topic with empty topicId does not show tutor button', (tester) async {
@@ -1230,7 +1277,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.smart_toy_outlined).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byIcon(Icons.smart_toy_outlined), findsNothing);
       });
     });
 
@@ -1314,12 +1361,12 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
 
-        expect(find.byType(CircularProgressIndicator).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
         roadmapRepo.loadCompleter!.complete();
         await tester.pumpAndSettle();
 
-        expect(find.byType(CircularProgressIndicator).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(CircularProgressIndicator), findsNothing);
       });
 
       testWidgets('loadRoadmaps shows empty state when no roadmaps exist', (tester) async {
@@ -1334,8 +1381,8 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.text('No roadmaps yet').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('e.g., I want to learn Python in 90 days').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('No roadmaps yet'), findsOneWidget);
+        expect(find.text(_l10n.roadmapsEmptyHelp), findsOneWidget);
       });
 
       testWidgets('loadRoadmaps shows ListView of roadmap cards when roadmaps exist', (tester) async {
@@ -1376,9 +1423,9 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Learn IB Physics').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('In Progress').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('1/2 Milestones').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Learn IB Physics'), findsOneWidget);
+        expect(find.text('In Progress'), findsOneWidget);
+        expect(find.text('1/2 Milestones'), findsOneWidget);
       });
 
       testWidgets('loadRoadmaps error path does not crash and shows empty state', (tester) async {
@@ -1394,7 +1441,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.text('No roadmaps yet').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('No roadmaps yet'), findsOneWidget);
       });
 
       testWidgets('tapping Create Roadmap opens AlertDialog with goal and days fields', (tester) async {
@@ -1410,10 +1457,10 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Create Roadmap'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Learning Goal').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('Days').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('Cancel').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('Generate Roadmap').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Learning Goal'), findsOneWidget);
+        expect(find.text('Days'), findsOneWidget);
+        expect(find.text('Cancel'), findsOneWidget);
+        expect(find.text('Generate Roadmap'), findsOneWidget);
       });
 
       testWidgets('cancelling roadmap dialog does not create a roadmap', (tester) async {
@@ -1543,10 +1590,10 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Master Python').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('Completed').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('1/3 Milestones').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.textContaining('Target Completion').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Master Python'), findsOneWidget);
+        expect(find.text('Completed'), findsOneWidget);
+        expect(find.text('1/3 Milestones'), findsOneWidget);
+        expect(find.textContaining('Target Completion'), findsOneWidget);
       });
 
       testWidgets('buildMilestoneTimeline renders milestones', (tester) async {
@@ -1588,9 +1635,9 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.text('M1').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('M2').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('M3').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('M1'), findsOneWidget);
+        expect(find.text('M2'), findsOneWidget);
+        expect(find.text('M3'), findsOneWidget);
       });
 
       testWidgets('buildMilestoneTimeline shows empty when no milestones', (tester) async {
@@ -1614,7 +1661,8 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Empty milestones').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Empty milestones'), findsOneWidget);
+        expect(find.text(_l10n.noLessonsYet), findsOneWidget);
       });
 
       testWidgets('roadmap card shows progress bar with correct value', (tester) async {
@@ -1649,7 +1697,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.byType(LinearProgressIndicator).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
       });
 
       testWidgets('creating roadmap with save error shows error snackbar', (tester) async {
@@ -1675,7 +1723,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Generate Roadmap'));
         await tester.pumpAndSettle();
 
-        expect(find.byType(SnackBar).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(SnackBar), findsOneWidget);
       });
 
       testWidgets('loadRoadmaps init failure does not crash', (tester) async {
@@ -1691,7 +1739,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.text('No roadmaps yet').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('No roadmaps yet'), findsOneWidget);
       });
 
       testWidgets('roadmap with archived status renders correctly', (tester) async {
@@ -1716,8 +1764,8 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Roadmaps'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Archived goal').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('Not Started').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Archived goal'), findsOneWidget);
+        expect(find.text('Not Started'), findsOneWidget);
       });
     });
 
@@ -1738,10 +1786,10 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Pending Actions').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('Algebra').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.byIcon(Icons.check_circle).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.byIcon(Icons.cancel_outlined).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Pending Actions'), findsOneWidget);
+        expect(find.text('Algebra'), findsOneWidget);
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
+        expect(find.byIcon(Icons.cancel_outlined), findsOneWidget);
       });
 
       testWidgets('accept pending action marks it as completed',
@@ -1778,7 +1826,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Physics').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Physics'), findsNWidgets(2));
 
         await tester.tap(find.byIcon(Icons.check_circle));
         await tester.pumpAndSettle();
@@ -1803,7 +1851,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Chemistry').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Chemistry'), findsOneWidget);
 
         await tester.tap(find.byIcon(Icons.cancel_outlined));
         await tester.pumpAndSettle();
@@ -1819,7 +1867,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Pending Actions').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Pending Actions'), findsNothing);
       });
     });
 
@@ -1899,9 +1947,9 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Redistribute').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('Regenerate Plan').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.byIcon(Icons.info_outline).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Redistribute'), findsOneWidget);
+        expect(find.text('Regenerate Plan'), findsOneWidget);
+        expect(find.byIcon(Icons.info_outline), findsOneWidget);
       });
 
       testWidgets('banner shows escalation styling when requiresEscalation', (tester) async {
@@ -1936,16 +1984,16 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.warning_amber_rounded).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
       });
 
-      testWidgets('banner does not show when deviation is null', (tester) async {
+      testWidgets('banner does not show when deviation requires no regeneration', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           fixedStudentId: 'test-student',
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Redistribute').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Redistribute'), findsNothing);
       });
     });
 
@@ -1989,11 +2037,11 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Scheduled Lessons').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.byIcon(Icons.play_circle_filled).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('Scheduled Lessons'), findsOneWidget);
+        expect(find.byIcon(Icons.menu_book), findsOneWidget);
       });
 
-      testWidgets('completed lesson shows check icon and line-through title', (tester) async {
+      testWidgets('completed lesson is excluded from scheduled lessons', (tester) async {
         final planRepo = _FakePlanRepository();
         final existingPlan = PersonalLearningPlan(
           studentId: 'test-student',
@@ -2033,8 +2081,10 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.play_circle_filled).evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.byIcon(Icons.cancel_outlined).evaluate().length, greaterThanOrEqualTo(0));
+        // A finished lesson is inactive: it belongs to neither the
+        // scheduled nor the missed list, so neither section renders it.
+        expect(find.text('Scheduled Lessons'), findsNothing);
+        expect(find.text('topic-done'), findsNothing);
       });
 
       testWidgets('play button on scheduled lesson navigates to tutor', (tester) async {
@@ -2136,8 +2186,8 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Are you sure you want to cancel this lesson?').evaluate().length, greaterThanOrEqualTo(0));
-        expect(find.text('Cancel'), findsWidgets);
+        expect(find.text('Are you sure you want to cancel this lesson?'), findsOneWidget);
+        expect(find.text('Cancel'), findsNWidgets(2));
 
         await tester.tap(find.text('Cancel').last);
         await tester.pumpAndSettle();
@@ -2187,7 +2237,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         ));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('more...').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.textContaining('more...'), findsOneWidget);
       });
     });
 
@@ -2201,12 +2251,12 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.tap(find.text('Calendar'));
         await tester.pumpAndSettle();
 
-        expect(find.text('No study plan yet').evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.text('No study plan yet'), findsOneWidget);
       });
     });
 
     group('Error and success handling', () {
-      testWidgets('error container shows on study plan tab when error is set', (tester) async {
+      testWidgets('error snackbar shows on study plan tab when error is set', (tester) async {
         final planRepo = _FakePlanRepository();
         final masteryRepo = _FakeMasteryGraphRepository();
         masteryRepo.failOnGenerate = true;
@@ -2229,7 +2279,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
           await tester.pump(const Duration(milliseconds: 100));
         }
 
-        expect(find.byType(SnackBar).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(SnackBar), findsOneWidget);
       });
 
       testWidgets('success message shows snackbar', (tester) async {
@@ -2268,7 +2318,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
           await tester.pump(const Duration(milliseconds: 100));
         }
 
-        expect(find.byType(SnackBar).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(SnackBar), findsOneWidget);
       });
     });
 
@@ -2289,7 +2339,7 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pumpAndSettle();
 
         expect(find.byType(TextField), findsNWidgets(3));
-        expect(find.byType(ElevatedButton).evaluate().length, greaterThanOrEqualTo(0));
+        expect(find.byType(FilledButton), findsOneWidget);
       });
     });
   });
