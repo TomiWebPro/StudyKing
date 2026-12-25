@@ -2385,26 +2385,33 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.addSubjectsForFocusHint,
-                    style: const TextStyle(fontSize: 13),
-                  ),
+                Row(
+                  children: [
+                    Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        l10n.addSubjectsForFocusHint,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 4),
-                TextButton(
-                  onPressed: () async {
-                    await Navigator.pushNamed(
-                        context, AppRoutes.subjectSelection);
-                    if (!mounted) return;
-                    await _loadSubjects();
-                    await _loadDueCounts();
-                  },
-                  child: Text(l10n.addSubject),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(
+                    onPressed: () async {
+                      await Navigator.pushNamed(
+                          context, AppRoutes.subjectSelection);
+                      if (!mounted) return;
+                      await _loadSubjects();
+                      await _loadDueCounts();
+                    },
+                    child: Text(l10n.addSubject),
+                  ),
                 ),
               ],
             ),
