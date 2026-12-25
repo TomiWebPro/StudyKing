@@ -1840,9 +1840,10 @@ void main() {
         await service.chat(
           message: 'Hi',
           modelId: 'gpt-4',
-          feature: 'test',
+          feature: 'conversation_intent',
         );
         expect(usageMeter.getRecords().length, 1);
+        expect(usageMeter.getRecords().single.taskType, 'classification');
         expect(usageMeter.getRecords().first.inputTokens, 10);
         expect(usageMeter.getRecords().first.outputTokens, 20);
       });
